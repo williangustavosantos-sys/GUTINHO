@@ -1,0 +1,3932 @@
+GUTO ORIGINAL — REFERÊNCIA HISTÓRICA, NÃO EXECUTAR NEM SUBSTITUIR PROJETO ATUAL.
+
+
+===== ARQUIVO ORIGINAL: design_handoff_guto_coach_panel/light-screens.jsx =====
+SHA256 do original: 63ca7c269f2c03a2459d869e5ac5103b1609bf770db7ff67526bb5fa90279e3f
+Emails omitidos: 0
+
+// GUTO Sala de Controle — Light theme screens
+// Hoje · Empresas · Alunos · Coaches · Treinos · Dietas · Aprovações · Arena · Logs
+
+const { useState: useSc, useMemo: useMSc, useContext: useCtxSc } = React;
+
+/* ── Risk helpers ────────────────────────────────────────────────────────── */
+function RiskPill({ student }) {
+  const r = calcRisk(student);
+  const map = {
+    ok:        { tone:"ok",    label:"Em dia"    },
+    atencao:   { tone:"warn",  label:"Atenção"   },
+    critico:   { tone:"bad",   label:"Crítico"   },
+    "sem-sinal":{ tone:"mute", label:"Sem sinal" },
+    pausado:   { tone:"mute",  label:"Pausado"   },
+  };
+  const { tone, label } = map[r] ?? map.pausado;
+  return <Pill tone={tone} dot>{label}</Pill>;
+}
+function SubPill({ status }) {
+  const map = { active:"ok", paused:"mute", overdue:"bad", cancelled:"mute", trial:"warn" };
+  return <Pill tone={map[status]??'mute'} dot>{subLabel(status)}</Pill>;
+}
+
+/* ── KPI card ────────────────────────────────────────────────────────────── */
+function KpiCard({ icon, label, value, sub, tone="brand", onClick }) {
+  const tones = {
+    brand: { bg:T.surface,   bd:T.border,    accent:T.brandDeep,  iconBg:T.brandSoft,  iconFg:T.brand   },
+    ok:    { bg:T.surface,   bd:T.border,    accent:T.ok,         iconBg:T.okSoft,     iconFg:T.ok      },
+    warn:  { bg:T.surface,   bd:T.border,    accent:T.warn,       iconBg:T.warnSoft,   iconFg:T.warn    },
+    bad:   { bg:T.surface,   bd:T.border,    accent:T.bad,        iconBg:T.badSoft,    iconFg:T.bad     },
+  };
+  const c = tones[tone] ?? tones.brand;
+  return (
+    <button onClick={onClick} style={{
+      background:c.bg, border:`1px solid ${c.bd}`, borderRadius:12,
+      padding:"18px 18px 16px", textAlign:"left",
+      cursor: onClick ? "pointer" : "default",
+      boxShadow:T.shadow1,
+      flex:1, minWidth:160,
+      transition:"border-color 140ms ease, box-shadow 140ms ease",
+    }}>
+      <div style={{ display:"flex", alignItems:"center", justifyContent:"space-between", marginBottom:14 }}>
+        <span style={{ fontFamily:T.ui, fontSize:13, color:T.fg2, fontWeight:500 }}>{label}</span>
+        <span style={{
+          width:30, height:30, borderRadius:8,
+          background:c.iconBg, color:c.iconFg,
+          display:"grid", placeItems:"center", flexShrink:0,
+        }}>{icon}</span>
+      </div>
+      <div style={{ fontFamily:T.ui, fontSize:28, fontWeight:600, color:T.fg, lineHeight:1.05, letterSpacing:"-0.02em",
+        fontVariantNumeric:"tabular-nums" }}>{value}</div>
+      {sub && <div style={{ fontFamily:T.ui, fontSize:12.5, color:T.fg3, marginTop:6 }}>{sub}</div>}
+    </button>
+  );
+}
+
+/* ── Avatar / Initial chip ───────────────────────────────────────────────── */
+function Avatar({ name, size=34 }) {
+  const initials = (name||"").split(" ").map(p=>p[0]).slice(0,2).join("").toUpperCase();
+  const hash = [...(name||"")].reduce((a,c)=>a+c.charCodeAt(0),0);
+  const palettes = [
+    { bg:"#ECFEFF", fg:"#0E7490" },
+    { bg:"#F0F9FF", fg:"#0369A1" },
+    { bg:"#F5F3FF", fg:"#6D28D9" },
+    { bg:"#FDF2F8", fg:"#BE185D" },
+    { bg:"#FEF3C7", fg:"#A16207" },
+    { bg:"#ECFDF5", fg:"#047857" },
+    { bg:"#FEF2F2", fg:"#B91C1C" },
+  ];
+  const p = palettes[hash % palettes.length];
+  return (
+    <div style={{
+      width:size, height:size, borderRadius:999,
+      background:p.bg, color:p.fg,
+      display:"grid", placeItems:"center",
+      fontFamily:T.ui, fontSize: size>34 ? 13 : 11.5, fontWeight:600,
+      flexShrink:0,
+    }}>{initials || "?"}</div>
+  );
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   HOJE
+══════════════════════════════════════════════════════════════════════════ */
+function HojeScreen() {
+  const ctx = useCtxSc(window.PanelCtx);
+  const today = new Date().toISOString().split("T")[0];
+  const stats = useMSc(() => {
+    const ativos = MOCK_STUDENTS.filter(s=>s.active && !s.archived);
+    return {
+      ativos,
+      validatedToday: ativos.filter(s=>s.lastValidationAt?.startsWith(today)),
+      criticos: ativos.filter(s=>calcRisk(s)==="critico"),
+      atencao:  ativos.filter(s=>calcRisk(s)==="atencao"),
+    };
+  }, [today]);
+  const priority = useMSc(()=>[...stats.criticos, ...stats.atencao].slice(0,8), [stats]);
+  const empresasAtivas = MOCK_EMPRESAS.filter(e=>e.status==="active" || e.status==="trial");
+
+  return (
+    <div style={{ padding:"28px 32px", display:"flex", flexDirection:"column", gap:24 }}>
+      <div style={{ display:"grid", gridTemplateColumns:"repeat(5,1fr)", gap:14 }}>
+        <KpiCard icon={<IBuilding size={15}/>} label="Empresas ativas" value={empresasAtivas.length} sub={`${MOCK_EMPRESAS.length} cadastradas`} tone="brand" onClick={()=>ctx.setActiveScreen("empresas")}/>
+        <KpiCard icon={<IUsers size={15}/>}    label="Alunos ativos"   value={stats.ativos.length}    sub="com acesso liberado" tone="brand" onClick={()=>ctx.setActiveScreen("alunos")}/>
+        <KpiCard icon={<ICheck size={15}/>}    label="Treinos hoje"    value={stats.validatedToday.length} sub="validações no dia" tone="ok"/>
+        <KpiCard icon={<IZap size={15}/>}      label="Críticos"        value={stats.criticos.length}  sub="7+ dias parado" tone="bad" onClick={()=>ctx.setActiveScreen("alunos")}/>
+        <KpiCard icon={<IGavel size={15}/>}    label="Pendentes"       value={SYS_TELEMETRY.pendingTotal} sub="catálogo aguardando" tone="warn" onClick={()=>ctx.setActiveScreen("aprovacoes")}/>
+      </div>
+
+      <div style={{ display:"grid", gridTemplateColumns:"1.4fr 1fr", gap:20 }}>
+        <Card>
+          <div style={{ padding:"16px 20px 12px", borderBottom:`1px solid ${T.borderSoft}` }}>
+            <SectionHeader
+              title="Alunos que precisam de atenção"
+              subtitle={`${priority.length} aluno${priority.length===1?"":"s"} fora do ritmo`}
+              action={priority.length > 6 &&
+                <Btn ghost sm onClick={()=>ctx.setActiveScreen("alunos")}>Ver todos<IChevR size={13}/></Btn>}
+            />
+          </div>
+          {priority.length === 0 ? (
+            <div style={{ padding:"48px 24px", textAlign:"center" }}>
+              <div style={{
+                width:42, height:42, borderRadius:999, background:T.okSoft,
+                display:"grid", placeItems:"center", color:T.ok, margin:"0 auto 12px",
+              }}><ICheck size={20}/></div>
+              <div style={{ fontFamily:T.ui, fontSize:13.5, color:T.fg2 }}>Todos em dia.</div>
+            </div>
+          ) : (
+            <div>
+              {priority.map((s,i)=>(
+                <button key={s.id} onClick={()=>ctx.openStudent(s)}
+                  style={{
+                    width:"100%",
+                    display:"grid", gridTemplateColumns:"auto 1fr auto auto auto",
+                    alignItems:"center", gap:14, padding:"12px 20px",
+                    background:T.surface, border:"none",
+                    borderTop: i===0 ? "none" : `1px solid ${T.borderSoft}`,
+                    cursor:"pointer", textAlign:"left",
+                    transition:"background 120ms ease",
+                  }}
+                  onMouseEnter={e=>e.currentTarget.style.background=T.surfaceHover}
+                  onMouseLeave={e=>e.currentTarget.style.background=T.surface}>
+                  <Avatar name={s.name}/>
+                  <div style={{ minWidth:0 }}>
+                    <div style={{ fontFamily:T.ui, fontSize:13.5, fontWeight:500, color:T.fg,
+                      whiteSpace:"nowrap", overflow:"hidden", textOverflow:"ellipsis" }}>{s.name}</div>
+                    <div style={{ fontFamily:T.ui, fontSize:12, color:T.fg3, marginTop:2 }}>
+                      {s.lastValidationAt ? `último treino ${relativeTime(s.lastValidationAt)}` : "sem sinal"}
+                    </div>
+                  </div>
+                  <Num c={T.fg2}>{s.weeklyXp} XP</Num>
+                  <RiskPill student={s}/>
+                  <IChevR size={14} style={{ color:T.fg4 }}/>
+                </button>
+              ))}
+            </div>
+          )}
+        </Card>
+
+        <Card>
+          <div style={{ padding:"16px 20px 12px", borderBottom:`1px solid ${T.borderSoft}` }}>
+            <SectionHeader
+              title="Empresas ativas"
+              subtitle={`${empresasAtivas.length} de ${MOCK_EMPRESAS.length} operando`}
+              action={<Btn ghost sm onClick={()=>ctx.setActiveScreen("empresas")}>Ver todas<IChevR size={13}/></Btn>}
+            />
+          </div>
+          <div>
+            {empresasAtivas.slice(0,5).map((e,i)=>(
+              <button key={e.id} onClick={()=>ctx.openEmpresa(e)}
+                style={{
+                  width:"100%",
+                  display:"grid", gridTemplateColumns:"auto 1fr auto auto",
+                  alignItems:"center", gap:14, padding:"12px 20px",
+                  background:T.surface, border:"none",
+                  borderTop: i===0 ? "none" : `1px solid ${T.borderSoft}`,
+                  cursor:"pointer", textAlign:"left",
+                }}
+                onMouseEnter={ev=>ev.currentTarget.style.background=T.surfaceHover}
+                onMouseLeave={ev=>ev.currentTarget.style.background=T.surface}>
+                <div style={{
+                  width:34, height:34, borderRadius:8,
+                  background:T.brandSoft, color:T.brand,
+                  display:"grid", placeItems:"center", flexShrink:0,
+                  border:`1px solid ${T.brandLine}`,
+                }}><IBuilding size={15}/></div>
+                <div style={{ minWidth:0 }}>
+                  <div style={{ fontFamily:T.ui, fontSize:13.5, fontWeight:500, color:T.fg,
+                    whiteSpace:"nowrap", overflow:"hidden", textOverflow:"ellipsis" }}>{e.name}</div>
+                  <div style={{ fontFamily:T.ui, fontSize:12, color:T.fg3, marginTop:2 }}>
+                    {e.usage.students}/{e.maxStudents} alunos · {e.usage.coaches}/{e.maxCoaches} coaches
+                  </div>
+                </div>
+                <Pill tone={mapEmpTone(e.status)} dot>{empresaStatusPrettyLabel(e.status)}</Pill>
+                <IChevR size={14} style={{ color:T.fg4 }}/>
+              </button>
+            ))}
+          </div>
+        </Card>
+      </div>
+    </div>
+  );
+}
+
+function mapEmpTone(s) {
+  return ({ active:"ok", trial:"warn", paused:"mute", overdue:"bad", archived:"mute" })[s] ?? "mute";
+}
+function empresaStatusPrettyLabel(s) {
+  return ({ active:"Ativa", trial:"Teste", paused:"Pausada", overdue:"Vencida", archived:"Arquivada" })[s] ?? s;
+}
+function planPretty(p) {
+  return ({ start:"Start", pro:"Pro", custom:"Custom" })[p] ?? p;
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   EMPRESAS
+══════════════════════════════════════════════════════════════════════════ */
+function EmpresasScreen() {
+  const ctx = useCtxSc(window.PanelCtx);
+  const [search, setSearch] = useSc("");
+  const [filter, setFilter] = useSc("todas");
+
+  const list = useMSc(()=>{
+    let l = [...MOCK_EMPRESAS];
+    if (filter !== "todas") l = l.filter(e=>e.status === filter);
+    if (search) {
+      const q = search.toLowerCase();
+      l = l.filter(e=>e.name.toLowerCase().includes(q)||e.responsible.toLowerCase().includes(q));
+    }
+    return l;
+  }, [search, filter]);
+
+  const FILTERS = [
+    { id:"todas",   label:"Todas",    count:MOCK_EMPRESAS.length },
+    { id:"active",  label:"Ativas",   count:MOCK_EMPRESAS.filter(e=>e.status==="active").length },
+    { id:"trial",   label:"Teste",    count:MOCK_EMPRESAS.filter(e=>e.status==="trial").length },
+    { id:"paused",  label:"Pausadas", count:MOCK_EMPRESAS.filter(e=>e.status==="paused").length },
+    { id:"overdue", label:"Vencidas", count:MOCK_EMPRESAS.filter(e=>e.status==="overdue").length },
+  ];
+
+  return (
+    <div style={{ padding:"28px 32px" }}>
+      <Card>
+        {/* Filters */}
+        <div style={{ display:"flex", gap:6, padding:"12px 14px",
+          borderBottom:`1px solid ${T.borderSoft}`, overflowX:"auto" }}>
+          {FILTERS.map(f=>(
+            <button key={f.id} onClick={()=>setFilter(f.id)} style={{
+              height:32, padding:"0 12px", borderRadius:8, cursor:"pointer",
+              border: "none",
+              background: filter===f.id ? T.brandSoft : "transparent",
+              color: filter===f.id ? T.brandDeep : T.fg2,
+              fontFamily:T.ui, fontSize:13, fontWeight: filter===f.id ? 600 : 500,
+              display:"inline-flex", alignItems:"center", gap:8, whiteSpace:"nowrap",
+            }}>
+              {f.label}
+              <span style={{
+                fontFamily:T.ui, fontSize:11.5, fontWeight:500,
+                color: filter===f.id ? T.brand : T.fg4,
+                background: filter===f.id ? T.surface : T.muteSoft,
+                borderRadius:999, padding:"1px 7px",
+              }}>{f.count}</span>
+            </button>
+          ))}
+          <div style={{ flex:1 }}/>
+          <SearchBox value={search} onChange={setSearch} placeholder="Buscar empresa…"/>
+        </div>
+
+        {/* Table */}
+        <div>
+          <div style={{
+            display:"grid",
+            gridTemplateColumns:"minmax(220px,2fr) 110px 80px 130px 130px 110px 32px",
+            gap:14, padding:"12px 22px",
+            borderBottom:`1px solid ${T.borderSoft}`,
+            background:T.surfaceAlt,
+            fontFamily:T.ui, fontSize:11.5, fontWeight:600,
+            letterSpacing:"0.04em", color:T.fg3,
+          }}>
+            <span>Empresa</span>
+            <span>Status</span>
+            <span>Plano</span>
+            <span>Alunos</span>
+            <span>Coaches</span>
+            <span>Atividade</span>
+            <span></span>
+          </div>
+          {list.map((e,i)=>(
+            <button key={e.id} onClick={()=>ctx.openEmpresa(e)}
+              style={{
+                width:"100%",
+                display:"grid",
+                gridTemplateColumns:"minmax(220px,2fr) 110px 80px 130px 130px 110px 32px",
+                alignItems:"center", gap:14, padding:"14px 22px",
+                background:T.surface, border:"none",
+                borderBottom: i===list.length-1 ? "none" : `1px solid ${T.borderSoft}`,
+                cursor:"pointer", textAlign:"left",
+                transition:"background 120ms ease",
+              }}
+              onMouseEnter={ev=>ev.currentTarget.style.background=T.surfaceHover}
+              onMouseLeave={ev=>ev.currentTarget.style.background=T.surface}>
+              <div style={{ display:"flex", alignItems:"center", gap:12, minWidth:0 }}>
+                <div style={{
+                  width:34, height:34, borderRadius:8,
+                  background:T.brandSoft, color:T.brand,
+                  display:"grid", placeItems:"center", flexShrink:0,
+                  border:`1px solid ${T.brandLine}`,
+                }}><IBuilding size={15}/></div>
+                <div style={{ minWidth:0 }}>
+                  <div style={{ fontFamily:T.ui, fontSize:13.5, fontWeight:500, color:T.fg,
+                    whiteSpace:"nowrap", overflow:"hidden", textOverflow:"ellipsis" }}>{e.name}</div>
+                  <div style={{ fontFamily:T.ui, fontSize:12, color:T.fg3, marginTop:2,
+                    whiteSpace:"nowrap", overflow:"hidden", textOverflow:"ellipsis" }}>
+                    {e.responsible} · {e.country}
+                  </div>
+                </div>
+              </div>
+              <Pill tone={mapEmpTone(e.status)} dot>{empresaStatusPrettyLabel(e.status)}</Pill>
+              <span style={{ fontFamily:T.ui, fontSize:13, color:T.fg2, fontWeight:500 }}>
+                {planPretty(e.plan)}
+              </span>
+              <UsageBar value={e.usage.students} max={e.maxStudents}/>
+              <UsageBar value={e.usage.coaches}  max={e.maxCoaches}/>
+              <span style={{ fontFamily:T.ui, fontSize:12.5, color:T.fg3 }}>
+                {relativeTime(e.lastActivityAt)}
+              </span>
+              <IChevR size={14} style={{ color:T.fg4 }}/>
+            </button>
+          ))}
+        </div>
+      </Card>
+    </div>
+  );
+}
+
+function UsageBar({ value, max }) {
+  const pct = Math.min(100, max ? (value/max)*100 : 0);
+  const tone = pct >= 95 ? T.bad : pct >= 80 ? T.warn : T.brand;
+  return (
+    <div style={{ minWidth:0 }}>
+      <div style={{ display:"flex", alignItems:"baseline", gap:4, marginBottom:5 }}>
+        <Num style={{ fontSize:13 }}>{value}</Num>
+        <span style={{ fontFamily:T.ui, fontSize:11.5, color:T.fg4 }}>/ {max}</span>
+      </div>
+      <div style={{ height:4, background:T.muteSoft, borderRadius:99, overflow:"hidden" }}>
+        <div style={{ width:`${pct}%`, height:"100%", background:tone, transition:"width 200ms" }}/>
+      </div>
+    </div>
+  );
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   ALUNOS
+══════════════════════════════════════════════════════════════════════════ */
+function AlunosScreen() {
+  const ctx = useCtxSc(window.PanelCtx);
+  const [search, setSearch] = useSc("");
+  const [filter, setFilter] = useSc("ativos");
+  const [coachF, setCoachF] = useSc("");
+  const [empF, setEmpF]     = useSc("");
+
+  const list = useMSc(()=>{
+    let s = [...MOCK_STUDENTS];
+    if (filter==="ativos")     s = s.filter(x=>x.active && !x.archived);
+    if (filter==="pausados")   s = s.filter(x=>!x.active && !x.archived);
+    if (filter==="arquivados") s = s.filter(x=>x.archived);
+    if (coachF) s = s.filter(x=>x.coachId===coachF);
+    if (empF) {
+      const ids = new Set(studentsForEmpresa(empF).map(x=>x.id));
+      s = s.filter(x=>ids.has(x.id));
+    }
+    if (search) {
+      const q = search.toLowerCase();
+      s = s.filter(x=>x.name.toLowerCase().includes(q)||x.email.toLowerCase().includes(q));
+    }
+    return s;
+  }, [search, filter, coachF, empF]);
+
+  const FILTERS = [
+    { id:"ativos",     label:"Ativos",     count:MOCK_STUDENTS.filter(s=>s.active && !s.archived).length },
+    { id:"pausados",   label:"Pausados",   count:MOCK_STUDENTS.filter(s=>!s.active && !s.archived).length },
+    { id:"arquivados", label:"Arquivados", count:MOCK_STUDENTS.filter(s=>s.archived).length },
+    { id:"todos",      label:"Todos",      count:MOCK_STUDENTS.length },
+  ];
+
+  return (
+    <div style={{ padding:"28px 32px" }}>
+      <Card>
+        <div style={{ display:"flex", gap:8, padding:"12px 14px", flexWrap:"wrap",
+          borderBottom:`1px solid ${T.borderSoft}`, alignItems:"center" }}>
+          {FILTERS.map(f=>(
+            <button key={f.id} onClick={()=>setFilter(f.id)} style={{
+              height:32, padding:"0 12px", borderRadius:8, cursor:"pointer", border:"none",
+              background: filter===f.id ? T.brandSoft : "transparent",
+              color: filter===f.id ? T.brandDeep : T.fg2,
+              fontFamily:T.ui, fontSize:13, fontWeight: filter===f.id ? 600 : 500,
+              display:"inline-flex", alignItems:"center", gap:8,
+            }}>
+              {f.label}
+              <span style={{
+                fontFamily:T.ui, fontSize:11.5, fontWeight:500,
+                color: filter===f.id ? T.brand : T.fg4,
+                background: filter===f.id ? T.surface : T.muteSoft,
+                borderRadius:999, padding:"1px 7px",
+              }}>{f.count}</span>
+            </button>
+          ))}
+          <div style={{ width:1, height:24, background:T.border, margin:"0 4px" }}/>
+          <SelectInput value={empF} onChange={setEmpF} style={{ height:32, fontSize:13 }}>
+            <option value="">Todas as empresas</option>
+            {MOCK_EMPRESAS.map(e=><option key={e.id} value={e.id}>{e.name}</option>)}
+          </SelectInput>
+          <SelectInput value={coachF} onChange={setCoachF} style={{ height:32, fontSize:13 }}>
+            <option value="">Todos os coaches</option>
+            {MOCK_COACHES.map(c=><option key={c.userId} value={c.userId}>{c.name}</option>)}
+          </SelectInput>
+          <div style={{ flex:1 }}/>
+          <SearchBox value={search} onChange={setSearch} placeholder="Buscar aluno…"/>
+        </div>
+
+        <div>
+          <div style={{
+            display:"grid",
+            gridTemplateColumns:"minmax(220px,2fr) 110px 130px 80px 90px 100px 80px 32px",
+            gap:14, padding:"12px 22px",
+            borderBottom:`1px solid ${T.borderSoft}`,
+            background:T.surfaceAlt,
+            fontFamily:T.ui, fontSize:11.5, fontWeight:600,
+            letterSpacing:"0.04em", color:T.fg3,
+          }}>
+            <span>Aluno</span>
+            <span>Status</span>
+            <span>Coach</span>
+            <span>XP / sem</span>
+            <span>Última atividade</span>
+            <span>Assinatura</span>
+            <span>Avatar</span>
+            <span></span>
+          </div>
+          {list.map((s,i)=>(
+            <button key={s.id} onClick={()=>ctx.openStudent(s)}
+              style={{
+                width:"100%",
+                display:"grid",
+                gridTemplateColumns:"minmax(220px,2fr) 110px 130px 80px 90px 100px 80px 32px",
+                alignItems:"center", gap:14, padding:"12px 22px",
+                background:T.surface, border:"none",
+                borderBottom: i===list.length-1 ? "none" : `1px solid ${T.borderSoft}`,
+                cursor:"pointer", textAlign:"left",
+                transition:"background 120ms ease",
+              }}
+              onMouseEnter={ev=>ev.currentTarget.style.background=T.surfaceHover}
+              onMouseLeave={ev=>ev.currentTarget.style.background=T.surface}>
+              <div style={{ display:"flex", alignItems:"center", gap:12, minWidth:0 }}>
+                <Avatar name={s.name}/>
+                <div style={{ minWidth:0 }}>
+                  <div style={{ fontFamily:T.ui, fontSize:13.5, fontWeight:500, color:T.fg,
+                    whiteSpace:"nowrap", overflow:"hidden", textOverflow:"ellipsis" }}>{s.name}</div>
+                  <div style={{ fontFamily:T.ui, fontSize:12, color:T.fg3, marginTop:2,
+                    whiteSpace:"nowrap", overflow:"hidden", textOverflow:"ellipsis" }}>{s.email}</div>
+                </div>
+              </div>
+              <RiskPill student={s}/>
+              <span style={{ fontFamily:T.ui, fontSize:13, color:T.fg2,
+                whiteSpace:"nowrap", overflow:"hidden", textOverflow:"ellipsis" }}>{coachName(s.coachId)}</span>
+              <Num c={T.fg}>{s.weeklyXp}</Num>
+              <span style={{ fontFamily:T.ui, fontSize:12.5, color:T.fg3 }}>
+                {relativeTime(s.lastValidationAt)}
+              </span>
+              <SubPill status={s.subscriptionStatus}/>
+              <span style={{ fontFamily:T.ui, fontSize:12.5, color:T.fg2, textTransform:"capitalize" }}>
+                {(avatarLabel(s.avatarStage)||"").toLowerCase()}
+              </span>
+              <IChevR size={14} style={{ color:T.fg4 }}/>
+            </button>
+          ))}
+          {!list.length && (
+            <div style={{ padding:"48px 24px", textAlign:"center" }}>
+              <div style={{ fontFamily:T.ui, fontSize:13.5, color:T.fg3 }}>Nenhum aluno encontrado.</div>
+            </div>
+          )}
+        </div>
+      </Card>
+    </div>
+  );
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   COACHES
+══════════════════════════════════════════════════════════════════════════ */
+function CoachesScreen() {
+  return (
+    <div style={{ padding:"28px 32px", display:"flex", flexDirection:"column", gap:16 }}>
+      {/* Permissions explainer */}
+      <Card accent style={{ padding:"16px 20px" }}>
+        <div style={{ display:"grid", gridTemplateColumns:"auto 1fr", gap:16, alignItems:"flex-start" }}>
+          <div style={{
+            width:36, height:36, borderRadius:8,
+            background:T.brandSoft, color:T.brand,
+            display:"grid", placeItems:"center",
+            border:`1px solid ${T.brandLine}`,
+          }}><IShield size={16}/></div>
+          <div>
+            <div style={{ fontFamily:T.ui, fontSize:14, fontWeight:600, color:T.fg, marginBottom:4 }}>
+              Coaches são operadores limitados
+            </div>
+            <div style={{ fontFamily:T.ui, fontSize:13, color:T.fg3, marginBottom:10 }}>
+              Veem apenas seus alunos. Podem sugerir, mas só o super admin aprova catálogo, cria empresa ou controla outros coaches.
+            </div>
+            <div style={{ display:"grid", gridTemplateColumns:"repeat(3,1fr)", gap:8, marginTop:8,
+              fontFamily:T.ui, fontSize:12.5, color:T.fg2 }}>
+              <PermLine ok>Ver alunos atribuídos</PermLine>
+              <PermLine ok>Sugerir exercício / alimento</PermLine>
+              <PermLine ok>Ajustar treino / dieta</PermLine>
+              <PermLine no>Aprovar catálogo</PermLine>
+              <PermLine no>Criar empresa</PermLine>
+              <PermLine no>Controlar outros coaches</PermLine>
+            </div>
+          </div>
+        </div>
+      </Card>
+
+      <Card>
+        <div style={{
+          display:"grid", gridTemplateColumns:"minmax(220px,2fr) 220px 120px 80px 100px",
+          gap:14, padding:"12px 22px",
+          borderBottom:`1px solid ${T.borderSoft}`,
+          background:T.surfaceAlt,
+          fontFamily:T.ui, fontSize:11.5, fontWeight:600, letterSpacing:"0.04em", color:T.fg3,
+        }}>
+          <span>Coach</span>
+          <span>Empresa</span>
+          <span>Alunos</span>
+          <span>Status</span>
+          <span style={{ textAlign:"right" }}>Ações</span>
+        </div>
+        {MOCK_COACHES.map((coach,i)=>{
+          const empName = MOCK_EMPRESAS.find(e=>coachesForEmpresa(e.id).some(c=>c.userId===coach.userId))?.name ?? "—";
+          const stCount = MOCK_STUDENTS.filter(s=>s.coachId===coach.userId).length;
+          return (
+            <div key={coach.userId} style={{
+              display:"grid", gridTemplateColumns:"minmax(220px,2fr) 220px 120px 80px 100px",
+              alignItems:"center", gap:14, padding:"14px 22px",
+              borderBottom: i===MOCK_COACHES.length-1 ? "none" : `1px solid ${T.borderSoft}`,
+            }}>
+              <div style={{ display:"flex", alignItems:"center", gap:12, minWidth:0 }}>
+                <Avatar name={coach.name}/>
+                <div style={{ minWidth:0 }}>
+                  <div style={{ fontFamily:T.ui, fontSize:13.5, fontWeight:500, color:T.fg }}>{coach.name}</div>
+                  <div style={{ fontFamily:T.ui, fontSize:12, color:T.fg3, marginTop:2,
+                    whiteSpace:"nowrap", overflow:"hidden", textOverflow:"ellipsis" }}>{coach.email}</div>
+                </div>
+              </div>
+              <span style={{ fontFamily:T.ui, fontSize:13, color:T.fg2 }}>{empName}</span>
+              <span><Num c={T.fg}>{stCount}</Num> <span style={{ fontFamily:T.ui, fontSize:12, color:T.fg4 }}>alunos</span></span>
+              <Pill tone={coach.active ? "ok" : "mute"} dot>{coach.active ? "Ativo" : "Pausado"}</Pill>
+              <div style={{ display:"flex", gap:6, justifyContent:"flex-end" }}>
+                <Btn ghost sm onClick={()=>{}}>{coach.active ? "Pausar" : "Ativar"}</Btn>
+                <Btn ghost sm danger onClick={()=>{}} style={{ width:32, padding:0 }}><ITrash size={14}/></Btn>
+              </div>
+            </div>
+          );
+        })}
+      </Card>
+    </div>
+  );
+}
+
+function PermLine({ children, ok, no }) {
+  return (
+    <div style={{ display:"flex", alignItems:"center", gap:8 }}>
+      <span style={{
+        width:16, height:16, borderRadius:5, flexShrink:0,
+        display:"grid", placeItems:"center",
+        background: ok ? T.okSoft : T.badSoft,
+        color: ok ? T.ok : T.bad,
+        border:`1px solid ${ok ? T.okLine : T.badLine}`,
+      }}>{ok ? <ICheck size={10} sw={3}/> : <IX size={10} sw={3}/>}</span>
+      <span style={{ color: no ? T.fg3 : T.fg2 }}>{children}</span>
+    </div>
+  );
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   TREINOS / DIETAS — fila editorial
+══════════════════════════════════════════════════════════════════════════ */
+function QueueScreen({ mode }) {
+  const ctx = useCtxSc(window.PanelCtx);
+  const [qf, setQf] = useSc("todos");
+  const ativos = useMSc(()=>MOCK_STUDENTS.filter(s=>s.active && !s.archived), []);
+  const sorted = useMSc(()=>{
+    const order = { critico:0, atencao:1, "sem-sinal":2, ok:3, pausado:4 };
+    const list = qf==="todos" ? ativos : ativos.filter(s=>calcRisk(s)===qf);
+    return [...list].sort((a,b)=>(order[calcRisk(a)]??9)-(order[calcRisk(b)]??9));
+  }, [ativos, qf]);
+  const counts = useMSc(()=>({
+    critico:   ativos.filter(s=>calcRisk(s)==="critico").length,
+    atencao:   ativos.filter(s=>calcRisk(s)==="atencao").length,
+    "sem-sinal":ativos.filter(s=>calcRisk(s)==="sem-sinal").length,
+  }), [ativos]);
+  const FILTERS = [
+    { id:"todos", label:"Todos", count:ativos.length },
+    { id:"critico",   label:"Críticos",  count:counts.critico },
+    { id:"atencao",   label:"Atenção",   count:counts.atencao },
+    { id:"sem-sinal", label:"Sem sinal", count:counts["sem-sinal"] },
+  ];
+  const tab = mode === "treino" ? "treino" : "dieta";
+  const actionLabel = mode === "treino" ? "Editar treino" : "Editar dieta";
+
+  return (
+    <div style={{ padding:"28px 32px", display:"flex", flexDirection:"column", gap:16 }}>
+      <Card style={{ padding:"14px 18px",
+        background:`linear-gradient(135deg, ${T.brandSoft} 0%, ${T.surface} 60%)`,
+        border:`1px solid ${T.brandLine}`,
+      }}>
+        <div style={{ display:"flex", alignItems:"center", gap:14, flexWrap:"wrap" }}>
+          <div style={{
+            width:36, height:36, borderRadius:8,
+            background:T.surface, color:T.brand,
+            display:"grid", placeItems:"center",
+            border:`1px solid ${T.brandLine}`, flexShrink:0,
+          }}>{mode==="treino" ? <IDumbbell size={16}/> : <IFork size={16}/>}</div>
+          <div style={{ flex:1, minWidth:0 }}>
+            <div style={{ fontFamily:T.ui, fontSize:14, fontWeight:600, color:T.fg, marginBottom:2 }}>
+              Fila editorial ordenada por urgência
+            </div>
+            <div style={{ fontFamily:T.ui, fontSize:13, color:T.fg3 }}>
+              Alunos críticos primeiro. Super admin pode editar; GUTO pode gerar ou atualizar.
+            </div>
+          </div>
+          <Btn sm onClick={()=>{}}><IBolt size={13}/>Gerar com GUTO</Btn>
+        </div>
+      </Card>
+
+      <Card>
+        <div style={{ display:"flex", gap:6, padding:"12px 14px",
+          borderBottom:`1px solid ${T.borderSoft}` }}>
+          {FILTERS.map(({ id, label, count })=>(
+            <button key={id} onClick={()=>setQf(id)} style={{
+              height:32, padding:"0 12px", borderRadius:8, cursor:"pointer", border:"none",
+              background: qf===id ? T.brandSoft : "transparent",
+              color: qf===id ? T.brandDeep : T.fg2,
+              fontFamily:T.ui, fontSize:13, fontWeight: qf===id ? 600 : 500,
+              display:"inline-flex", alignItems:"center", gap:8,
+            }}>
+              {label}
+              <span style={{
+                fontFamily:T.ui, fontSize:11.5, fontWeight:500,
+                color: qf===id ? T.brand : T.fg4,
+                background: qf===id ? T.surface : T.muteSoft,
+                borderRadius:999, padding:"1px 7px",
+              }}>{count}</span>
+            </button>
+          ))}
+        </div>
+
+        <div>
+          {sorted.map((s,i)=>(
+            <button key={s.id} onClick={()=>ctx.openStudent(s, tab)}
+              style={{
+                width:"100%",
+                display:"grid",
+                gridTemplateColumns:"auto 1fr auto auto auto",
+                alignItems:"center", gap:14, padding:"14px 22px",
+                background:T.surface, border:"none",
+                borderBottom: i===sorted.length-1 ? "none" : `1px solid ${T.borderSoft}`,
+                cursor:"pointer", textAlign:"left",
+                transition:"background 120ms ease",
+              }}
+              onMouseEnter={ev=>ev.currentTarget.style.background=T.surfaceHover}
+              onMouseLeave={ev=>ev.currentTarget.style.background=T.surface}>
+              <Avatar name={s.name}/>
+              <div style={{ minWidth:0 }}>
+                <div style={{ display:"flex", alignItems:"center", gap:10, marginBottom:2 }}>
+                  <span style={{ fontFamily:T.ui, fontSize:13.5, fontWeight:500, color:T.fg }}>{s.name}</span>
+                  <RiskPill student={s}/>
+                </div>
+                <div style={{ fontFamily:T.ui, fontSize:12, color:T.fg3 }}>
+                  {s.lastValidationAt ? `última validação ${relativeTime(s.lastValidationAt)}` : "sem sinal"}
+                  {" · "}{coachName(s.coachId)}
+                </div>
+              </div>
+              <Num c={T.fg2}>{mode==="treino" ? s.weeklyXp : s.monthlyXp} XP</Num>
+              <Btn ghost sm>{actionLabel}<IChevR size={13}/></Btn>
+            </button>
+          ))}
+        </div>
+      </Card>
+    </div>
+  );
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   APROVAÇÕES
+══════════════════════════════════════════════════════════════════════════ */
+function AprovacoesScreen() {
+  const [tab, setTab] = useSc("ex");
+  const [items, setItems] = useSc({ ex: MOCK_EX_PENDING, fd: MOCK_FOOD_PENDING });
+  const [toast, setToast] = useSc(null);
+
+  function decide(kind, id, decision) {
+    setItems(prev => ({
+      ...prev,
+      [kind]: prev[kind].map(it => it.id === id ? { ...it, status: decision } : it),
+    }));
+    setToast({ kind, decision });
+    setTimeout(()=>setToast(null), 2400);
+  }
+  const exPending = items.ex.filter(i=>i.status==="pendente").length;
+  const fdPending = items.fd.filter(i=>i.status==="pendente").length;
+
+  return (
+    <div style={{ padding:"28px 32px", display:"flex", flexDirection:"column", gap:16 }}>
+      <Card accent style={{ padding:"14px 20px",
+        background:`linear-gradient(135deg, ${T.brandSoft} 0%, ${T.surface} 60%)` }}>
+        <div style={{ display:"flex", alignItems:"center", gap:14 }}>
+          <div style={{
+            width:36, height:36, borderRadius:8,
+            background:T.surface, color:T.brand,
+            display:"grid", placeItems:"center",
+            border:`1px solid ${T.brandLine}`,
+          }}><IGavel size={16}/></div>
+          <div style={{ flex:1 }}>
+            <div style={{ fontFamily:T.ui, fontSize:14, fontWeight:600, color:T.fg, marginBottom:2 }}>
+              Apenas o super admin aprova. Coaches só sugerem.
+            </div>
+            <div style={{ fontFamily:T.ui, fontSize:13, color:T.fg3 }}>
+              Aprovados entram no catálogo do GUTO e ficam disponíveis em treinos e dietas futuros.
+            </div>
+          </div>
+        </div>
+      </Card>
+
+      <div style={{ display:"flex", gap:8 }}>
+        {[
+          { id:"ex", label:"Exercícios pendentes", count:exPending, Icon:IDumbbell },
+          { id:"fd", label:"Alimentos pendentes",  count:fdPending, Icon:IFork     },
+        ].map(t=>{
+          const active = tab === t.id;
+          return (
+            <button key={t.id} onClick={()=>setTab(t.id)} style={{
+              flex:"0 0 auto", height:42, padding:"0 16px", borderRadius:10, cursor:"pointer",
+              background: active ? T.surface : "transparent",
+              border:`1px solid ${active ? T.brandLine : T.border}`,
+              color: active ? T.brandDeep : T.fg2,
+              fontFamily:T.ui, fontSize:13.5, fontWeight: active ? 600 : 500,
+              display:"inline-flex", alignItems:"center", gap:9,
+              boxShadow: active ? T.shadow1 : "none",
+            }}>
+              <t.Icon size={15}/>
+              {t.label}
+              <span style={{
+                fontFamily:T.ui, fontSize:11.5, fontWeight:600,
+                color: active ? T.brand : T.fg4,
+                background: active ? T.brandSoft : T.muteSoft,
+                borderRadius:999, padding:"1px 8px",
+              }}>{t.count}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      {tab === "ex" && (
+        <div style={{ display:"flex", flexDirection:"column", gap:12 }}>
+          {items.ex.map(it=><ExerciseCard key={it.id} item={it} onDecide={(d)=>decide("ex", it.id, d)}/>)}
+        </div>
+      )}
+      {tab === "fd" && (
+        <div style={{ display:"flex", flexDirection:"column", gap:12 }}>
+          {items.fd.map(it=><FoodCard key={it.id} item={it} onDecide={(d)=>decide("fd", it.id, d)}/>)}
+        </div>
+      )}
+
+      {toast && (
+        <div style={{
+          position:"fixed", bottom:24, left:"50%", transform:"translateX(-50%)",
+          padding:"12px 18px", borderRadius:10,
+          background: T.surface,
+          border:`1px solid ${toast.decision==="aprovado" ? T.okLine : T.badLine}`,
+          color: toast.decision==="aprovado" ? T.ok : T.bad,
+          fontFamily:T.ui, fontSize:13, fontWeight:500,
+          display:"flex", alignItems:"center", gap:10, zIndex:80,
+          boxShadow: T.shadow3,
+        }}>
+          <span style={{
+            width:24, height:24, borderRadius:999,
+            background: toast.decision==="aprovado" ? T.okSoft : T.badSoft,
+            display:"grid", placeItems:"center",
+          }}>{toast.decision==="aprovado" ? <ICheck size={13} sw={3}/> : <IX size={13} sw={3}/>}</span>
+          {toast.decision==="aprovado"
+            ? `${toast.kind==="ex"?"Exercício":"Alimento"} adicionado ao catálogo GUTO.`
+            : `${toast.kind==="ex"?"Exercício":"Alimento"} rejeitado.`}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function StatusStamp({ status }) {
+  if (status === "aprovado") return <Pill tone="ok" dot>No catálogo</Pill>;
+  if (status === "rejeitado") return <Pill tone="bad" dot>Rejeitado</Pill>;
+  return <Pill tone="warn" dot>Pendente</Pill>;
+}
+
+function ExerciseCard({ item, onDecide }) {
+  const decided = item.status !== "pendente";
+  return (
+    <Card style={{
+      padding:"18px 20px",
+      opacity: decided ? 0.7 : 1,
+      borderColor: item.status==="aprovado" ? T.okLine
+                : item.status==="rejeitado" ? T.badLine : T.border,
+    }}>
+      <div style={{ display:"grid", gridTemplateColumns:"200px 1fr auto", gap:20, alignItems:"flex-start" }}>
+        <div style={{
+          width:200, height:130, borderRadius:10, position:"relative",
+          background: `linear-gradient(135deg, ${T.brandSoft} 0%, ${T.surface} 100%)`,
+          border:`1px solid ${T.brandLine}`,
+          overflow:"hidden",
+        }}>
+          <div style={{
+            position:"absolute", inset:0, display:"grid", placeItems:"center",
+            color:T.brand,
+          }}>
+            <div style={{
+              width:48, height:48, borderRadius:999,
+              background:T.surface, border:`1px solid ${T.brandLine}`,
+              display:"grid", placeItems:"center",
+              boxShadow:T.shadow1,
+            }}><IPlay size={16}/></div>
+          </div>
+          <div style={{
+            position:"absolute", bottom:8, right:8,
+            padding:"2px 7px", borderRadius:6,
+            background:"rgba(15,23,42,0.85)",
+            fontFamily:T.mono, fontSize:11, color:"#fff", fontWeight:500,
+          }}>{item.durationSec}s</div>
+        </div>
+
+        <div style={{ minWidth:0 }}>
+          <div style={{ display:"flex", alignItems:"center", gap:10, marginBottom:6, flexWrap:"wrap" }}>
+            <span style={{ fontFamily:T.ui, fontSize:16, fontWeight:600, color:T.fg, letterSpacing:"-0.01em" }}>
+              {item.name}
+            </span>
+            <StatusStamp status={item.status}/>
+          </div>
+          <div style={{ fontFamily:T.ui, fontSize:13, color:T.fg3, marginBottom:14 }}>
+            Submetido por {coachName(item.submittedBy)} · {relativeTime(item.submittedAt)}
+          </div>
+          <div style={{ display:"grid", gridTemplateColumns:"repeat(4,1fr)", gap:10, marginBottom:12 }}>
+            <Mini label="Grupo"     value={item.muscle}/>
+            <Mini label="Equipam."  value={item.equipment}/>
+            <Mini label="Local"     value={locationPretty(item.location)}/>
+            <Mini label="Arquivo"   value={`${item.sizeMb.toFixed(1)} MB`}/>
+          </div>
+          <div style={{
+            fontFamily:T.mono, fontSize:11.5, color:T.fg3,
+            background:T.surfaceAlt, border:`1px solid ${T.borderSoft}`,
+            borderRadius:8, padding:"8px 12px",
+          }}>
+            <span style={{ color:T.fg4 }}>{item.filename}</span>
+            <span style={{ color:T.fg5 }}>{"  "}·{"  "}</span>
+            <span>MP4 · sem áudio · ≤15s · ≤720p · ≤12MB</span>
+          </div>
+        </div>
+
+        {!decided && (
+          <div style={{ display:"flex", flexDirection:"column", gap:8, minWidth:150 }}>
+            <Btn primary sm onClick={()=>onDecide("aprovado")}><ICheck size={13}/>Aprovar</Btn>
+            <Btn sm onClick={()=>{}}>Editar antes</Btn>
+            <Btn danger sm onClick={()=>onDecide("rejeitado")}><IX size={13}/>Rejeitar</Btn>
+          </div>
+        )}
+        {decided && (
+          <div style={{ display:"flex", alignItems:"flex-start", justifyContent:"flex-end", minWidth:150 }}>
+            <Btn ghost sm onClick={()=>{}}>Reabrir</Btn>
+          </div>
+        )}
+      </div>
+    </Card>
+  );
+}
+
+function locationPretty(l) {
+  return ({ academia:"Academia", casa:"Casa", "ar-livre":"Ar livre" })[l] ?? l;
+}
+
+function Mini({ label, value }) {
+  return (
+    <div style={{ background:T.surfaceAlt, borderRadius:8, padding:"8px 11px",
+      border:`1px solid ${T.borderSoft}`, minWidth:0 }}>
+      <div style={{ fontFamily:T.ui, fontSize:11, color:T.fg4, fontWeight:500,
+        marginBottom:2 }}>{label}</div>
+      <div style={{ fontFamily:T.ui, fontSize:13, color:T.fg, fontWeight:500,
+        whiteSpace:"nowrap", overflow:"hidden", textOverflow:"ellipsis" }}>{value}</div>
+    </div>
+  );
+}
+
+function FoodCard({ item, onDecide }) {
+  const decided = item.status !== "pendente";
+  return (
+    <Card style={{
+      padding:"18px 20px",
+      opacity: decided ? 0.7 : 1,
+      borderColor: item.status==="aprovado" ? T.okLine
+                : item.status==="rejeitado" ? T.badLine : T.border,
+    }}>
+      <div style={{ display:"grid", gridTemplateColumns:"1fr auto", gap:20, alignItems:"flex-start" }}>
+        <div style={{ minWidth:0 }}>
+          <div style={{ display:"flex", alignItems:"center", gap:10, marginBottom:6, flexWrap:"wrap" }}>
+            <span style={{ fontFamily:T.ui, fontSize:16, fontWeight:600, color:T.fg, letterSpacing:"-0.01em" }}>
+              {item.pt}
+            </span>
+            <Pill tone="brand">{item.country}</Pill>
+            <span style={{ fontFamily:T.ui, fontSize:13, color:T.fg3 }}>· {item.category}</span>
+            <StatusStamp status={item.status}/>
+          </div>
+          <div style={{ fontFamily:T.ui, fontSize:13, color:T.fg3, marginBottom:14 }}>
+            Submetido por {coachName(item.submittedBy)}
+          </div>
+
+          <div style={{
+            display:"grid", gridTemplateColumns:"repeat(4,1fr)", gap:8, marginBottom:12,
+          }}>
+            {[["PT",item.pt],["IT",item.it],["EN",item.en],["ES",item.es]].map(([lang,name])=>(
+              <div key={lang} style={{
+                background:T.surfaceAlt, borderRadius:8, padding:"8px 11px",
+                border:`1px solid ${T.borderSoft}`,
+              }}>
+                <span style={{ fontFamily:T.ui, fontSize:10.5, color:T.brand,
+                  fontWeight:600, letterSpacing:"0.08em" }}>{lang}</span>
+                <div style={{ fontFamily:T.ui, fontSize:13, color:T.fg, fontWeight:500, marginTop:2,
+                  whiteSpace:"nowrap", overflow:"hidden", textOverflow:"ellipsis" }}>{name}</div>
+              </div>
+            ))}
+          </div>
+
+          <div style={{ display:"grid", gridTemplateColumns:"repeat(4,1fr)", gap:8, marginBottom:12 }}>
+            <Mini label="Kcal" value={item.macros.kcal}/>
+            <Mini label="Proteína" value={`${item.macros.p} g`}/>
+            <Mini label="Carbo" value={`${item.macros.c} g`}/>
+            <Mini label="Gordura" value={`${item.macros.f} g`}/>
+          </div>
+
+          <div style={{ display:"flex", flexWrap:"wrap", gap:6, alignItems:"center" }}>
+            {item.allergens.length > 0 && (
+              <>
+                <span style={{ fontFamily:T.ui, fontSize:12, color:T.fg4 }}>Alergênicos:</span>
+                {item.allergens.map(a=><Pill key={a} tone="warn">{a}</Pill>)}
+              </>
+            )}
+            {item.restrictions.length > 0 && (
+              <>
+                <span style={{ fontFamily:T.ui, fontSize:12, color:T.fg4, marginLeft:8 }}>Restrições:</span>
+                {item.restrictions.map(r=><Pill key={r} tone="ok">{r}</Pill>)}
+              </>
+            )}
+          </div>
+        </div>
+
+        {!decided && (
+          <div style={{ display:"flex", flexDirection:"column", gap:8, minWidth:150 }}>
+            <Btn primary sm onClick={()=>onDecide("aprovado")}><ICheck size={13}/>Aprovar</Btn>
+            <Btn sm onClick={()=>{}}>Editar antes</Btn>
+            <Btn danger sm onClick={()=>onDecide("rejeitado")}><IX size={13}/>Rejeitar</Btn>
+          </div>
+        )}
+        {decided && (
+          <div style={{ display:"flex", alignItems:"flex-start", justifyContent:"flex-end", minWidth:150 }}>
+            <Btn ghost sm onClick={()=>{}}>Reabrir</Btn>
+          </div>
+        )}
+      </div>
+    </Card>
+  );
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   ARENA
+══════════════════════════════════════════════════════════════════════════ */
+function ArenaScreen() {
+  const sections = [
+    { title:"Ranking semanal",  items:MOCK_RANKINGS.weekly  },
+    { title:"Ranking mensal",   items:MOCK_RANKINGS.monthly },
+    { title:"Ranking geral",    items:MOCK_RANKINGS.total   },
+  ];
+  return (
+    <div style={{ padding:"28px 32px", display:"grid", gridTemplateColumns:"repeat(3,1fr)", gap:16 }}>
+      {sections.map(({ title, items })=>(
+        <Card key={title}>
+          <div style={{ padding:"16px 20px 12px", borderBottom:`1px solid ${T.borderSoft}` }}>
+            <div style={{ fontFamily:T.ui, fontSize:14, fontWeight:600, color:T.fg }}>{title}</div>
+          </div>
+          <div>
+            {items.map((item,i)=>{
+              const medalBg = item.position===1 ? "#FEF3C7" : item.position===2 ? "#E2E8F0" : item.position===3 ? "#FED7AA" : T.muteSoft;
+              const medalFg = item.position===1 ? "#A16207" : item.position===2 ? "#475569" : item.position===3 ? "#C2410C" : T.fg3;
+              return (
+                <div key={item.userId} style={{
+                  display:"grid", gridTemplateColumns:"28px 1fr auto",
+                  alignItems:"center", gap:12, padding:"12px 20px",
+                  borderBottom: i===items.length-1 ? "none" : `1px solid ${T.borderSoft}`,
+                }}>
+                  <span style={{
+                    width:24, height:24, borderRadius:999,
+                    background:medalBg, color:medalFg,
+                    display:"grid", placeItems:"center",
+                    fontFamily:T.ui, fontSize:11.5, fontWeight:700,
+                  }}>{item.position}</span>
+                  <div style={{ minWidth:0 }}>
+                    <div style={{ fontFamily:T.ui, fontSize:13.5, fontWeight:500, color:T.fg,
+                      whiteSpace:"nowrap", overflow:"hidden", textOverflow:"ellipsis" }}>
+                      {item.pairName}
+                    </div>
+                    <div style={{ fontFamily:T.ui, fontSize:11.5, color:T.fg3, marginTop:1, textTransform:"capitalize" }}>
+                      {(avatarLabel(item.avatarStage)||"").toLowerCase()}
+                      {item.currentStreak ? ` · ${item.currentStreak} d` : ""}
+                    </div>
+                  </div>
+                  <Num style={{ fontSize:14, fontWeight:600 }}>{item.xp.toLocaleString("pt-BR")}</Num>
+                </div>
+              );
+            })}
+          </div>
+        </Card>
+      ))}
+    </div>
+  );
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   LOGS
+══════════════════════════════════════════════════════════════════════════ */
+function LogsScreen() {
+  return (
+    <div style={{ padding:"28px 32px", display:"flex", flexDirection:"column", gap:16 }}>
+      <Card accent style={{ padding:"14px 20px",
+        background:`linear-gradient(135deg, ${T.brandSoft} 0%, ${T.surface} 60%)` }}>
+        <div style={{ display:"flex", alignItems:"center", gap:14 }}>
+          <div style={{
+            width:36, height:36, borderRadius:8,
+            background:T.surface, color:T.brand,
+            display:"grid", placeItems:"center",
+            border:`1px solid ${T.brandLine}`,
+          }}><ILog size={16}/></div>
+          <div>
+            <div style={{ fontFamily:T.ui, fontSize:14, fontWeight:600, color:T.fg, marginBottom:2 }}>
+              Auditoria do sistema
+            </div>
+            <div style={{ fontFamily:T.ui, fontSize:13, color:T.fg3 }}>
+              Eventos administrativos. O histórico individual do aluno fica no drawer do aluno › aba Histórico.
+            </div>
+          </div>
+        </div>
+      </Card>
+
+      <Card>
+        {MOCK_LOGS.map((log,i)=>{
+          const palette = log.actorRole==="admin"  ? { bg:T.brandSoft, fg:T.brand, Icon:IShield }
+                         : log.actorRole==="system" ? { bg:T.infoSoft,  fg:T.info,  Icon:IBolt   }
+                         :                             { bg:T.okSoft,    fg:T.ok,    Icon:IUser   };
+          return (
+            <div key={log.id} style={{
+              display:"grid", gridTemplateColumns:"auto 1fr auto",
+              alignItems:"center", gap:14, padding:"14px 22px",
+              borderBottom: i===MOCK_LOGS.length-1 ? "none" : `1px solid ${T.borderSoft}`,
+            }}>
+              <span style={{
+                width:32, height:32, borderRadius:8,
+                background:palette.bg, color:palette.fg,
+                display:"grid", placeItems:"center",
+              }}><palette.Icon size={14}/></span>
+              <div style={{ minWidth:0 }}>
+                <div style={{ fontFamily:T.ui, fontSize:13.5, fontWeight:500, color:T.fg, marginBottom:2 }}>
+                  {prettyAction(log.action)}
+                </div>
+                <div style={{ fontFamily:T.ui, fontSize:12.5, color:T.fg3 }}>
+                  {log.actorRole} · <span style={{ fontFamily:T.mono, fontSize:12 }}>{log.actorUserId}</span>
+                  {log.targetUserId && <> → <span style={{ fontFamily:T.mono, fontSize:12, color:T.fg4 }}>{log.targetUserId}</span></>}
+                </div>
+              </div>
+              <span style={{ fontFamily:T.ui, fontSize:12.5, color:T.fg3 }}>
+                {new Date(log.timestamp).toLocaleString("pt-BR")}
+              </span>
+            </div>
+          );
+        })}
+      </Card>
+    </div>
+  );
+}
+
+function prettyAction(a) {
+  const map = {
+    "student.workout.saved":      "Treino salvo",
+    "student.diet.generated":     "Dieta gerada",
+    "student.access.paused":      "Acesso pausado",
+    "student.xp.weekly.reset":    "XP semanal resetado",
+    "student.created":            "Aluno criado",
+    "coach.created":              "Coach criado",
+    "student.calibration.updated":"Calibragem atualizada",
+    "student.workout.locked":     "Treino bloqueado",
+    "team.plan.updated":          "Plano atualizado",
+    "student.invite.regenerated": "Convite regerado",
+  };
+  return map[a] ?? a;
+}
+
+/* ── ActiveScreen router ─────────────────────────────────────────────────── */
+function ActiveScreen() {
+  const ctx = useCtxSc(window.PanelCtx);
+  switch(ctx.activeScreen) {
+    case "hoje":       return <HojeScreen/>;
+    case "empresas":   return <EmpresasScreen/>;
+    case "alunos":     return <AlunosScreen/>;
+    case "coaches":    return <CoachesScreen/>;
+    case "treinos":    return <QueueScreen mode="treino"/>;
+    case "dietas":     return <QueueScreen mode="dieta"/>;
+    case "aprovacoes": return <AprovacoesScreen/>;
+    case "arena":      return <ArenaScreen/>;
+    case "logs":       return <LogsScreen/>;
+    default:           return null;
+  }
+}
+
+Object.assign(window, {
+  HojeScreen, EmpresasScreen, AlunosScreen, CoachesScreen, QueueScreen,
+  AprovacoesScreen, ArenaScreen, LogsScreen, ActiveScreen,
+  RiskPill, SubPill, Avatar, KpiCard, Mini, mapEmpTone, empresaStatusPrettyLabel, planPretty,
+});
+
+===== FIM: design_handoff_guto_coach_panel/light-screens.jsx =====
+
+===== ARQUIVO ORIGINAL: design_handoff_guto_coach_panel/light-shell.jsx =====
+SHA256 do original: 0b65668eaf561aa04fc16e337ccab3171c0e8830b74f37faa6a703261ba3bf36
+Emails omitidos: 1
+
+// GUTO Sala de Controle — Light theme shell (tokens, atoms, sidebar, header)
+// Premium, readable, organized. Inter for UI. JetBrains Mono only for numbers/IDs.
+
+/* ── TOKENS ──────────────────────────────────────────────────────────────── */
+const T = {
+  // Content backgrounds — warm off-white, not sterile
+  bg:           "#F0F2F5",
+  bgAlt:        "#E8EBF0",
+  surface:      "#FFFFFF",
+  surfaceAlt:   "#F7F8FA",
+  surfaceHover: "#F2F4F7",
+
+  // Sidebar — deep navy, brand atmosphere
+  sidebar:         "#0B1120",
+  sidebarBorder:   "rgba(255,255,255,0.07)",
+  sidebarHover:    "rgba(255,255,255,0.06)",
+  sidebarActive:   "rgba(82,231,255,0.13)",
+  sidebarActiveBd: "rgba(82,231,255,0.60)",
+  sidebarFg:       "rgba(255,255,255,0.72)",
+  sidebarFgActive: "#FFFFFF",
+  sidebarFgMuted:  "rgba(255,255,255,0.32)",
+  sidebarFgGroup:  "rgba(255,255,255,0.28)",
+
+  // Text — slate ramp (content area)
+  fg:   "#0F172A",
+  fg2:  "#334155",
+  fg3:  "#64748B",
+  fg4:  "#94A3B8",
+  fg5:  "#CBD5E1",
+
+  // Borders
+  border:        "#DDE1E8",
+  borderStrong:  "#C8CDD6",
+  borderSoft:    "#EAECF0",
+
+  // Brand cyan — in content area use darker for a11y
+  brand:        "#0E7490",
+  brandStrong:  "#0891B2",
+  brandDeep:    "#155E75",
+  brandSoft:    "#ECFEFF",
+  brandSoft2:   "#CFFAFE",
+  brandLine:    "#A5F3FC",
+  cyan:         "#52e7ff",   // full brand cyan (used in sidebar)
+  cyanGlow:     "rgba(82,231,255,0.18)",
+
+  // Status
+  ok:     "#15803D", okSoft:"#DCFCE7", okLine:"#BBF7D0",
+  warn:   "#B45309", warnSoft:"#FEF3C7", warnLine:"#FDE68A",
+  bad:    "#B91C1C", badSoft:"#FEE2E2", badLine:"#FECACA",
+  info:   "#1D4ED8", infoSoft:"#DBEAFE", infoLine:"#BFDBFE",
+  mute:   "#475569", muteSoft:"#F1F5F9", muteLine:"#E2E8F0",
+
+  // Type
+  ui:   '"Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif',
+  mono: '"JetBrains Mono", "SF Mono", Menlo, Monaco, Consolas, monospace',
+
+  // Shadows — slightly richer on the warm bg
+  shadow1: "0 1px 3px rgba(15,23,42,0.06), 0 1px 2px rgba(15,23,42,0.04)",
+  shadow2: "0 4px 12px rgba(15,23,42,0.07), 0 2px 4px rgba(15,23,42,0.05)",
+  shadow3: "0 12px 32px rgba(15,23,42,0.10), 0 4px 12px rgba(15,23,42,0.07)",
+  shadowFloat: "0 24px 60px rgba(15,23,42,0.20), 0 8px 24px rgba(15,23,42,0.10)",
+};
+
+/* ── ATOMS ───────────────────────────────────────────────────────────────── */
+const Card = ({ children, style={}, padded, hoverable, accent }) => (
+  <div style={{
+    background: T.surface,
+    border: `1px solid ${accent ? T.brandLine : T.border}`,
+    borderRadius: 12,
+    boxShadow: accent ? "0 1px 2px rgba(8,145,178,0.06)" : T.shadow1,
+    padding: padded ? "20px 22px" : 0,
+    transition: hoverable ? "border-color 140ms ease, box-shadow 140ms ease" : undefined,
+    ...style,
+  }}>{children}</div>
+);
+
+const SectionHeader = ({ title, subtitle, action, style={} }) => (
+  <div style={{
+    display:"flex", alignItems:"center", justifyContent:"space-between",
+    marginBottom:14, gap:16, ...style,
+  }}>
+    <div style={{ minWidth:0 }}>
+      <div style={{ fontFamily:T.ui, fontSize:14, fontWeight:600, color:T.fg, letterSpacing:"-0.005em" }}>
+        {title}
+      </div>
+      {subtitle && (
+        <div style={{ fontFamily:T.ui, fontSize:13, color:T.fg3, marginTop:2 }}>
+          {subtitle}
+        </div>
+      )}
+    </div>
+    {action}
+  </div>
+);
+
+// Kicker: tiny ALL CAPS micro-eyebrow used sparingly — only for the smallest contextual labels.
+const Kicker = ({ children, style={}, brand }) => (
+  <span style={{
+    fontFamily:T.ui, fontSize:10.5, fontWeight:600,
+    letterSpacing:"0.10em", textTransform:"uppercase",
+    color: brand ? T.brand : T.fg4, ...style,
+  }}>{children}</span>
+);
+
+const Label = ({ children, style={} }) => (
+  <span style={{
+    display:"block", fontFamily:T.ui, fontSize:12.5, fontWeight:500,
+    color:T.fg2, marginBottom:6, ...style,
+  }}>{children}</span>
+);
+
+const Pill = ({ tone="mute", children, style={}, dot }) => {
+  const map = {
+    mute:    { bg:T.muteSoft, fg:T.mute, bd:T.muteLine },
+    brand:   { bg:T.brandSoft, fg:T.brand, bd:T.brandLine },
+    ok:      { bg:T.okSoft, fg:T.ok, bd:T.okLine },
+    warn:    { bg:T.warnSoft, fg:T.warn, bd:T.warnLine },
+    bad:     { bg:T.badSoft, fg:T.bad, bd:T.badLine },
+    info:    { bg:T.infoSoft, fg:T.info, bd:T.infoLine },
+    neutral: { bg:T.muteSoft, fg:T.mute, bd:T.muteLine },
+  };
+  const p = map[tone] ?? map.mute;
+  return (
+    <span style={{
+      display:"inline-flex", alignItems:"center", gap:6,
+      height:22, padding:"0 9px", borderRadius:999,
+      background:p.bg, color:p.fg, border:`1px solid ${p.bd}`,
+      fontFamily:T.ui, fontSize:11.5, fontWeight:600,
+      letterSpacing:"0", textTransform:"none",
+      whiteSpace:"nowrap",
+      ...style,
+    }}>
+      {dot && <span style={{
+        width:6, height:6, borderRadius:999, background:p.fg,
+      }}/>}
+      {children}
+    </span>
+  );
+};
+
+const Btn = ({ children, onClick, primary, ghost, danger, sm, type, style={} }) => {
+  const h = sm ? 32 : 38;
+  let bg, fg, bd, sh;
+  if (primary) {
+    bg = T.brandStrong; fg = "#FFFFFF"; bd = T.brandStrong;
+    sh = "0 1px 2px rgba(8,145,178,0.25)";
+  } else if (danger) {
+    bg = T.surface; fg = T.bad; bd = T.badLine; sh = "none";
+  } else if (ghost) {
+    bg = "transparent"; fg = T.fg2; bd = "transparent"; sh = "none";
+  } else {
+    bg = T.surface; fg = T.fg; bd = T.borderStrong; sh = T.shadow1;
+  }
+  return (
+    <button onClick={onClick} type={type} style={{
+      height: h, padding: `0 ${sm ? 12 : 14}px`,
+      borderRadius: 8, cursor:"pointer",
+      background: bg, color: fg, border: `1px solid ${bd}`,
+      fontFamily:T.ui, fontSize: sm ? 12.5 : 13.5, fontWeight: 500,
+      letterSpacing:"-0.005em",
+      boxShadow: sh,
+      transition: "all 140ms ease",
+      display:"inline-flex", alignItems:"center", justifyContent:"center", gap:6,
+      flexShrink: 0,
+      ...style,
+    }}>{children}</button>
+  );
+};
+
+const TextInput = React.forwardRef(({ value, onChange, placeholder, type="text", style={} }, ref) => (
+  <input ref={ref} type={type} value={value ?? ""}
+    onChange={e=>onChange?.(e.target.value)} placeholder={placeholder}
+    style={{
+      height:38, padding:"0 12px",
+      background:T.surface,
+      border:`1px solid ${T.borderStrong}`,
+      borderRadius:8,
+      color:T.fg, fontFamily:T.ui, fontSize:13.5, outline:"none",
+      width:"100%",
+      ...style,
+    }}
+  />
+));
+
+const SelectInput = ({ value, onChange, children, style={} }) => (
+  <select value={value ?? ""} onChange={e=>onChange?.(e.target.value)}
+    style={{
+      height:38, padding:"0 10px",
+      background:T.surface,
+      border:`1px solid ${T.borderStrong}`,
+      borderRadius:8,
+      color:T.fg, fontFamily:T.ui, fontSize:13.5, outline:"none",
+      cursor:"pointer",
+      ...style,
+    }}>{children}</select>
+);
+
+const SearchBox = ({ value, onChange, placeholder }) => (
+  <div style={{ position:"relative", flex:1, maxWidth:340 }}>
+    <svg style={{ position:"absolute", left:11, top:"50%", transform:"translateY(-50%)", color:T.fg4, pointerEvents:"none" }}
+         viewBox="0 0 24 24" width={15} height={15} fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+      <circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>
+    </svg>
+    <input value={value} onChange={e=>onChange(e.target.value)} placeholder={placeholder ?? "Buscar…"}
+      style={{
+        width:"100%", height:38, paddingLeft:34, paddingRight:12,
+        background:T.surface,
+        border:`1px solid ${T.borderStrong}`,
+        borderRadius:8,
+        fontFamily:T.ui, fontSize:13.5, color:T.fg,
+        outline:"none",
+      }}
+    />
+  </div>
+);
+
+const DataRow = ({ label, value }) => (
+  <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center",
+    borderBottom:`1px solid ${T.borderSoft}`, padding:"11px 0",
+    fontFamily:T.ui, fontSize:13.5 }}>
+    <span style={{ color:T.fg3 }}>{label}</span>
+    <span style={{ color:T.fg, fontWeight:500, textAlign:"right", maxWidth:"60%" }}>{value}</span>
+  </div>
+);
+
+const Field = ({ label, hint, children, span }) => (
+  <div style={{ display:"flex", flexDirection:"column", gap:6, gridColumn: span ? `span ${span}` : "auto" }}>
+    <Label>{label}</Label>
+    {children}
+    {hint && <span style={{ fontFamily:T.ui, fontSize:12, color:T.fg4, lineHeight:1.5 }}>{hint}</span>}
+  </div>
+);
+
+// Mono cell for tabular numeric data
+const Num = ({ children, style={}, c }) => (
+  <span style={{
+    fontFamily:T.mono, fontSize:13, fontWeight:500,
+    color:c ?? T.fg, fontVariantNumeric:"tabular-nums",
+    ...style,
+  }}>{children}</span>
+);
+
+/* ── ICONS ───────────────────────────────────────────────────────────────── */
+const SI = ({ d, size=18, sw=1.75 }) => (
+  <svg viewBox="0 0 24 24" width={size} height={size} fill="none" stroke="currentColor"
+       strokeWidth={sw} strokeLinecap="round" strokeLinejoin="round">{d}</svg>
+);
+const IZap      = p=><SI d={<polygon points="13 2 3 14 12 14 11 22 21 10 12 10"/>} {...p}/>;
+const IUsers    = p=><SI d={<g><circle cx="9" cy="8" r="3.5"/><path d="M2 21a7 7 0 0 1 14 0"/><path d="M16 4a4 4 0 0 1 0 8"/><path d="M22 21a7 7 0 0 0-5-6.7"/></g>} {...p}/>;
+const IUser     = p=><SI d={<g><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></g>} {...p}/>;
+const IDumbbell = p=><SI d={<g><path d="M14.4 14.4 9.6 9.6"/><path d="M18.6 21.5a2 2 0 1 1-2.8-2.8M14 19.4l5.4-5.4M5.4 2.5a2 2 0 1 1 2.8 2.8M10 4.6 4.6 10M21.5 21.5l-1.4-1.4M3.9 3.9 2.5 2.5M6.4 12.8a2 2 0 1 1-2.8-2.8M5.3 7.4a2 2 0 1 1-2.8-2.8"/></g>} {...p}/>;
+const IFork     = p=><SI d={<g><path d="M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2"/><path d="M7 2v20"/><path d="M21 15V2a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2h3v7"/></g>} {...p}/>;
+const ITrend    = p=><SI d={<g><polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/></g>} {...p}/>;
+const IShield   = p=><SI d={<path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6Z"/>} {...p}/>;
+const IBuilding = p=><SI d={<g><rect x="4" y="2" width="16" height="20" rx="2"/><path d="M9 22v-4h6v4"/><path d="M8 6h.01M16 6h.01M8 10h.01M16 10h.01M8 14h.01M16 14h.01"/></g>} {...p}/>;
+const ILog      = p=><SI d={<g><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9h10M7 13h10M7 17h6"/></g>} {...p}/>;
+const IChevL    = p=><SI d={<polyline points="15 18 9 12 15 6"/>} {...p}/>;
+const IChevR    = p=><SI d={<polyline points="9 6 15 12 9 18"/>} {...p}/>;
+const IChevD    = p=><SI d={<polyline points="6 9 12 15 18 9"/>} {...p}/>;
+const IPlus     = p=><SI d={<g><path d="M12 5v14"/><path d="M5 12h14"/></g>} {...p}/>;
+const IX        = p=><SI d={<g><path d="M18 6 6 18"/><path d="m6 6 12 12"/></g>} {...p}/>;
+const ICopy     = p=><SI d={<g><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></g>} {...p}/>;
+const ICheck    = p=><SI d={<polyline points="20 6 9 17 4 12"/>} {...p}/>;
+const ILock     = p=><SI d={<g><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></g>} {...p}/>;
+const ICalib    = p=><SI d={<g><circle cx="12" cy="12" r="9"/><path d="M12 8v4l2 2"/></g>} {...p}/>;
+const IHist     = p=><SI d={<g><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></g>} {...p}/>;
+const IMenu     = p=><SI d={<g><path d="M3 12h18M3 6h18M3 18h18"/></g>} {...p}/>;
+const ITrash    = p=><SI d={<g><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4h6v2"/></g>} {...p}/>;
+const ISave     = p=><SI d={<g><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></g>} {...p}/>;
+const IGavel    = p=><SI d={<g><path d="m14 13-7.5 7.5a2.12 2.12 0 0 1-3-3L11 10"/><path d="m16 16 6-6"/><path d="m8 8 6-6"/><path d="m9 7 8 8"/><path d="m21 11-8-8"/></g>} {...p}/>;
+const IPlay     = p=><SI d={<polygon points="6 4 20 12 6 20 6 4"/>} {...p}/>;
+const IPause    = p=><SI d={<g><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></g>} {...p}/>;
+const IBolt     = p=><SI d={<polyline points="8 4 12 4 10 12 14 12 8 22 10 14 6 14 8 4"/>} {...p}/>;
+const ISearch   = p=><SI d={<g><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></g>} {...p}/>;
+const IBell     = p=><SI d={<g><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></g>} {...p}/>;
+const IDots     = p=><SI d={<g><circle cx="12" cy="12" r="1"/><circle cx="12" cy="5" r="1"/><circle cx="12" cy="19" r="1"/></g>} {...p}/>;
+const IFilter   = p=><SI d={<polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/>} {...p}/>;
+const IExternal = p=><SI d={<g><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M21 14v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5"/></g>} {...p}/>;
+
+/* ── SIDEBAR ─────────────────────────────────────────────────────────────── */
+// Nav definitions use translation keys; labels resolved at render via t()
+const SUPER_NAV = [
+  { lk:"nav.ops",       items:[
+    { id:"hoje",       lk:"nav.hoje",       Icon:IZap      },
+    { id:"aprovacoes", lk:"nav.aprovacoes", Icon:IGavel, badgeKey:"pending" },
+  ]},
+  { lk:"nav.cadastros", items:[
+    { id:"empresas",   lk:"nav.empresas",   Icon:IBuilding },
+    { id:"coaches",    lk:"nav.coaches",    Icon:IShield   },
+    { id:"alunos",     lk:"nav.alunos",     Icon:IUsers    },
+  ]},
+  { lk:"nav.conteudo",  items:[
+    { id:"treinos",    lk:"nav.treinos",    Icon:IDumbbell },
+    { id:"dietas",     lk:"nav.dietas",     Icon:IFork     },
+  ]},
+  { lk:"nav.analise",   items:[
+    { id:"arena",      lk:"nav.arena",      Icon:ITrend    },
+    { id:"logs",       lk:"nav.logs",       Icon:ILog      },
+  ]},
+];
+
+const EMPRESA_NAV = [
+  { lk:"nav.minha_empresa", items:[
+    { id:"visao_geral", lk:"nav.visao_geral", Icon:IZap      },
+    { id:"coaches",     lk:"nav.coaches",     Icon:IShield   },
+    { id:"alunos",      lk:"nav.alunos",      Icon:IUsers    },
+  ]},
+  { lk:"nav.conteudo", items:[
+    { id:"treinos",     lk:"nav.treinos",     Icon:IDumbbell },
+    { id:"dietas",      lk:"nav.dietas",      Icon:IFork     },
+  ]},
+  { lk:"nav.analise",  items:[
+    { id:"arena",       lk:"nav.arena",       Icon:ITrend    },
+  ]},
+];
+
+const COACH_NAV = [
+  { lk:"nav.ops", items:[
+    { id:"inicio",      lk:"nav.inicio",      Icon:IZap      },
+    { id:"meus_alunos", lk:"nav.meus_alunos", Icon:IUsers    },
+  ]},
+  { lk:"nav.conteudo", items:[
+    { id:"treinos",     lk:"nav.treinos",     Icon:IDumbbell },
+    { id:"dietas",      lk:"nav.dietas",      Icon:IFork     },
+  ]},
+  { lk:"nav.analise",  items:[
+    { id:"arena",       lk:"nav.arena",       Icon:ITrend    },
+  ]},
+];
+
+function Sidebar({ collapsed, onToggle, navGroups }) {
+  const ctx = React.useContext(window.PanelCtx);
+  const pendingTotal = SYS_TELEMETRY.pendingTotal;
+  const groups = navGroups || SUPER_NAV;
+
+  return (
+    <aside style={{
+      width: collapsed ? 64 : 248, flexShrink:0,
+      height:"100vh", display:"flex", flexDirection:"column",
+      background: T.sidebar,
+      borderRight:"none",
+      transition:"width 200ms ease",
+      overflow:"hidden",
+      boxShadow:"2px 0 16px rgba(0,0,0,0.18)",
+      position:"relative", zIndex:10,
+    }}>
+      {/* Brand row */}
+      <div style={{
+        height:66, display:"flex", alignItems:"center",
+        padding: collapsed ? "0 0 0 17px" : "0 16px 0 18px",
+        borderBottom:`1px solid ${T.sidebarBorder}`,
+        gap:12, flexShrink:0,
+      }}>
+        {!collapsed ? (
+          <>
+            {/* Logo mark */}
+            <div style={{
+              width:32, height:32, borderRadius:9,
+              background:"linear-gradient(135deg, #52e7ff 0%, #0891B2 100%)",
+              display:"grid", placeItems:"center", color:"#04131e",
+              boxShadow:"0 0 18px rgba(82,231,255,0.35)",
+              flexShrink:0,
+            }}><IShield size={16} sw={2.4}/></div>
+            <div style={{ flex:1, minWidth:0 }}>
+              <div style={{ fontFamily:T.ui, fontSize:15, fontWeight:700, color:"#FFFFFF",
+                letterSpacing:"-0.01em", lineHeight:1.15 }}>GUTO</div>
+              <div style={{ fontFamily:T.ui, fontSize:10.5, color:T.sidebarFgMuted,
+                lineHeight:1.2, marginTop:1, letterSpacing:"0.04em" }}>
+                Sala de Controle
+              </div>
+            </div>
+            <button onClick={onToggle} style={{
+              background:"none", border:"none", cursor:"pointer",
+              color:T.sidebarFgMuted, padding:5,
+              display:"flex", alignItems:"center", borderRadius:6,
+              transition:"color 120ms",
+            }}
+            onMouseEnter={e=>e.currentTarget.style.color=T.sidebarFg}
+            onMouseLeave={e=>e.currentTarget.style.color=T.sidebarFgMuted}>
+              <IChevL size={15}/>
+            </button>
+          </>
+        ) : (
+          <div style={{
+            width:32, height:32, borderRadius:9,
+            background:"linear-gradient(135deg, #52e7ff 0%, #0891B2 100%)",
+            display:"grid", placeItems:"center", color:"#04131e",
+            boxShadow:"0 0 18px rgba(82,231,255,0.35)",
+          }}><IShield size={16} sw={2.4}/></div>
+        )}
+      </div>
+
+      {/* Nav */}
+      <nav style={{ flex:1, overflowY:"auto", padding:"12px 0",
+        scrollbarWidth:"none" }}>
+        <style>{`nav::-webkit-scrollbar{display:none}`}</style>
+        {groups.map((group, gi) => (
+          <div key={gi} style={{ marginBottom:6 }}>
+            {!collapsed && (
+              <div style={{
+                padding:"10px 20px 4px",
+                fontFamily:T.ui, fontSize:10, fontWeight:600,
+                letterSpacing:"0.12em", textTransform:"uppercase",
+                color:T.sidebarFgGroup,
+              }}>{t(group.lk)}</div>
+            )}
+            {group.items.map(({ id, lk, Icon, badgeKey }) => {
+              const active = ctx.activeScreen === id;
+              const badge = badgeKey === "pending" && pendingTotal > 0 ? pendingTotal : null;
+              return (
+                <button key={id} onClick={() => ctx.setActiveScreen(id)}
+                  title={collapsed ? label : undefined}
+                  style={{
+                    width: collapsed ? "100%" : "calc(100% - 12px)",
+                    margin: collapsed ? "0" : "1px 6px",
+                    height:38,
+                    display:"flex", alignItems:"center",
+                    gap:11, padding: collapsed ? "0 0 0 18px" : "0 12px",
+                    background: active ? T.sidebarActive : "transparent",
+                    border:"none",
+                    borderLeft: active && !collapsed ? `2px solid ${T.cyan}` : "2px solid transparent",
+                    cursor:"pointer",
+                    borderRadius: collapsed ? 0 : 8,
+                    color: active ? T.sidebarFgActive : T.sidebarFg,
+                    fontFamily:T.ui, fontSize:13.5, fontWeight: active ? 600 : 400,
+                    textAlign:"left", position:"relative",
+                    transition:"background 120ms ease, color 120ms ease",
+                    letterSpacing: active ? "-0.005em" : "0",
+                  }}
+                  onMouseEnter={e=>{ if(!active) e.currentTarget.style.background=T.sidebarHover; }}
+                  onMouseLeave={e=>{ if(!active) e.currentTarget.style.background="transparent"; }}>
+                  <span style={{ opacity: active ? 1 : 0.7 }}>
+                    <Icon size={16} sw={active ? 2 : 1.7}/>
+                  </span>
+                  {!collapsed && <span style={{ flex:1 }}>{t(lk)}</span>}
+                  {!collapsed && badge && (
+                    <span style={{
+                      background:"#B45309", color:"#fff",
+                      borderRadius:999, padding:"1px 7px",
+                      fontFamily:T.ui, fontSize:11, fontWeight:600,
+                    }}>{badge}</span>
+                  )}
+                  {collapsed && badge && (
+                    <span style={{
+                      position:"absolute", top:8, right:10,
+                      width:7, height:7, borderRadius:999,
+                      background:"#F59E0B", boxShadow:"0 0 6px #F59E0B",
+                    }}/>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        ))}
+      </nav>
+
+      {/* Footer */}
+      <div style={{
+        borderTop:`1px solid ${T.sidebarBorder}`,
+        padding: collapsed ? "12px 0" : "12px 14px",
+        flexShrink:0,
+      }}>
+        {!collapsed ? (
+          <div style={{ display:"flex", alignItems:"center", gap:10 }}>
+            <div style={{
+              width:34, height:34, borderRadius:999,
+              background:"rgba(82,231,255,0.15)",
+              display:"grid", placeItems:"center",
+              fontFamily:T.ui, fontSize:12, fontWeight:700,
+              color:T.cyan,
+              flexShrink:0,
+            }}>AD</div>
+            <div style={{ flex:1, minWidth:0 }}>
+              <div style={{ fontFamily:T.ui, fontSize:13, fontWeight:600,
+                color:T.sidebarFgActive,
+                whiteSpace:"nowrap", overflow:"hidden", textOverflow:"ellipsis" }}>
+                Admin
+              </div>
+              <div style={{ fontFamily:T.ui, fontSize:11, color:T.sidebarFgMuted,
+                whiteSpace:"nowrap", overflow:"hidden", textOverflow:"ellipsis" }}>
+                [EMAIL_OMITIDO]
+              </div>
+            </div>
+            <span style={{
+              fontFamily:T.ui, fontSize:10, fontWeight:600,
+              letterSpacing:"0.10em", textTransform:"uppercase",
+              color:T.cyan, opacity:0.85,
+            }}>Super</span>
+          </div>
+        ) : (
+          <button onClick={onToggle} style={{
+            width:"100%", background:"none", border:"none", cursor:"pointer",
+            color:T.sidebarFgMuted, padding:"6px 0",
+            display:"flex", justifyContent:"center",
+          }}><IChevR size={15}/></button>
+        )}
+      </div>
+    </aside>
+  );
+}
+
+/* ── HEADER ──────────────────────────────────────────────────────────────── */
+const SCREEN_KEYS = {
+  hoje:        { tk:"screen.hoje.t",        sk:"screen.hoje.s"        },
+  empresas:    { tk:"screen.empresas.t",    sk:"screen.empresas.s"    },
+  alunos:      { tk:"screen.alunos.t",      sk:"screen.alunos.s"      },
+  coaches:     { tk:"screen.coaches.t",     sk:"screen.coaches.s"     },
+  treinos:     { tk:"screen.treinos.t",     sk:"screen.treinos.s"     },
+  dietas:      { tk:"screen.dietas.t",      sk:"screen.dietas.s"      },
+  aprovacoes:  { tk:"screen.aprovacoes.t",  sk:"screen.aprovacoes.s"  },
+  arena:       { tk:"screen.arena.t",       sk:"screen.arena.s"       },
+  logs:        { tk:"screen.logs.t",        sk:"screen.logs.s"        },
+  visao_geral: { tk:"screen.visao_geral.t", sk:"screen.visao_geral.s" },
+  inicio:      { tk:"screen.hoje.t",        sk:"screen.hoje.s"        },
+  meus_alunos: { tk:"screen.meus_alunos.t", sk:"screen.meus_alunos.s" },
+};
+
+function LangSwitcher({ inHeader }) {
+  const [lang, setLangState] = React.useState(getLang());
+  function switchTo(l) { setLang(l); setLangState(l); window.location.reload(); }
+  return (
+    <div style={{ display:"flex", gap:3 }}>
+      {["pt","en","it"].map(l => (
+        <button key={l} onClick={()=>switchTo(l)} style={{
+          height:26, padding:"0 8px", borderRadius:6, cursor:"pointer",
+          background: lang===l ? T.brandSoft : "transparent",
+          border:`1px solid ${lang===l ? T.brandLine : T.border}`,
+          color: lang===l ? T.brand : T.fg4,
+          fontFamily:T.ui, fontSize:11, fontWeight: lang===l ? 600 : 400,
+          textTransform:"uppercase",
+        }}>{l}</button>
+      ))}
+    </div>
+  );
+}
+
+function Header({ portalLabel }) {
+  const ctx = React.useContext(window.PanelCtx);
+  const keys = SCREEN_KEYS[ctx.activeScreen] ?? { tk:ctx.activeScreen, sk:"" };
+  const cta = headerCta(ctx);
+  return (
+    <header style={{
+      height:62, flexShrink:0,
+      display:"flex", alignItems:"center", justifyContent:"space-between",
+      padding:"0 28px",
+      background:T.surface,
+      borderBottom:`1px solid ${T.border}`,
+      boxShadow:"0 1px 0 rgba(15,23,42,0.04)",
+      position:"sticky", top:0, zIndex:20,
+      gap:24,
+    }}>
+      <div style={{ minWidth:0 }}>
+        <div style={{ display:"flex", alignItems:"baseline", gap:10 }}>
+          <div style={{ fontFamily:T.ui, fontSize:18, fontWeight:600, color:T.fg,
+            letterSpacing:"-0.015em", lineHeight:1.1 }}>
+            {t(keys.tk)}
+          </div>
+          <div style={{ fontFamily:T.ui, fontSize:13, color:T.fg4 }}>
+            {t(keys.sk)}
+          </div>
+        </div>
+      </div>
+
+      <div style={{ display:"flex", alignItems:"center", gap:8, flexShrink:0 }}>
+        <LangSwitcher inHeader/>
+        <div style={{ width:1, height:20, background:T.border, margin:"0 4px" }}/>
+        <div style={{ display:"flex", gap:6 }}>
+          <Pill tone="ok" dot style={{ fontSize:12 }}>{t("misc.sys_online")}</Pill>
+          {SYS_TELEMETRY.pendingTotal > 0 && (
+            <Pill tone="warn" dot style={{ fontSize:12 }}>
+              {SYS_TELEMETRY.pendingTotal} {t("misc.pendentes")}
+            </Pill>
+          )}
+        </div>
+        <button style={iconBtn()} title="Notificações"><IBell size={16}/></button>
+        {cta}
+      </div>
+    </header>
+  );
+}
+
+function iconBtn() {
+  return {
+    width:36, height:36, borderRadius:8, cursor:"pointer",
+    background:T.surface, border:`1px solid ${T.border}`,
+    color:T.fg2, display:"grid", placeItems:"center",
+  };
+}
+
+function headerCta(ctx) {
+  if (ctx.activeScreen === "empresas") return <Btn primary sm onClick={()=>ctx.setShowCreate("empresa")}><IPlus size={14}/>{t("btn.nova_empresa")}</Btn>;
+  if (ctx.activeScreen === "coaches")  return <Btn primary sm onClick={()=>ctx.setShowCreate("coach")}><IPlus size={14}/>{t("btn.novo_coach")}</Btn>;
+  if (ctx.activeScreen === "alunos")   return <Btn primary sm onClick={()=>ctx.setShowCreate("aluno")}><IPlus size={14}/>{t("btn.novo_aluno")}</Btn>;
+  return null;
+}
+
+Object.assign(window, {
+  T, Card, SectionHeader, Kicker, Label, Pill, Btn, TextInput, SelectInput, SearchBox,
+  DataRow, Field, Num, LangSwitcher,
+  SUPER_NAV, EMPRESA_NAV, COACH_NAV,
+  SI, IZap, IUsers, IUser, IDumbbell, IFork, ITrend, IShield, IBuilding, ILog,
+  IChevL, IChevR, IChevD, IPlus, IX, ICopy, ICheck, ILock, ICalib, IHist, IMenu, ITrash, ISave,
+  IGavel, IPlay, IPause, IBolt, ISearch, IBell, IDots, IFilter, IExternal,
+  Sidebar, Header, iconBtn,
+});
+
+===== FIM: design_handoff_guto_coach_panel/light-shell.jsx =====
+
+===== ARQUIVO ORIGINAL: design_handoff_guto_coach_panel/panel-data.jsx =====
+SHA256 do original: 3d88182fc345493d137387014d0f13a2f92e1d78c46022a6b65687e4eb6a8284
+Emails omitidos: 13
+
+// GUTO Coach Panel — Mock Data + Helpers
+// Shared via window.* — must load first.
+
+const MOCK_STUDENTS = [
+  { id:"u001", name:"Rafael Torres",    email:"[EMAIL_OMITIDO]",  phone:"+55 11 99999-0001", coachId:"c001", sex:"M", age:28, active:true,  archived:false, weeklyXp:840,  monthlyXp:3200, totalXp:12400, currentStreak:14, validationsTotal:86,  lastValidationAt:"2026-05-17T08:30:00Z", lastActiveAt:"2026-05-18T10:00:00Z", subscriptionStatus:"active",     subscriptionEndsAt:"2026-12-31", avatarStage:"adult", visibleInArena:true  },
+  { id:"u002", name:"Ana Lima",          email:"[EMAIL_OMITIDO]",     phone:"+55 11 98888-0002", coachId:"c001", sex:"F", age:24, active:true,  archived:false, weeklyXp:120,  monthlyXp:980,  totalXp:4200,  currentStreak:2,  validationsTotal:31,  lastValidationAt:"2026-05-15T14:20:00Z", lastActiveAt:"2026-05-16T09:15:00Z", subscriptionStatus:"active",     subscriptionEndsAt:"2026-09-30", avatarStage:"teen",  visibleInArena:true  },
+  { id:"u003", name:"Bruno Mendes",      email:"[EMAIL_OMITIDO]",      phone:"+55 21 97777-0003", coachId:"c002", sex:"M", age:32, active:true,  archived:false, weeklyXp:0,    monthlyXp:200,  totalXp:7800,  currentStreak:0,  validationsTotal:54,  lastValidationAt:"2026-05-09T16:00:00Z", lastActiveAt:"2026-05-10T08:00:00Z", subscriptionStatus:"active",     subscriptionEndsAt:"2026-11-30", avatarStage:"adult", visibleInArena:false },
+  { id:"u004", name:"Carla Ferreira",    email:"[EMAIL_OMITIDO]",        phone:"+55 31 96666-0004", coachId:"c001", sex:"F", age:29, active:true,  archived:false, weeklyXp:380,  monthlyXp:1600, totalXp:9100,  currentStreak:6,  validationsTotal:62,  lastValidationAt:"2026-05-16T07:45:00Z", lastActiveAt:"2026-05-18T11:30:00Z", subscriptionStatus:"active",     subscriptionEndsAt:"2026-08-31", avatarStage:"adult", visibleInArena:true  },
+  { id:"u005", name:"Diego Santos",      email:"[EMAIL_OMITIDO]",        phone:"+55 41 95555-0005", coachId:"c002", sex:"M", age:35, active:false, archived:false, weeklyXp:0,    monthlyXp:0,    totalXp:2100,  currentStreak:0,  validationsTotal:18,  lastValidationAt:null,                   lastActiveAt:"2026-04-15T12:00:00Z", subscriptionStatus:"paused",     subscriptionEndsAt:null,         avatarStage:"teen",  visibleInArena:false },
+  { id:"u006", name:"Fernanda Oliveira", email:"[EMAIL_OMITIDO]",        phone:"+55 11 94444-0006", coachId:"c001", sex:"F", age:22, active:true,  archived:false, weeklyXp:600,  monthlyXp:2400, totalXp:5600,  currentStreak:9,  validationsTotal:42,  lastValidationAt:"2026-05-18T06:15:00Z", lastActiveAt:"2026-05-18T09:30:00Z", subscriptionStatus:"active",     subscriptionEndsAt:"2026-07-31", avatarStage:"adult", visibleInArena:true  },
+  { id:"u007", name:"Gabriel Costa",     email:"[EMAIL_OMITIDO]",      phone:"+55 11 93333-0007", coachId:"c002", sex:"M", age:26, active:true,  archived:false, weeklyXp:0,    monthlyXp:100,  totalXp:1400,  currentStreak:0,  validationsTotal:12,  lastValidationAt:"2026-05-08T19:00:00Z", lastActiveAt:"2026-05-10T20:00:00Z", subscriptionStatus:"overdue",    subscriptionEndsAt:"2026-04-30", avatarStage:"baby",  visibleInArena:false },
+  { id:"u008", name:"Helena Ramos",      email:"[EMAIL_OMITIDO]",     phone:"+55 21 92222-0008", coachId:"c001", sex:"F", age:31, active:true,  archived:false, weeklyXp:1100, monthlyXp:4200, totalXp:18900, currentStreak:21, validationsTotal:124, lastValidationAt:"2026-05-18T07:00:00Z", lastActiveAt:"2026-05-18T08:45:00Z", subscriptionStatus:"active",     subscriptionEndsAt:"2027-01-31", avatarStage:"elite", visibleInArena:true  },
+  { id:"u009", name:"Igor Batista",      email:"[EMAIL_OMITIDO]",         phone:"+55 51 91111-0009", coachId:"c002", sex:"M", age:27, active:true,  archived:false, weeklyXp:220,  monthlyXp:900,  totalXp:3300,  currentStreak:3,  validationsTotal:24,  lastValidationAt:"2026-05-14T20:00:00Z", lastActiveAt:"2026-05-15T21:00:00Z", subscriptionStatus:"active",     subscriptionEndsAt:"2026-10-31", avatarStage:"teen",  visibleInArena:true  },
+  { id:"u010", name:"Juliana Melo",      email:"[EMAIL_OMITIDO]",        phone:"+55 85 90000-0010", coachId:"c001", sex:"F", age:33, active:true,  archived:false, weeklyXp:0,    monthlyXp:50,   totalXp:880,   currentStreak:0,  validationsTotal:8,   lastValidationAt:"2026-05-10T11:00:00Z", lastActiveAt:"2026-05-12T14:00:00Z", subscriptionStatus:"active",     subscriptionEndsAt:"2026-06-30", avatarStage:"baby",  visibleInArena:false },
+];
+
+const MOCK_COACHES = [
+  { userId:"c001", name:"Marcos Vieira",  email:"[EMAIL_OMITIDO]",   role:"coach", active:true,  teamId:"t001" },
+  { userId:"c002", name:"Patricia Nunes", email:"[EMAIL_OMITIDO]", role:"coach", active:true,  teamId:"t001" },
+  { userId:"c003", name:"Thiago Alves",   email:"[EMAIL_OMITIDO]",   role:"coach", active:false, teamId:"t001" },
+];
+
+const MOCK_TEAMS = [
+  { id:"t001", name:"Alpha Team", plan:"pro",    status:"active",   customLimits:null,                     usage:{ students:10, coaches:3 } },
+  { id:"t002", name:"Beta Team",  plan:"start",  status:"active",   customLimits:null,                     usage:{ students:4,  coaches:1 } },
+  { id:"t003", name:"Custom VIP", plan:"custom", status:"archived", customLimits:{ maxStudents:50, maxCoaches:8 }, usage:{ students:0, coaches:0 } },
+];
+
+const MOCK_LOGS = [
+  { id:"l001", action:"student.workout.saved",         timestamp:"2026-05-09T08:45:00Z", actorRole:"coach",  actorUserId:"c001",      targetUserId:"u001" },
+  { id:"l002", action:"student.diet.generated",        timestamp:"2026-05-09T08:20:00Z", actorRole:"system", actorUserId:"guto-ai",   targetUserId:"u006" },
+  { id:"l003", action:"student.access.paused",         timestamp:"2026-05-08T15:30:00Z", actorRole:"admin",  actorUserId:"admin001",  targetUserId:"u005" },
+  { id:"l004", action:"student.xp.weekly.reset",       timestamp:"2026-05-07T00:01:00Z", actorRole:"system", actorUserId:"scheduler", targetUserId:null   },
+  { id:"l005", action:"student.created",               timestamp:"2026-05-06T11:15:00Z", actorRole:"coach",  actorUserId:"c001",      targetUserId:"u008" },
+  { id:"l006", action:"coach.created",                 timestamp:"2026-05-05T09:00:00Z", actorRole:"admin",  actorUserId:"admin001",  targetUserId:"c002" },
+  { id:"l007", action:"student.calibration.updated",   timestamp:"2026-05-04T14:22:00Z", actorRole:"coach",  actorUserId:"c002",      targetUserId:"u003" },
+  { id:"l008", action:"student.workout.locked",        timestamp:"2026-05-03T10:10:00Z", actorRole:"coach",  actorUserId:"c001",      targetUserId:"u004" },
+  { id:"l009", action:"team.plan.updated",             timestamp:"2026-05-02T16:00:00Z", actorRole:"admin",  actorUserId:"admin001",  targetUserId:null   },
+  { id:"l010", action:"student.invite.regenerated",    timestamp:"2026-05-01T11:45:00Z", actorRole:"coach",  actorUserId:"c001",      targetUserId:"u007" },
+];
+
+const MOCK_RANKINGS = {
+  weekly: [
+    { userId:"u008", pairName:"Helena & GUTO",   xp:1100, avatarStage:"elite", position:1 },
+    { userId:"u001", pairName:"Rafael & GUTO",   xp:840,  avatarStage:"adult", position:2 },
+    { userId:"u006", pairName:"Fernanda & GUTO", xp:600,  avatarStage:"adult", position:3 },
+    { userId:"u004", pairName:"Carla & GUTO",    xp:380,  avatarStage:"adult", position:4 },
+    { userId:"u009", pairName:"Igor & GUTO",     xp:220,  avatarStage:"teen",  position:5 },
+    { userId:"u002", pairName:"Ana & GUTO",      xp:120,  avatarStage:"teen",  position:6 },
+  ],
+  monthly: [
+    { userId:"u008", pairName:"Helena & GUTO",   xp:4200, avatarStage:"elite", position:1 },
+    { userId:"u001", pairName:"Rafael & GUTO",   xp:3200, avatarStage:"adult", position:2 },
+    { userId:"u004", pairName:"Carla & GUTO",    xp:1600, avatarStage:"adult", position:3 },
+    { userId:"u006", pairName:"Fernanda & GUTO", xp:2400, avatarStage:"adult", position:4 },
+    { userId:"u009", pairName:"Igor & GUTO",     xp:900,  avatarStage:"teen",  position:5 },
+  ],
+  total: [
+    { userId:"u008", pairName:"Helena & GUTO",   xp:18900, avatarStage:"elite", position:1, currentStreak:21 },
+    { userId:"u001", pairName:"Rafael & GUTO",   xp:12400, avatarStage:"adult", position:2, currentStreak:14 },
+    { userId:"u004", pairName:"Carla & GUTO",    xp:9100,  avatarStage:"adult", position:3, currentStreak:6  },
+    { userId:"u003", pairName:"Bruno & GUTO",    xp:7800,  avatarStage:"adult", position:4, currentStreak:0  },
+    { userId:"u006", pairName:"Fernanda & GUTO", xp:5600,  avatarStage:"adult", position:5, currentStreak:9  },
+  ],
+};
+
+// ─── Helpers ──────────────────────────────────────────────────────────────────
+
+function calcRisk(s) {
+  if (!s.active || s.archived) return "pausado";
+  const last = s.lastValidationAt ?? s.lastActiveAt;
+  if (!last) return "sem-sinal";
+  const days = Math.floor((Date.now() - new Date(last).getTime()) / 86400000);
+  if (days >= 7) return "critico";
+  if (days >= 3) return "atencao";
+  return "ok";
+}
+
+function relativeTime(iso) {
+  if (!iso) return "—";
+  const diff = Date.now() - new Date(iso).getTime();
+  const m = Math.floor(diff / 60000);
+  if (m < 2)  return "agora";
+  if (m < 60) return `${m}min`;
+  const h = Math.floor(m / 60);
+  if (h < 24) return `${h}h`;
+  return `${Math.floor(h / 24)}d`;
+}
+
+function coachName(coachId) {
+  const c = MOCK_COACHES.find(c => c.userId === coachId);
+  return c?.name ?? "—";
+}
+
+function subLabel(status) {
+  return { active:"Ativo", paused:"Pausado", overdue:"Inadimplente", cancelled:"Cancelado", trial:"Trial" }[status] ?? status ?? "—";
+}
+
+function avatarLabel(stage) {
+  return { baby:"BABY", teen:"TEEN", adult:"ADULT", elite:"ELITE" }[stage] ?? "—";
+}
+
+function formatDate(iso) {
+  if (!iso) return "—";
+  return new Date(iso).toLocaleDateString("pt-BR");
+}
+
+Object.assign(window, {
+  MOCK_STUDENTS, MOCK_COACHES, MOCK_TEAMS, MOCK_LOGS, MOCK_RANKINGS,
+  calcRisk, relativeTime, coachName, subLabel, avatarLabel, formatDate,
+});
+
+===== FIM: design_handoff_guto_coach_panel/panel-data.jsx =====
+
+===== ARQUIVO ORIGINAL: design_handoff_guto_coach_panel/sala-data.jsx =====
+SHA256 do original: 2306ea0444deca310e62a6d70798ab5d0540e6950535818ff7ced144dd16da67
+Emails omitidos: 6
+
+// GUTO Sala de Controle — Extended mock data
+// Loaded after panel-data.jsx — adds Empresas, pending items, system telemetry.
+
+const MOCK_EMPRESAS = [
+  { id:"emp001", name:"Studio Vértice",     responsible:"Carolina Souza", email:"[EMAIL_OMITIDO]",      country:"BR", plan:"pro",     status:"active",  maxStudents:60,  maxCoaches:5,  usage:{students:42,coaches:3}, lastActivityAt:"2026-05-09T09:00:00Z", createdAt:"2025-09-12" },
+  { id:"emp002", name:"Forge Athletic",     responsible:"Diego Marques",  email:"[EMAIL_OMITIDO]",    country:"BR", plan:"start",   status:"active",  maxStudents:25,  maxCoaches:2,  usage:{students:18,coaches:2}, lastActivityAt:"2026-05-08T16:30:00Z", createdAt:"2025-11-04" },
+  { id:"emp003", name:"Casa Hipertrofia",   responsible:"Marina Prado",   email:"[EMAIL_OMITIDO]", country:"IT", plan:"custom",  status:"active",  maxStudents:120, maxCoaches:10, usage:{students:88,coaches:7}, lastActivityAt:"2026-05-09T07:14:00Z", createdAt:"2025-06-22" },
+  { id:"emp004", name:"Pulse Coletivo",     responsible:"Lia Bertoni",    email:"[EMAIL_OMITIDO]",       country:"PT", plan:"start",   status:"trial",   maxStudents:15,  maxCoaches:1,  usage:{students:6,coaches:1},  lastActivityAt:"2026-05-09T10:55:00Z", createdAt:"2026-04-18" },
+  { id:"emp005", name:"Núcleo Sul",         responsible:"Pedro Ávila",    email:"[EMAIL_OMITIDO]",   country:"BR", plan:"pro",     status:"paused",  maxStudents:40,  maxCoaches:3,  usage:{students:0,coaches:2},  lastActivityAt:"2026-04-11T18:20:00Z", createdAt:"2025-08-01" },
+  { id:"emp006", name:"Ferro Negro",        responsible:"Iara Coelho",    email:"[EMAIL_OMITIDO]",    country:"IT", plan:"pro",     status:"overdue", maxStudents:50,  maxCoaches:4,  usage:{students:31,coaches:3}, lastActivityAt:"2026-05-02T22:10:00Z", createdAt:"2025-07-15" },
+];
+
+// Pending exercises (nothing approved/rejected — just the queue)
+const MOCK_EX_PENDING = [
+  { id:"ex001", name:"Remada cavalinho unilateral",  muscle:"Costas",  equipment:"Barra T",        location:"academia", durationSec:11, sizeMb:7.4,  filename:"remada-cavalinho-unilateral.mp4", submittedBy:"c001", submittedAt:"2026-05-09T08:12:00Z", status:"pendente" },
+  { id:"ex002", name:"Agachamento búlgaro com halter", muscle:"Pernas", equipment:"Halter",       location:"academia", durationSec:14, sizeMb:9.1,  filename:"agachamento-bulgaro.mp4",          submittedBy:"c003", submittedAt:"2026-05-09T07:40:00Z", status:"pendente" },
+  { id:"ex003", name:"Flexão diamante",                muscle:"Tríceps",equipment:"Peso corporal", location:"casa",     durationSec:9,  sizeMb:5.8,  filename:"flexao-diamante.mp4",              submittedBy:"c002", submittedAt:"2026-05-08T19:02:00Z", status:"pendente" },
+  { id:"ex004", name:"Sprint em escada",               muscle:"Cardio", equipment:"Nenhum",        location:"ar-livre", durationSec:13, sizeMb:10.2, filename:"sprint-escada.mp4",                submittedBy:"c001", submittedAt:"2026-05-08T11:21:00Z", status:"pendente" },
+  { id:"ex005", name:"Crucifixo invertido na polia",   muscle:"Ombros", equipment:"Polia baixa",   location:"academia", durationSec:12, sizeMb:8.0,  filename:"crucifixo-invertido-polia.mp4",    submittedBy:"c002", submittedAt:"2026-05-07T17:45:00Z", status:"pendente" },
+];
+
+// Pending foods
+const MOCK_FOOD_PENDING = [
+  { id:"fd001", pt:"Pão de queijo", it:"Pane al formaggio brasiliano", en:"Brazilian cheese bread", es:"Pan de queso", country:"BR", category:"Lanche",
+    macros:{ kcal:280, p:6, c:32, f:14 }, allergens:["leite","ovo","glúten"], restrictions:["vegetariano"], submittedBy:"c001", status:"pendente" },
+  { id:"fd002", pt:"Tapioca com queijo", it:"Tapioca con formaggio", en:"Tapioca with cheese", es:"Tapioca con queso", country:"BR", category:"Café da manhã",
+    macros:{ kcal:240, p:9, c:30, f:9 }, allergens:["leite"], restrictions:["sem glúten"], submittedBy:"c003", status:"pendente" },
+  { id:"fd003", pt:"Bresaola com rúcula", it:"Bresaola con rucola", en:"Bresaola with arugula", es:"Bresaola con rúcula", country:"IT", category:"Pré-treino",
+    macros:{ kcal:180, p:28, c:3, f:6 }, allergens:[], restrictions:["sem lactose","sem glúten"], submittedBy:"c002", status:"pendente" },
+  { id:"fd004", pt:"Açaí natural sem açúcar", it:"Açaí naturale senza zucchero", en:"Unsweetened açaí", es:"Açaí natural sin azúcar", country:"BR", category:"Pós-treino",
+    macros:{ kcal:160, p:2, c:18, f:9 }, allergens:[], restrictions:["vegano","sem glúten"], submittedBy:"c001", status:"pendente" },
+];
+
+// System telemetry (the "control room" stamps in the header)
+const SYS_TELEMETRY = {
+  build: "v0.42.7",
+  region: "sa-east-1",
+  uptimePct: 99.97,
+  pendingTotal: MOCK_EX_PENDING.length + MOCK_FOOD_PENDING.length,
+};
+
+function empresaStatusTone(s) {
+  return ({ active:"ok", trial:"warn", paused:"mute", overdue:"bad", archived:"neutral" })[s] ?? "neutral";
+}
+function empresaStatusLabel(s) {
+  return ({ active:"ATIVA", trial:"TESTE", paused:"PAUSADA", overdue:"VENCIDA", archived:"ARQUIVADA" })[s] ?? s;
+}
+function planLabel(p) {
+  return ({ start:"START", pro:"PRO", custom:"CUSTOM" })[p] ?? (p||"").toUpperCase();
+}
+function locationLabel(l) {
+  return ({ academia:"ACADEMIA", casa:"CASA", "ar-livre":"AR LIVRE" })[l] ?? l;
+}
+
+// Fix: studentsForEmpresa derives from coach relationship (the correct hierarchy)
+// Student → coachId → coach → empresa
+function studentsForEmpresa(empId) {
+  const coachIds = new Set(coachesForEmpresa(empId).map(c => c.userId));
+  return MOCK_STUDENTS.filter(s => coachIds.has(s.coachId));
+}
+function coachesForEmpresa(empId) {
+  const map = { c001:"emp001", c002:"emp003", c003:"emp002" };
+  return MOCK_COACHES.filter(c => map[c.userId] === empId);
+}
+
+// Patch mock students so the hierarchy is consistent:
+// emp001 → c001: u001, u002, u004, u006, u008
+// emp002 → c003: u009, u010  (patch coachId)
+// emp003 → c002: u003, u005, u007
+// emp004/005/006: sem coaches/alunos no demo
+(function patchStudentCoaches() {
+  const u009 = MOCK_STUDENTS.find(s => s.id === "u009");
+  const u010 = MOCK_STUDENTS.find(s => s.id === "u010");
+  if (u009) u009.coachId = "c003";
+  if (u010) u010.coachId = "c003";
+})();
+
+Object.assign(window, {
+  MOCK_EMPRESAS, MOCK_EX_PENDING, MOCK_FOOD_PENDING, SYS_TELEMETRY,
+  empresaStatusTone, empresaStatusLabel, planLabel, locationLabel,
+  studentsForEmpresa, coachesForEmpresa,
+});
+
+===== FIM: design_handoff_guto_coach_panel/sala-data.jsx =====
+
+===== ARQUIVO ORIGINAL: design_handoff_guto_coach_panel/sala-empresa.jsx =====
+SHA256 do original: 334524c4a687ac6ceee09729bd22a80a470091c5b48299f5ab3b68193d8f3dad
+Emails omitidos: 3
+
+// GUTO Sala de Controle — Empresa Drawer (right-side overlay)
+// Tabs: Resumo · Alunos · Coaches · Plano/Acesso · Logs
+
+const { useState: useStE, useContext: useCtxE } = React;
+
+const EMP_TABS = [
+  { id:"resumo",   label:"RESUMO",    Icon:()=><IBuilding size={13}/> },
+  { id:"alunos",   label:"ALUNOS",    Icon:()=><IUsers size={13}/>    },
+  { id:"coaches",  label:"COACHES",   Icon:()=><IShield size={13}/>   },
+  { id:"plano",    label:"PLANO",     Icon:()=><ILock size={13}/>     },
+  { id:"logs",     label:"LOGS",      Icon:()=><ILog size={13}/>      },
+];
+
+function EmpResumo({ emp }) {
+  return (
+    <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:14 }}>
+      <Plate style={{ padding:"18px 20px", gridColumn:"1 / -1" }}>
+        <div style={{ display:"flex", alignItems:"center", justifyContent:"space-between", marginBottom:12 }}>
+          <Kicker cyan>STATUS</Kicker>
+          <Pill tone={empresaStatusTone(emp.status)}>{empresaStatusLabel(emp.status)}</Pill>
+        </div>
+        <div style={{ display:"grid", gridTemplateColumns:"repeat(4,1fr)", gap:10 }}>
+          <Mini label="Plano" value={planLabel(emp.plan)}/>
+          <Mini label="País"  value={emp.country}/>
+          <Mini label="Criada em" value={emp.createdAt}/>
+          <Mini label="Última atividade" value={relativeTime(emp.lastActivityAt)}/>
+        </div>
+      </Plate>
+
+      <Plate style={{ padding:"18px 20px" }}>
+        <Kicker cyan style={{ display:"block", marginBottom:14 }}>USO ATUAL</Kicker>
+        <div style={{ display:"flex", flexDirection:"column", gap:14 }}>
+          <UsageRow label="Alunos ativos"  value={emp.usage.students} max={emp.maxStudents}/>
+          <UsageRow label="Coaches ativos" value={emp.usage.coaches}  max={emp.maxCoaches}/>
+        </div>
+      </Plate>
+
+      <Plate style={{ padding:"18px 20px" }}>
+        <Kicker cyan style={{ display:"block", marginBottom:14 }}>RESPONSÁVEL</Kicker>
+        <DataRow label="Nome"   value={emp.responsible}/>
+        <DataRow label="E-mail" value={emp.email}/>
+        <DataRow label="País"   value={emp.country}/>
+      </Plate>
+
+      <Plate style={{ padding:"18px 20px", gridColumn:"1 / -1" }}>
+        <Kicker cyan style={{ display:"block", marginBottom:12 }}>AÇÕES (SUPER ADMIN)</Kicker>
+        <div style={{ display:"flex", gap:8, flexWrap:"wrap" }}>
+          <Btn cyan sm><ISave size={11}/>Editar empresa</Btn>
+          {emp.status === "paused" || emp.status === "overdue"
+            ? <Btn ghost sm><IPlay size={11}/>Ativar</Btn>
+            : <Btn ghost sm><IPause size={11}/>Pausar</Btn>}
+          <Btn ghost sm><IBolt size={11}/>Forçar sincronização</Btn>
+          <Btn ghost sm><ICopy size={11}/>Copiar ID ({emp.id})</Btn>
+          <Btn danger sm><ITrash size={11}/>Arquivar</Btn>
+        </div>
+      </Plate>
+    </div>
+  );
+}
+
+function UsageRow({ label, value, max }) {
+  const pct = Math.min(100, max ? (value/max)*100 : 0);
+  const tone = pct >= 95 ? T.bad : pct >= 80 ? T.warn : T.cyan;
+  return (
+    <div>
+      <div style={{ display:"flex", justifyContent:"space-between",
+        fontFamily:T.mono, fontSize:10, marginBottom:6 }}>
+        <span style={{ color:T.fg3, letterSpacing:"0.16em", textTransform:"uppercase" }}>{label}</span>
+        <span style={{ color:T.fg, fontWeight:900 }}>{value} / {max}</span>
+      </div>
+      <div style={{ height:6, background:"rgba(0,0,0,0.45)", borderRadius:99, overflow:"hidden",
+        boxShadow:"inset 0 1px 3px rgba(0,0,0,0.6)" }}>
+        <div style={{ width:`${pct}%`, height:"100%", background:tone,
+          boxShadow:`0 0 10px ${tone}`, transition:"width 200ms ease" }}/>
+      </div>
+    </div>
+  );
+}
+
+function EmpAlunos({ emp }) {
+  const ctx = useCtxE(window.PanelCtx);
+  const list = studentsForEmpresa(emp.id);
+  return (
+    <div style={{ display:"flex", flexDirection:"column", gap:8 }}>
+      <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center", marginBottom:6 }}>
+        <Kicker cyan>{list.length} ALUNO{list.length===1?"":"S"} VINCULADO{list.length===1?"":"S"}</Kicker>
+        <div style={{ display:"flex", gap:6 }}>
+          <Btn ghost sm><IShield size={11}/>Vincular coach</Btn>
+          <Btn cyan sm onClick={()=>ctx.setShowCreate({ kind:"aluno", empId:emp.id })}>
+            <IPlus size={11}/>Aluno
+          </Btn>
+        </div>
+      </div>
+      {list.map(s => (
+        <button key={s.id} onClick={()=>ctx.openStudent(s)}
+          style={{
+            display:"grid", gridTemplateColumns:"1fr auto auto auto auto",
+            gap:14, alignItems:"center", padding:"12px 14px",
+            background:"rgba(0,0,0,0.20)", border:`1px solid ${T.border}`,
+            borderRadius:10, cursor:"pointer", textAlign:"left",
+          }}>
+          <div style={{ minWidth:0 }}>
+            <div style={{ fontFamily:T.mono, fontSize:12, fontWeight:700, color:T.fg, marginBottom:2,
+              whiteSpace:"nowrap", overflow:"hidden", textOverflow:"ellipsis" }}>{s.name}</div>
+            <div style={{ fontFamily:T.mono, fontSize:9, color:T.fg3 }}>{coachName(s.coachId)}</div>
+          </div>
+          <RiskPill student={s}/>
+          <span style={{ fontFamily:T.mono, fontSize:10, color:T.cyan, fontWeight:700 }}>{s.weeklyXp} XP</span>
+          <span style={{
+            padding:"4px 9px", borderRadius:6,
+            border:`1px solid ${T.cyanLine}`, background:T.cyanSoft,
+            fontFamily:T.mono, fontSize:8, fontWeight:900, letterSpacing:"0.20em",
+            color:T.cyan, textTransform:"uppercase",
+          }}>Abrir</span>
+          <IChevR size={12} style={{ color:T.fg4 }}/>
+        </button>
+      ))}
+      {!list.length && (
+        <Plate style={{ padding:"32px 20px", textAlign:"center" }}>
+          <div style={{ fontFamily:T.mono, fontSize:11, color:T.fg3 }}>
+            Nenhum aluno vinculado a esta empresa.
+          </div>
+        </Plate>
+      )}
+    </div>
+  );
+}
+
+function EmpCoaches({ emp }) {
+  const ctx = useCtxE(window.PanelCtx);
+  const list = coachesForEmpresa(emp.id);
+  return (
+    <div style={{ display:"flex", flexDirection:"column", gap:8 }}>
+      <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center", marginBottom:6 }}>
+        <Kicker cyan>{list.length} COACH{list.length===1?"":"ES"} VINCULADO{list.length===1?"":"S"}</Kicker>
+        <Btn cyan sm onClick={()=>ctx.setShowCreate({ kind:"coach", empId:emp.id })}>
+          <IPlus size={11}/>Coach
+        </Btn>
+      </div>
+      {list.map(c => {
+        const studentsCount = MOCK_STUDENTS.filter(s => s.coachId === c.userId).length;
+        return (
+          <Plate key={c.userId} style={{ padding:"14px 16px" }}>
+            <div style={{ display:"flex", alignItems:"center", justifyContent:"space-between", gap:14 }}>
+              <div style={{ display:"flex", alignItems:"center", gap:12, flex:1, minWidth:0 }}>
+                <div style={{
+                  width:34, height:34, borderRadius:8,
+                  background:T.cyanSoft, border:`1px solid ${T.cyanLine}`,
+                  display:"grid", placeItems:"center", color:T.cyan, flexShrink:0,
+                }}><IShield size={13}/></div>
+                <div style={{ minWidth:0 }}>
+                  <div style={{ fontFamily:T.mono, fontSize:12, fontWeight:700, color:T.fg }}>{c.name}</div>
+                  <div style={{ fontFamily:T.mono, fontSize:9, color:T.fg3,
+                    whiteSpace:"nowrap", overflow:"hidden", textOverflow:"ellipsis" }}>{c.email}</div>
+                </div>
+              </div>
+              <div style={{ display:"flex", alignItems:"center", gap:10 }}>
+                <span style={{ fontFamily:T.mono, fontSize:10, color:T.fg3, letterSpacing:"0.10em" }}>
+                  <span style={{ color:T.cyan, fontWeight:900 }}>{studentsCount}</span> alunos
+                </span>
+                <Pill tone={c.active ? "ok" : "mute"}>{c.active ? "ATIVO" : "PAUSADO"}</Pill>
+                <Btn ghost sm>{c.active ? "Pausar" : "Ativar"}</Btn>
+              </div>
+            </div>
+          </Plate>
+        );
+      })}
+    </div>
+  );
+}
+
+function EmpPlano({ emp }) {
+  const PLANS = [
+    { id:"start",  name:"START",  pStudents:25, pCoaches:2, price:"R$ 99/mês"  },
+    { id:"pro",    name:"PRO",    pStudents:60, pCoaches:5, price:"R$ 299/mês" },
+    { id:"custom", name:"CUSTOM", pStudents:"∞", pCoaches:"∞", price:"sob consulta" },
+  ];
+  return (
+    <div style={{ display:"flex", flexDirection:"column", gap:14 }}>
+      <Plate style={{ padding:"18px 20px" }}>
+        <Kicker cyan style={{ display:"block", marginBottom:14 }}>PLANO ATUAL</Kicker>
+        <div style={{ display:"grid", gridTemplateColumns:"repeat(3,1fr)", gap:10 }}>
+          {PLANS.map(p => (
+            <div key={p.id} style={{
+              padding:"14px", borderRadius:12,
+              background: p.id === emp.plan ? T.cyanSoft : "rgba(0,0,0,0.20)",
+              border: p.id === emp.plan ? `1px solid ${T.cyanLine}` : `1px solid ${T.border}`,
+            }}>
+              <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center", marginBottom:8 }}>
+                <span style={{ fontFamily:T.mono, fontSize:13, fontWeight:900,
+                  color: p.id === emp.plan ? T.cyan : T.fg, letterSpacing:"0.18em" }}>{p.name}</span>
+                {p.id === emp.plan && <Pill tone="cyan">EM USO</Pill>}
+              </div>
+              <div style={{ fontFamily:T.mono, fontSize:11, color:T.fg2, marginBottom:6 }}>{p.price}</div>
+              <div style={{ fontFamily:T.mono, fontSize:9, color:T.fg3, lineHeight:1.6 }}>
+                até {p.pStudents} alunos<br/>até {p.pCoaches} coaches
+              </div>
+            </div>
+          ))}
+        </div>
+      </Plate>
+
+      <Plate style={{ padding:"18px 20px" }}>
+        <Kicker cyan style={{ display:"block", marginBottom:14 }}>LIMITES OPERACIONAIS</Kicker>
+        <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:14 }}>
+          <Field label="Limite de alunos">
+            <TextInput value={emp.maxStudents} onChange={()=>{}}/>
+          </Field>
+          <Field label="Limite de coaches">
+            <TextInput value={emp.maxCoaches} onChange={()=>{}}/>
+          </Field>
+        </div>
+      </Plate>
+
+      <Plate style={{ padding:"18px 20px" }}>
+        <Kicker cyan style={{ display:"block", marginBottom:8 }}>ACESSO</Kicker>
+        <p style={{ fontFamily:T.mono, fontSize:10, color:T.fg3, lineHeight:1.6, marginBottom:14 }}>
+          No MVP a empresa é uma entidade operacional. Não tem painel próprio nem login. O super admin controla.
+        </p>
+        <div style={{ display:"flex", gap:8, flexWrap:"wrap" }}>
+          <Btn ghost sm><ICopy size={11}/>Copiar ID</Btn>
+          {emp.status === "paused" || emp.status === "overdue"
+            ? <Btn cyan sm><IPlay size={11}/>Reativar empresa</Btn>
+            : <Btn ghost sm><IPause size={11}/>Pausar empresa</Btn>}
+        </div>
+      </Plate>
+    </div>
+  );
+}
+
+function EmpLogs({ emp }) {
+  const items = MOCK_LOGS.slice(0, 6);
+  return (
+    <div style={{ display:"flex", flexDirection:"column", gap:6 }}>
+      <Kicker cyan style={{ display:"block", marginBottom:6 }}>EVENTOS DESTA EMPRESA</Kicker>
+      {items.map(log=>(
+        <Plate key={log.id} dp style={{ padding:"12px 14px" }}>
+          <div style={{ display:"flex", justifyContent:"space-between", gap:10 }}>
+            <div style={{ minWidth:0 }}>
+              <div style={{ fontFamily:T.mono, fontSize:11, fontWeight:900, color:T.fg,
+                letterSpacing:"0.12em", textTransform:"uppercase", marginBottom:2 }}>{log.action}</div>
+              <div style={{ fontFamily:T.mono, fontSize:9, color:T.fg3 }}>
+                {log.actorRole} · {log.actorUserId}
+              </div>
+            </div>
+            <span style={{ fontFamily:T.mono, fontSize:9, color:T.fg4, whiteSpace:"nowrap" }}>
+              {new Date(log.timestamp).toLocaleString("pt-BR")}
+            </span>
+          </div>
+        </Plate>
+      ))}
+    </div>
+  );
+}
+
+function EmpresaDrawer() {
+  const ctx = useCtxE(window.PanelCtx);
+  const [tab, setTab] = useStE("resumo");
+  if (!ctx.empresa) return null;
+  const e = ctx.empresa;
+
+  return (
+    <>
+      <div onClick={ctx.closeEmpresa} style={{
+        position:"fixed", inset:0, background:"rgba(2,5,13,0.72)",
+        backdropFilter:"blur(2px)", zIndex:60, animation:"fadeIn 200ms ease",
+      }}/>
+      <aside style={{
+        position:"fixed", top:0, right:0, bottom:0,
+        width:"min(960px, 96vw)",
+        background:T.ink, borderLeft:`1px solid ${T.cyanLine}`,
+        boxShadow:"-30px 0 60px rgba(0,0,0,0.6), inset 1px 0 0 rgba(82,231,255,0.18)",
+        zIndex:61, display:"flex", flexDirection:"column",
+        animation:"slideInRight 220ms ease",
+      }}>
+        {/* Title bar */}
+        <div style={{
+          padding:"18px 28px", borderBottom:`1px solid ${T.border}`,
+          background: "linear-gradient(180deg, rgba(82,231,255,0.06) 0%, rgba(82,231,255,0) 100%)",
+        }}>
+          <div style={{ display:"flex", alignItems:"center", justifyContent:"space-between", gap:18 }}>
+            <div style={{ display:"flex", alignItems:"center", gap:14, minWidth:0 }}>
+              <div style={{
+                width:42, height:42, borderRadius:10,
+                background:T.cyanSoft, border:`1px solid ${T.cyanLine}`,
+                display:"grid", placeItems:"center", color:T.cyan, flexShrink:0,
+                boxShadow:"0 0 14px rgba(82,231,255,0.20)",
+              }}><IBuilding size={18}/></div>
+              <div style={{ minWidth:0 }}>
+                <div style={{ fontFamily:T.mono, fontSize:8, fontWeight:900, color:T.cyan,
+                  letterSpacing:"0.32em", textTransform:"uppercase", marginBottom:3 }}>
+                  EMPRESA / {e.id}
+                </div>
+                <div style={{ fontFamily:T.mono, fontSize:18, fontWeight:900, color:T.fg }}>
+                  {e.name}
+                </div>
+              </div>
+            </div>
+            <div style={{ display:"flex", alignItems:"center", gap:10, flexShrink:0 }}>
+              <Pill tone={empresaStatusTone(e.status)}>{empresaStatusLabel(e.status)}</Pill>
+              <Pill tone="neutral">{planLabel(e.plan)}</Pill>
+              <button onClick={ctx.closeEmpresa} style={{
+                width:34, height:34, borderRadius:8,
+                background:"rgba(232,244,255,0.06)", border:`1px solid ${T.border}`,
+                color:T.fg2, cursor:"pointer", display:"grid", placeItems:"center",
+              }}><IX size={14}/></button>
+            </div>
+          </div>
+        </div>
+
+        {/* Tabs */}
+        <div style={{
+          display:"flex", padding:"0 28px",
+          borderBottom:`1px solid ${T.border}`, gap:24,
+        }}>
+          {EMP_TABS.map(({ id, label, Icon })=>{
+            const active = tab===id;
+            return (
+              <button key={id} onClick={()=>setTab(id)} style={{
+                background:"none", border:"none", cursor:"pointer",
+                padding:"14px 0", color: active ? T.cyan : T.fg3,
+                fontFamily:T.mono, fontSize:10, fontWeight:900,
+                letterSpacing:"0.22em", textTransform:"uppercase",
+                borderBottom: active ? `2px solid ${T.cyan}` : "2px solid transparent",
+                marginBottom:-1, display:"flex", alignItems:"center", gap:7,
+              }}><Icon/>{label}</button>
+            );
+          })}
+        </div>
+
+        <div style={{ flex:1, overflowY:"auto", padding:"22px 28px" }}>
+          {tab==="resumo"  && <EmpResumo emp={e}/>}
+          {tab==="alunos"  && <EmpAlunos emp={e}/>}
+          {tab==="coaches" && <EmpCoaches emp={e}/>}
+          {tab==="plano"   && <EmpPlano emp={e}/>}
+          {tab==="logs"    && <EmpLogs emp={e}/>}
+        </div>
+      </aside>
+    </>
+  );
+}
+
+/* ── Create flows ────────────────────────────────────────────────────────── */
+function CreateModal() {
+  const ctx = useCtxE(window.PanelCtx);
+  if (!ctx.showCreate) return null;
+  const cfg = typeof ctx.showCreate === "string" ? { kind:ctx.showCreate } : ctx.showCreate;
+  return (
+    <>
+      <div onClick={()=>ctx.setShowCreate(null)} style={{
+        position:"fixed", inset:0, background:"rgba(2,5,13,0.78)",
+        backdropFilter:"blur(2px)", zIndex:70, animation:"fadeIn 180ms ease",
+      }}/>
+      <div style={{
+        position:"fixed", top:"50%", left:"50%", transform:"translate(-50%,-50%)",
+        width:"min(620px,94vw)", maxHeight:"90vh", overflowY:"auto",
+        background:T.ink, borderRadius:18,
+        border:`1px solid ${T.cyanLine}`,
+        boxShadow:"0 30px 80px rgba(0,0,0,0.6), inset 0 0 0 1px rgba(82,231,255,0.12)",
+        zIndex:71, animation:"popIn 220ms ease",
+      }}>
+        {cfg.kind === "empresa" && <CreateEmpresa onClose={()=>ctx.setShowCreate(null)}/>}
+        {cfg.kind === "aluno"   && <CreateAluno  empId={cfg.empId} onClose={()=>ctx.setShowCreate(null)}/>}
+        {cfg.kind === "coach"   && <CreateCoach  empId={cfg.empId} onClose={()=>ctx.setShowCreate(null)}/>}
+      </div>
+    </>
+  );
+}
+
+function ModalShell({ kicker, title, subtitle, onClose, children, primary, primaryLabel="Criar" }) {
+  return (
+    <>
+      <div style={{
+        padding:"20px 28px", borderBottom:`1px solid ${T.border}`,
+        background:"linear-gradient(180deg, rgba(82,231,255,0.08) 0%, rgba(82,231,255,0) 100%)",
+        display:"flex", justifyContent:"space-between", alignItems:"flex-start", gap:16,
+      }}>
+        <div>
+          <div style={{ fontFamily:T.mono, fontSize:8, fontWeight:900, color:T.cyan,
+            letterSpacing:"0.32em", textTransform:"uppercase", marginBottom:5 }}>{kicker}</div>
+          <div style={{ fontFamily:T.mono, fontSize:18, fontWeight:900, color:T.fg }}>{title}</div>
+          {subtitle && <div style={{ fontFamily:T.mono, fontSize:10, color:T.fg3, marginTop:4 }}>{subtitle}</div>}
+        </div>
+        <button onClick={onClose} style={{
+          width:34, height:34, borderRadius:8,
+          background:"rgba(232,244,255,0.06)", border:`1px solid ${T.border}`,
+          color:T.fg2, cursor:"pointer", display:"grid", placeItems:"center",
+        }}><IX size={14}/></button>
+      </div>
+      <div style={{ padding:"22px 28px" }}>{children}</div>
+      <div style={{
+        padding:"16px 28px", borderTop:`1px solid ${T.border}`,
+        display:"flex", justifyContent:"flex-end", gap:8,
+        background:"rgba(0,0,0,0.30)",
+      }}>
+        <Btn ghost sm onClick={onClose}>Cancelar</Btn>
+        <Btn cyan sm onClick={primary || onClose}><ICheck size={11}/>{primaryLabel}</Btn>
+      </div>
+    </>
+  );
+}
+
+function CreateEmpresa({ onClose }) {
+  const [f, setF] = useStE({
+    name:"", responsible:"", email:"", country:"BR",
+    plan:"start", maxStudents:25, maxCoaches:2, status:"trial",
+  });
+  const set = (k,v)=>setF(s=>({...s, [k]:v}));
+  return (
+    <ModalShell kicker="SUPER ADMIN / NOVA" title="Criar empresa"
+      subtitle="Cadastra um novo cliente operacional." onClose={onClose}>
+      <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:14 }}>
+        <Field label="Nome da empresa" span={2}>
+          <TextInput value={f.name} onChange={v=>set("name",v)} placeholder="Studio Vértice"/>
+        </Field>
+        <Field label="Responsável">
+          <TextInput value={f.responsible} onChange={v=>set("responsible",v)} placeholder="Carolina Souza"/>
+        </Field>
+        <Field label="E-mail do responsável">
+          <TextInput type="email" value={f.email} onChange={v=>set("email",v)} placeholder="[EMAIL_OMITIDO]"/>
+        </Field>
+        <Field label="País">
+          <SelectInput value={f.country} onChange={v=>set("country",v)}>
+            <option value="BR">Brasil</option>
+            <option value="IT">Itália</option>
+            <option value="PT">Portugal</option>
+            <option value="ES">Espanha</option>
+          </SelectInput>
+        </Field>
+        <Field label="Plano">
+          <SelectInput value={f.plan} onChange={v=>set("plan",v)}>
+            <option value="start">START</option>
+            <option value="pro">PRO</option>
+            <option value="custom">CUSTOM</option>
+          </SelectInput>
+        </Field>
+        <Field label="Limite de alunos">
+          <TextInput type="number" value={f.maxStudents} onChange={v=>set("maxStudents",v)}/>
+        </Field>
+        <Field label="Limite de coaches">
+          <TextInput type="number" value={f.maxCoaches} onChange={v=>set("maxCoaches",v)}/>
+        </Field>
+        <Field label="Status inicial" span={2}>
+          <div style={{ display:"flex", gap:6 }}>
+            {[["trial","Teste"],["active","Ativa"],["paused","Pausada"]].map(([k,l])=>(
+              <button key={k} onClick={()=>set("status",k)} style={{
+                flex:1, height:38, borderRadius:8,
+                border: f.status===k ? `1px solid ${T.cyan}` : `1px solid ${T.border}`,
+                background: f.status===k ? T.cyanSoft : "transparent",
+                color: f.status===k ? T.cyan : T.fg3,
+                fontFamily:T.mono, fontSize:9, fontWeight:900, letterSpacing:"0.20em",
+                textTransform:"uppercase", cursor:"pointer",
+              }}>{l}</button>
+            ))}
+          </div>
+        </Field>
+      </div>
+    </ModalShell>
+  );
+}
+
+function CreateAluno({ empId, onClose }) {
+  const [f, setF] = useStE({
+    name:"", email:"", phone:"", empresaId:empId ?? "",
+    coachId:"", access:"convite",
+  });
+  const set = (k,v)=>setF(s=>({...s, [k]:v}));
+  const empCoaches = f.empresaId ? coachesForEmpresa(f.empresaId) : MOCK_COACHES;
+  return (
+    <ModalShell kicker="SUPER ADMIN / NOVO" title="Criar aluno"
+      subtitle={empId ? "Vinculado à empresa selecionada." : "Selecione empresa e coach responsável."}
+      onClose={onClose}>
+      <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:14 }}>
+        <Field label="Nome" span={2}>
+          <TextInput value={f.name} onChange={v=>set("name",v)} placeholder="Marina Lopes"/>
+        </Field>
+        <Field label="E-mail">
+          <TextInput type="email" value={f.email} onChange={v=>set("email",v)} placeholder="[EMAIL_OMITIDO]"/>
+        </Field>
+        <Field label="Telefone">
+          <TextInput value={f.phone} onChange={v=>set("phone",v)} placeholder="+55 11 ..."/>
+        </Field>
+        <Field label="Empresa">
+          <SelectInput value={f.empresaId} onChange={v=>{ set("empresaId",v); set("coachId",""); }}>
+            <option value="">— Selecionar —</option>
+            {MOCK_EMPRESAS.map(e=><option key={e.id} value={e.id}>{e.name}</option>)}
+          </SelectInput>
+        </Field>
+        <Field label="Coach responsável">
+          <SelectInput value={f.coachId} onChange={v=>set("coachId",v)}>
+            <option value="">— Atribuir depois —</option>
+            {empCoaches.map(c=><option key={c.userId} value={c.userId}>{c.name}</option>)}
+          </SelectInput>
+        </Field>
+        <Field label="Status de acesso" span={2}>
+          <div style={{ display:"flex", gap:6 }}>
+            {[["convite","Aguardando convite"],["ativo","Ativo"],["pausado","Pausado"]].map(([k,l])=>(
+              <button key={k} onClick={()=>set("access",k)} style={{
+                flex:1, height:38, borderRadius:8,
+                border: f.access===k ? `1px solid ${T.cyan}` : `1px solid ${T.border}`,
+                background: f.access===k ? T.cyanSoft : "transparent",
+                color: f.access===k ? T.cyan : T.fg3,
+                fontFamily:T.mono, fontSize:9, fontWeight:900, letterSpacing:"0.20em",
+                textTransform:"uppercase", cursor:"pointer",
+              }}>{l}</button>
+            ))}
+          </div>
+        </Field>
+        <Field span={2} hint="Um link único é gerado e enviado por e-mail. Expira em 72h.">
+          <Btn ghost sm style={{ width:"fit-content" }}><ICopy size={11}/>Gerar convite</Btn>
+        </Field>
+      </div>
+    </ModalShell>
+  );
+}
+
+function CreateCoach({ empId, onClose }) {
+  const [f, setF] = useStE({
+    name:"", email:"", phone:"", empresaId:empId ?? "",
+    permAdjust:true, permSuggest:true,
+    status:"ativo",
+  });
+  const set = (k,v)=>setF(s=>({...s, [k]:v}));
+  return (
+    <ModalShell kicker="SUPER ADMIN / NOVO" title="Criar coach"
+      subtitle="Operador limitado. Vê apenas seus alunos. Não aprova catálogo."
+      onClose={onClose} primaryLabel="Criar e gerar acesso">
+      <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:14 }}>
+        <Field label="Nome" span={2}>
+          <TextInput value={f.name} onChange={v=>set("name",v)} placeholder="Diego Marques"/>
+        </Field>
+        <Field label="E-mail">
+          <TextInput type="email" value={f.email} onChange={v=>set("email",v)} placeholder="[EMAIL_OMITIDO]"/>
+        </Field>
+        <Field label="Telefone">
+          <TextInput value={f.phone} onChange={v=>set("phone",v)} placeholder="+55 11 ..."/>
+        </Field>
+        <Field label="Empresa" span={2}>
+          <SelectInput value={f.empresaId} onChange={v=>set("empresaId",v)}>
+            <option value="">— Selecionar —</option>
+            {MOCK_EMPRESAS.map(e=><option key={e.id} value={e.id}>{e.name}</option>)}
+          </SelectInput>
+        </Field>
+        <Field label="Permissões" span={2}>
+          <div style={{ display:"flex", flexDirection:"column", gap:6 }}>
+            <PermToggle on={f.permAdjust} onClick={()=>set("permAdjust", !f.permAdjust)}>
+              Ajustar treino / dieta dos alunos atribuídos
+            </PermToggle>
+            <PermToggle on={f.permSuggest} onClick={()=>set("permSuggest", !f.permSuggest)}>
+              Sugerir exercícios e alimentos para o catálogo
+            </PermToggle>
+            <PermToggle on={false} disabled>
+              Aprovar exercícios / alimentos <span style={{ color:T.fg4 }}>(restrito ao super admin)</span>
+            </PermToggle>
+            <PermToggle on={false} disabled>
+              Criar / pausar empresa <span style={{ color:T.fg4 }}>(restrito ao super admin)</span>
+            </PermToggle>
+          </div>
+        </Field>
+        <Field label="Status" span={2}>
+          <div style={{ display:"flex", gap:6 }}>
+            {[["ativo","Ativo"],["pausado","Pausado"]].map(([k,l])=>(
+              <button key={k} onClick={()=>set("status",k)} style={{
+                flex:1, height:38, borderRadius:8,
+                border: f.status===k ? `1px solid ${T.cyan}` : `1px solid ${T.border}`,
+                background: f.status===k ? T.cyanSoft : "transparent",
+                color: f.status===k ? T.cyan : T.fg3,
+                fontFamily:T.mono, fontSize:9, fontWeight:900, letterSpacing:"0.20em",
+                textTransform:"uppercase", cursor:"pointer",
+              }}>{l}</button>
+            ))}
+          </div>
+        </Field>
+      </div>
+    </ModalShell>
+  );
+}
+
+function PermToggle({ on, onClick, disabled, children }) {
+  return (
+    <button onClick={disabled ? undefined : onClick} style={{
+      display:"flex", alignItems:"center", gap:12,
+      padding:"10px 14px", borderRadius:10,
+      background: disabled ? "rgba(0,0,0,0.20)" : on ? T.cyanSoft : "rgba(0,0,0,0.30)",
+      border: `1px solid ${on && !disabled ? T.cyanLine : T.border}`,
+      cursor: disabled ? "not-allowed" : "pointer",
+      opacity: disabled ? 0.55 : 1,
+      textAlign:"left",
+    }}>
+      <span style={{
+        width:18, height:18, borderRadius:5, flexShrink:0,
+        background: on && !disabled ? T.cyan : "transparent",
+        border:`1px solid ${on && !disabled ? T.cyan : T.fg4}`,
+        display:"grid", placeItems:"center",
+        color:"#04131e",
+      }}>{on && !disabled ? <ICheck size={11} sw={3}/> : null}</span>
+      <span style={{ fontFamily:T.mono, fontSize:11, color: on && !disabled ? T.fg : T.fg2 }}>
+        {children}
+      </span>
+    </button>
+  );
+}
+
+Object.assign(window, { EmpresaDrawer, CreateModal });
+
+===== FIM: design_handoff_guto_coach_panel/sala-empresa.jsx =====
+
+===== ARQUIVO ORIGINAL: design_handoff_guto_coach_panel/sala-screens.jsx =====
+SHA256 do original: 34d6928de121e0fdfc3ef6387849fab1ee97b64ce9e8d19876f469023f107766
+Emails omitidos: 0
+
+// GUTO Sala de Controle — Screens
+// Hoje · Empresas · Alunos · Coaches · Treinos · Dietas · Aprovações · Arena · Logs
+
+const { useState: useSc, useMemo: useMSc, useContext: useCtxSc } = React;
+
+/* ── Risk pill helpers ───────────────────────────────────────────────────── */
+function RiskPill({ student }) {
+  const r = calcRisk(student);
+  const map = {
+    ok:        { tone:"ok",      label:"EM DIA"    },
+    atencao:   { tone:"warn",    label:"ATENÇÃO"   },
+    critico:   { tone:"bad",     label:"CRÍTICO"   },
+    "sem-sinal":{ tone:"mute",   label:"SEM SINAL" },
+    pausado:   { tone:"neutral", label:"PAUSADO"   },
+  };
+  const { tone, label } = map[r] ?? map.pausado;
+  return <Pill tone={tone}>{label}</Pill>;
+}
+function SubPill({ status }) {
+  const map = { active:"ok", paused:"mute", overdue:"bad", cancelled:"neutral", trial:"warn" };
+  return <Pill tone={map[status]??'neutral'}>{subLabel(status)}</Pill>;
+}
+
+/* ── StatCard ────────────────────────────────────────────────────────────── */
+function StatCard({ icon, label, value, sub, tone="cyan", onClick }) {
+  const colors = { cyan:T.cyan, ok:T.ok, warn:T.warn, bad:T.bad };
+  const softs  = { cyan:T.cyanSoft, ok:T.okS, warn:T.warnS, bad:T.badS };
+  const c = colors[tone], s = softs[tone];
+  return (
+    <button onClick={onClick} style={{
+      background: s, border:`1px solid ${c}28`,
+      borderRadius:16, padding:"18px 18px 16px",
+      textAlign:"left", cursor: onClick ? "pointer" : "default",
+      flex:1, minWidth:160,
+    }}>
+      <div style={{ display:"flex", alignItems:"center", gap:8, color:`${c}99`, marginBottom:10 }}>
+        {icon}
+        <span style={{ fontFamily:T.mono, fontSize:9, fontWeight:900, letterSpacing:"0.24em", textTransform:"uppercase" }}>
+          {label}
+        </span>
+      </div>
+      <div style={{ fontFamily:T.mono, fontSize:32, fontWeight:900, color:c, lineHeight:1 }}>{value}</div>
+      {sub && <div style={{ fontFamily:T.mono, fontSize:10, color:`${c}70`, marginTop:6 }}>{sub}</div>}
+    </button>
+  );
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   HOJE
+══════════════════════════════════════════════════════════════════════════ */
+function HojeScreen() {
+  const ctx = useCtxSc(window.PanelCtx);
+  const today = new Date().toISOString().split("T")[0];
+  const stats = useMSc(() => {
+    const ativos = MOCK_STUDENTS.filter(s=>s.active && !s.archived);
+    return {
+      ativos,
+      validatedToday: ativos.filter(s=>s.lastValidationAt?.startsWith(today)),
+      criticos: ativos.filter(s=>calcRisk(s)==="critico"),
+      atencao:  ativos.filter(s=>calcRisk(s)==="atencao"),
+      semSinal: ativos.filter(s=>calcRisk(s)==="sem-sinal"),
+    };
+  }, [today]);
+  const priority = useMSc(() => [...stats.criticos, ...stats.atencao, ...stats.semSinal].slice(0, 8), [stats]);
+  const empresasAtivas = MOCK_EMPRESAS.filter(e=>e.status==="active" || e.status==="trial");
+
+  return (
+    <div style={{ padding:"24px 28px", display:"flex", flexDirection:"column", gap:24 }}>
+      {/* Stat cards */}
+      <div style={{ display:"grid", gridTemplateColumns:"repeat(5,1fr)", gap:12 }}>
+        <StatCard icon={<IBuilding size={14}/>} label="Empresas" value={empresasAtivas.length} sub={`${MOCK_EMPRESAS.length} cadastradas`} tone="cyan" onClick={()=>ctx.setActiveScreen("empresas")}/>
+        <StatCard icon={<IUsers size={14}/>}    label="Ativos"   value={stats.ativos.length} sub="alunos com acesso" tone="cyan" onClick={()=>ctx.setActiveScreen("alunos")}/>
+        <StatCard icon={<ICheck size={14}/>}    label="Treinos hoje" value={stats.validatedToday.length} sub="validações no dia" tone="ok"/>
+        <StatCard icon={<IZap size={14}/>}      label="Críticos" value={stats.criticos.length} sub="7+ dias parado" tone="bad" onClick={()=>ctx.setActiveScreen("alunos")}/>
+        <StatCard icon={<IGavel size={14}/>}    label="Pendentes" value={SYS_TELEMETRY.pendingTotal} sub="exercícios + alimentos" tone="warn" onClick={()=>ctx.setActiveScreen("aprovacoes")}/>
+      </div>
+
+      {/* Two columns: priority + empresas */}
+      <div style={{ display:"grid", gridTemplateColumns:"1.3fr 1fr", gap:18 }}>
+        <div>
+          <SectionTitle action={priority.length > 6 &&
+            <Btn ghost sm onClick={()=>ctx.setActiveScreen("alunos")}>Ver todos</Btn>}>
+            ALUNOS QUE PRECISAM DE ATENÇÃO
+          </SectionTitle>
+          {priority.length === 0 ? (
+            <Plate style={{ padding:"48px 24px", textAlign:"center" }}>
+              <ICheck size={28} style={{ color:T.ok, margin:"0 auto 12px" }}/>
+              <div style={{ fontFamily:T.mono, fontSize:12, color:T.fg2 }}>Todos em dia.</div>
+            </Plate>
+          ) : (
+            <div style={{ display:"flex", flexDirection:"column", gap:6 }}>
+              {priority.map(s=>(
+                <button key={s.id} onClick={()=>ctx.openStudent(s)}
+                  style={{
+                    display:"flex", alignItems:"center", justifyContent:"space-between",
+                    gap:12, padding:"12px 16px",
+                    background:T.panel, border:`1px solid ${T.border}`,
+                    borderRadius:10, cursor:"pointer", textAlign:"left",
+                  }}>
+                  <div style={{ flex:1, minWidth:0 }}>
+                    <div style={{ fontFamily:T.mono, fontSize:12, fontWeight:700, color:T.fg, marginBottom:3 }}>{s.name}</div>
+                    <div style={{ fontFamily:T.mono, fontSize:9, color:T.fg3 }}>
+                      {s.lastValidationAt ? `último treino ${relativeTime(s.lastValidationAt)}` : "sem sinal"}
+                    </div>
+                  </div>
+                  <div style={{ display:"flex", alignItems:"center", gap:10, flexShrink:0 }}>
+                    <span style={{ fontFamily:T.mono, fontSize:10, color:T.fg3 }}>{s.weeklyXp} XP</span>
+                    <RiskPill student={s}/>
+                    <IChevR size={14} style={{ color:T.fg4 }}/>
+                  </div>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div>
+          <SectionTitle action={<Btn ghost sm onClick={()=>ctx.setActiveScreen("empresas")}>Ver todas</Btn>}>
+            EMPRESAS ATIVAS
+          </SectionTitle>
+          <div style={{ display:"flex", flexDirection:"column", gap:6 }}>
+            {empresasAtivas.slice(0,5).map(e=>(
+              <button key={e.id} onClick={()=>ctx.openEmpresa(e)}
+                style={{
+                  display:"grid", gridTemplateColumns:"1fr auto auto",
+                  alignItems:"center", gap:12, padding:"12px 16px",
+                  background:T.panel, border:`1px solid ${T.border}`,
+                  borderRadius:10, cursor:"pointer", textAlign:"left",
+                }}>
+                <div>
+                  <div style={{ fontFamily:T.mono, fontSize:12, fontWeight:700, color:T.fg, marginBottom:2 }}>{e.name}</div>
+                  <div style={{ fontFamily:T.mono, fontSize:9, color:T.fg3 }}>
+                    {e.usage.students}/{e.maxStudents} alunos · {e.usage.coaches}/{e.maxCoaches} coaches
+                  </div>
+                </div>
+                <Pill tone={empresaStatusTone(e.status)}>{empresaStatusLabel(e.status)}</Pill>
+                <IChevR size={14} style={{ color:T.fg4 }}/>
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   EMPRESAS
+══════════════════════════════════════════════════════════════════════════ */
+function EmpresasScreen() {
+  const ctx = useCtxSc(window.PanelCtx);
+  const [search, setSearch] = useSc("");
+  const [filter, setFilter] = useSc("todas");
+
+  const list = useMSc(()=>{
+    let l = [...MOCK_EMPRESAS];
+    if (filter !== "todas") l = l.filter(e=>e.status === filter);
+    if (search) {
+      const q = search.toLowerCase();
+      l = l.filter(e=>e.name.toLowerCase().includes(q)||e.responsible.toLowerCase().includes(q));
+    }
+    return l;
+  }, [search, filter]);
+
+  const FILTERS = [
+    { id:"todas",   label:"Todas" },
+    { id:"active",  label:"Ativas" },
+    { id:"trial",   label:"Teste" },
+    { id:"paused",  label:"Pausadas" },
+    { id:"overdue", label:"Vencidas" },
+  ];
+
+  return (
+    <div style={{ padding:"24px 28px" }}>
+      <div style={{ display:"flex", gap:12, alignItems:"center", flexWrap:"wrap", marginBottom:18 }}>
+        <SearchBox value={search} onChange={setSearch} placeholder="Buscar empresa…"/>
+        <div style={{ display:"flex", gap:6 }}>
+          {FILTERS.map(f=>(
+            <button key={f.id} onClick={()=>setFilter(f.id)} style={{
+              height:34, padding:"0 14px", borderRadius:999,
+              border: filter===f.id ? `1px solid ${T.cyan}` : `1px solid ${T.border}`,
+              background: filter===f.id ? T.cyan : "transparent",
+              color: filter===f.id ? "#04131e" : T.fg3,
+              fontFamily:T.mono, fontSize:9, fontWeight:900, letterSpacing:"0.18em",
+              textTransform:"uppercase", cursor:"pointer",
+            }}>{f.label}</button>
+          ))}
+        </div>
+      </div>
+
+      {/* Header row */}
+      <div style={{
+        display:"grid",
+        gridTemplateColumns:"minmax(180px,2fr) 110px 80px 90px 90px 110px auto",
+        gap:14, padding:"0 18px 8px",
+        fontFamily:T.mono, fontSize:8, color:T.fg4,
+        letterSpacing:"0.24em", textTransform:"uppercase",
+      }}>
+        <span>EMPRESA / RESPONSÁVEL</span>
+        <span>STATUS</span>
+        <span>PLANO</span>
+        <span>ALUNOS</span>
+        <span>COACHES</span>
+        <span>ÚLT. ATIV.</span>
+        <span></span>
+      </div>
+
+      <div style={{ display:"flex", flexDirection:"column", gap:6 }}>
+        {list.map(e=>(
+          <button key={e.id} onClick={()=>ctx.openEmpresa(e)}
+            style={{
+              display:"grid",
+              gridTemplateColumns:"minmax(180px,2fr) 110px 80px 90px 90px 110px auto",
+              alignItems:"center", gap:14, padding:"14px 18px",
+              background:T.panel, border:`1px solid ${T.border}`,
+              borderRadius:12, cursor:"pointer", textAlign:"left",
+            }}>
+            <div style={{ minWidth:0 }}>
+              <div style={{ fontFamily:T.mono, fontSize:13, fontWeight:700, color:T.fg, marginBottom:3,
+                whiteSpace:"nowrap", overflow:"hidden", textOverflow:"ellipsis" }}>
+                {e.name}
+              </div>
+              <div style={{ fontFamily:T.mono, fontSize:10, color:T.fg3,
+                whiteSpace:"nowrap", overflow:"hidden", textOverflow:"ellipsis" }}>
+                {e.responsible} · {e.country}
+              </div>
+            </div>
+            <Pill tone={empresaStatusTone(e.status)}>{empresaStatusLabel(e.status)}</Pill>
+            <span style={{ fontFamily:T.mono, fontSize:10, color:T.fg2, fontWeight:900, letterSpacing:"0.16em" }}>
+              {planLabel(e.plan)}
+            </span>
+            <UsageBar value={e.usage.students} max={e.maxStudents}/>
+            <UsageBar value={e.usage.coaches}  max={e.maxCoaches}/>
+            <span style={{ fontFamily:T.mono, fontSize:10, color:T.fg3 }}>{relativeTime(e.lastActivityAt)}</span>
+            <span style={{
+              padding:"6px 10px", borderRadius:8,
+              border:`1px solid ${T.cyanLine}`, background:T.cyanSoft,
+              fontFamily:T.mono, fontSize:9, fontWeight:900, letterSpacing:"0.18em",
+              color:T.cyan, textTransform:"uppercase",
+            }}>Abrir ›</span>
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function UsageBar({ value, max }) {
+  const pct = Math.min(100, max ? (value/max)*100 : 0);
+  const tone = pct >= 95 ? T.bad : pct >= 80 ? T.warn : T.cyan;
+  return (
+    <div>
+      <div style={{ fontFamily:T.mono, fontSize:11, fontWeight:700, color:T.fg, marginBottom:4 }}>
+        {value}<span style={{ color:T.fg4 }}>/{max}</span>
+      </div>
+      <div style={{ height:3, background:"rgba(0,0,0,0.4)", borderRadius:99, overflow:"hidden" }}>
+        <div style={{ width:`${pct}%`, height:"100%", background:tone, boxShadow:`0 0 6px ${tone}` }}/>
+      </div>
+    </div>
+  );
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   ALUNOS
+══════════════════════════════════════════════════════════════════════════ */
+function AlunosScreen() {
+  const ctx = useCtxSc(window.PanelCtx);
+  const [search, setSearch] = useSc("");
+  const [filter, setFilter] = useSc("ativos");
+  const [coachF, setCoachF] = useSc("");
+  const [empF, setEmpF]     = useSc("");
+
+  const list = useMSc(()=>{
+    let s = [...MOCK_STUDENTS];
+    if (filter==="ativos")    s = s.filter(x=>x.active && !x.archived);
+    if (filter==="pausados")  s = s.filter(x=>!x.active && !x.archived);
+    if (filter==="arquivados")s = s.filter(x=>x.archived);
+    if (coachF) s = s.filter(x=>x.coachId===coachF);
+    if (empF) {
+      const ids = new Set(studentsForEmpresa(empF).map(x=>x.id));
+      s = s.filter(x=>ids.has(x.id));
+    }
+    if (search) {
+      const q = search.toLowerCase();
+      s = s.filter(x=>x.name.toLowerCase().includes(q)||x.email.toLowerCase().includes(q));
+    }
+    return s;
+  }, [search, filter, coachF, empF]);
+
+  return (
+    <div style={{ padding:"24px 28px" }}>
+      <div style={{ display:"flex", gap:10, alignItems:"center", flexWrap:"wrap", marginBottom:16 }}>
+        <SearchBox value={search} onChange={setSearch}/>
+        <div style={{ display:"flex", gap:6 }}>
+          {["ativos","pausados","arquivados","todos"].map(f=>(
+            <button key={f} onClick={()=>setFilter(f)} style={{
+              height:34, padding:"0 14px", borderRadius:999,
+              border: filter===f ? `1px solid ${T.cyan}` : `1px solid ${T.border}`,
+              background: filter===f ? T.cyan : "transparent",
+              color: filter===f ? "#04131e" : T.fg3,
+              fontFamily:T.mono, fontSize:9, fontWeight:900, letterSpacing:"0.18em",
+              textTransform:"uppercase", cursor:"pointer",
+            }}>{f}</button>
+          ))}
+        </div>
+        <SelectInput value={empF} onChange={setEmpF}>
+          <option value="">Todas as empresas</option>
+          {MOCK_EMPRESAS.map(e=><option key={e.id} value={e.id}>{e.name}</option>)}
+        </SelectInput>
+        <SelectInput value={coachF} onChange={setCoachF}>
+          <option value="">Todos os coaches</option>
+          {MOCK_COACHES.map(c=><option key={c.userId} value={c.userId}>{c.name}</option>)}
+        </SelectInput>
+      </div>
+
+      <div style={{ display:"flex", flexDirection:"column", gap:6 }}>
+        {list.map(s=>(
+          <button key={s.id} onClick={()=>ctx.openStudent(s)}
+            style={{
+              display:"grid",
+              gridTemplateColumns:"minmax(180px,2fr) 100px 110px 90px 80px 80px 80px auto",
+              alignItems:"center", gap:14, padding:"14px 18px",
+              background:T.panel, border:`1px solid ${T.border}`,
+              borderRadius:12, cursor:"pointer", textAlign:"left",
+            }}>
+            <div style={{ minWidth:0 }}>
+              <div style={{ fontFamily:T.mono, fontSize:13, fontWeight:700, color:T.fg,
+                whiteSpace:"nowrap", overflow:"hidden", textOverflow:"ellipsis", marginBottom:2 }}>{s.name}</div>
+              <div style={{ fontFamily:T.mono, fontSize:10, color:T.fg3,
+                whiteSpace:"nowrap", overflow:"hidden", textOverflow:"ellipsis" }}>{s.email}</div>
+            </div>
+            <RiskPill student={s}/>
+            <div style={{ fontFamily:T.mono, fontSize:10, color:T.fg2, whiteSpace:"nowrap" }}>{coachName(s.coachId)}</div>
+            <div style={{ fontFamily:T.mono, fontSize:11, color:T.cyan, fontWeight:700 }}>{s.weeklyXp} XP</div>
+            <div style={{ fontFamily:T.mono, fontSize:10, color:T.fg3 }}>{relativeTime(s.lastValidationAt)}</div>
+            <SubPill status={s.subscriptionStatus}/>
+            <div style={{ fontFamily:T.mono, fontSize:11, color:T.fg3 }}>{avatarLabel(s.avatarStage)}</div>
+            <IChevR size={14} style={{ color:T.fg4 }}/>
+          </button>
+        ))}
+        {!list.length && (
+          <Plate style={{ padding:"48px 24px", textAlign:"center" }}>
+            <div style={{ fontFamily:T.mono, fontSize:12, color:T.fg3 }}>Nenhum aluno encontrado.</div>
+          </Plate>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   COACHES
+══════════════════════════════════════════════════════════════════════════ */
+function CoachesScreen() {
+  const ctx = useCtxSc(window.PanelCtx);
+  return (
+    <div style={{ padding:"24px 28px", display:"flex", flexDirection:"column", gap:10 }}>
+      {/* Permissions matrix banner */}
+      <Plate dp style={{ padding:"16px 20px", marginBottom:6 }}>
+        <Kicker cyan style={{ display:"block", marginBottom:10 }}>PERMISSÕES DO COACH (OPERADOR LIMITADO)</Kicker>
+        <div style={{ display:"grid", gridTemplateColumns:"repeat(2,1fr)", gap:8,
+          fontFamily:T.mono, fontSize:10, color:T.fg2 }}>
+          <PermLine ok>Ver alunos atribuídos</PermLine>
+          <PermLine ok>Sugerir exercício / alimento</PermLine>
+          <PermLine ok>Ajustar treino / dieta (se permitido)</PermLine>
+          <PermLine no>Aprovar exercício / alimento</PermLine>
+          <PermLine no>Criar empresa</PermLine>
+          <PermLine no>Controlar outros coaches</PermLine>
+        </div>
+      </Plate>
+
+      {MOCK_COACHES.map(coach=>{
+        const empName = MOCK_EMPRESAS.find(e=>coachesForEmpresa(e.id).some(c=>c.userId===coach.userId))?.name ?? "—";
+        const stCount = MOCK_STUDENTS.filter(s=>s.coachId===coach.userId).length;
+        return (
+          <Plate key={coach.userId} style={{ padding:"16px 20px" }}>
+            <div style={{ display:"flex", alignItems:"center", justifyContent:"space-between", gap:16 }}>
+              <div style={{ display:"flex", alignItems:"center", gap:14, flex:1, minWidth:0 }}>
+                <div style={{
+                  width:40, height:40, borderRadius:10,
+                  background:T.cyanSoft, border:`1px solid ${T.cyanLine}`,
+                  display:"grid", placeItems:"center", color:T.cyan,
+                  flexShrink:0,
+                }}><IShield size={16}/></div>
+                <div style={{ minWidth:0 }}>
+                  <div style={{ fontFamily:T.mono, fontSize:13, fontWeight:900, color:T.fg, marginBottom:3 }}>
+                    {coach.name}
+                  </div>
+                  <div style={{ fontFamily:T.mono, fontSize:10, color:T.fg3 }}>
+                    {coach.email} · {empName}
+                  </div>
+                </div>
+              </div>
+              <div style={{ display:"flex", alignItems:"center", gap:14 }}>
+                <div style={{ textAlign:"right" }}>
+                  <div style={{ fontFamily:T.mono, fontSize:9, color:T.fg4, letterSpacing:"0.20em" }}>ALUNOS</div>
+                  <div style={{ fontFamily:T.mono, fontSize:14, fontWeight:900, color:T.cyan }}>{stCount}</div>
+                </div>
+                <Pill tone={coach.active ? "ok" : "mute"}>{coach.active ? "ATIVO" : "PAUSADO"}</Pill>
+                <Btn ghost sm onClick={()=>{}}>{coach.active ? "Pausar" : "Ativar"}</Btn>
+                <Btn danger sm onClick={()=>{}}><ITrash size={12}/></Btn>
+              </div>
+            </div>
+          </Plate>
+        );
+      })}
+    </div>
+  );
+}
+
+function PermLine({ children, ok, no }) {
+  return (
+    <div style={{ display:"flex", alignItems:"center", gap:8 }}>
+      <span style={{
+        width:14, height:14, borderRadius:4, display:"grid", placeItems:"center",
+        background: ok ? T.okS : T.badS,
+        color: ok ? T.ok : T.bad,
+        border:`1px solid ${ok ? "rgba(74,222,128,0.30)" : "rgba(248,113,113,0.30)"}`,
+      }}>{ok ? <ICheck size={9}/> : <IX size={9}/>}</span>
+      <span style={{ color: no ? T.fg3 : T.fg2, textDecoration: no ? "line-through" : "none" }}>{children}</span>
+    </div>
+  );
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   TREINOS / DIETAS — fila editorial
+══════════════════════════════════════════════════════════════════════════ */
+function QueueScreen({ mode }) {
+  const ctx = useCtxSc(window.PanelCtx);
+  const [qf, setQf] = useSc("todos");
+  const ativos = useMSc(()=>MOCK_STUDENTS.filter(s=>s.active && !s.archived), []);
+  const sorted = useMSc(()=>{
+    const order = { critico:0, atencao:1, "sem-sinal":2, ok:3, pausado:4 };
+    const list = qf==="todos" ? ativos : ativos.filter(s=>calcRisk(s)===qf);
+    return [...list].sort((a,b)=>(order[calcRisk(a)]??9)-(order[calcRisk(b)]??9));
+  }, [ativos, qf]);
+  const counts = useMSc(()=>({
+    critico:   ativos.filter(s=>calcRisk(s)==="critico").length,
+    atencao:   ativos.filter(s=>calcRisk(s)==="atencao").length,
+    "sem-sinal":ativos.filter(s=>calcRisk(s)==="sem-sinal").length,
+  }), [ativos]);
+  const FILTERS = [
+    { id:"todos", label:"Todos" },
+    { id:"critico",   label:"Críticos",  count:counts.critico },
+    { id:"atencao",   label:"Atenção",   count:counts.atencao },
+    { id:"sem-sinal", label:"Sem sinal", count:counts["sem-sinal"] },
+  ];
+  const tab = mode === "treino" ? "treino" : "dieta";
+  const actionLabel = mode === "treino" ? "Editar treino" : "Editar dieta";
+
+  return (
+    <div style={{ padding:"24px 28px" }}>
+      <p style={{ fontFamily:T.mono, fontSize:11, color:T.fg3, marginBottom:14 }}>
+        Alunos ordenados por urgência. Super admin pode editar direto. GUTO pode gerar/atualizar.
+      </p>
+      <div style={{ display:"flex", gap:8, marginBottom:16, flexWrap:"wrap", alignItems:"center" }}>
+        {FILTERS.map(({ id, label, count })=>(
+          <button key={id} onClick={()=>setQf(id)} style={{
+            height:32, padding:"0 14px", borderRadius:999, cursor:"pointer",
+            border: qf===id ? `1px solid ${T.cyan}` : `1px solid ${T.border}`,
+            background: qf===id ? T.cyan : "transparent",
+            color: qf===id ? "#04131e" : T.fg3,
+            fontFamily:T.mono, fontSize:9, fontWeight:900, letterSpacing:"0.18em", textTransform:"uppercase",
+            display:"flex", alignItems:"center", gap:6,
+          }}>
+            {label}
+            {count>0 && <span style={{
+              background: qf===id ? "rgba(4,19,30,0.3)" : T.cyanSoft,
+              color: qf===id ? "#04131e" : T.cyan,
+              borderRadius:999, padding:"1px 6px", fontSize:8,
+            }}>{count}</span>}
+          </button>
+        ))}
+        <div style={{ flex:1 }}/>
+        <Btn ghost sm onClick={()=>{}}><IBolt size={12}/>Gerar com GUTO</Btn>
+      </div>
+      <div style={{ display:"flex", flexDirection:"column", gap:8 }}>
+        {sorted.map(s=>(
+          <button key={s.id} onClick={()=>ctx.openStudent(s, tab)}
+            style={{
+              display:"flex", alignItems:"center", justifyContent:"space-between",
+              gap:16, padding:"14px 18px",
+              background:T.panel, border:`1px solid ${T.border}`,
+              borderRadius:12, cursor:"pointer", textAlign:"left",
+            }}>
+            <div style={{ flex:1, minWidth:0 }}>
+              <div style={{ display:"flex", alignItems:"center", gap:10, marginBottom:4 }}>
+                <span style={{ fontFamily:T.mono, fontSize:13, fontWeight:700, color:T.fg }}>{s.name}</span>
+                <RiskPill student={s}/>
+              </div>
+              <span style={{ fontFamily:T.mono, fontSize:10, color:T.fg3 }}>
+                {s.lastValidationAt ? `última validação ${relativeTime(s.lastValidationAt)}` : "sem sinal"}
+                {" · "}{coachName(s.coachId)}
+              </span>
+            </div>
+            <div style={{ display:"flex", alignItems:"center", gap:14, flexShrink:0 }}>
+              <span style={{ fontFamily:T.mono, fontSize:10, color:T.fg3 }}>
+                {mode==="treino" ? s.weeklyXp : s.monthlyXp} XP
+              </span>
+              <span style={{
+                padding:"6px 12px", borderRadius:8,
+                border:`1px solid ${T.cyanLine}`, background:T.cyanSoft,
+                fontFamily:T.mono, fontSize:9, fontWeight:900, letterSpacing:"0.18em",
+                color:T.cyan, textTransform:"uppercase",
+              }}>{actionLabel} ›</span>
+            </div>
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   APROVAÇÕES — exercícios + alimentos
+══════════════════════════════════════════════════════════════════════════ */
+function AprovacoesScreen() {
+  const [tab, setTab] = useSc("ex");
+  const [items, setItems] = useSc({ ex: MOCK_EX_PENDING, fd: MOCK_FOOD_PENDING });
+  const [toast, setToast] = useSc(null);
+
+  function decide(kind, id, decision) {
+    setItems(prev => ({
+      ...prev,
+      [kind]: prev[kind].map(it => it.id === id ? { ...it, status: decision } : it),
+    }));
+    setToast({ kind, decision });
+    setTimeout(()=>setToast(null), 2400);
+  }
+
+  const exPending = items.ex.filter(i=>i.status==="pendente").length;
+  const fdPending = items.fd.filter(i=>i.status==="pendente").length;
+
+  return (
+    <div style={{ padding:"24px 28px" }}>
+      <Plate dp style={{ padding:"14px 18px", marginBottom:18,
+        background:"linear-gradient(90deg, rgba(82,231,255,0.08) 0%, rgba(82,231,255,0.02) 60%)" }}>
+        <div style={{ display:"flex", alignItems:"center", gap:12 }}>
+          <span style={{ color:T.cyan }}><IGavel size={18}/></span>
+          <div style={{ flex:1 }}>
+            <div style={{ fontFamily:T.mono, fontSize:11, fontWeight:900, color:T.fg, marginBottom:3 }}>
+              Apenas o super admin aprova. Coaches só sugerem.
+            </div>
+            <div style={{ fontFamily:T.mono, fontSize:10, color:T.fg3 }}>
+              Itens aprovados entram no catálogo do GUTO e podem ser usados em treinos / dietas futuros.
+            </div>
+          </div>
+        </div>
+      </Plate>
+
+      <div style={{ display:"flex", gap:6, marginBottom:14 }}>
+        {[
+          { id:"ex", label:"Exercícios pendentes", count:exPending },
+          { id:"fd", label:"Alimentos pendentes",  count:fdPending },
+        ].map(t=>(
+          <button key={t.id} onClick={()=>setTab(t.id)} style={{
+            height:38, padding:"0 16px", borderRadius:10, cursor:"pointer",
+            background: tab===t.id ? T.cyanSoft : "transparent",
+            border:`1px solid ${tab===t.id ? T.cyanLine : T.border}`,
+            color: tab===t.id ? T.cyan : T.fg2,
+            fontFamily:T.mono, fontSize:10, fontWeight:900, letterSpacing:"0.18em", textTransform:"uppercase",
+            display:"flex", alignItems:"center", gap:8,
+          }}>
+            {t.label}
+            <span style={{
+              background: tab===t.id ? T.cyan : "rgba(232,244,255,0.10)",
+              color: tab===t.id ? "#04131e" : T.fg2,
+              borderRadius:999, padding:"1px 7px", fontSize:9, fontWeight:900,
+            }}>{t.count}</span>
+          </button>
+        ))}
+      </div>
+
+      {tab === "ex" && (
+        <div style={{ display:"flex", flexDirection:"column", gap:10 }}>
+          {items.ex.map(it=><ExerciseCard key={it.id} item={it} onDecide={(d)=>decide("ex", it.id, d)}/>)}
+        </div>
+      )}
+      {tab === "fd" && (
+        <div style={{ display:"flex", flexDirection:"column", gap:10 }}>
+          {items.fd.map(it=><FoodCard key={it.id} item={it} onDecide={(d)=>decide("fd", it.id, d)}/>)}
+        </div>
+      )}
+
+      {toast && (
+        <div style={{
+          position:"fixed", bottom:24, left:"50%", transform:"translateX(-50%)",
+          padding:"12px 18px", borderRadius:999,
+          background: toast.decision==="aprovado" ? T.okS : T.badS,
+          border:`1px solid ${toast.decision==="aprovado" ? "rgba(74,222,128,0.4)" : "rgba(248,113,113,0.4)"}`,
+          color: toast.decision==="aprovado" ? T.ok : T.bad,
+          fontFamily:T.mono, fontSize:10, fontWeight:900, letterSpacing:"0.18em", textTransform:"uppercase",
+          display:"flex", alignItems:"center", gap:10, zIndex:80,
+          backdropFilter:"blur(10px)",
+        }}>
+          {toast.decision==="aprovado" ? <ICheck size={14}/> : <IX size={14}/>}
+          {toast.decision==="aprovado"
+            ? `${toast.kind==="ex"?"Exercício":"Alimento"} entrou no catálogo do GUTO`
+            : `${toast.kind==="ex"?"Exercício":"Alimento"} rejeitado`}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function StatusStamp({ status }) {
+  if (status === "aprovado") return (
+    <div style={{ display:"flex", alignItems:"center", gap:6,
+      color:T.ok, fontFamily:T.mono, fontSize:9, fontWeight:900,
+      letterSpacing:"0.20em", textTransform:"uppercase",
+    }}>
+      <ICheck size={11}/>NO CATÁLOGO GUTO
+    </div>
+  );
+  if (status === "rejeitado") return <Pill tone="bad">REJEITADO</Pill>;
+  return <Pill tone="warn">PENDENTE</Pill>;
+}
+
+function ExerciseCard({ item, onDecide }) {
+  const decided = item.status !== "pendente";
+  return (
+    <Plate style={{
+      padding:"18px 20px", opacity: decided ? 0.7 : 1,
+      borderColor: item.status==="aprovado" ? "rgba(74,222,128,0.25)"
+                : item.status==="rejeitado" ? "rgba(248,113,113,0.25)" : T.border,
+    }}>
+      <div style={{ display:"grid", gridTemplateColumns:"180px 1fr auto", gap:18, alignItems:"flex-start" }}>
+        {/* Video preview */}
+        <div style={{
+          width:180, height:120, borderRadius:10, position:"relative",
+          background: "linear-gradient(135deg, rgba(82,231,255,0.10) 0%, rgba(82,231,255,0.02) 100%)",
+          border:`1px solid ${T.border}`,
+          overflow:"hidden",
+          backgroundImage: "repeating-linear-gradient(45deg, rgba(82,231,255,0.04) 0 8px, transparent 8px 16px)",
+        }}>
+          <div style={{
+            position:"absolute", inset:0, display:"grid", placeItems:"center",
+            color:T.cyan,
+          }}>
+            <div style={{
+              width:46, height:46, borderRadius:999,
+              background:T.cyanSoft, border:`1px solid ${T.cyanLine}`,
+              display:"grid", placeItems:"center",
+              boxShadow:"0 0 18px rgba(82,231,255,0.4)",
+            }}><IPlay size={16}/></div>
+          </div>
+          <div style={{
+            position:"absolute", bottom:6, right:6,
+            padding:"2px 6px", borderRadius:4,
+            background:"rgba(0,0,0,0.7)",
+            fontFamily:T.mono, fontSize:9, color:T.fg, fontWeight:900,
+          }}>{item.durationSec}s</div>
+          <div style={{
+            position:"absolute", top:6, left:6,
+            padding:"2px 6px", borderRadius:4,
+            background:"rgba(0,0,0,0.7)",
+            fontFamily:T.mono, fontSize:8, color:T.fg3, fontWeight:900,
+            letterSpacing:"0.20em",
+          }}>720P · MP4 · MUTE</div>
+        </div>
+
+        {/* Meta */}
+        <div style={{ minWidth:0 }}>
+          <div style={{ display:"flex", alignItems:"center", gap:10, marginBottom:8 }}>
+            <span style={{ fontFamily:T.mono, fontSize:14, fontWeight:900, color:T.fg }}>{item.name}</span>
+            <StatusStamp status={item.status}/>
+          </div>
+          <div style={{ display:"grid", gridTemplateColumns:"repeat(4,1fr)", gap:10, marginBottom:10 }}>
+            <Mini label="Grupo"      value={item.muscle}/>
+            <Mini label="Equipam."   value={item.equipment}/>
+            <Mini label="Local"      value={locationLabel(item.location)}/>
+            <Mini label="Submetido"  value={`${relativeTime(item.submittedAt)} · ${coachName(item.submittedBy)}`}/>
+          </div>
+          <div style={{
+            fontFamily:T.mono, fontSize:9, color:T.fg3,
+            background:"rgba(0,0,0,0.30)", border:`1px solid ${T.border}`,
+            borderRadius:8, padding:"8px 12px", letterSpacing:"0.10em",
+          }}>
+            <span style={{ color:T.fg4 }}>ARQUIVO ›</span> {item.filename} · {item.sizeMb.toFixed(1)}MB · sem áudio · ≤15s · ≤720p · ≤12MB · slug-lower-case
+          </div>
+        </div>
+
+        {/* Actions */}
+        {!decided && (
+          <div style={{ display:"flex", flexDirection:"column", gap:6, minWidth:140 }}>
+            <Btn cyan sm onClick={()=>onDecide("aprovado")}><ICheck size={11}/>Aprovar</Btn>
+            <Btn ghost sm onClick={()=>{}}>Editar antes</Btn>
+            <Btn danger sm onClick={()=>onDecide("rejeitado")}><IX size={11}/>Rejeitar</Btn>
+          </div>
+        )}
+        {decided && (
+          <div style={{ display:"flex", alignItems:"center", justifyContent:"flex-end", minWidth:140 }}>
+            <Btn ghost sm onClick={()=>{}}>Reabrir</Btn>
+          </div>
+        )}
+      </div>
+    </Plate>
+  );
+}
+
+function Mini({ label, value }) {
+  return (
+    <div style={{ background:"rgba(0,0,0,0.20)", borderRadius:8, padding:"8px 10px", minWidth:0 }}>
+      <div style={{ fontFamily:T.mono, fontSize:8, color:T.fg4, letterSpacing:"0.22em",
+        textTransform:"uppercase", marginBottom:3 }}>{label}</div>
+      <div style={{ fontFamily:T.mono, fontSize:11, color:T.fg, fontWeight:700,
+        whiteSpace:"nowrap", overflow:"hidden", textOverflow:"ellipsis" }}>{value}</div>
+    </div>
+  );
+}
+
+function FoodCard({ item, onDecide }) {
+  const decided = item.status !== "pendente";
+  return (
+    <Plate style={{
+      padding:"18px 20px", opacity: decided ? 0.7 : 1,
+      borderColor: item.status==="aprovado" ? "rgba(74,222,128,0.25)"
+                : item.status==="rejeitado" ? "rgba(248,113,113,0.25)" : T.border,
+    }}>
+      <div style={{ display:"grid", gridTemplateColumns:"1fr auto", gap:18, alignItems:"flex-start" }}>
+        <div style={{ minWidth:0 }}>
+          <div style={{ display:"flex", alignItems:"center", gap:10, marginBottom:8 }}>
+            <span style={{ fontFamily:T.mono, fontSize:14, fontWeight:900, color:T.fg }}>{item.pt}</span>
+            <Pill tone="cyan">{item.country}</Pill>
+            <span style={{ fontFamily:T.mono, fontSize:10, color:T.fg3 }}>· {item.category}</span>
+            <StatusStamp status={item.status}/>
+          </div>
+
+          {/* Multilang */}
+          <div style={{
+            display:"grid", gridTemplateColumns:"repeat(4,1fr)", gap:8, marginBottom:10,
+          }}>
+            {[["PT",item.pt],["IT",item.it],["EN",item.en],["ES",item.es]].map(([lang,name])=>(
+              <div key={lang} style={{
+                background:"rgba(0,0,0,0.20)", borderRadius:8, padding:"7px 10px",
+                display:"flex", flexDirection:"column", gap:2,
+              }}>
+                <span style={{ fontFamily:T.mono, fontSize:8, color:T.cyan,
+                  letterSpacing:"0.30em", fontWeight:900 }}>{lang}</span>
+                <span style={{ fontFamily:T.mono, fontSize:11, color:T.fg, fontWeight:700,
+                  whiteSpace:"nowrap", overflow:"hidden", textOverflow:"ellipsis" }}>{name}</span>
+              </div>
+            ))}
+          </div>
+
+          {/* Macros */}
+          <div style={{ display:"grid", gridTemplateColumns:"repeat(4,1fr)", gap:8, marginBottom:10 }}>
+            <Mini label="Kcal" value={item.macros.kcal}/>
+            <Mini label="Proteína" value={`${item.macros.p}g`}/>
+            <Mini label="Carbo" value={`${item.macros.c}g`}/>
+            <Mini label="Gordura" value={`${item.macros.f}g`}/>
+          </div>
+
+          {/* Tags */}
+          <div style={{ display:"flex", flexWrap:"wrap", gap:6 }}>
+            {item.allergens.length > 0 && (
+              <>
+                <span style={{ fontFamily:T.mono, fontSize:8, color:T.fg4, letterSpacing:"0.22em",
+                  alignSelf:"center", textTransform:"uppercase" }}>Alergênicos:</span>
+                {item.allergens.map(a=><Pill key={a} tone="warn">{a}</Pill>)}
+              </>
+            )}
+            {item.restrictions.length > 0 && (
+              <>
+                <span style={{ fontFamily:T.mono, fontSize:8, color:T.fg4, letterSpacing:"0.22em",
+                  alignSelf:"center", textTransform:"uppercase", marginLeft:8 }}>Restrições:</span>
+                {item.restrictions.map(r=><Pill key={r} tone="ok">{r}</Pill>)}
+              </>
+            )}
+          </div>
+        </div>
+
+        {!decided && (
+          <div style={{ display:"flex", flexDirection:"column", gap:6, minWidth:140 }}>
+            <Btn cyan sm onClick={()=>onDecide("aprovado")}><ICheck size={11}/>Aprovar</Btn>
+            <Btn ghost sm onClick={()=>{}}>Editar antes</Btn>
+            <Btn danger sm onClick={()=>onDecide("rejeitado")}><IX size={11}/>Rejeitar</Btn>
+          </div>
+        )}
+        {decided && (
+          <div style={{ display:"flex", alignItems:"center", justifyContent:"flex-end", minWidth:140 }}>
+            <Btn ghost sm onClick={()=>{}}>Reabrir</Btn>
+          </div>
+        )}
+      </div>
+    </Plate>
+  );
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   ARENA
+══════════════════════════════════════════════════════════════════════════ */
+function ArenaScreen() {
+  const sections = [
+    { title:"RANKING SEMANAL",  items:MOCK_RANKINGS.weekly  },
+    { title:"RANKING MENSAL",   items:MOCK_RANKINGS.monthly },
+    { title:"RANKING GERAL",    items:MOCK_RANKINGS.total   },
+  ];
+  return (
+    <div style={{ padding:"24px 28px", display:"grid", gridTemplateColumns:"repeat(3,1fr)", gap:14 }}>
+      {sections.map(({ title, items })=>(
+        <Plate key={title} style={{ padding:"18px" }}>
+          <Kicker cyan style={{ display:"block", marginBottom:14 }}>{title}</Kicker>
+          <div style={{ display:"flex", flexDirection:"column", gap:6 }}>
+            {items.map(item=>(
+              <div key={item.userId} style={{
+                display:"flex", alignItems:"center", justifyContent:"space-between",
+                background:"rgba(0,0,0,0.20)", borderRadius:10, padding:"10px 14px",
+              }}>
+                <div>
+                  <div style={{ fontFamily:T.mono, fontSize:12, fontWeight:700, color:T.fg }}>
+                    {item.position}º {item.pairName}
+                  </div>
+                  <div style={{ fontFamily:T.mono, fontSize:9, color:T.fg3, marginTop:2 }}>
+                    {avatarLabel(item.avatarStage)}
+                    {item.currentStreak ? ` · ${item.currentStreak}d streak` : ""}
+                  </div>
+                </div>
+                <div style={{ fontFamily:T.mono, fontSize:13, fontWeight:900, color:T.cyan }}>
+                  {item.xp.toLocaleString("pt-BR")} XP
+                </div>
+              </div>
+            ))}
+          </div>
+        </Plate>
+      ))}
+    </div>
+  );
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   LOGS
+══════════════════════════════════════════════════════════════════════════ */
+function LogsScreen() {
+  return (
+    <div style={{ padding:"24px 28px", display:"flex", flexDirection:"column", gap:6 }}>
+      <Plate dp style={{ padding:"14px 18px", marginBottom:8 }}>
+        <Kicker cyan style={{ display:"block", marginBottom:6 }}>AUDITORIA DO SISTEMA</Kicker>
+        <div style={{ fontFamily:T.mono, fontSize:10, color:T.fg3, lineHeight:1.6 }}>
+          Logs ficam aqui no sistema. Não substituem o histórico individual do aluno (acessado pelo drawer do aluno › aba Histórico).
+        </div>
+      </Plate>
+      {MOCK_LOGS.map(log=>(
+        <Plate key={log.id} dp style={{ padding:"12px 16px" }}>
+          <div style={{ display:"flex", justifyContent:"space-between", alignItems:"flex-start", gap:12 }}>
+            <div style={{ display:"flex", alignItems:"center", gap:10 }}>
+              <span style={{
+                width:24, height:24, borderRadius:6, display:"grid", placeItems:"center",
+                background: log.actorRole==="admin" ? T.cyanSoft : log.actorRole==="system" ? "rgba(167,139,250,0.16)" : T.okS,
+                color:      log.actorRole==="admin" ? T.cyan     : log.actorRole==="system" ? "#a78bfa" : T.ok,
+                border:`1px solid ${T.border}`,
+              }}>{log.actorRole==="admin" ? <IShield size={11}/> : log.actorRole==="system" ? <IBolt size={11}/> : <IUsers size={11}/>}</span>
+              <div>
+                <div style={{ fontFamily:T.mono, fontSize:11, fontWeight:900, color:T.fg,
+                  letterSpacing:"0.14em", textTransform:"uppercase", marginBottom:3 }}>{log.action}</div>
+                <div style={{ fontFamily:T.mono, fontSize:10, color:T.fg3 }}>
+                  {log.actorRole} · {log.actorUserId}
+                  {log.targetUserId && <span style={{ color:T.fg4 }}> → {log.targetUserId}</span>}
+                </div>
+              </div>
+            </div>
+            <div style={{ fontFamily:T.mono, fontSize:9, color:T.fg4, flexShrink:0, letterSpacing:"0.10em" }}>
+              {new Date(log.timestamp).toLocaleString("pt-BR")}
+            </div>
+          </div>
+        </Plate>
+      ))}
+    </div>
+  );
+}
+
+/* ── ActiveScreen router ─────────────────────────────────────────────────── */
+function ActiveScreen() {
+  const ctx = useCtxSc(window.PanelCtx);
+  switch(ctx.activeScreen) {
+    case "hoje":       return <HojeScreen/>;
+    case "empresas":   return <EmpresasScreen/>;
+    case "alunos":     return <AlunosScreen/>;
+    case "coaches":    return <CoachesScreen/>;
+    case "treinos":    return <QueueScreen mode="treino"/>;
+    case "dietas":     return <QueueScreen mode="dieta"/>;
+    case "aprovacoes": return <AprovacoesScreen/>;
+    case "arena":      return <ArenaScreen/>;
+    case "logs":       return <LogsScreen/>;
+    default:           return null;
+  }
+}
+
+Object.assign(window, {
+  HojeScreen, EmpresasScreen, AlunosScreen, CoachesScreen, QueueScreen,
+  AprovacoesScreen, ArenaScreen, LogsScreen, ActiveScreen,
+  RiskPill, SubPill,
+});
+
+===== FIM: design_handoff_guto_coach_panel/sala-screens.jsx =====
+
+===== ARQUIVO ORIGINAL: design_handoff_guto_coach_panel/sala-shell.jsx =====
+SHA256 do original: 507ed8df632be094e2474772298d12739a594fcd9cc208f871cc34f1b636c999
+Emails omitidos: 1
+
+// GUTO Sala de Controle — Shell (tokens, atoms, sidebar, header)
+// Replaces panel-shell.jsx for the Sala de Controle entry point.
+
+/* ── TOKENS ──────────────────────────────────────────────────────────────── */
+const T = {
+  ink:       "#04060f",
+  bg:        "#080e1c",
+  panel:     "rgba(15,22,42,0.86)",
+  panelDp:   "rgba(8,12,26,0.92)",
+  panelHi:   "rgba(22,32,58,0.90)",
+  border:    "rgba(82,231,255,0.10)",
+  borderHi:  "rgba(82,231,255,0.26)",
+  fg:        "#e8f4ff",
+  fg2:       "rgba(232,244,255,0.60)",
+  fg3:       "rgba(232,244,255,0.38)",
+  fg4:       "rgba(232,244,255,0.18)",
+  cyan:      "#52e7ff",
+  cyanSoft:  "rgba(82,231,255,0.14)",
+  cyanLine:  "rgba(82,231,255,0.24)",
+  ok:        "#4ade80",   okS: "rgba(74,222,128,0.13)",
+  warn:      "#fbbf24",   warnS: "rgba(251,191,36,0.13)",
+  bad:       "#f87171",   badS: "rgba(248,113,113,0.13)",
+  mono: '"JetBrains Mono","SF Mono",Menlo,Monaco,Consolas,monospace',
+};
+
+/* ── ATOMS ───────────────────────────────────────────────────────────────── */
+const Plate = ({ children, style={}, dp, hi, glow }) => (
+  <div style={{
+    background: dp ? T.panelDp : hi ? T.panelHi : T.panel,
+    border: `1px solid ${glow ? T.cyanLine : T.border}`,
+    borderRadius: 14,
+    boxShadow: glow
+      ? `0 0 28px rgba(82,231,255,0.15), inset 0 0 0 1px ${T.cyanLine}`
+      : "0 4px 20px rgba(0,0,0,0.35)",
+    backdropFilter: "blur(10px)", WebkitBackdropFilter: "blur(10px)",
+    ...style,
+  }}>{children}</div>
+);
+
+const Kicker = ({ children, cyan, style={} }) => (
+  <span style={{
+    fontFamily: T.mono, fontSize: 9, fontWeight: 900,
+    letterSpacing: "0.28em", textTransform: "uppercase",
+    color: cyan ? T.cyan : T.fg3, ...style,
+  }}>{children}</span>
+);
+
+const Label = ({ children, style={} }) => (
+  <span style={{
+    display: "block", fontFamily: T.mono, fontSize: 10, fontWeight: 900,
+    letterSpacing: "0.22em", textTransform: "uppercase",
+    color: T.fg3, marginBottom: 6, ...style,
+  }}>{children}</span>
+);
+
+const Pill = ({ tone="neutral", children, style={} }) => {
+  const map = {
+    neutral: { bg:"rgba(232,244,255,0.06)", fg:T.fg2, bd:"rgba(232,244,255,0.10)" },
+    cyan:    { bg:T.cyanSoft, fg:T.cyan, bd:T.cyanLine },
+    ok:      { bg:T.okS,   fg:T.ok,   bd:"rgba(74,222,128,0.28)"  },
+    warn:    { bg:T.warnS, fg:T.warn, bd:"rgba(251,191,36,0.28)"  },
+    bad:     { bg:T.badS,  fg:T.bad,  bd:"rgba(248,113,113,0.28)" },
+    mute:    { bg:"rgba(232,244,255,0.04)", fg:T.fg3, bd:"rgba(232,244,255,0.08)" },
+  };
+  const p = map[tone] ?? map.neutral;
+  return (
+    <span style={{
+      display:"inline-flex", alignItems:"center", gap:5,
+      height:20, padding:"0 9px", borderRadius:999,
+      background:p.bg, color:p.fg, border:`1px solid ${p.bd}`,
+      fontFamily:T.mono, fontSize:9, fontWeight:900,
+      letterSpacing:"0.18em", textTransform:"uppercase",
+      ...style,
+    }}>{children}</span>
+  );
+};
+
+const Btn = ({ children, onClick, cyan, ghost, danger, sm, style={}, type }) => (
+  <button onClick={onClick} type={type} style={{
+    height: sm ? 34 : 40, padding: `0 ${sm ? 12 : 16}px`,
+    borderRadius: 999, cursor:"pointer",
+    background: cyan
+      ? `linear-gradient(135deg,#7df0ff,#1ec5e0)`
+      : ghost
+        ? "transparent"
+        : danger
+          ? T.badS
+          : "rgba(232,244,255,0.07)",
+    color: cyan ? "#04131e" : danger ? T.bad : T.fg,
+    border: cyan
+      ? "1px solid transparent"
+      : ghost
+        ? `1px solid ${T.cyanLine}`
+        : danger
+          ? `1px solid rgba(248,113,113,0.30)`
+          : `1px solid ${T.border}`,
+    fontFamily: T.mono, fontSize: 10, fontWeight: 900,
+    letterSpacing:"0.20em", textTransform:"uppercase",
+    boxShadow: cyan ? "0 0 18px rgba(82,231,255,0.28)" : "none",
+    transition: "all 160ms ease",
+    display:"inline-flex", alignItems:"center", justifyContent:"center", gap:7,
+    flexShrink: 0,
+    ...style,
+  }}>{children}</button>
+);
+
+const SearchBox = ({ value, onChange, placeholder }) => (
+  <div style={{ position:"relative", flex:1, maxWidth:340 }}>
+    <svg style={{ position:"absolute", left:12, top:"50%", transform:"translateY(-50%)", color:T.fg3, pointerEvents:"none" }}
+         viewBox="0 0 24 24" width={14} height={14} fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+      <circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>
+    </svg>
+    <input value={value} onChange={e=>onChange(e.target.value)} placeholder={placeholder ?? "Buscar…"}
+      style={{
+        width:"100%", height:38, paddingLeft:36, paddingRight:14,
+        background:"rgba(0,0,0,0.30)",
+        border:`1px solid ${T.border}`,
+        borderRadius:10,
+        boxShadow:"inset 0 2px 6px rgba(0,0,0,0.45)",
+        fontFamily:T.mono, fontSize:12, color:T.fg,
+        outline:"none",
+      }}
+    />
+  </div>
+);
+
+const DataRow = ({ label, value }) => (
+  <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center",
+    borderBottom:`1px solid ${T.border}`, padding:"10px 0",
+    fontFamily:T.mono, fontSize:11 }}>
+    <span style={{ color:T.fg3 }}>{label}</span>
+    <span style={{ color:T.fg, fontWeight:700, textAlign:"right", maxWidth:"60%" }}>{value}</span>
+  </div>
+);
+
+const SectionTitle = ({ children, action }) => (
+  <div style={{ display:"flex", alignItems:"center", justifyContent:"space-between",
+    marginBottom:14 }}>
+    <Kicker cyan>{children}</Kicker>
+    {action}
+  </div>
+);
+
+const Field = ({ label, hint, children, span }) => (
+  <div style={{ display:"flex", flexDirection:"column", gap:6, gridColumn: span ? `span ${span}` : "auto" }}>
+    <Label>{label}</Label>
+    {children}
+    {hint && <span style={{ fontFamily:T.mono, fontSize:9, color:T.fg4, lineHeight:1.5 }}>{hint}</span>}
+  </div>
+);
+
+const TextInput = ({ value, onChange, placeholder, type="text" }) => (
+  <input type={type} value={value ?? ""} onChange={e=>onChange?.(e.target.value)} placeholder={placeholder}
+    style={{
+      height:40, padding:"0 14px",
+      background:"rgba(0,0,0,0.35)",
+      border:`1px solid ${T.border}`,
+      borderRadius:10,
+      boxShadow:"inset 0 2px 6px rgba(0,0,0,0.45)",
+      color:T.fg, fontFamily:T.mono, fontSize:12, outline:"none",
+    }}
+  />
+);
+
+const SelectInput = ({ value, onChange, children }) => (
+  <select value={value ?? ""} onChange={e=>onChange?.(e.target.value)}
+    style={{
+      height:40, padding:"0 12px",
+      background:"rgba(0,0,0,0.35)",
+      border:`1px solid ${T.border}`,
+      borderRadius:10,
+      boxShadow:"inset 0 2px 6px rgba(0,0,0,0.45)",
+      color:T.fg, fontFamily:T.mono, fontSize:12, outline:"none",
+    }}>{children}</select>
+);
+
+/* ── ICONS ───────────────────────────────────────────────────────────────── */
+const SI = ({ d, size=16, sw=1.9 }) => (
+  <svg viewBox="0 0 24 24" width={size} height={size} fill="none" stroke="currentColor"
+       strokeWidth={sw} strokeLinecap="round" strokeLinejoin="round">{d}</svg>
+);
+const IZap      = p=><SI d={<polygon points="13 2 3 14 12 14 11 22 21 10 12 10"/>} {...p}/>;
+const IUsers    = p=><SI d={<g><circle cx="9" cy="8" r="3.5"/><path d="M2 21a7 7 0 0 1 14 0"/><path d="M16 4a4 4 0 0 1 0 8"/><path d="M22 21a7 7 0 0 0-5-6.7"/></g>} {...p}/>;
+const IDumbbell = p=><SI d={<g><path d="M14.4 14.4 9.6 9.6"/><path d="M18.6 21.5a2 2 0 1 1-2.8-2.8M14 19.4l5.4-5.4M5.4 2.5a2 2 0 1 1 2.8 2.8M10 4.6 4.6 10M21.5 21.5l-1.4-1.4M3.9 3.9 2.5 2.5M6.4 12.8a2 2 0 1 1-2.8-2.8M5.3 7.4a2 2 0 1 1-2.8-2.8"/></g>} {...p}/>;
+const IFork     = p=><SI d={<g><path d="M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2"/><path d="M7 2v20"/><path d="M21 15V2a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2h3v7"/></g>} {...p}/>;
+const ITrend    = p=><SI d={<g><polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/></g>} {...p}/>;
+const IShield   = p=><SI d={<path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6Z"/>} {...p}/>;
+const IBuilding = p=><SI d={<g><rect x="4" y="2" width="16" height="20" rx="2"/><path d="M9 22v-4h6v4"/><path d="M8 6h.01M16 6h.01M8 10h.01M16 10h.01M8 14h.01M16 14h.01"/></g>} {...p}/>;
+const ILog      = p=><SI d={<g><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9h10M7 13h10M7 17h6"/></g>} {...p}/>;
+const IChevL    = p=><SI d={<polyline points="15 18 9 12 15 6"/>} {...p}/>;
+const IChevR    = p=><SI d={<polyline points="9 6 15 12 9 18"/>} {...p}/>;
+const IPlus     = p=><SI d={<g><path d="M12 5v14"/><path d="M5 12h14"/></g>} {...p}/>;
+const IX        = p=><SI d={<g><path d="M18 6 6 18"/><path d="m6 6 12 12"/></g>} {...p}/>;
+const ICopy     = p=><SI d={<g><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></g>} {...p}/>;
+const ICheck    = p=><SI d={<polyline points="20 6 9 17 4 12"/>} {...p}/>;
+const ILock     = p=><SI d={<g><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></g>} {...p}/>;
+const ICalib    = p=><SI d={<g><circle cx="12" cy="12" r="9"/><path d="M12 8v4l2 2"/><path d="M16.2 7.8 19 5"/></g>} {...p}/>;
+const IHist     = p=><SI d={<g><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></g>} {...p}/>;
+const IMenu     = p=><SI d={<g><path d="M3 12h18M3 6h18M3 18h18"/></g>} {...p}/>;
+const ITrash    = p=><SI d={<g><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4h6v2"/></g>} {...p}/>;
+const ISave     = p=><SI d={<g><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></g>} {...p}/>;
+const IGavel    = p=><SI d={<g><path d="m14 13-7.5 7.5a2.12 2.12 0 0 1-3-3L11 10"/><path d="m16 16 6-6"/><path d="m8 8 6-6"/><path d="m9 7 8 8"/><path d="m21 11-8-8"/></g>} {...p}/>;
+const IPlay     = p=><SI d={<polygon points="6 4 20 12 6 20 6 4"/>} {...p}/>;
+const IPause    = p=><SI d={<g><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></g>} {...p}/>;
+const IBolt     = p=><SI d={<polyline points="8 4 12 4 10 12 14 12 8 22 10 14 6 14 8 4"/>} {...p}/>;
+const ISignal   = p=><SI d={<g><path d="M2 20h.01"/><path d="M7 20v-4"/><path d="M12 20v-8"/><path d="M17 20V8"/><path d="M22 4v16"/></g>} {...p}/>;
+const IGlobe    = p=><SI d={<g><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3a13 13 0 0 1 0 18"/><path d="M12 3a13 13 0 0 0 0 18"/></g>} {...p}/>;
+
+/* ── SIDEBAR ─────────────────────────────────────────────────────────────── */
+const NAV = [
+  { id:"hoje",        label:"HOJE",         Icon:IZap      },
+  { id:"empresas",    label:"EMPRESAS",     Icon:IBuilding },
+  { id:"alunos",      label:"ALUNOS",       Icon:IUsers    },
+  { id:"coaches",     label:"COACHES",      Icon:IShield   },
+  { id:"treinos",     label:"TREINOS",      Icon:IDumbbell },
+  { id:"dietas",      label:"DIETAS",       Icon:IFork     },
+  { id:"aprovacoes",  label:"APROVAÇÕES",   Icon:IGavel    },
+  { id:"arena",       label:"ARENA",        Icon:ITrend    },
+  { id:"logs",        label:"LOGS",         Icon:ILog      },
+];
+
+function Sidebar({ collapsed, onToggle }) {
+  const ctx = React.useContext(window.PanelCtx);
+  const pendingTotal = SYS_TELEMETRY.pendingTotal;
+  return (
+    <aside style={{
+      width: collapsed ? 64 : 232, flexShrink:0,
+      height:"100vh", display:"flex", flexDirection:"column",
+      background:"linear-gradient(180deg,rgba(4,7,16,0.98) 0%, rgba(4,7,16,0.94) 100%)",
+      borderRight:`1px solid ${T.border}`,
+      transition:"width 200ms ease",
+      overflow:"hidden",
+    }}>
+      {/* Brand strip */}
+      <div style={{
+        height:72, display:"flex", alignItems:"center",
+        padding: collapsed ? "0 0 0 18px" : "14px 16px 12px",
+        borderBottom:`1px solid ${T.border}`,
+        gap:10, flexShrink:0,
+        background: "radial-gradient(120% 100% at 50% 0%, rgba(82,231,255,0.08) 0%, rgba(82,231,255,0) 70%)",
+      }}>
+        {!collapsed ? (
+          <div style={{ display:"flex", flexDirection:"column", gap:4, flex:1, minWidth:0 }}>
+            <div style={{ display:"flex", alignItems:"center", gap:8 }}>
+              <img src="logo_guto.png" alt="GUTO"
+                style={{ height:20, objectFit:"contain", filter:"brightness(1.15)" }}/>
+              <button onClick={onToggle} style={{
+                marginLeft:"auto", background:"none", border:"none",
+                cursor:"pointer", color:T.fg3, padding:4,
+                display:"flex", alignItems:"center",
+              }}><IChevL size={15}/></button>
+            </div>
+            <div style={{ fontFamily:T.mono, fontSize:9, fontWeight:900, color:T.cyan,
+              letterSpacing:"0.32em", textTransform:"uppercase",
+              textShadow:"0 0 8px rgba(82,231,255,0.5)",
+            }}>SALA DE CONTROLE</div>
+          </div>
+        ) : (
+          <div style={{ width:28, height:28, borderRadius:8,
+            background:T.cyanSoft, border:`1px solid ${T.cyanLine}`,
+            display:"grid", placeItems:"center", color:T.cyan,
+            boxShadow:"0 0 14px rgba(82,231,255,0.30)" }}>
+            <IShield size={14}/>
+          </div>
+        )}
+      </div>
+
+      {/* Hierarchy stamp */}
+      {!collapsed && (
+        <div style={{ padding:"10px 16px 6px", borderBottom:`1px solid ${T.border}` }}>
+          <div style={{ fontFamily:T.mono, fontSize:8, fontWeight:900, color:T.fg4,
+            letterSpacing:"0.30em", textTransform:"uppercase", marginBottom:6 }}>
+            HIERARQUIA
+          </div>
+          <div style={{ display:"flex", flexDirection:"column", gap:2,
+            fontFamily:T.mono, fontSize:9, color:T.fg3, letterSpacing:"0.10em" }}>
+            <span style={{ color:T.cyan, fontWeight:900 }}>SUPER ADMIN</span>
+            <span>↳ Empresas</span>
+            <span style={{ paddingLeft:12 }}>↳ Coaches</span>
+            <span style={{ paddingLeft:24 }}>↳ Alunos</span>
+          </div>
+        </div>
+      )}
+
+      {/* Nav */}
+      <nav style={{ flex:1, overflowY:"auto", padding:"10px 0" }}>
+        {NAV.map(({ id, label, Icon }) => {
+          const active = ctx.activeScreen === id;
+          const badge = id === "aprovacoes" && pendingTotal > 0 ? pendingTotal : null;
+          return (
+            <button key={id} onClick={() => ctx.setActiveScreen(id)}
+              title={collapsed ? label : undefined}
+              style={{
+                width:"100%", height:40,
+                display:"flex", alignItems:"center",
+                gap:12, padding: collapsed ? "0 0 0 20px" : "0 16px",
+                background: active ? T.cyanSoft : "transparent",
+                borderRight: active ? `2px solid ${T.cyan}` : "2px solid transparent",
+                border: "none", cursor:"pointer",
+                color: active ? T.cyan : T.fg3,
+                fontFamily:T.mono, fontSize:10, fontWeight:900,
+                letterSpacing:"0.22em", textTransform:"uppercase",
+                transition:"all 140ms ease",
+                textAlign:"left", position:"relative",
+              }}>
+              <Icon size={15} sw={active ? 2.2 : 1.8}/>
+              {!collapsed && <span style={{ flex:1 }}>{label}</span>}
+              {!collapsed && badge && (
+                <span style={{
+                  background:T.warnS, color:T.warn,
+                  border:`1px solid rgba(251,191,36,0.30)`,
+                  borderRadius:999, padding:"1px 7px",
+                  fontSize:9, fontWeight:900, letterSpacing:"0.04em",
+                }}>{badge}</span>
+              )}
+              {collapsed && badge && (
+                <span style={{
+                  position:"absolute", top:6, right:8,
+                  width:6, height:6, borderRadius:999,
+                  background:T.warn, boxShadow:`0 0 6px ${T.warn}`,
+                }}/>
+              )}
+            </button>
+          );
+        })}
+      </nav>
+
+      {/* Footer / system stamp */}
+      {!collapsed ? (
+        <div style={{
+          borderTop:`1px solid ${T.border}`,
+          padding:"12px 16px",
+          flexShrink:0,
+          background: "rgba(0,0,0,0.30)",
+        }}>
+          <div style={{ display:"flex", alignItems:"center", gap:8, marginBottom:8 }}>
+            <div style={{ width:8, height:8, borderRadius:999, background:T.ok,
+              boxShadow:`0 0 8px ${T.ok}`, animation:"pulse 1.6s ease-in-out infinite" }}/>
+            <div style={{ fontFamily:T.mono, fontSize:10, fontWeight:900, color:T.fg2 }}>
+              [EMAIL_OMITIDO]
+            </div>
+          </div>
+          <div style={{ display:"flex", gap:6, alignItems:"center" }}>
+            <Pill tone="cyan">SUPER ADMIN</Pill>
+          </div>
+          <div style={{ marginTop:10, display:"grid", gridTemplateColumns:"1fr 1fr", gap:4,
+            fontFamily:T.mono, fontSize:8, color:T.fg4, letterSpacing:"0.18em",
+            textTransform:"uppercase" }}>
+            <span>BUILD</span><span style={{ color:T.fg3, textAlign:"right" }}>{SYS_TELEMETRY.build}</span>
+            <span>REGIÃO</span><span style={{ color:T.fg3, textAlign:"right" }}>{SYS_TELEMETRY.region}</span>
+            <span>UPTIME</span><span style={{ color:T.ok, textAlign:"right" }}>{SYS_TELEMETRY.uptimePct}%</span>
+          </div>
+        </div>
+      ) : (
+        <button onClick={onToggle} style={{
+          background:"none", border:"none", cursor:"pointer",
+          color:T.fg3, padding:"14px 0", display:"flex",
+          justifyContent:"center",
+        }}><IChevR size={15}/></button>
+      )}
+    </aside>
+  );
+}
+
+/* ── HEADER ──────────────────────────────────────────────────────────────── */
+const SCREEN_TITLES = {
+  hoje:        { t:"Hoje",        sub:"Visão geral operacional · super admin" },
+  empresas:    { t:"Empresas",    sub:"Cadastros / clientes B2B · operadores" },
+  alunos:      { t:"Alunos",      sub:"Todos os alunos · todas as empresas" },
+  coaches:     { t:"Coaches",     sub:"Operadores limitados · permissões" },
+  treinos:     { t:"Treinos",     sub:"Fila editorial · ordenada por urgência" },
+  dietas:      { t:"Dietas",      sub:"Fila editorial · ordenada por urgência" },
+  aprovacoes:  { t:"Aprovações",  sub:"Itens pendentes para o catálogo GUTO" },
+  arena:       { t:"Arena",       sub:"Ranking competitivo · todos os alunos" },
+  logs:        { t:"Logs",        sub:"Auditoria do sistema · super admin" },
+};
+
+function Header() {
+  const ctx = React.useContext(window.PanelCtx);
+  const meta = SCREEN_TITLES[ctx.activeScreen] ?? { t:ctx.activeScreen, sub:"" };
+  const cta = headerCta(ctx);
+  return (
+    <header style={{
+      height:64, flexShrink:0,
+      display:"flex", alignItems:"center", justifyContent:"space-between",
+      padding:"0 24px",
+      background:"linear-gradient(180deg, rgba(8,14,28,0.96) 0%, rgba(8,14,28,0.84) 100%)",
+      borderBottom:`1px solid ${T.border}`,
+      backdropFilter:"blur(10px)", WebkitBackdropFilter:"blur(10px)",
+      position:"sticky", top:0, zIndex:20,
+      gap:24,
+    }}>
+      <div style={{ display:"flex", alignItems:"center", gap:16, minWidth:0 }}>
+        <div>
+          <div style={{ fontFamily:T.mono, fontSize:8, fontWeight:900, color:T.cyan,
+            letterSpacing:"0.34em", textTransform:"uppercase", marginBottom:3,
+            textShadow:"0 0 8px rgba(82,231,255,0.4)" }}>
+            SALA DE CONTROLE / {ctx.activeScreen.toUpperCase()}
+          </div>
+          <div style={{ fontFamily:T.mono, fontSize:18, fontWeight:900, color:T.fg, letterSpacing:"-0.01em", lineHeight:1 }}>
+            {meta.t}
+          </div>
+        </div>
+        <div style={{ height:36, width:1, background:T.border }}/>
+        <div style={{ fontFamily:T.mono, fontSize:10, color:T.fg3, letterSpacing:"0.10em", maxWidth:340 }}>
+          {meta.sub}
+        </div>
+      </div>
+
+      {/* Telemetry strip */}
+      <div style={{ display:"flex", alignItems:"center", gap:10, flexShrink:0 }}>
+        <TelemetryStamp icon={<ISignal size={10}/>} label="SYS" value="ONLINE" tone="ok"/>
+        <TelemetryStamp icon={<IGlobe size={10}/>}  label="EMPRESAS" value={`${MOCK_EMPRESAS.length}`}/>
+        <TelemetryStamp icon={<IUsers size={10}/>}  label="ALUNOS"   value={`${MOCK_STUDENTS.length}`}/>
+        <TelemetryStamp icon={<IGavel size={10}/>}  label="PEND."    value={`${SYS_TELEMETRY.pendingTotal}`} tone={SYS_TELEMETRY.pendingTotal>0?"warn":"ok"}/>
+        {cta && <div style={{ width:1, height:24, background:T.border, margin:"0 4px" }}/>}
+        {cta}
+      </div>
+    </header>
+  );
+}
+
+function TelemetryStamp({ icon, label, value, tone="neutral" }) {
+  const c = tone === "ok" ? T.ok : tone === "warn" ? T.warn : tone === "bad" ? T.bad : T.cyan;
+  return (
+    <div style={{
+      display:"flex", alignItems:"center", gap:8,
+      padding:"6px 10px", borderRadius:8,
+      background:"rgba(0,0,0,0.35)",
+      border:`1px solid ${T.border}`,
+    }}>
+      <span style={{ color:c, display:"flex" }}>{icon}</span>
+      <span style={{ fontFamily:T.mono, fontSize:8, fontWeight:900, color:T.fg4,
+        letterSpacing:"0.22em", textTransform:"uppercase" }}>{label}</span>
+      <span style={{ fontFamily:T.mono, fontSize:10, fontWeight:900, color:c, letterSpacing:"0.04em" }}>
+        {value}
+      </span>
+    </div>
+  );
+}
+
+function headerCta(ctx) {
+  if (ctx.activeScreen === "empresas") return <Btn cyan sm onClick={()=>ctx.setShowCreate("empresa")}><IPlus size={12}/>Empresa</Btn>;
+  if (ctx.activeScreen === "coaches")  return <Btn cyan sm onClick={()=>ctx.setShowCreate("coach")}><IPlus size={12}/>Coach</Btn>;
+  if (ctx.activeScreen === "alunos")   return <Btn cyan sm onClick={()=>ctx.setShowCreate("aluno")}><IPlus size={12}/>Aluno</Btn>;
+  return null;
+}
+
+Object.assign(window, {
+  T, Plate, Kicker, Label, Pill, Btn, SearchBox, DataRow, SectionTitle, Field, TextInput, SelectInput,
+  SI, IZap, IUsers, IDumbbell, IFork, ITrend, IShield, IBuilding, ILog,
+  IChevL, IChevR, IPlus, IX, ICopy, ICheck, ILock, ICalib, IHist, IMenu, ITrash, ISave,
+  IGavel, IPlay, IPause, IBolt, ISignal, IGlobe,
+  Sidebar, Header,
+});
+
+===== FIM: design_handoff_guto_coach_panel/sala-shell.jsx =====

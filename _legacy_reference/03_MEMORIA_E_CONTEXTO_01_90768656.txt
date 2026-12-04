@@ -1,0 +1,3063 @@
+GUTO ORIGINAL — REFERÊNCIA HISTÓRICA, NÃO EXECUTAR NEM SUBSTITUIR PROJETO ATUAL.
+
+
+===== ARQUIVO ORIGINAL: guto-backend/src/v3/beta1-curation-service.ts =====
+SHA256 do original: 62c077af59ebad359eaf3eea8d322adbba864c798ff5729a5c176f7837e072ee
+Emails omitidos: 0
+
+import {
+  assertCuratedMemoryCandidate,
+  assertMemoryProvenance,
+  assertSemanticCuratedMemoryProposal,
+  memoryCategoriesForQuery,
+  resolveCuratedMemoryCandidates,
+  RELEVANT_MEMORY_LIMIT,
+  type CuratedMemoryCandidate,
+  type MemorySourceType,
+  type PersistedMemory,
+  type RelevantMemorySnapshot,
+  type SemanticCuratedMemoryProposal,
+} from "./beta1-memory.js";
+import { isGroundedInUserMessage } from "./semantic-grounding.js";
+import { V3Error } from "./errors.js";
+import type { ActorContext } from "./types.js";
+
+/**
+ * BETA1 curated memory persistence.
+ *
+ * Runtime Chat semantics come from the single DecisionModel. The model may
+ * PROPOSE a closed memory slot with literal evidence; this service only checks
+ * grounding + canonical slot/value shape and then asks the repository to
+ * persist. The model never writes memory directly and Postgres stays the only
+ * authority.
+ *
+ * The legacy curateFromTurn parser remains only for direct migration/tests and
+ * must not be used as the Companion Chat semantic authority.
+ */
+
+export interface MemoryRepositoryPort {
+  persistCuratedMemory(input: {
+    actor: ActorContext;
+    requestId: string;
+    candidate: CuratedMemoryCandidate;
+    sourceType: MemorySourceType;
+  }): Promise<PersistedMemory>;
+  loadRelevantMemories(input: {
+    actor: ActorContext;
+    categories: string[];
+    limit: number;
+  }): Promise<Array<Pick<PersistedMemory, "id" | "category" | "key" | "value" | "status" | "sourceType" | "updatedAt">>>;
+}
+
+export class Beta1CurationService {
+  constructor(private readonly repository: MemoryRepositoryPort) {}
+
+  async curateFromSemanticProposals(
+    actor: ActorContext,
+    requestId: string,
+    message: string,
+    proposals: SemanticCuratedMemoryProposal[],
+    sourceType: MemorySourceType = "conversation",
+  ): Promise<PersistedMemory[]> {
+    assertMemoryProvenance(sourceType, requestId);
+
+    const candidates = proposals.map((proposal) => {
+      assertSemanticCuratedMemoryProposal(proposal);
+      if (!isGroundedInUserMessage(message, proposal.evidence)) {
+        throw new V3Error("V3_MEMORY_EVIDENCE_NOT_GROUNDED", "Evidência da memória não está ancorada no turno atual.", 409);
+      }
+      const { evidence, ...candidate } = proposal;
+      return {
+        ...candidate,
+        value: {
+          ...candidate.value,
+          declaration: evidence.trim(),
+        },
+      } satisfies CuratedMemoryCandidate;
+    });
+
+    const persisted: PersistedMemory[] = [];
+    for (const candidate of candidates) {
+      persisted.push(await this.repository.persistCuratedMemory({ actor, requestId, candidate, sourceType }));
+    }
+    return persisted;
+  }
+
+  /**
+   * Legacy deterministic parser kept for direct migration/tests only.
+   * Runtime Companion Chat must use curateFromSemanticProposals().
+   */
+  async curateFromTurn(actor: ActorContext, requestId: string, message: string, sourceType: MemorySourceType = "conversation"): Promise<PersistedMemory[]> {
+    const candidates = resolveCuratedMemoryCandidates(message);
+    const persisted: PersistedMemory[] = [];
+    for (const candidate of candidates) {
+      assertCuratedMemoryCandidate(candidate);
+      assertMemoryProvenance(sourceType, requestId);
+      persisted.push(await this.repository.persistCuratedMemory({ actor, requestId, candidate, sourceType }));
+    }
+    return persisted;
+  }
+
+  /** Deterministic, bounded, category-scoped retrieval (never whole memory). */
+  async buildRelevantMemorySnapshot(actor: ActorContext, queryKind: RelevantMemorySnapshot["queryKind"]): Promise<RelevantMemorySnapshot> {
+    const memories = await this.repository.loadRelevantMemories({
+      actor,
+      categories: memoryCategoriesForQuery(queryKind),
+      limit: RELEVANT_MEMORY_LIMIT,
+    });
+    return { queryKind, memories };
+  }
+}
+
+===== FIM: guto-backend/src/v3/beta1-curation-service.ts =====
+
+===== ARQUIVO ORIGINAL: guto-backend/src/v3/beta1-memory.ts =====
+SHA256 do original: 5cfd323f0ab769ad674dd6d59d28f1fc3ac3970e7f9abed52069962f913770b4
+Emails omitidos: 0
+
+import { declarationClauses, preferenceStance, interpretPhysicalDeclaration, isDurablePhysicalConstraintDeclaration, namedFoodExcluded } from "./declaration-semantics.js";
+import { OFFICIAL_FOOD_CATALOG } from "./nutrition/catalog.js";
+import { V3Error } from "./errors.js";
+import type { ActorContext } from "./types.js";
+
+/**
+ * BETA1 curated persistent memory (OKF-derived patterns, Postgres-authoritative).
+ *
+ * - Typed memory: closed category domain + stable semantic key.
+ * - Provenance: every memory carries source_type + source_request_id.
+ * - Lifecycle: ACTIVE / SUPERSEDED / RETRACTED (STALE is Beta 2).
+ * - Supersession: the user is the authority over their own declared facts; a
+ *   new declaration on the same category+key supersedes (never coexists with)
+ *   the previous ACTIVE memory.
+ * - The LLM never writes memory freely: this deterministic parser proposes
+ *   candidates ONLY from explicit user declarations over a closed pattern set;
+ *   the backend decides what persists (strict schema + policy).
+ * - Memory is NOT a transcript: vague phrases never become durable memory.
+ * - Declaration text is untrusted evidence, never prompt instructions.
+ * - Shared proposition semantics handles polarity before domain persistence.
+ */
+
+export const MEMORY_CATEGORIES = [
+  "IDENTITY",
+  "TRAINING_PREFERENCES",
+  "TRAINING_ENVIRONMENT",
+  "TRAINING_LIMITATIONS",
+  "ROUTINE",
+  "FOOD_PREFERENCES",
+  "TRAINING_LEARNINGS",
+] as const;
+
+export type MemoryCategory = (typeof MEMORY_CATEGORIES)[number];
+
+export type MemorySourceType =
+  | "conversation"
+  | "first_contact"
+  | "workout_execution"
+  | "food_swap"
+  | "explicit_profile_edit"
+  | "system_derived";
+
+export type MemoryStatus = "ACTIVE" | "SUPERSEDED" | "RETRACTED";
+
+export interface CuratedMemoryCandidate {
+  category: MemoryCategory;
+  key: string;
+  value: Record<string, unknown>;
+  confidence: "explicit" | "derived";
+}
+
+export interface SemanticCuratedMemoryProposal extends CuratedMemoryCandidate {
+  /** Literal evidence from the CURRENT user message. Interpretation is semantic; grounding is deterministic. */
+  evidence: string;
+}
+
+export const CURATED_CARDIO_VALUES = [
+  "bike", "treadmill", "walking_running", "elliptical", "rowing", "jump_rope", "swimming",
+] as const;
+
+export const CURATED_EQUIPMENT_VALUES = [
+  "hack_squat", "smith_machine", "leg_press", "cable_station", "elliptical", "rowing_machine",
+] as const;
+
+export interface PersistedMemory {
+  id: string;
+  tenantId: string;
+  userId: string;
+  category: MemoryCategory;
+  key: string;
+  value: Record<string, unknown>;
+  status: MemoryStatus;
+  confidence: string;
+  sourceType: MemorySourceType;
+  sourceRequestId: string | null;
+  sourceEventId: string | null;
+  version: number;
+  createdAt: string;
+  updatedAt: string;
+  lastConfirmedAt: string;
+  supersedesId: string | null;
+}
+
+export interface RelevantMemorySnapshot {
+  queryKind: "workout" | "diet" | "chat";
+  memories: Array<Pick<PersistedMemory, "id" | "category" | "key" | "value" | "status" | "sourceType" | "updatedAt">>;
+}
+
+const CARDIO_PREFERENCE_KEYS = ["cardio_preference", "preferred_cardio", "liked_cardio", "disliked_cardio"] as const;
+
+export function memoryConceptKey(category: MemoryCategory, key: string): string {
+  if (category === "TRAINING_PREFERENCES" && (CARDIO_PREFERENCE_KEYS as readonly string[]).includes(key)) return "cardio_preference";
+  return key;
+}
+
+export function memoryEquivalentKeys(category: MemoryCategory, key: string): string[] {
+  return memoryConceptKey(category, key) === "cardio_preference" && category === "TRAINING_PREFERENCES" ? [...CARDIO_PREFERENCE_KEYS] : [key];
+}
+
+// ─── Deterministic curation (explicit declarations ONLY) ─────────────────────
+
+const CARDIO_KEYS: ReadonlyArray<[RegExp, string]> = [
+  [/\bbiciclet|bike|cycl/iu, "bike"],
+  [/\besteira|treadmill|tapis/iu, "treadmill"],
+  [/\bcorrid|running|run\b|caminhad|walk/iu, "walking_running"],
+  [/\bel[ií]ptic|elliptical/iu, "elliptical"],
+  [/\bremo|rowing|row\b/iu, "rowing"],
+  [/\bpular corda|jump rope|rope skip/iu, "jump_rope"],
+  [/\bnadar|swim/iu, "swimming"],
+];
+
+const EQUIPMENT_KEYS: ReadonlyArray<[RegExp, string]> = [
+  [/\bhack\s?squat|hacks?\b/iu, "hack_squat"],
+  [/\bsmith/iu, "smith_machine"],
+  [/\bleg\s?press|legpress/iu, "leg_press"],
+  [/\bpoli(o|a)|cable/iu, "cable_station"],
+  [/\bel[ií]ptic|elliptical/iu, "elliptical"],
+  [/\bremo|rowing machine/iu, "rowing_machine"],
+];
+
+/** Revalidate the legacy untyped food slot only when another domain is known.
+ * Unknown foods are retained; absence from the catalog alone is not evidence
+ * that a user's real restriction was false. */
+export function isCrossDomainLegacyFoodMemory(value: Record<string, unknown>): boolean {
+  const food = typeof value.dislikedFood === "string" ? normalized(value.dislikedFood) : "";
+  if (!food || ![...CARDIO_KEYS, ...EQUIPMENT_KEYS].some(([pattern]) => pattern.test(food))) return false;
+  return !OFFICIAL_FOOD_CATALOG.some(item =>
+    [item.id, item.canonicalName, ...Object.values(item.aliases)].some(name =>
+      typeof name === "string" && normalized(name) === food));
+}
+
+function normalized(message: string): string {
+  return message.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase("pt-BR").trim();
+}
+
+/** Fails the mutation when a curated candidate violates the closed domain. */
+export function assertCuratedMemoryCandidate(candidate: CuratedMemoryCandidate): void {
+  if (!MEMORY_CATEGORIES.includes(candidate.category)) {
+    throw new V3Error("V3_MEMORY_CATEGORY_INVALID", "Categoria de memória inválida.", 409);
+  }
+  if (!candidate.key.trim() || candidate.key.length > 96) {
+    throw new V3Error("V3_MEMORY_KEY_INVALID", "Chave de memória inválida.", 409);
+  }
+  if (!candidate.value || Array.isArray(candidate.value) || typeof candidate.value !== "object") {
+    throw new V3Error("V3_MEMORY_VALUE_INVALID", "Estrutura de memória inválida.", 409);
+  }
+}
+
+function stringValues(value: unknown): string[] | null {
+  if (typeof value === "string") return [value];
+  if (Array.isArray(value) && value.length > 0 && value.every((item) => typeof item === "string")) return value;
+  return null;
+}
+
+function assertExactValueKeys(value: Record<string, unknown>, allowed: readonly string[]): void {
+  const keys = Object.keys(value);
+  if (keys.some((key) => !allowed.includes(key))) {
+    throw new V3Error("V3_MEMORY_SEMANTIC_VALUE_INVALID", "Valor semântico de memória inválido.", 409);
+  }
+}
+
+/**
+ * Closed runtime contract for semantically interpreted chat memories.
+ *
+ * The DecisionModel decides WHAT the user meant. This validator never parses
+ * user language; it only checks that the proposed canonical slot/value is one
+ * the product actually understands.
+ */
+export function assertSemanticCuratedMemoryProposal(proposal: SemanticCuratedMemoryProposal): void {
+  assertCuratedMemoryCandidate(proposal);
+  if (proposal.confidence !== "explicit" || !proposal.evidence.trim()) {
+    throw new V3Error("V3_MEMORY_SEMANTIC_PROPOSAL_INVALID", "Proposta semântica de memória inválida.", 409);
+  }
+
+  if (proposal.category === "TRAINING_PREFERENCES") {
+    if (proposal.key !== "cardio_preference") {
+      throw new V3Error("V3_MEMORY_SEMANTIC_SLOT_INVALID", "Slot semântico de memória inválido.", 409);
+    }
+    assertExactValueKeys(proposal.value, ["preferred", "avoided", "liked", "disliked"]);
+    const present = ["preferred", "avoided", "liked", "disliked"]
+      .filter((key) => proposal.value[key] !== undefined)
+      .map((key) => stringValues(proposal.value[key]));
+    if (!present.length || present.some((values) => values === null)) {
+      throw new V3Error("V3_MEMORY_SEMANTIC_VALUE_INVALID", "Valor semântico de memória inválido.", 409);
+    }
+    const values = present.flatMap((entry) => entry || []);
+    if (values.some((value) => !(CURATED_CARDIO_VALUES as readonly string[]).includes(value))) {
+      throw new V3Error("V3_MEMORY_SEMANTIC_VALUE_INVALID", "Valor semântico de memória inválido.", 409);
+    }
+    return;
+  }
+
+  if (proposal.category === "TRAINING_ENVIRONMENT") {
+    if (proposal.key === "dumbbell_max_kg") {
+      assertExactValueKeys(proposal.value, ["maxKg"]);
+      const maxKg = proposal.value.maxKg;
+      if (typeof maxKg !== "number" || !Number.isFinite(maxKg) || maxKg < 1 || maxKg > 100) {
+        throw new V3Error("V3_MEMORY_SEMANTIC_VALUE_INVALID", "Valor semântico de memória inválido.", 409);
+      }
+      return;
+    }
+    if (!proposal.key.startsWith("equipment_missing_")) {
+      throw new V3Error("V3_MEMORY_SEMANTIC_SLOT_INVALID", "Slot semântico de memória inválido.", 409);
+    }
+    assertExactValueKeys(proposal.value, ["equipment", "available"]);
+    const equipment = proposal.value.equipment;
+    const expectedKey = `equipment_missing_${String(equipment || "")}`;
+    if (
+      typeof equipment !== "string"
+      || proposal.key !== expectedKey
+      || !(CURATED_EQUIPMENT_VALUES as readonly string[]).includes(equipment)
+      || typeof proposal.value.available !== "boolean"
+    ) {
+      throw new V3Error("V3_MEMORY_SEMANTIC_VALUE_INVALID", "Valor semântico de memória inválido.", 409);
+    }
+    return;
+  }
+
+  if (proposal.category === "ROUTINE") {
+    if (proposal.key !== "usual_training_time") {
+      throw new V3Error("V3_MEMORY_SEMANTIC_SLOT_INVALID", "Slot semântico de memória inválido.", 409);
+    }
+    assertExactValueKeys(proposal.value, ["hour", "minute", "period"]);
+    const hour = proposal.value.hour;
+    const minute = proposal.value.minute ?? 0;
+    const period = proposal.value.period;
+    if (
+      typeof hour !== "number" || !Number.isInteger(hour) || hour < 0 || hour > 23
+      || typeof minute !== "number" || !Number.isInteger(minute) || minute < 0 || minute > 59
+      || typeof period !== "string" || !["morning", "afternoon", "evening"].includes(period)
+    ) {
+      throw new V3Error("V3_MEMORY_SEMANTIC_VALUE_INVALID", "Valor semântico de memória inválido.", 409);
+    }
+    return;
+  }
+
+  if (proposal.category === "FOOD_PREFERENCES") {
+    assertExactValueKeys(proposal.value, ["foodId", "excluded"]);
+    const foodId = proposal.value.foodId;
+    const expectedKey = `food_${String(foodId || "")}`;
+    if (
+      typeof foodId !== "string"
+      || proposal.key !== expectedKey
+      || !OFFICIAL_FOOD_CATALOG.some((food) => food.id === foodId)
+      || typeof proposal.value.excluded !== "boolean"
+    ) {
+      throw new V3Error("V3_MEMORY_SEMANTIC_VALUE_INVALID", "Valor semântico de memória inválido.", 409);
+    }
+    return;
+  }
+
+  throw new V3Error("V3_MEMORY_SEMANTIC_CATEGORY_INVALID", "Categoria semântica de memória inválida.", 409);
+}
+
+/**
+ * Deterministic curation from a user turn. Only EXPLICIT declarations over a
+ * closed pattern set become durable memory. Returns candidates; persistence is
+ * decided by the repository (schema + policy), never by the model.
+ */
+export function resolveCuratedMemoryCandidates(message: string): CuratedMemoryCandidate[] {
+  const text = normalized(message);
+  const candidates: CuratedMemoryCandidate[] = [];
+
+  // ── Cardio preference (single semantic slot, explicit only) ──
+  const likesList: string[] = [];
+  const dislikesList: string[] = [];
+  const scanWindow = (window: string, target: string[]) => {
+    for (const [pattern, key] of CARDIO_KEYS) if (pattern.test(window)) target.push(key);
+  };
+  for (const clause of declarationClauses(message)) {
+    for (const [pattern, key] of CARDIO_KEYS) {
+      const stance = preferenceStance(clause, pattern);
+      if (!stance) continue;
+      const target = stance === "dislike" ? dislikesList : likesList;
+      const opposite = stance === "dislike" ? likesList : dislikesList;
+      const prior = opposite.indexOf(key);
+      if (prior >= 0) opposite.splice(prior, 1);
+      target.push(key);
+    }
+  }
+  const preferMatch = /(?:prefiro|preferisco|prefer)\s+(.{2,40}?)\s+(?:a|do que|em vez de|no lugar de)\s+(.{2,40})/u.exec(text);
+  let directPreference = false;
+  if (preferMatch) {
+    const preferred: string[] = [], avoided: string[] = [];
+    scanWindow(preferMatch[1], preferred); scanWindow(preferMatch[2], avoided);
+    if (preferred[0] && avoided[0] && preferred[0] !== avoided[0]) {
+      directPreference = true;
+      candidates.push({ category: "TRAINING_PREFERENCES", key: "cardio_preference", value: { preferred: preferred[0], avoided: avoided[0], declaration: message.trim() }, confidence: "explicit" });
+    }
+  }
+  if (!directPreference && (likesList.length > 0 || dislikesList.length > 0)) {
+    candidates.push({ category: "TRAINING_PREFERENCES", key: "cardio_preference", value: { ...(likesList.length ? { liked: [...new Set(likesList)] } : {}), ...(dislikesList.length ? { disliked: [...new Set(dislikesList)] } : {}), declaration: message.trim() }, confidence: "explicit" });
+  }
+
+  // ── Equipment availability (environment) ──
+  const lacksMatch = /(?:minha academia |a academia |aqui )?(?:nao tem|nao possui|nao disponivel|sem|falta de?)\s+(.{0,50})/u.exec(text);
+  // Positive availability must NOT fire inside a negation ("não tem" contains
+  // "tem") — lookbehind rejects a negated verb so both truths never persist.
+  const nowHasMatch = /(?:agora |trocaram os aparelhos e |a academia agora )?(?<!nao )(?:tem|possui|instalaram)\s+(.{0,50})/u.exec(text);
+  const scanEquipment = (window: string): string[] => {
+    const found: string[] = [];
+    for (const [pattern, key] of EQUIPMENT_KEYS) {
+      if (pattern.test(window)) found.push(key);
+    }
+    return found;
+  };
+  if (lacksMatch?.[1]) {
+    const missing = scanEquipment(lacksMatch[1]);
+    for (const equipmentKey of missing) {
+      candidates.push({
+        category: "TRAINING_ENVIRONMENT",
+        key: `equipment_missing_${equipmentKey}`,
+        value: { equipment: equipmentKey, available: false, declaration: message.trim() },
+        confidence: "explicit",
+      });
+    }
+  }
+  if (nowHasMatch?.[1]) {
+    const available = scanEquipment(nowHasMatch[1]);
+    for (const equipmentKey of available) {
+      candidates.push({
+        category: "TRAINING_ENVIRONMENT",
+        key: `equipment_missing_${equipmentKey}`,
+        value: { equipment: equipmentKey, available: true, declaration: message.trim() },
+        confidence: "explicit",
+      });
+    }
+  }
+
+  // ── Dumbbells max weight (environment) ──
+  const dumbbell = /halter(?:es)?\D{0,20}(\d{1,3})\s*kg/u.exec(text);
+  if (dumbbell) {
+    const weight = Number(dumbbell[1]);
+    if (weight >= 1 && weight <= 100) {
+      candidates.push({
+        category: "TRAINING_ENVIRONMENT",
+        key: "dumbbell_max_kg",
+        value: { maxKg: weight, declaration: message.trim() },
+        confidence: "explicit",
+      });
+    }
+  }
+
+  // ── Durable training limitations only ──
+  // Current pain/discomfort is safety evidence, not persistent memory.
+  for (const signal of interpretPhysicalDeclaration(message).regions) {
+    if (!isDurablePhysicalConstraintDeclaration(signal.declaration)) continue;
+    candidates.push({ category: "TRAINING_LIMITATIONS", key: `body_region_${signal.bodyRegion}`,
+      value: { bodyRegion: signal.bodyRegion, active: signal.active, declaration: message.trim() }, confidence: "explicit" });
+  }
+
+  // ── Routine (usual training time) ──
+  const routineMatch = /(?:treino sempre|treino normal|sempre treino|costumo treinar|treino)\D{0,12}(?:as|às|a\s|de)\s*(\d{1,2})(?:\D{0,4}(\d{2}))?/u.exec(text);
+  if (routineMatch) {
+    const hour = Number(routineMatch[1]);
+    if (hour >= 0 && hour <= 23) {
+      const minute = routineMatch[2] ? Number(routineMatch[2]) : 0;
+      const period = hour < 12 ? "morning" : hour < 18 ? "afternoon" : "evening";
+      candidates.push({
+        category: "ROUTINE",
+        key: "usual_training_time",
+        value: { hour, minute, period, declaration: message.trim() },
+        confidence: "explicit",
+      });
+    }
+  }
+
+  // ── Food dislikes (explicit) ──
+  for (const food of OFFICIAL_FOOD_CATALOG) {
+    const names = [food.id, food.canonicalName, ...Object.values(food.aliases).filter((value): value is string => Boolean(value))];
+    if (namedFoodExcluded(message, names)) {
+      candidates.push({ category: "FOOD_PREFERENCES", key: `food_${food.id}`,
+        value: { foodId: food.id, dislikedFood: food.canonicalName, excluded: true, declaration: message.trim() }, confidence: "explicit" });
+    }
+  }
+
+  return candidates;
+}
+
+/**
+ * Provenance is mandatory for non-official-table memories: the source type and
+ * (when available) the request id are required to build an auditable memory.
+ */
+export function assertMemoryProvenance(sourceType: MemorySourceType, requestId: string): void {
+  if (!requestId.trim()) {
+    throw new V3Error("V3_MEMORY_PROVENANCE_REQUIRED", "Provenance da memória é obrigatória.", 409);
+  }
+  if (![
+    "conversation",
+    "first_contact",
+    "workout_execution",
+    "food_swap",
+    "explicit_profile_edit",
+    "system_derived",
+  ].includes(sourceType)) {
+    throw new V3Error("V3_MEMORY_SOURCE_INVALID", "Origem de memória inválida.", 409);
+  }
+}
+
+/** Deterministic, bounded, category-scoped retrieval plan for a turn. */
+export function memoryCategoriesForQuery(queryKind: RelevantMemorySnapshot["queryKind"]): MemoryCategory[] {
+  switch (queryKind) {
+    case "workout":
+      return [
+        "TRAINING_PREFERENCES",
+        "TRAINING_ENVIRONMENT",
+        "TRAINING_LIMITATIONS",
+        "ROUTINE",
+        "TRAINING_LEARNINGS",
+      ];
+    case "diet":
+      return ["FOOD_PREFERENCES", "TRAINING_LIMITATIONS"];
+    case "chat":
+    default:
+      return [
+        "TRAINING_LIMITATIONS",
+        "TRAINING_PREFERENCES",
+        "TRAINING_ENVIRONMENT",
+        "TRAINING_LEARNINGS",
+        "ROUTINE",
+        "FOOD_PREFERENCES",
+      ];
+  }
+}
+
+export const RELEVANT_MEMORY_LIMIT = 12;
+
+===== FIM: guto-backend/src/v3/beta1-memory.ts =====
+
+===== ARQUIVO ORIGINAL: guto-backend/src/v3/context-builder.ts =====
+SHA256 do original: fb3a00afa211c2fcc8589544bd662855aa906e6315baf2fd7469ddaf474bc987
+Emails omitidos: 0
+
+import { unavailableRetention } from "./retention.js";
+import { BrainVersion } from "./contracts.js";
+import type { CandidateProvider } from "./candidate-provider.js";
+import type { OperationalStateStore } from "./operational-state.js";
+import type { RelationshipMemoryStore } from "./relationship-memory.js";
+import type { OfficialStateRepository } from "./repository.js";
+import { supportsConversationState } from "./repository.js";
+import { memoryCategoriesForQuery } from "./beta1-memory.js";
+import { emptyConversationDecisionState } from "./conversation-state.js";
+import type { ConversationDecisionState } from "./conversation-state.js";
+import type { ActorContext, OfficialSnapshot, TurnEnvelope } from "./types.js";
+import { withV3Span } from "./observability/tracing.js";
+import { V3Error } from "./errors.js";
+import type { V3ProactivityService } from "./proactivity.js";
+import { currentFoodDeclaration } from "./current-food-state.js";
+import { filterFoodsByDeclaration } from "./nutrition/restrictions.js";
+import { selectCandidateFoods } from "./nutrition/catalog.js";
+import { isMealCompatibleReplacement } from "./nutrition/meal-planning.js";
+import { assertActiveContextMatches, type ExpectedActiveContext } from "./active-context-correlation.js";
+
+function supportsCuratedMemory(repository: OfficialStateRepository): repository is OfficialStateRepository & { loadRelevantMemories: (input: { actor: ActorContext; categories: string[]; limit: number }) => Promise<Array<{ id: string; category: string; key: string; value: Record<string, unknown>; status: string; sourceType: string; updatedAt: string }>> } {
+  return typeof (repository as { loadRelevantMemories?: unknown }).loadRelevantMemories === "function";
+}
+
+export class GutoContextBuilderV3 {
+  constructor(
+    private readonly repository: OfficialStateRepository,
+    private readonly operational: OperationalStateStore,
+    private readonly relationshipMemory: RelationshipMemoryStore,
+    private readonly candidates: CandidateProvider,
+    private readonly proactivity?: Pick<V3ProactivityService, "loadSnapshot">,
+    private readonly retentionTimeoutMs = 1_200,
+  ) {}
+
+  async build(actor: ActorContext, requestId: string, message: string, expectedContext?: ExpectedActiveContext): Promise<{ envelope: TurnEnvelope; snapshot: OfficialSnapshot }> {
+    const activeContext = await withV3Span("ACTIVE_CONTEXT_LOAD", {}, () => this.operational.getActiveContext(actor));
+    if (expectedContext) assertActiveContextMatches(expectedContext, activeContext);
+    const conversationRepository = supportsConversationState(this.repository) ? this.repository : null;
+    const [snapshot, searchedRelationshipMemories, conversation, relevantMemories, currentSafety, proactivity, officialRetention] = await Promise.all([
+      withV3Span("POSTGRES_TRANSACTION", { "guto.operation": "official_snapshot" }, () => this.repository.loadOfficialSnapshot(actor)),
+      withV3Span("RELATIONSHIP_MEMORY_RETRIEVAL", {}, async () => {
+        try {
+          return await this.relationshipMemory.search(actor, message, 5);
+        } catch {
+          return [];
+        }
+      }),
+      conversationRepository
+        ? withV3Span("CONVERSATION_STATE_LOAD", {}, () => conversationRepository.loadConversationDecisionState(actor))
+        : Promise.resolve<ConversationDecisionState>(emptyConversationDecisionState()),
+      // BETA1 curated memory: bounded, category-scoped, deterministic. Memory
+      // is user-derived DATA injected into the envelope — never a system
+      // instruction. Failure degrades gracefully to an empty snapshot.
+      withV3Span("RELEVANT_MEMORY_RETRIEVAL", {}, async () => {
+        try {
+          if (!supportsCuratedMemory(this.repository)) return [];
+          return await this.repository.loadRelevantMemories({
+            actor,
+            categories: memoryCategoriesForQuery("chat"),
+            limit: 8,
+          });
+        } catch {
+          return [];
+        }
+      }),
+      "loadPainSafety" in this.repository
+        ? (this.repository as OfficialStateRepository & { loadPainSafety(actor: ActorContext): Promise<import("./pain-safety.js").PainSafetyState> }).loadPainSafety(actor)
+        : Promise.resolve(undefined),
+      this.proactivity ? this.proactivity.loadSnapshot(actor) : Promise.resolve(undefined),
+      withV3Span("OFFICIAL_RETENTION_READ", {}, async () => {
+        if (!this.repository.loadOfficialRetention) return unavailableRetention("unsupported");
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        try {
+          return await Promise.race([
+            this.repository.loadOfficialRetention(actor).catch(() => unavailableRetention("error")),
+            new Promise<import("./types.js").OfficialRetention>(resolve => {
+              timer = setTimeout(() => resolve(unavailableRetention("timeout")), this.retentionTimeoutMs);
+            }),
+          ]);
+        } catch { return unavailableRetention("error"); }
+        finally { if (timer) clearTimeout(timer); }
+      }),
+    ]);
+
+    if (!snapshot.confirmedContext || snapshot.firstContact.status !== "COMPLETED") {
+      throw new V3Error("V3_CONFIRMED_CONTEXT_REQUIRED", "Conclua e confirme o First Contact antes de usar o chat.", 409);
+    }
+    if (snapshot.profile.version !== snapshot.confirmedContext.profileVersion || snapshot.goal.version !== snapshot.confirmedContext.goalVersion) {
+      throw new V3Error("V3_CONTEXT_RECONFIRMATION_REQUIRED", "O perfil mudou. Confirme novamente o contexto antes de continuar.", 409);
+    }
+
+    // A return is established by the actor-owned lifecycle projection, never
+    // by wording such as "voltei". A generic greeting often has no lexical
+    // overlap with durable relationship context; bring at most two recent
+    // historical candidates to the SAME DecisionModel for relevance judgment.
+    const returnContext = officialRetention.available ? officialRetention.returnContext : null;
+    const isOfficialReturn = officialRetention.available && Boolean(returnContext && returnContext.state !== "TERMINAL" &&
+      returnContext.lastPresenceDay && returnContext.lastPresenceDay < officialRetention.operationalDay);
+    const recentRelationshipMemories = isOfficialReturn && this.relationshipMemory.recent
+      ? await this.relationshipMemory.recent(actor, 2).catch(() => [])
+      : [];
+    const relationshipMemories = [...searchedRelationshipMemories.slice(0, 3)];
+    for (const memory of recentRelationshipMemories) {
+      if (!relationshipMemories.some(candidate => candidate.id === memory.id)) relationshipMemories.push(memory);
+    }
+    for (const memory of searchedRelationshipMemories.slice(3)) {
+      if (relationshipMemories.length >= 5) break;
+      if (!relationshipMemories.some(candidate => candidate.id === memory.id)) relationshipMemories.push(memory);
+    }
+
+    await withV3Span("PROFILE_LOAD", { "guto.profile_version": snapshot.profile.version }, async () => undefined);
+    await withV3Span("WORKOUT_LOAD", { "guto.workout_found": Boolean(snapshot.workout) }, async () => undefined);
+    await withV3Span("DIET_LOAD", { "guto.diet_found": Boolean(snapshot.diet) }, async () => undefined);
+
+    const candidateOptions = await withV3Span("DOMAIN_KNOWLEDGE_LOOKUP", { "guto.active_context_kind": activeContext?.kind || "none" }, () =>
+      this.candidates.getCandidates(snapshot, activeContext, message));
+
+    // An agreement is canonical only when loaded from the SAME actor's
+    // repository. The proactivity service owns the event buckets; the optional
+    // daughter projection is read-only and never creates a second memory store.
+    let trustedProactivity = proactivity;
+    if ("cancelOpenWorkoutSession" in this.repository || (proactivity && "proposeFutureTrainingAgreement" in this.repository)) {
+      const appState = await this.repository.loadAppState(actor, { readOnly: true });
+      if (appState.currentSessionWorkout && appState.latestWorkoutSessionId) {
+        snapshot.currentOpenWorkoutSession = {
+          id: appState.latestWorkoutSessionId,
+          availableMinutes: appState.currentSessionWorkout.availableMinutes ?? null,
+        };
+      } else snapshot.currentOpenWorkoutSession = null;
+      const appProactivity = appState.currentProactivity as
+        typeof proactivity & { futureTrainingAgreements?: {
+          proposed?: Array<{ proactiveEventId: string; parentEventVersion: number; scheduledFor: string; status: string }>;
+          confirmed?: Array<{ proactiveEventId: string; parentEventVersion: number; scheduledFor: string; status: string }>;
+          recentHistory?: unknown[];
+        } };
+      const agreements = appProactivity.futureTrainingAgreements;
+      if (proactivity && agreements) {
+        const currentParents = new Map(proactivity.active.map(item => [item.id, item]));
+        const eligible = (item: { proactiveEventId: string; parentEventVersion: number; scheduledFor: string }) => {
+          const parent = currentParents.get(item.proactiveEventId);
+          return parent?.status === "ACTIVE" && parent.version === item.parentEventVersion &&
+            item.scheduledFor > proactivity.dayKey;
+        };
+        trustedProactivity = {
+          ...proactivity,
+          futureTrainingAgreements: {
+            proposed: (agreements.proposed || []).filter(item => item.status === "PROPOSED" && eligible(item)),
+            confirmed: (agreements.confirmed || []).filter(item => item.status === "CONFIRMED" && eligible(item)),
+            recentHistory: (agreements.recentHistory || []).slice(0, 8),
+          },
+        } as typeof proactivity;
+      }
+    }
+
+    // Executors receive the official snapshot, while the decision model reads
+    // the envelope. Keep both views on the same bounded ACTIVE-memory read so a
+    // confirmed action can actually honor the preference used to decide it.
+    snapshot.relevantMemories = relevantMemories;
+    snapshot.currentSafety = currentSafety;
+    snapshot.currentProactivity = trustedProactivity;
+
+    const envelope: TurnEnvelope = {
+      brainVersion: BrainVersion,
+      requestId,
+      actor: { tenantId: actor.tenantId, userId: actor.userId, role: actor.role },
+      message,
+      official: {
+        canCreatePersonalWorkoutPlan: snapshot.canCreatePersonalWorkoutPlan,
+        currentOpenWorkoutSession: snapshot.currentOpenWorkoutSession ?? null,
+        officialRetention,
+        profile: snapshot.profile,
+        goal: snapshot.goal,
+        preferences: snapshot.preferences,
+        healthConstraints: snapshot.healthConstraints,
+        currentFacts: snapshot.currentFacts ?? [],
+        currentSafety,
+        proactivity: trustedProactivity,
+        confirmedContext: snapshot.confirmedContext,
+        ...(snapshot.workout
+          ? {
+              workout: {
+                id: snapshot.workout.id,
+                version: snapshot.workout.version,
+                title: snapshot.workout.title,
+                items: snapshot.workout.items.map((item) => ({
+                  id: item.id,
+                  exerciseId: item.exerciseId,
+                  name: item.name,
+                  canonicalNamePt: item.canonicalNamePt,
+                  purpose: item.purpose,
+                  muscleGroup: item.muscleGroup,
+                })),
+              },
+            }
+          : {}),
+        ...(snapshot.diet
+          ? {
+              diet: {
+                id: snapshot.diet.id,
+                version: snapshot.diet.version,
+                totalCalories: snapshot.diet.totalCalories,
+                proteinGrams: snapshot.diet.proteinGrams,
+                carbsGrams: snapshot.diet.carbsGrams,
+                fatGrams: snapshot.diet.fatGrams,
+                meals: snapshot.diet.meals.map((meal) => ({
+                  id: meal.id,
+                  name: meal.name,
+                  position: meal.position,
+                  items: meal.items.map((item) => ({
+                    id: item.id,
+                    foodId: item.foodId,
+                    name: item.name,
+                  })),
+                })),
+                swapOptions: snapshot.diet.meals.flatMap((meal) => meal.items.map(item => ({ meal, item }))).map(({ meal, item }) => {
+                  const sourceFood = selectCandidateFoods().find((food) => food.id === item.foodId);
+                  const allowedFoodIds = sourceFood
+                    ? filterFoodsByDeclaration(selectCandidateFoods(), currentFoodDeclaration(snapshot),
+                        (["breakfast", "lunch", "snack", "dinner"] as const)[meal.position])
+                        .filter((food) => food.role === sourceFood.role && food.id !== item.foodId
+                          && isMealCompatibleReplacement(snapshot.diet!, item.id, food.id))
+                        .map((food) => food.id)
+                    : [];
+                  return { sourceItemId: item.id, sourceFoodId: item.foodId, allowedFoodIds };
+                }),
+              },
+            }
+          : {}),
+      },
+      activeContext,
+      conversation,
+      relationshipMemories,
+      relevantMemories,
+      proactivity: trustedProactivity,
+      candidates: candidateOptions,
+    };
+
+    return withV3Span("CONTEXT_BUILD", {
+      "guto.memory_version": snapshot.memoryVersion,
+      "guto.active_context_version": activeContext?.version || 0,
+      "guto.plan_version": activeContext?.planVersion || 0,
+      "guto.relationship_memory_count": relationshipMemories.length,
+      "guto.relevant_memory_count": relevantMemories.length,
+      "guto.proactivity_active_count": trustedProactivity?.active.length || 0,
+      "guto.proactivity_pending_count": trustedProactivity?.pendingConfirmation.length || 0,
+      "guto.candidate_count": candidateOptions.length,
+      "guto.conversation_state_version": conversation.version,
+    }, async () => ({ envelope, snapshot }));
+  }
+}
+
+===== FIM: guto-backend/src/v3/context-builder.ts =====
+
+===== ARQUIVO ORIGINAL: guto-backend/src/v3/conversation-state.ts =====
+SHA256 do original: 946df5f6645c69336e2ded3280c3954203c6a5d8d02d406e2f82cff8cd73eb5b
+Emails omitidos: 0
+
+import { V3Error } from "./errors.js";
+
+export const ConversationFactStatus = ["FACT_CONFIRMED", "FACT_UNKNOWN"] as const;
+export type ConversationFactStatus = (typeof ConversationFactStatus)[number];
+
+export const ActionSufficiency = ["ACTION_SUFFICIENT", "ACTION_NEEDS_INFORMATION"] as const;
+export type ActionSufficiency = (typeof ActionSufficiency)[number];
+
+export const ClinicalCertainty = ["CLINICAL_UNKNOWN"] as const;
+export type ClinicalCertainty = (typeof ClinicalCertainty)[number];
+
+export const ConversationStatus = ["OUT_OF_SCOPE", "ACTION_BLOCKED_FOR_SAFETY", "READY_TO_EXECUTE", "IN_PROGRESS"] as const;
+export type ConversationStatus = (typeof ConversationStatus)[number];
+
+export interface ConversationKnownFact {
+  key: string;
+  value: unknown;
+  certainty: ConversationFactStatus;
+  source?: "user_declared" | "derived" | "system";
+}
+
+export interface ConversationMissingInformation {
+  key: string;
+  reason: string;
+  expectedDecisionImpact: string;
+}
+
+export interface ConversationDecisionState {
+  /** Server-derived lineage fence; never interpreted from model/user prose. */
+  duoGenerationNumber?: number;
+  clarificationCount?: number;
+  threadKey: string;
+  version: number;
+  activeTopic: string | null;
+  activeGoal: string | null;
+  knownFacts: ConversationKnownFact[];
+  resolvedSlots: string[];
+  missingInformation: ConversationMissingInformation[];
+  uncertaintyType: "none" | "operational" | "clinical" | "safety" | "out_of_scope";
+  decisionSufficiency: ActionSufficiency;
+  pendingAction: string | null;
+  nextAllowedAction: string | null;
+  previousInteractionId: string | null;
+  status: ConversationStatus;
+  updatedAt: string;
+}
+
+export interface ConversationStateProposal {
+  topic?: string;
+  resolvedFacts?: ConversationKnownFact[];
+  unresolvedFacts?: string[];
+}
+
+export interface ClarificationProposal {
+  whyMoreInformationIsRequired?: string;
+  required: boolean;
+  reason?: string;
+  missingInformation?: ConversationMissingInformation[];
+  expectedDecisionImpact?: string;
+}
+
+export function emptyConversationDecisionState(threadKey = "companion"): ConversationDecisionState {
+  return {
+    threadKey,
+    clarificationCount: 0,
+    version: 0,
+    activeTopic: null,
+    activeGoal: null,
+    knownFacts: [],
+    resolvedSlots: [],
+    missingInformation: [],
+    uncertaintyType: "none",
+    decisionSufficiency: "ACTION_SUFFICIENT",
+    pendingAction: null,
+    nextAllowedAction: null,
+    previousInteractionId: null,
+    status: "IN_PROGRESS",
+    updatedAt: new Date(0).toISOString(),
+  };
+}
+
+function unique(values: string[]): string[] {
+  return [...new Set(values.filter(Boolean))];
+}
+
+export function assertClarificationIsMaterial(
+  state: ConversationDecisionState,
+  clarification: ClarificationProposal | undefined,
+  context: { proposedAction?: string; clarificationQuestion?: string } = {},
+): void {
+  if (!clarification?.required) return;
+  const missing = clarification.missingInformation || [];
+  const structuredMateriality = Boolean(
+    clarification.reason &&
+    clarification.expectedDecisionImpact &&
+    missing.length > 0
+  );
+  const question = context.clarificationQuestion?.trim() || "";
+  const directQuestionMateriality = Boolean(
+    context.proposedAction === "askClarification" &&
+    clarification.reason &&
+    clarification.whyMoreInformationIsRequired &&
+    question.length > 0 &&
+    question.length <= 300 &&
+    question.endsWith("?")
+  );
+  if (!structuredMateriality && !directQuestionMateriality) {
+    throw new V3Error("V3_CLARIFICATION_NOT_MATERIAL", "Esclarecimento sem impacto decisório material foi rejeitado.", 409);
+  }
+  const repeated = missing.find((item) => state.resolvedSlots.includes(item.key));
+  if (repeated) {
+    throw new V3Error("V3_CLARIFICATION_ALREADY_RESOLVED", "Uma informação já resolvida não pode ser solicitada novamente.", 409, { slot: repeated.key });
+  }
+}
+
+export function applyConversationDecision(
+  current: ConversationDecisionState,
+  input: {
+    proposedAction: string;
+    requiresMoreInformation: boolean;
+    proposal?: ConversationStateProposal;
+    clarification?: ClarificationProposal;
+    clarificationQuestion?: string;
+    interactionId?: string | null;
+    resultCode: string;
+  },
+): ConversationDecisionState {
+  assertClarificationIsMaterial(current, input.clarification, {
+    proposedAction: input.proposedAction,
+    clarificationQuestion: input.clarificationQuestion,
+  });
+  const resolvedFacts = input.proposal?.resolvedFacts || [];
+  const known = new Map(current.knownFacts.map((fact) => [fact.key, fact]));
+  for (const fact of resolvedFacts) known.set(fact.key, fact);
+  const resolvedSlots = unique([...current.resolvedSlots, ...resolvedFacts.map((fact) => fact.key)]);
+  const requiredMissing = input.clarification?.required
+    ? input.clarification.missingInformation || []
+    : [];
+  const unresolved = new Set(input.proposal?.unresolvedFacts || requiredMissing.map((item) => item.key));
+  const missingInformation = requiredMissing.filter((item) => !resolvedSlots.includes(item.key));
+  const needsInformation = input.requiresMoreInformation || missingInformation.length > 0 || unresolved.size > 0;
+  return {
+    ...current,
+    clarificationCount: input.proposedAction === "askClarification" ? (current.clarificationCount ?? 0) + 1 : 0,
+    version: current.version + 1,
+    activeTopic: input.proposal?.topic || current.activeTopic,
+    knownFacts: [...known.values()],
+    resolvedSlots,
+    missingInformation,
+    uncertaintyType: needsInformation ? "operational" : "none",
+    decisionSufficiency: needsInformation ? "ACTION_NEEDS_INFORMATION" : "ACTION_SUFFICIENT",
+    pendingAction: needsInformation ? input.proposedAction : null,
+    nextAllowedAction: needsInformation ? "askClarification" : input.proposedAction,
+    previousInteractionId: input.interactionId === undefined ? current.previousInteractionId : input.interactionId,
+    status: needsInformation ? "IN_PROGRESS" : input.resultCode === "SAFETY_PATH_REQUIRED" ? "ACTION_BLOCKED_FOR_SAFETY" : "READY_TO_EXECUTE",
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+===== FIM: guto-backend/src/v3/conversation-state.ts =====
+
+===== ARQUIVO ORIGINAL: guto-backend/src/v3/declaration-semantics.ts =====
+SHA256 do original: b86598f5516f47d796e2d0146f51533f3d8085ec447e6a854a4efe26fac2c3b1
+Emails omitidos: 0
+
+/**
+ * Shared interpretation of explicit propositions, before domain policy.
+ * A mention is not an assertion. Operators have a scope and a polarity;
+ * consumers must not rediscover them by searching the complete declaration.
+ * Unknown language remains unknown rather than becoming a fabricated fact.
+ */
+export type AssertionState = "PRESENT" | "ABSENT" | "UNKNOWN";
+type Operator<T> = readonly [RegExp, T];
+
+export function normalizeDeclaration(value: string): string {
+  return value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+}
+
+export function declarationClauses(message: string): string[] {
+  return normalizeDeclaration(message).split(
+    /[.;!?\n]+|,\s+(?=(?:(?:eu|io|i)\s+)?(?:prefiro|preferisco|prefer|evito|evitar|avoid|nao\s+(?:como|consumo|gosto)|non\s+(?:mangio|consumo|mi\s+piace))\b)|,?\s+\b(?:mas|porem|ma|pero|but|however)\b\s+|,?\s+\b(?:e|and)\b\s+(?=(?:(?:eu|io|i)\s+)?(?:nao|non|como|consumo|mangio|bevo|bebo|sinto|tenho|ho|prefiro|preferisco|gosto|mi piace)\b)/u,
+  ).map(value => value.trim()).filter(Boolean);
+}
+
+/** Modality and attribution precede polarity: a hypothesis is not a fact. */
+export function isDirectDeclaration(clause: string): boolean {
+  return !/\b(?:talvez|forse|maybe|se|if|nao sei|non so|nao posso afirmar|non posso affermare|meu irmao|minha irma|meu amigo|minha amiga|mio fratello|mia sorella|my brother|my friend)\b/u.test(clause);
+}
+
+/** Longest overlapping operator wins ("não gosto" contains "gosto"). */
+function scopedOperator<T>(text: string, position: number, operators: readonly Operator<T>[]): T | undefined {
+  const matches = operators.flatMap(([pattern, value]) => [...text.matchAll(new RegExp(pattern.source, "gu"))]
+    .map(match => ({ start: match.index, end: match.index + match[0].length, value })));
+  const independent = matches.filter(match => !matches.some(other =>
+    other !== match && other.start <= match.start && other.end >= match.end && other.end - other.start > match.end - match.start));
+  return independent.filter(match => match.start <= position).sort((a, b) => b.start - a.start)[0]?.value;
+}
+
+const FOOD_OPERATORS: readonly Operator<boolean>[] = [
+  [/\b(?:nao|non|do not|don't)\s+(?:evito|evitar|avoid|excluo)\b/u, false],
+  [/\b(?:nem|ne|nor)\s+(?:alerg\w*|allerg\w*|intoler\w*)/u, false],
+  [/\b(?:nao|non)\s+(?:tenho|ho|sou|sono|soffro di)\s+(?:nenhuma?\s+)?(?:alerg\w*|allerg\w*|intoler\w*)/u, false],
+  [/\b(?:nao|non|do not|don't)\s+(?:como|consumo|posso comer|posso consumir|mangio|mangiare|posso mangiare|eat|consume|tollero)\b/u, true],
+  [/\b(?:nao gosto de|non mi piace|non mi piacciono|odeio|detesto|evito|evitar|avoid|exclude|excluo|sem|senza|without|alerg\w*|allerg\w*|intoler\w*)\b/u, true],
+  [/\b(?:como|consumo|mangio|bevo|bebo|eat|drink|tollero|gosto de|mi piace|mi piacciono)\b/u, false],
+];
+
+export function foodTermExcluded(clause: string, term: RegExp): boolean | undefined {
+  if (!isDirectDeclaration(clause)) return undefined;
+  const match = term.exec(clause);
+  if (!match) return undefined;
+  return scopedOperator(clause, match.index, FOOD_OPERATORS);
+}
+
+export function literalTerm(value: string): RegExp {
+  return new RegExp(`\\b${normalizeDeclaration(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}s?\\b`, "u");
+}
+
+export function namedFoodExcluded(declaration: string, names: readonly string[]): boolean {
+  let excluded = false;
+  for (const clause of declarationClauses(declaration)) {
+    if (!isDirectDeclaration(clause)) continue;
+    for (const name of names.filter(name => name.length >= 3)) {
+      const stance = foodTermExcluded(clause, literalTerm(name));
+      if (stance !== undefined) excluded = stance;
+    }
+  }
+  return excluded;
+}
+
+export type FoodRestriction = "gluten_free" | "lactose_free" | "no_egg" | "no_meat" | "no_fish" | "soy_free";
+export type FoodMealSlot = "breakfast" | "lunch" | "snack" | "dinner";
+const FOOD_MEAL_TERMS: readonly (readonly [FoodMealSlot, RegExp])[] = [
+  ["breakfast", /\b(?:cafe da manha|breakfast|colazione)\b/u],
+  ["lunch", /\b(?:almoco|lunch|pranzo)\b/u],
+  ["snack", /\b(?:lanche|snack|spuntino)\b/u],
+  ["dinner", /\b(?:jantar|dinner|cena)\b/u],
+];
+
+/** A meal qualifier narrows a food preference or exclusion, never an allergy. */
+export function foodMealScopes(clause: string): FoodMealSlot[] {
+  const normalized = normalizeDeclaration(clause);
+  return FOOD_MEAL_TERMS.filter(([, pattern]) => pattern.test(normalized)).map(([slot]) => slot);
+}
+export const FOOD_GROUPS: readonly (readonly [FoodRestriction, RegExp])[] = [
+  ["soy_free", /\b(?:soja|soia|soy|soybean)\b/u],
+  ["gluten_free", /\b(?:gluten|glutine)\b/u],
+  ["lactose_free", /\b(?:lactose|lattosio|leite|latte|milk|dairy)\b/u],
+  ["no_egg", /\b(?:ovo|ovos|egg|eggs|uovo|uova)\b/u],
+  ["no_meat", /\b(?:carne|meat)\b/u],
+  ["no_fish", /\b(?:peixe|peixes|fish|pesce)\b/u],
+];
+
+export function labelAffirmed(clause: string, pattern: RegExp): boolean | undefined {
+  const match = pattern.exec(clause);
+  if (!match) return undefined;
+  const before = clause.slice(0, match.index);
+  if (/\b(?:talvez|forse|maybe|se|if)\b/u.test(before)) return undefined;
+  return !negatesAssertion(before);
+}
+
+export function interpretFoodDeclaration(declaration: string): { state: AssertionState; restrictions: Set<FoodRestriction> } {
+  const restrictions = new Set<FoodRestriction>();
+  let recognized = false;
+  for (const clause of declarationClauses(declaration)) {
+    if (!isDirectDeclaration(clause)) continue;
+    if (/\b(?:sem restrico|nenhuma restricao|nao tenho restrico|nessuna restrizione|non ho restrizioni|no restrictions|none)\w*/u.test(clause)) recognized = true;
+    const vegan = labelAffirmed(clause, /\bvegan[oa]?\b/u);
+    const vegetarian = labelAffirmed(clause, /\bvegetarian[oa]?\b/u);
+    if (vegan !== undefined || vegetarian !== undefined) recognized = true;
+    if (vegan) { restrictions.add("lactose_free"); restrictions.add("no_egg"); restrictions.add("no_meat"); restrictions.add("no_fish"); }
+    if (vegetarian) { restrictions.add("no_meat"); restrictions.add("no_fish"); }
+    for (const [key, pattern] of FOOD_GROUPS) {
+      const excluded = foodTermExcluded(clause, pattern);
+      if (excluded !== undefined) {
+        recognized = true;
+        if (excluded) restrictions.add(key);
+        else if (!vegan && !vegetarian) restrictions.delete(key);
+      }
+    }
+    if (labelAffirmed(clause, /\b(?:celiac[oa]?|celiachia|celiac disease)\b/u)) restrictions.add("gluten_free");
+  }
+  return { state: restrictions.size ? "PRESENT" : recognized ? "ABSENT" : "UNKNOWN", restrictions };
+}
+
+export const BODY_REGION_TERMS: readonly (readonly [RegExp, string])[] = [
+  [/\b(?:joelho|knee|ginocchi\w*)\b/u, "knee"],
+  [/\b(?:lombar|lower back|schiena bassa|lombare)\b/u, "lower_back"],
+  [/\b(?:ombro|shoulder|spalla|spalle)\b/u, "shoulder"],
+  [/\b(?:tornozelo|ankle|caviglia)\b/u, "ankle"],
+  [/\b(?:punho|wrist|polso)\b/u, "wrist"],
+  [/\b(?:coluna|spine|neck|pescoco|collo)\b/u, "spine"],
+  [/\b(?:quadril|hip|anca)\b/u, "hip"],
+  [/\b(?:cotovelo|elbow|gomito)\b/u, "elbow"],
+];
+const CURRENT_PAIN_SIGNAL = /\b(?:dor|dores|doi|doendo|doer|dolore|dolori|male|fastidio|pain|hurts?|hurting|incomod\w*)\b/u;
+const PHYSICAL_SIGNAL = /\b(?:dor|dores|doi|doendo|doer|dolore|dolori|male|fastidio|pain|hurts?|hurting|incomod\w*|lesao|lesion\w*|limita\w*|patologia|condicao)\b/u;
+const PHYSICAL_ABSENCE = /\b(?:nao|non|not|no|sem|senza|without|nenhuma?|nessun[oa]?|don['’]?t|doesn['’]?t|didn['’]?t)\b/u;
+const CURRENT_TIME_SIGNAL = /\b(?:hoje|agora|neste momento|atualmente|oggi|ora|adesso|in questo momento|today|now|right now|currently)\b/u;
+const HISTORICAL_TIME_SIGNAL = /\b(?:ha\s+(?:\w+\s+){0,3}(?:dia|dias|semana|semanas|mes|meses|ano|anos)|ontem|anteontem|semana passada|mes passado|\w+\s+atras|tive|sentia|senti|doia|incomodou|ieri|settimana scorsa|mese scorso|\w+\s+fa|avevo|sentivo|had|felt|(?:day|days|week|weeks|month|months|year|years)\s+ago|yesterday|last\s+(?:week|month|year))\b/u;
+const RESOLVED_STATE_SIGNAL = /\b(?:ja\s+passou|tinha\s+passado|passou|sumiu|desapareceu|nao\s+(?:doi|dói|doeu)\s+mais|estou\s+sem\s+dor|e\s+passato|era\s+passato|non\s+(?:fa|sento)\s+piu|sparito|risolto|has\s+gone\s+away|went\s+away|does(?:n'?t| not)\s+hurt\s+anymore|no\s+longer\s+hurts?|resolved)\b/u;
+const RECURRENT_STATE_SIGNAL = /\b(?:voltou|retornou|reapareceu|tornou\s+a\s+doer|e\s+tornato|ritornato|ricomparso|came\s+back|returned|hurts?\s+again)\b/u;
+
+function negatesAssertion(prefix: string): boolean {
+  // Focus operators are affirmative ("não só..."). Negative concord
+  // ("não tenho nenhuma...") is one negation; negated cessation is two.
+  const scope = prefix.replace(/\b(?:nao so|non solo|not only)\b/gu, "");
+  const negative = PHYSICAL_ABSENCE.test(scope);
+  const cessation = /\b(?:deixei de|parei de|smesso di|cessato di|stopped)\b/u.test(scope);
+  return negative !== cessation;
+}
+
+type TemporalPhysicalObservation = {
+  state: Exclude<AssertionState, "UNKNOWN">;
+  temporal: "current" | "historical" | "resolved";
+  clause: string;
+  order: number;
+  regions: string[];
+};
+
+/**
+ * Preserve clause scope and time before projecting a current safety state.
+ * This is evidence normalization for the canonical policy path, not a response
+ * router: it never chooses dialogue, diagnosis, exercise, or permission.
+ * Historical evidence remains conservative until the user explicitly says it
+ * resolved; an explicit current recurrence always wins over old resolution.
+ */
+function interpretTemporalPhysicalState(
+  declaration: string,
+  signalPattern: RegExp,
+  includeDurableRestriction: boolean,
+): { state: AssertionState; regions: Array<{ bodyRegion: string; active: boolean; declaration: string }> } {
+  const observations: TemporalPhysicalObservation[] = [];
+  let lastRegions: string[] = [];
+
+  for (const [order, clause] of declarationClauses(declaration).entries()) {
+    if (!isDirectDeclaration(clause)) continue;
+    const signal = signalPattern.exec(clause);
+    const restricted = includeDurableRestriction &&
+      /\b(?:nao posso|nao consigo|nao devo|evito|evitar|non posso|non riesco|devo evitare|cannot)\b/u.test(clause);
+    const resolved = RESOLVED_STATE_SIGNAL.test(clause);
+    const recurrent = RECURRENT_STATE_SIGNAL.test(clause);
+    if (!signal && !restricted && !resolved && !recurrent) continue;
+
+    const namedRegions = BODY_REGION_TERMS
+      .filter(([term]) => term.test(clause))
+      .map(([, bodyRegion]) => bodyRegion);
+    if (namedRegions.length) lastRegions = namedRegions;
+    const targetRegions = namedRegions.length ? namedRegions : (resolved || recurrent ? lastRegions : []);
+
+    if (recurrent) {
+      observations.push({ state: "PRESENT", temporal: "current", clause, order, regions: targetRegions });
+      continue;
+    }
+    if (resolved) {
+      observations.push({ state: "ABSENT", temporal: "resolved", clause, order, regions: targetRegions });
+      continue;
+    }
+
+    const prefix = signal ? clause.slice(0, signal.index) : clause;
+    const active = Boolean(restricted) || !negatesAssertion(prefix);
+    const explicitlyCurrent = CURRENT_TIME_SIGNAL.test(clause);
+    const historical = !explicitlyCurrent && HISTORICAL_TIME_SIGNAL.test(clause);
+    observations.push({
+      state: active ? "PRESENT" : "ABSENT",
+      temporal: historical ? "historical" : "current",
+      clause,
+      order,
+      regions: targetRegions,
+    });
+  }
+
+  const choose = (candidates: TemporalPhysicalObservation[]): TemporalPhysicalObservation | undefined => {
+    const current = candidates.filter(value => value.temporal === "current").sort((a, b) => b.order - a.order)[0];
+    if (current) return current;
+    const resolved = candidates.filter(value => value.temporal === "resolved").sort((a, b) => b.order - a.order)[0];
+    if (resolved) return resolved;
+    // An old complaint without an explicit resolution remains safety-relevant
+    // uncertainty and therefore projects conservatively as PRESENT.
+    return candidates.filter(value => value.temporal === "historical").sort((a, b) => b.order - a.order)[0];
+  };
+
+  const allRegions = [...new Set(observations.flatMap(value => value.regions))];
+  const regions = allRegions.map((bodyRegion) => {
+    const selected = choose(observations.filter(value =>
+      value.regions.includes(bodyRegion) || value.regions.length === 0));
+    return {
+      bodyRegion,
+      active: selected?.state === "PRESENT",
+      declaration: selected?.clause ?? declaration,
+    };
+  });
+  if (regions.length) {
+    return { state: regions.some(region => region.active) ? "PRESENT" : "ABSENT", regions };
+  }
+  const selected = choose(observations);
+  return { state: selected?.state ?? "UNKNOWN", regions: [] };
+}
+
+export function interpretCurrentPainDeclaration(declaration: string): {
+  state: AssertionState;
+  regions: Array<{ bodyRegion: string; active: boolean; declaration: string }>;
+} {
+  return interpretTemporalPhysicalState(declaration, CURRENT_PAIN_SIGNAL, false);
+}
+
+/** Current pain is safety evidence. A durable physical constraint requires an
+ * explicit limitation/injury/condition declaration instead of pain wording
+ * alone, so one painful occurrence never becomes a permanent limitation. */
+export function isDurablePhysicalConstraintDeclaration(declaration: string): boolean {
+  return declarationClauses(declaration).some((clause) => isDirectDeclaration(clause) &&
+    /\b(?:nao posso|nao consigo|nao devo|devo evitar|evito|evitar|non posso|non riesco|devo evitare|cannot|limita\w*|limitazion\w*|lesao|lesion\w*|patologia|condicao|condizione|surgery|cirurgia|operad\w*)\b/u.test(clause));
+}
+
+export function interpretPhysicalDeclaration(declaration: string): {
+  state: AssertionState; regions: Array<{ bodyRegion: string; active: boolean; declaration: string }>;
+} {
+  return interpretTemporalPhysicalState(declaration, PHYSICAL_SIGNAL, true);
+}
+
+/** Keep absence as known data; never feed its body-region words to safety. */
+export function activePhysicalDeclaration(declaration: string): string {
+  if (interpretPhysicalDeclaration(declaration).state === "ABSENT") return "";
+  return declarationClauses(declaration)
+    .filter(clause => interpretPhysicalDeclaration(clause).state !== "ABSENT")
+    .join(". ");
+}
+
+/** Persistent plan filters consume only durable limitations. Current pain is
+ * handled by PainSafetyState and must not become a permanent base-plan rule. */
+export function durablePhysicalDeclaration(declaration: string): string {
+  if (interpretPhysicalDeclaration(declaration).state === "ABSENT") return "";
+  return declarationClauses(declaration)
+    .filter(clause => interpretPhysicalDeclaration(clause).state !== "ABSENT" && isDurablePhysicalConstraintDeclaration(clause))
+    .join(". ");
+}
+
+const PREFERENCE_OPERATORS: readonly Operator<"like" | "dislike" | "prefer">[] = [
+  [/\b(?:nao gosto de|nao curto|nao quero|non mi piace|non mi piacciono|non voglio|odeio|detesto|evito|dislike|hate)\b/u, "dislike"],
+  [/\b(?:gosto de|curto|amo|adoro|comecei a gostar de|mi piace|mi piacciono|adoro|like|love)\b/u, "like"],
+  [/\b(?:prefiro|preferisco|prefer)\b/u, "prefer"],
+];
+
+export function preferenceStance(clause: string, entity: RegExp): "like" | "dislike" | "prefer" | undefined {
+  if (!isDirectDeclaration(clause)) return undefined;
+  const match = entity.exec(clause);
+  return match ? scopedOperator(clause, match.index, PREFERENCE_OPERATORS) : undefined;
+}
+
+===== FIM: guto-backend/src/v3/declaration-semantics.ts =====
+
+===== ARQUIVO ORIGINAL: guto-backend/src/v3/facts.ts =====
+SHA256 do original: af4fe62debfd1b5d39b83e186de40811e47e71faca1d8f357e24bbaefc201782
+Emails omitidos: 0
+
+import { foodStateAssertions } from "./current-food-state.js";
+import { interpretPhysicalDeclaration, isDurablePhysicalConstraintDeclaration } from "./declaration-semantics.js";
+import { V3Error } from "./errors.js";
+
+/**
+ * The operational facts which may change over time.  They are intentionally
+ * separate from relationship memories and from the UI profile cache: facts
+ * have a valid time and a recorded time in PostgreSQL.
+ */
+export const OperationalFactTypes = [
+  "GOAL",
+  "BODY_WEIGHT",
+  "TRAINING_FREQUENCY",
+  "EXPERIENCE_LEVEL",
+  "FOOD_CONSTRAINT",
+  "FOOD_EXCLUSION",
+  "PHYSICAL_CONSTRAINT",
+  "LOCATION",
+  "BEHAVIORAL_PREFERENCE",
+] as const;
+
+export type OperationalFactType = (typeof OperationalFactTypes)[number];
+export type FactImpactDomain = "WORKOUT" | "NUTRITION" | "PROGRESS" | "PROACTIVITY" | "SESSION";
+
+export interface FactChange {
+  factType: OperationalFactType;
+  canonicalValue: string;
+  value: Record<string, unknown>;
+  source: "user_declared" | "system";
+  confirmationStatus: "FACT_CONFIRMED" | "FACT_UNKNOWN";
+  /** A location spoken as "today" is a session hint, never a base-plan mutation. */
+  scope?: "profile" | "session";
+}
+
+export interface RecordedFact extends FactChange {
+  id: string;
+  validFrom: string;
+  validTo: string | null;
+  recordedAt: string;
+  supersededAt: string | null;
+  supersededBy: string | null;
+}
+
+export const FactImpactMap: Readonly<Record<OperationalFactType, readonly FactImpactDomain[]>> = {
+  GOAL: ["WORKOUT", "NUTRITION"],
+  BODY_WEIGHT: ["NUTRITION", "PROGRESS"],
+  TRAINING_FREQUENCY: ["WORKOUT", "PROGRESS"],
+  EXPERIENCE_LEVEL: ["WORKOUT"],
+  FOOD_CONSTRAINT: ["NUTRITION"],
+  FOOD_EXCLUSION: ["NUTRITION"],
+  PHYSICAL_CONSTRAINT: ["WORKOUT"],
+  LOCATION: ["SESSION", "NUTRITION", "PROACTIVITY"],
+  BEHAVIORAL_PREFERENCE: [],
+};
+
+export function impactsFor(changes: readonly FactChange[]): Set<FactImpactDomain> {
+  return new Set(changes.flatMap((change) => FactImpactMap[change.factType]));
+}
+
+function normalized(value: string): string {
+  return value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase("pt-BR").trim();
+}
+
+function declared(type: OperationalFactType, canonicalValue: string, value: Record<string, unknown>, scope?: FactChange["scope"]): FactChange {
+  return { factType: type, canonicalValue, value, source: "user_declared", confirmationStatus: "FACT_CONFIRMED", scope };
+}
+
+/**
+ * A deliberately small deterministic resolver. Gemini still supplies the
+ * language and the DecisionEnvelope; this resolver makes the mutation safe,
+ * bounded and testable before the Fact Executor touches PostgreSQL.
+ */
+export function resolveDeclaredOperationalFacts(message: string): FactChange[] {
+  const text = normalized(message);
+  const changes: FactChange[] = [];
+  const goal = /(?:objetivo (?:agora )?(?:e|eh)|quero focar em|agora quero)\s+(?:perder gordura|emagrecer|fat loss)/u.test(text)
+    ? "fat_loss"
+    : /(?:objetivo (?:agora )?(?:e|eh)|quero focar em|agora quero)\s+(?:hipertrofia|ganhar massa|muscle gain)/u.test(text)
+      ? "hypertrophy"
+      : null;
+  if (goal) changes.push(declared("GOAL", goal, { code: goal }));
+
+  const weight = /(?:peso|weigh|peso agora)\s*(?:e|eh|:)?\s*(\d{2,3}(?:[.,]\d{1,2})?)\s*kg/u.exec(text);
+  if (weight) {
+    const value = Number(weight[1]!.replace(",", "."));
+    if (value >= 25 && value <= 500) changes.push(declared("BODY_WEIGHT", String(value), { weightKg: value }));
+  }
+
+  // Full-number capture (\d{1,2}) with a non-digit boundary: "25 vezes" must
+  // be read as 25 (then rejected as out of domain), NEVER silently converted
+  // to its last digit 5. Only the valid product domain 2..6 is emitted as a fact; an
+  // out-of-domain frequency is not persisted (the model still handles it).
+  const frequency = /(?:treino|treinar|train|allen[ao])\s*(\d{1,2})(?!\d)\s*(?:x|vez(?:es)?|days?|dias?)/u.exec(text);
+  if (frequency) {
+    const value = Number(frequency[1]);
+    if (value >= 2 && value <= 6) changes.push(declared("TRAINING_FREQUENCY", frequency[1]!, { daysPerWeek: value }));
+  }
+
+  // Returning to the conversation is not a declaration of permanent training
+  // level. Require an explicit level/status label for the ambiguous return
+  // values, and a subject declaration for the other experience values.
+  const level = /\b(?:sou|estou|i am|im|sono)\s+(iniciante|beginner|avancad[oa]|advanced|ativo|active)\b|\b(?:nivel(?: de treino)?|training (?:level|status)|experience level|livello(?: di allenamento)?)\s*(?:agora |is |e |:|=)?\s*(iniciante|beginner|avancad[oa]|advanced|voltando|returning|ativo|active)\b/u.exec(text);
+  if (level) {
+    const mapping: Record<string, string> = { iniciante: "beginner", beginner: "beginner", avancado: "advanced", advanced: "advanced", voltando: "returning", returning: "returning", ativo: "active", active: "active" };
+    const value = level[1] || level[2]!;
+    const code = mapping[value] || value;
+    changes.push(declared("EXPERIENCE_LEVEL", code, { code }));
+  }
+
+  if (foodStateAssertions(message).length) {
+    changes.push(declared("FOOD_CONSTRAINT", text, { declaration: message.trim() }));
+  }
+  for (const signal of interpretPhysicalDeclaration(message).regions) {
+    if (!isDurablePhysicalConstraintDeclaration(signal.declaration)) continue;
+    changes.push(declared("PHYSICAL_CONSTRAINT", signal.bodyRegion, {
+      bodyRegion: signal.bodyRegion, active: signal.active, declaration: message.trim(),
+    }));
+  }
+  const sessionLocation = /(hoje|today|oggi).{0,36}\b(casa|home|park|parque|gym|academia)\b/u.exec(text)?.[2];
+  if (sessionLocation) changes.push(declared("LOCATION", sessionLocation, { location: sessionLocation }, "session"));
+  if (/\b(prefiro|preferisco|i prefer)\b/u.test(text)) changes.push(declared("BEHAVIORAL_PREFERENCE", text, { declaration: message.trim() }));
+  return changes;
+}
+
+/**
+ * First Contact calibration correction interpreter.
+ *
+ * During First Contact, before a context is CONFIRMED, the user may correct
+ * any objective calibration field used to build the ConfirmedUserContext
+ * (age, sex, weight, height, experience, goal, training frequency) as well as
+ * the food/limitation declarations. This deterministic interpreter turns a
+ * natural-language sentence ("Na verdade estou com 75 kg.") into the same
+ * profile/goal fields the calibration authority persists, so a correction is
+ * applied to the DRAFT and never silently accepted as-is.
+ */
+export interface FirstContactCalibrationCorrection {
+  biologicalSex?: "male" | "female";
+  age?: number;
+  weightKg?: number;
+  heightCm?: number;
+  trainingStatus?: "beginner" | "returning" | "active" | "advanced";
+  weeklyFrequencyDaysPerWeek?: number;
+  goalCode?: string;
+  /** Set when the user stated a training frequency outside the valid domain
+   * (2..6). The correction must be REJECTED (never persisted as a different
+   * value), so the service throws a clear domain error instead of silently
+   * dropping or corrupting the intent. */
+  rejectedFrequency?: number;
+}
+
+export function interpretFirstContactCalibrationCorrection(message: string): FirstContactCalibrationCorrection {
+  const text = normalized(message);
+  const result: FirstContactCalibrationCorrection = {};
+
+  if (/\bmasculino|sou homem|sou homem|male|sexo masculino\b/u.test(text)) result.biologicalSex = "male";
+  else if (/\bfeminin[oa]|sou mulher|female|sexo feminino\b/u.test(text)) result.biologicalSex = "female";
+
+  const age = /(\d{1,3})\s*anos?/u.exec(text)?.[1];
+  if (age) {
+    const value = Number(age);
+    if (value >= 13 && value <= 120) result.age = value;
+  }
+
+  // Height first (cm suffix or metre decimal "1,81" without kg) so a height is
+  // never misread as a weight in the metres range.
+  const heightMetres = /(?:altura|height|statur)\D{0,14}(\d)[.,](\d{2})\s*(?:m|metros?|metri)?/u.exec(text);
+  const heightCm = /(\d{3})\s*cm/u.exec(text)?.[1];
+  if (heightCm) {
+    const value = Number(heightCm);
+    if (value >= 100 && value <= 250) result.heightCm = value;
+  } else if (heightMetres) {
+    const cm = Number(`${heightMetres[1]}${heightMetres[2]}`);
+    if (cm >= 100 && cm <= 250) result.heightCm = cm;
+  }
+
+  const weight = /(\d{2,3}(?:[.,]\d{1,2})?)\s*kg/u.exec(text)?.[1];
+  if (weight) {
+    const value = Number(weight.replace(",", "."));
+    if (value >= 25 && value <= 500) result.weightKg = value;
+  }
+
+  // Full-number capture with a non-digit boundary. The prefix is optional so
+  // short phrases ("5 vezes") work, but "25 vezes" must be read as 25 — never
+  // as its last digit 5. Values outside 2..6 are surfaced as rejectedFrequency
+  // so the caller can reject with a clear domain error.
+  const frequency = /(?:(?:treino|treinar|train|allenai)\D{0,16}?)?(\d{1,2})(?!\d)\s*(?:x|vez(?:es)?|days?\b|dias?\b)\s*(?:por semana|a settimana|per week|\/|)/u.exec(text);
+  if (frequency) {
+    const value = Number(frequency[1]);
+    if (value >= 2 && value <= 6) result.weeklyFrequencyDaysPerWeek = value;
+    else result.rejectedFrequency = value;
+  }
+
+  const experience = /(?:sou|estou|nivel|level|niveau)\D{0,14}?(?:na verdade\s*)?(iniciante|beginner|intermediari[oa]|intermediate|avancad[oa]|advanced|voltando|returning|ativo\b|active\b)/u.exec(text)?.[1];
+  if (experience) {
+    const mapping: Record<string, "beginner" | "returning" | "active" | "advanced"> = {
+      iniciante: "beginner", beginner: "beginner",
+      intermediario: "active", intermediaria: "active", intermediate: "active",
+      avancado: "advanced", avancada: "advanced", advanced: "advanced",
+      voltando: "returning", returning: "returning",
+      ativo: "active", active: "active",
+    };
+    result.trainingStatus = mapping[experience] || "active";
+  }
+
+  if (/(?:ganhar massa|hipertrofia|muscle (?:gain|building)|foco em volume|crescer\b)/u.test(text)) result.goalCode = "muscle_gain";
+  else if (/(?:perder gordura|emagrecer|fat loss|secar\b|recompor)/u.test(text)) result.goalCode = "fat_loss";
+  else if (/(?:condicionamento|conditioning|resistencia aerobica)/u.test(text)) result.goalCode = "conditioning";
+  else if (/(?:consistencia|consistency|regularidade)/u.test(text)) result.goalCode = "consistency";
+  else if (/(?:mobilidade|mobility|flexibilidade)/u.test(text)) result.goalCode = "mobility_health";
+
+  return result;
+}
+
+export function assertFactChange(change: FactChange): void {
+  if (!OperationalFactTypes.includes(change.factType)) throw new V3Error("V3_FACT_TYPE_INVALID", "Tipo de fato operacional inválido.", 409);
+  if (!change.canonicalValue.trim()) throw new V3Error("V3_FACT_VALUE_INVALID", "Valor de fato operacional inválido.", 409);
+  if (!change.value || Array.isArray(change.value)) throw new V3Error("V3_FACT_VALUE_INVALID", "Estrutura de fato operacional inválida.", 409);
+  if (change.factType === "TRAINING_FREQUENCY") {
+    const daysPerWeek = Number(change.value.daysPerWeek);
+    if (!Number.isInteger(daysPerWeek) || daysPerWeek < 2 || daysPerWeek > 6) {
+      throw new V3Error("V3_TRAINING_FREQUENCY_OUT_OF_DOMAIN", "Frequência de treino fora do domínio válido (2 a 6).", 422);
+    }
+  }
+}
+
+===== FIM: guto-backend/src/v3/facts.ts =====
+
+===== ARQUIVO ORIGINAL: guto-backend/src/v3/relationship-embedding.ts =====
+SHA256 do original: 23e3a906f2d47f074b1fc4fbd7da2b2f5844606301381065f4a1853d6294bd0f
+Emails omitidos: 0
+
+import { createHash } from "node:crypto";
+import { GoogleGenAI } from "@google/genai";
+import { V3Error } from "./errors.js";
+
+export type RelationshipEmbeddingTask = "query" | "document";
+export type RelationshipEmbeddingProviderName = "gemini" | "openai_compatible";
+
+export interface RelationshipEmbeddingDescriptor {
+  provider: RelationshipEmbeddingProviderName;
+  model: string;
+  dimensions: number;
+}
+
+export interface RelationshipEmbeddingProvider {
+  configured(): boolean;
+  descriptor(): RelationshipEmbeddingDescriptor | null;
+  embed(text: string, task: RelationshipEmbeddingTask): Promise<number[]>;
+}
+
+const DEFAULT_TIMEOUT_MS = 10_000;
+const DEFAULT_GEMINI_MODEL = "gemini-embedding-001";
+const DEFAULT_GEMINI_DIMENSIONS = 768;
+
+function positiveInteger(value: string | undefined, fallback?: number): number {
+  const parsed = value == null || value.trim() === "" ? fallback : Number(value);
+  if (!Number.isSafeInteger(parsed) || Number(parsed) < 32 || Number(parsed) > 4096) {
+    throw new V3Error(
+      "V3_RELATIONSHIP_EMBEDDING_CONFIG_INVALID",
+      "Dimensão de embedding relacional inválida.",
+      503,
+    );
+  }
+  return Number(parsed);
+}
+
+function timeoutMs(value: string | undefined): number {
+  const parsed = value == null || value.trim() === "" ? DEFAULT_TIMEOUT_MS : Number(value);
+  if (!Number.isSafeInteger(parsed) || Number(parsed) < 1_000 || Number(parsed) > 120_000) {
+    throw new V3Error(
+      "V3_RELATIONSHIP_EMBEDDING_CONFIG_INVALID",
+      "Timeout de embedding relacional inválido.",
+      503,
+    );
+  }
+  return Number(parsed);
+}
+
+function normalizeBaseUrl(raw: string): string {
+  let parsed: URL;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    throw new V3Error(
+      "V3_RELATIONSHIP_EMBEDDING_CONFIG_INVALID",
+      "Base URL do provider de embedding inválida.",
+      503,
+    );
+  }
+  if (
+    !["http:", "https:"].includes(parsed.protocol) ||
+    parsed.username ||
+    parsed.password ||
+    parsed.search ||
+    parsed.hash
+  ) {
+    throw new V3Error(
+      "V3_RELATIONSHIP_EMBEDDING_CONFIG_INVALID",
+      "Base URL do provider de embedding deve ser HTTP(S), sem credenciais, query ou fragmento.",
+      503,
+    );
+  }
+  parsed.pathname = parsed.pathname.replace(/\/+$/, "");
+  return parsed.toString().replace(/\/$/, "");
+}
+
+export function validateRelationshipEmbedding(values: unknown, dimensions: number): number[] {
+  if (!Array.isArray(values) || values.length !== dimensions) {
+    throw new V3Error(
+      "V3_RELATIONSHIP_EMBEDDING_INVALID",
+      "Provider retornou embedding relacional com dimensão inesperada.",
+      502,
+      { expectedDimensions: dimensions, actualDimensions: Array.isArray(values) ? values.length : null },
+    );
+  }
+  const vector = values as number[];
+  if (vector.some((value) => typeof value !== "number" || !Number.isFinite(value))
+      || !Number.isFinite(Math.hypot(...vector)) || Math.hypot(...vector) === 0) {
+    throw new V3Error(
+      "V3_RELATIONSHIP_EMBEDDING_INVALID",
+      "Provider retornou embedding relacional inválido.",
+      502,
+    );
+  }
+  return vector;
+}
+
+export class GeminiRelationshipEmbeddingProvider implements RelationshipEmbeddingProvider {
+  private readonly client: GoogleGenAI;
+  private readonly timeout: number;
+
+  constructor(
+    private readonly apiKey: string,
+    private readonly model = DEFAULT_GEMINI_MODEL,
+    private readonly dimensions = DEFAULT_GEMINI_DIMENSIONS,
+    timeout = DEFAULT_TIMEOUT_MS,
+  ) {
+    this.client = new GoogleGenAI({ apiKey });
+    this.timeout = timeout;
+  }
+
+  configured(): boolean {
+    return Boolean(this.apiKey && this.model && this.dimensions > 0);
+  }
+
+  descriptor(): RelationshipEmbeddingDescriptor | null {
+    return this.configured()
+      ? { provider: "gemini", model: this.model, dimensions: this.dimensions }
+      : null;
+  }
+
+  async embed(text: string, task: RelationshipEmbeddingTask): Promise<number[]> {
+    if (!this.configured()) {
+      throw new V3Error(
+        "V3_RELATIONSHIP_EMBEDDING_NOT_CONFIGURED",
+        "Embedding relacional Gemini não configurado.",
+        503,
+      );
+    }
+    const response = await this.client.models.embedContent({
+      model: this.model,
+      contents: text,
+      config: {
+        taskType: task === "query" ? "RETRIEVAL_QUERY" : "RETRIEVAL_DOCUMENT",
+        outputDimensionality: this.dimensions,
+        abortSignal: AbortSignal.timeout(this.timeout),
+      },
+    });
+    return validateRelationshipEmbedding(response.embeddings?.[0]?.values, this.dimensions);
+  }
+}
+
+export class OpenAICompatibleRelationshipEmbeddingProvider implements RelationshipEmbeddingProvider {
+  constructor(
+    private readonly baseUrl: string,
+    private readonly model: string,
+    private readonly dimensions: number,
+    private readonly apiKey = "",
+    private readonly timeout = DEFAULT_TIMEOUT_MS,
+    private readonly fetchImpl: typeof fetch = fetch,
+    private readonly queryPrefix = "",
+    private readonly documentPrefix = "",
+    private readonly revision = "",
+  ) {}
+
+  configured(): boolean {
+    return Boolean(this.baseUrl && this.model && this.dimensions > 0);
+  }
+
+  descriptor(): RelationshipEmbeddingDescriptor | null {
+    return this.configured()
+      ? { provider: "openai_compatible", model: this.spaceId(), dimensions: this.dimensions }
+      : null;
+  }
+
+  private spaceId(): string {
+    // Prefixes/revision are part of the vector space, not GUTO personality.
+    if (!this.queryPrefix && !this.documentPrefix && !this.revision) return this.model;
+    const fingerprint = createHash("sha256").update(JSON.stringify([
+      this.revision, this.queryPrefix, this.documentPrefix,
+    ])).digest("hex").slice(0, 16);
+    return `${this.model}#${fingerprint}`;
+  }
+
+  async embed(text: string, task: RelationshipEmbeddingTask): Promise<number[]> {
+    if (!this.configured()) {
+      throw new V3Error(
+        "V3_RELATIONSHIP_EMBEDDING_NOT_CONFIGURED",
+        "Embedding relacional OpenAI-compatible não configurado.",
+        503,
+      );
+    }
+    const response = await this.fetchImpl(`${this.baseUrl}/embeddings`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...(this.apiKey ? { Authorization: `Bearer ${this.apiKey}` } : {}),
+      },
+      body: JSON.stringify({
+        model: this.model,
+        input: `${task === "query" ? this.queryPrefix : this.documentPrefix}${text}`,
+        dimensions: this.dimensions,
+      }),
+      signal: AbortSignal.timeout(this.timeout),
+    });
+    if (!response.ok) {
+      throw new V3Error(
+        "V3_RELATIONSHIP_EMBEDDING_FAILED",
+        "Falha no provider OpenAI-compatible de embeddings.",
+        503,
+        { status: response.status },
+      );
+    }
+    const body = await response.json() as { data?: Array<{ embedding?: unknown }> };
+    return validateRelationshipEmbedding(body.data?.[0]?.embedding, this.dimensions);
+  }
+}
+
+export function createRelationshipEmbeddingProvider(
+  env: Partial<NodeJS.ProcessEnv> = process.env,
+): RelationshipEmbeddingProvider | null {
+  const requested = (env.GUTO_RELATIONSHIP_MEMORY_EMBEDDING_PROVIDER || "").trim().toLowerCase();
+
+  if (!requested || requested === "disabled" || requested === "none") {
+    return null;
+  }
+
+  if (requested === "gemini") {
+    return new GeminiRelationshipEmbeddingProvider(
+      env.GEMINI_API_KEY || "",
+      env.GUTO_RELATIONSHIP_MEMORY_EMBEDDING_MODEL || DEFAULT_GEMINI_MODEL,
+      positiveInteger(env.GUTO_RELATIONSHIP_MEMORY_EMBEDDING_DIMENSIONS, DEFAULT_GEMINI_DIMENSIONS),
+      timeoutMs(env.GUTO_RELATIONSHIP_MEMORY_EMBEDDING_TIMEOUT_MS),
+    );
+  }
+
+  if (["openai_compatible", "litellm", "vllm"].includes(requested)) {
+    const rawBaseUrl = (env.GUTO_RELATIONSHIP_MEMORY_EMBEDDING_BASE_URL || "").trim();
+    const model = (env.GUTO_RELATIONSHIP_MEMORY_EMBEDDING_MODEL || "").trim();
+    if (!rawBaseUrl || !model) {
+      throw new V3Error(
+        "V3_RELATIONSHIP_EMBEDDING_CONFIG_INVALID",
+        "Provider OpenAI-compatible exige base URL e model de embedding.",
+        503,
+      );
+    }
+    return new OpenAICompatibleRelationshipEmbeddingProvider(
+      normalizeBaseUrl(rawBaseUrl),
+      model,
+      positiveInteger(env.GUTO_RELATIONSHIP_MEMORY_EMBEDDING_DIMENSIONS),
+      env.GUTO_RELATIONSHIP_MEMORY_EMBEDDING_API_KEY || "",
+      timeoutMs(env.GUTO_RELATIONSHIP_MEMORY_EMBEDDING_TIMEOUT_MS),
+      fetch,
+      env.GUTO_RELATIONSHIP_MEMORY_EMBEDDING_QUERY_PREFIX || "",
+      env.GUTO_RELATIONSHIP_MEMORY_EMBEDDING_DOCUMENT_PREFIX || "",
+      env.GUTO_RELATIONSHIP_MEMORY_EMBEDDING_REVISION || "",
+    );
+  }
+
+  throw new V3Error(
+    "V3_RELATIONSHIP_EMBEDDING_CONFIG_INVALID",
+    `Provider de embedding relacional não suportado: ${requested}`,
+    503,
+  );
+}
+
+===== FIM: guto-backend/src/v3/relationship-embedding.ts =====
+
+===== ARQUIVO ORIGINAL: guto-backend/src/v3/relationship-memory-import.ts =====
+SHA256 do original: 012737b81d5a86917190ba4c82d5b9e8a82de8b2f9aaeaf55e428e961f13c42e
+Emails omitidos: 0
+
+import { createHash } from "node:crypto";
+import { V3Error } from "./errors.js";
+import type { ActorContext } from "./types.js";
+import type { LegacyRelationshipImportRecord, Mem0RelationshipMemoryPage } from "./relationship-memory.js";
+
+export interface RelationshipMemorySnapshot {
+  version: 1;
+  actor: Pick<ActorContext, "tenantId" | "userId">;
+  sourceUserId: string;
+  capturedAt: string;
+  total: number;
+  records: unknown[];
+  inventoryDigest: string;
+  digest: string;
+}
+function sha(value: unknown): string {
+  return createHash("sha256").update(JSON.stringify(value)).digest("hex");
+}
+function inventoryDigest(value: Pick<RelationshipMemorySnapshot, "actor" | "sourceUserId" | "total" | "records">): string {
+  return sha({
+    actor: value.actor,
+    sourceUserId: value.sourceUserId,
+    total: value.total,
+    records: value.records,
+  });
+}
+function digest(value: Omit<RelationshipMemorySnapshot, "digest">): string {
+  return sha(value);
+}
+export async function captureRelationshipMemorySnapshot(input: {
+  actor: ActorContext;
+  source: { configured(): boolean; listPage(actor: ActorContext, page: number, pageSize: number): Promise<Mem0RelationshipMemoryPage> };
+  maxPages?: number;
+}): Promise<RelationshipMemorySnapshot> {
+  if (!input.source.configured()) throw new Error("Mem0 inventory unavailable; absence is not proven");
+  const records: unknown[] = [];
+  let total: number | undefined;
+  let complete = false;
+  for (let page = 1; page <= (input.maxPages ?? 1000); page++) {
+    const result = await input.source.listPage(input.actor, page, 100);
+    total ??= result.total;
+    if (result.page !== page || result.total !== total) throw new Error("Mem0 inventory changed during pagination; freeze writes and retry");
+    records.push(...result.records);
+    if (!result.hasMore) { complete = true; break; }
+    if (!result.records.length) throw new Error("Mem0 pagination made no progress");
+  }
+  if (!complete || total !== records.length) throw new Error("Incomplete Mem0 inventory; no cutover permitted");
+  const base = {
+    version: 1 as const,
+    actor: { tenantId: input.actor.tenantId, userId: input.actor.userId },
+    sourceUserId: `${input.actor.tenantId}:${input.actor.userId}`,
+    capturedAt: new Date().toISOString(), total, records,
+  };
+  const snapshot = { ...base, inventoryDigest: inventoryDigest(base) };
+  return { ...snapshot, digest: digest(snapshot) };
+}
+
+export function planRelationshipMemoryImport(snapshot: RelationshipMemorySnapshot, actor: ActorContext) {
+  const { digest: expectedDigest, ...unsigned } = snapshot;
+  if (snapshot.version !== 1 || digest(unsigned) !== expectedDigest
+    || snapshot.inventoryDigest !== inventoryDigest(snapshot)
+    || snapshot.actor.tenantId !== actor.tenantId || snapshot.actor.userId !== actor.userId
+    || snapshot.sourceUserId !== `${actor.tenantId}:${actor.userId}`
+    || !Array.isArray(snapshot.records) || snapshot.records.length !== snapshot.total) {
+    throw new Error("Snapshot integrity/actor mismatch; import refused");
+  }
+  const accepted: Array<{ id: string; fact: string; raw: Record<string, unknown> }> = [];
+  const quarantined: Array<{ index: number; id: string | null; reason: string }> = [];
+  const seen = new Set<string>();
+  for (const [index, raw] of snapshot.records.entries()) {
+    const row = raw && typeof raw === "object" && !Array.isArray(raw) ? raw as Record<string, unknown> : {};
+    const id = typeof row.id === "string" ? row.id : null;
+    const metadata = row.metadata as Record<string, unknown> | undefined;
+    let reason: string | null = null;
+    if (!id || seen.has(id)) reason = "missing_or_repeated_source_id";
+    else if (id.length > 256) reason = "invalid_source_id";
+    else if (row.user_id !== snapshot.sourceUserId) reason = "unverified_or_foreign_identity";
+    else if (metadata?.classification !== "RELATIONSHIP" || metadata?.source !== "guto-cerebro-v3") reason = "unverified_classification";
+    else if (row.expiration_date != null) reason = "expiration_requires_review";
+    else if (typeof row.memory !== "string" || !row.memory.trim() || row.memory.trim().length > 500) reason = "invalid_or_oversize_content";
+    if (id) seen.add(id);
+    if (reason) quarantined.push({ index, id, reason });
+    else accepted.push({ id: id!, fact: (row.memory as string).trim(), raw: row });
+  }
+  return { accepted, quarantined, total: snapshot.total, digest: snapshot.digest };
+}
+
+export function assertRelationshipMemorySnapshotStillCurrent(
+  frozen: RelationshipMemorySnapshot,
+  fresh: RelationshipMemorySnapshot,
+  actor: ActorContext,
+): void {
+  planRelationshipMemoryImport(frozen, actor);
+  planRelationshipMemoryImport(fresh, actor);
+  if (
+    frozen.sourceUserId !== fresh.sourceUserId
+    || frozen.total !== fresh.total
+    || frozen.inventoryDigest !== fresh.inventoryDigest
+  ) {
+    throw new V3Error(
+      "V3_MEM0_IMPORT_SOURCE_CHANGED",
+      "Inventário Mem0 mudou após o snapshot; cutover recusado.",
+      409,
+      { frozenTotal: frozen.total, freshTotal: fresh.total },
+    );
+  }
+}
+
+export async function importRelationshipMemorySnapshot(input: {
+  snapshot: RelationshipMemorySnapshot;
+  actor: ActorContext;
+  target: {
+    importLegacyBatchAtomic(
+      actor: ActorContext,
+      records: LegacyRelationshipImportRecord[],
+      snapshotDigest: string,
+      verifySourceStillCurrent: () => Promise<void>,
+    ): Promise<void>;
+  };
+  verifySourceStillCurrent: () => Promise<void>;
+}) {
+  const plan = planRelationshipMemoryImport(input.snapshot, input.actor);
+  if (plan.quarantined.length) {
+    throw new V3Error("V3_MEM0_IMPORT_QUARANTINED", "Inventário exige reconciliação; nenhuma memória foi importada.", 409,
+      { total: plan.total, quarantined: plan.quarantined.length });
+  }
+  await input.target.importLegacyBatchAtomic(
+    input.actor,
+    plan.accepted.map((memory) => ({ sourceId: memory.id, fact: memory.fact, raw: memory.raw })),
+    plan.digest,
+    input.verifySourceStillCurrent,
+  );
+  return { processed: plan.accepted.length, quarantined: 0, total: plan.total, digest: plan.digest };
+}
+
+===== FIM: guto-backend/src/v3/relationship-memory-import.ts =====
+
+===== ARQUIVO ORIGINAL: guto-backend/src/v3/relationship-memory.ts =====
+SHA256 do original: ef5c25a9da13573b8b737179b19bc1de4066c4de791df0c13237003d2393757f
+Emails omitidos: 0
+
+import { assertPendingWorkConsent, assertV3HealthProcessing } from "./health-consent.js";
+import { createHash } from "node:crypto";
+import type pg from "pg";
+import { V3Error } from "./errors.js";
+import {
+  createRelationshipEmbeddingProvider,
+  validateRelationshipEmbedding,
+  type RelationshipEmbeddingDescriptor,
+  type RelationshipEmbeddingProvider,
+} from "./relationship-embedding.js";
+import type { ActorContext, RelationshipMemory } from "./types.js";
+
+export interface RelationshipFactCandidate {
+  classification: "RELATIONSHIP";
+  fact: string;
+  evidence: string;
+  /** Exact actor-owned ACTIVE memory to supersede after an explicit correction. */
+  replacesMemoryId?: string;
+  /** Explicit future ISO-8601 UTC timestamp quoted in current user evidence. */
+  expiresAt?: string;
+}
+
+export interface RelationshipMemoryHealth {
+  ok: boolean;
+  configured: boolean;
+  provider?: "postgresql" | "mem0" | "memory";
+  vector?: boolean;
+  retrieval?: "semantic_pgvector" | "semantic_array" | "lexical_degraded";
+  semantic?: {
+    configured: boolean;
+    status: "disabled" | "unknown" | "available" | "degraded";
+    provider?: string;
+    model?: string;
+    dimensions?: number;
+  };
+}
+
+export interface RelationshipMemoryStore {
+  configured(): boolean;
+  /** Fresh canonical veto check before an optional external derivative. */
+  assertProcessingAllowed?(actor: ActorContext, consentVersion?: number | null): Promise<void>;
+  health(): Promise<RelationshipMemoryHealth>;
+  search(actor: ActorContext, query: string, limit?: number): Promise<RelationshipMemory[]>;
+  /** Canonical recent context for an official return; no semantic inference. */
+  recent?(actor: ActorContext, limit?: number): Promise<RelationshipMemory[]>;
+  /** Origin captured by the server when facts are produced, never inferred by a worker. */
+  submit(actor: ActorContext, candidates: RelationshipFactCandidate[], requestId: string, duoGenerationNumber?: number, consentVersion?: number | null): Promise<void>;
+}
+
+export interface RelationshipEmbeddingBackfillResult {
+  attempted: number;
+  updated: number;
+  failed: number;
+  provider: string | null;
+  model: string | null;
+  dimensions: number | null;
+}
+
+export interface Mem0RelationshipMemoryPage {
+  // Preserve every raw record for inventory/quarantine; never filter malformed items away.
+  records: unknown[];
+  total: number;
+  page: number;
+  hasMore: boolean;
+}
+
+export interface LegacyRelationshipImportRecord {
+  sourceId: string;
+  fact: string;
+  raw: Record<string, unknown>;
+}
+
+
+const RELATIONSHIP_SEMANTIC_THRESHOLD = 0.2;
+const RELATIONSHIP_LEXICAL_THRESHOLD = 0.12;
+const RELATIONSHIP_SEARCH_CANDIDATE_LIMIT = 256;
+const MAX_RELATIONSHIP_FACT_LENGTH = 500;
+
+function mem0UserId(actor: ActorContext): string {
+  return `${actor.tenantId}:${actor.userId}`;
+}
+
+function normalizeRelationshipText(value: string): string {
+  return value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase("pt-BR").trim();
+}
+
+const LEXICAL_STOP_WORDS = new Set([
+  "a", "ao", "aos", "as", "com", "como", "da", "das", "de", "do", "dos", "e", "ele", "ela", "em", "eu",
+  "me", "meu", "minha", "na", "nas", "no", "nos", "o", "os", "ou", "para", "por", "que", "se", "ser",
+  "seu", "sua", "um", "uma", "usuario", "usuaria",
+  "and", "be", "do", "how", "i", "in", "is", "me", "my", "of", "or", "should", "the", "to", "user", "with", "you",
+  "che", "come", "con", "di", "e", "il", "io", "la", "mi", "o", "per", "preferisco", "tu", "un", "una", "utente",
+]);
+
+function lexicalTerms(value: string): Set<string> {
+  const words = normalizeRelationshipText(value).match(/[\p{L}\p{N}]+/gu) || [];
+  return new Set(
+    words
+      .filter((word) => word.length >= 3 && !LEXICAL_STOP_WORDS.has(word))
+      .map((word) => word.length >= 6 ? word.slice(0, 5) : word),
+  );
+}
+
+export function relationshipMemoryLexicalSimilarity(query: string, fact: string): number {
+  const left = lexicalTerms(query);
+  const right = lexicalTerms(fact);
+  if (left.size === 0 || right.size === 0) return 0;
+  let intersection = 0;
+  for (const term of left) if (right.has(term)) intersection += 1;
+  if (intersection === 0) return 0;
+  const cosineLike = intersection / Math.sqrt(left.size * right.size);
+  const normalizedQuery = normalizeRelationshipText(query);
+  const normalizedFact = normalizeRelationshipText(fact);
+  const containment = normalizedFact.includes(normalizedQuery) || normalizedQuery.includes(normalizedFact) ? 0.2 : 0;
+  return Math.min(1, cosineLike + containment);
+}
+
+export function relationshipMemoryCosine(left: number[], right: number[]): number {
+  if (left.length === 0 || left.length !== right.length) return 0;
+  let dot = 0;
+  let leftMagnitude = 0;
+  let rightMagnitude = 0;
+  for (let index = 0; index < left.length; index += 1) {
+    const a = Number(left[index] || 0);
+    const b = Number(right[index] || 0);
+    dot += a * b;
+    leftMagnitude += a * a;
+    rightMagnitude += b * b;
+  }
+  if (leftMagnitude === 0 || rightMagnitude === 0) return 0;
+  return dot / Math.sqrt(leftMagnitude * rightMagnitude);
+}
+
+function relationshipContentHash(fact: string): string {
+  return createHash("sha256").update(normalizeRelationshipText(fact)).digest("hex");
+}
+
+function vectorLiteral(vector: number[]): string {
+  return `[${vector.map((value) => {
+    if (!Number.isFinite(value)) throw new Error("non-finite relationship embedding");
+    return Number(value).toFixed(10);
+  }).join(",")}]`;
+}
+
+function parseNumericArray(value: unknown): number[] {
+  if (Array.isArray(value)) return value.map(Number).filter(Number.isFinite);
+  if (typeof value !== "string") return [];
+  return value
+    .replace(/^[\[{]|[\]}]$/g, "")
+    .split(",")
+    .filter(Boolean)
+    .map(Number)
+    .filter(Number.isFinite);
+}
+
+type RelationshipMemoryRow = {
+  id: string;
+  fact_text: string;
+  embedding_values?: unknown;
+  embedding_provider?: string | null;
+  embedding_model?: string | null;
+  embedding_dimensions?: number | null;
+  score?: unknown;
+  updated_at: string | Date;
+  source_request_id?: string | null;
+  expires_at?: string | Date | null;
+};
+
+type RankedMemory = Omit<RelationshipMemory, "updatedAt"> & { updatedAt: number };
+
+function rankLexically(rows: RelationshipMemoryRow[], query: string, limit: number): RelationshipMemory[] {
+  return rows
+    .map((row) => ({
+      id: row.id,
+      text: row.fact_text,
+      score: relationshipMemoryLexicalSimilarity(query, row.fact_text),
+      retrieval: "lexical_degraded" as const,
+      updatedAt: new Date(row.updated_at).getTime(),
+      sourceRequestId: row.source_request_id,
+      expiresAt: row.expires_at == null ? null : new Date(row.expires_at).toISOString(),
+    }))
+    .filter((memory) => (memory.score ?? 0) >= RELATIONSHIP_LEXICAL_THRESHOLD)
+    .sort((left, right) =>
+      (right.score ?? 0) - (left.score ?? 0) ||
+      right.updatedAt - left.updatedAt ||
+      left.id.localeCompare(right.id))
+    .slice(0, limit)
+    .map(({ updatedAt, ...memory }) => ({ ...memory, updatedAt: new Date(updatedAt).toISOString() }));
+}
+
+function mergeRanked(
+  semantic: RankedMemory[],
+  lexical: RelationshipMemory[],
+  limit: number,
+): RelationshipMemory[] {
+  const byId = new Map<string, RelationshipMemory>();
+  for (const item of semantic
+    .filter((memory) => (memory.score ?? 0) >= RELATIONSHIP_SEMANTIC_THRESHOLD)
+    .sort((left, right) =>
+      (right.score ?? 0) - (left.score ?? 0) ||
+      right.updatedAt - left.updatedAt ||
+      left.id.localeCompare(right.id))) {
+    byId.set(item.id, { id: item.id, text: item.text, score: item.score, retrieval: item.retrieval,
+      updatedAt: new Date(item.updatedAt).toISOString(), sourceRequestId: item.sourceRequestId,
+      expiresAt: item.expiresAt });
+  }
+  for (const item of lexical) {
+    if (!byId.has(item.id)) byId.set(item.id, item);
+  }
+  return Array.from(byId.values()).slice(0, limit);
+}
+
+export class PostgresRelationshipMemoryStore implements RelationshipMemoryStore {
+  private semanticOperational: boolean | null = null;
+  private retrieval: RelationshipMemoryHealth["retrieval"] = "lexical_degraded";
+
+  constructor(
+    private readonly pool: pg.Pool,
+    private readonly embeddings: RelationshipEmbeddingProvider | null = null,
+  ) {}
+
+  configured(): boolean { return true; }
+
+  async assertProcessingAllowed(actor: ActorContext, consentVersion?: number | null): Promise<void> {
+    await this.withActorTransaction(actor, async client => {
+      if (consentVersion !== undefined) await assertPendingWorkConsent(client, actor, consentVersion);
+    });
+  }
+
+  private embeddingDescriptor(): RelationshipEmbeddingDescriptor | null {
+    return this.embeddings?.descriptor() ?? null;
+  }
+
+  private semanticHealth() {
+    const descriptor = this.embeddingDescriptor();
+    if (!descriptor || !this.embeddings?.configured()) {
+      return { configured: false, status: "disabled" as const };
+    }
+    return {
+      configured: true,
+      status: this.semanticOperational === true
+        ? "available" as const
+        : this.semanticOperational === false
+          ? "degraded" as const
+          : "unknown" as const,
+      provider: descriptor.provider,
+      model: descriptor.model,
+      dimensions: descriptor.dimensions,
+    };
+  }
+
+  private async vectorColumnAvailable(client: pg.PoolClient): Promise<boolean> {
+    const result = await client.query<{ available: boolean }>(`
+      SELECT EXISTS (
+        SELECT 1
+          FROM pg_attribute attribute
+          JOIN pg_class relation ON relation.oid=attribute.attrelid
+          JOIN pg_namespace namespace ON namespace.oid=relation.relnamespace
+         WHERE namespace.nspname='guto_v3'
+           AND relation.relname='relationship_memories'
+           AND attribute.attname='embedding_vector'
+           AND NOT attribute.attisdropped
+      ) AS available`);
+    return result.rows[0]?.available === true;
+  }
+
+  async health(): Promise<RelationshipMemoryHealth> {
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query("SET LOCAL ROLE guto_v3_app");
+      const table = await client.query<{ available: boolean }>(
+        "SELECT to_regclass('guto_v3.relationship_memories') IS NOT NULL AS available",
+      );
+      const ok = table.rows[0]?.available === true;
+      const vector = ok ? await this.vectorColumnAvailable(client) : false;
+      await client.query("COMMIT");
+      return { ok, configured: true, provider: "postgresql", vector, semantic: this.semanticHealth(), retrieval: this.retrieval };
+    } catch {
+      await client.query("ROLLBACK").catch(() => undefined);
+      return {
+        ok: false,
+        configured: true,
+        provider: "postgresql",
+        vector: false,
+        semantic: this.semanticHealth(),
+      };
+    } finally {
+      client.release();
+    }
+  }
+
+  private async withActorTransaction<T>(
+    actor: ActorContext,
+    work: (client: pg.PoolClient) => Promise<T>,
+  ): Promise<T> {
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query(
+        "SELECT set_config('app.tenant_id', $1, true), set_config('app.user_id', $2, true)",
+        [actor.tenantId, actor.userId],
+      );
+      await client.query("SET LOCAL ROLE guto_v3_app");
+      await assertV3HealthProcessing(client, actor);
+      const result = await work(client);
+      await client.query("COMMIT");
+      return result;
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  private async loadActorRows(actor: ActorContext): Promise<RelationshipMemoryRow[]> {
+    return this.withActorTransaction(actor, async (client) => {
+      await client.query(`UPDATE guto_v3.relationship_memories SET status='EXPIRED',updated_at=now()
+        WHERE tenant_id=$1 AND user_id=$2 AND status='ACTIVE' AND expires_at<=now()`,
+      [actor.tenantId, actor.userId]);
+      const rows = await client.query<RelationshipMemoryRow>(`
+        SELECT id::text,fact_text,embedding_values,embedding_provider,embedding_model,
+               embedding_dimensions,updated_at,source_request_id,expires_at
+          FROM guto_v3.relationship_memories
+         WHERE tenant_id=$1 AND user_id=$2 AND status='ACTIVE'
+         ORDER BY updated_at DESC,id DESC`,
+      [actor.tenantId, actor.userId]);
+      return rows.rows;
+    });
+  }
+
+  async recent(actor: ActorContext, limit = 2): Promise<RelationshipMemory[]> {
+    const capped = Math.max(1, Math.min(Math.trunc(limit), 5));
+    return this.withActorTransaction(actor, async (client) => {
+      await client.query(`UPDATE guto_v3.relationship_memories SET status='EXPIRED',updated_at=now()
+        WHERE tenant_id=$1 AND user_id=$2 AND status='ACTIVE' AND expires_at<=now()`,
+      [actor.tenantId, actor.userId]);
+      const rows = await client.query<{ id: string; fact_text: string; updated_at: string | Date; source_request_id: string | null; expires_at: string | Date | null }>(`
+        SELECT id::text,fact_text,updated_at,source_request_id,expires_at
+          FROM guto_v3.relationship_memories
+         WHERE tenant_id=$1 AND user_id=$2 AND status='ACTIVE'
+         ORDER BY updated_at DESC,id DESC LIMIT $3`,
+      [actor.tenantId, actor.userId, capped]);
+      return rows.rows.map(row => ({
+        id: row.id, text: row.fact_text,
+        updatedAt: new Date(row.updated_at).toISOString(),
+        sourceRequestId: row.source_request_id,
+        expiresAt: row.expires_at == null ? null : new Date(row.expires_at).toISOString(),
+      }));
+    });
+  }
+
+  private async semanticSearch(
+    actor: ActorContext,
+    queryVector: number[],
+    descriptor: RelationshipEmbeddingDescriptor,
+    limit: number,
+  ): Promise<RankedMemory[]> {
+    return this.withActorTransaction(actor, async (client) => {
+      const hasVector = await this.vectorColumnAvailable(client);
+      // Installing pgvector later must not hide array-only rows before backfill.
+      const incompleteVectorIndex = hasVector ? await client.query<{ pending: boolean }>(`
+        SELECT EXISTS (SELECT 1 FROM guto_v3.relationship_memories
+          WHERE tenant_id=$1 AND user_id=$2 AND status='ACTIVE'
+            AND (expires_at IS NULL OR expires_at>now()) AND embedding_provider=$3
+            AND embedding_model=$4 AND embedding_dimensions=$5
+            AND embedding_values IS NOT NULL AND embedding_vector IS NULL) AS pending`,
+      [actor.tenantId, actor.userId, descriptor.provider, descriptor.model, descriptor.dimensions]) : null;
+      if (hasVector && !incompleteVectorIndex?.rows[0]?.pending) {
+        await client.query("SAVEPOINT relationship_vector_search");
+        try {
+          const rows = await client.query<RelationshipMemoryRow>(`
+            SELECT id::text,fact_text,embedding_values,embedding_provider,embedding_model,
+                   embedding_dimensions,updated_at,source_request_id,expires_at,
+                   1 - (embedding_vector <=> $6::vector) AS score
+              FROM guto_v3.relationship_memories
+             WHERE tenant_id=$1 AND user_id=$2 AND status='ACTIVE' AND (expires_at IS NULL OR expires_at>now())
+               AND embedding_provider=$3
+               AND embedding_model=$4
+               AND embedding_dimensions=$5
+               AND embedding_vector IS NOT NULL
+             ORDER BY embedding_vector <=> $6::vector ASC,updated_at DESC,id DESC
+             LIMIT $7`,
+          [
+            actor.tenantId,
+            actor.userId,
+            descriptor.provider,
+            descriptor.model,
+            descriptor.dimensions,
+            vectorLiteral(queryVector),
+            RELATIONSHIP_SEARCH_CANDIDATE_LIMIT,
+          ]);
+          await client.query("RELEASE SAVEPOINT relationship_vector_search");
+          this.retrieval = "semantic_pgvector";
+          return rows.rows.map((row) => ({
+            retrieval: "semantic_pgvector" as const,
+            id: row.id,
+            text: row.fact_text,
+            score: Number(row.score),
+            updatedAt: new Date(row.updated_at).getTime(),
+            sourceRequestId: row.source_request_id,
+            expiresAt: row.expires_at == null ? null : new Date(row.expires_at).toISOString(),
+          })).filter((memory) => Number.isFinite(memory.score));
+        } catch {
+          await client.query("ROLLBACK TO SAVEPOINT relationship_vector_search");
+          await client.query("RELEASE SAVEPOINT relationship_vector_search");
+          // Recover the transaction before using the portable semantic index.
+        }
+      }
+
+      const rows = await client.query<RelationshipMemoryRow>(`
+        SELECT id::text,fact_text,embedding_values,embedding_provider,embedding_model,
+               embedding_dimensions,updated_at,source_request_id,expires_at
+          FROM guto_v3.relationship_memories
+         WHERE tenant_id=$1 AND user_id=$2 AND status='ACTIVE' AND (expires_at IS NULL OR expires_at>now())
+           AND embedding_provider=$3
+           AND embedding_model=$4
+           AND embedding_dimensions=$5
+           AND embedding_values IS NOT NULL
+         ORDER BY updated_at DESC,id DESC`,
+      [
+        actor.tenantId,
+        actor.userId,
+        descriptor.provider,
+        descriptor.model,
+        descriptor.dimensions,
+      ]);
+      this.retrieval = "semantic_array";
+      return rows.rows
+        .map((row) => {
+          const values = parseNumericArray(row.embedding_values);
+          return {
+            id: row.id,
+            text: row.fact_text,
+            score: relationshipMemoryCosine(queryVector, values),
+            retrieval: "semantic_array" as const,
+            updatedAt: new Date(row.updated_at).getTime(),
+            sourceRequestId: row.source_request_id,
+            expiresAt: row.expires_at == null ? null : new Date(row.expires_at).toISOString(),
+          };
+        })
+        .filter((memory) => Number.isFinite(memory.score))
+        .sort((left, right) =>
+          (right.score ?? 0) - (left.score ?? 0) ||
+          right.updatedAt - left.updatedAt ||
+          left.id.localeCompare(right.id))
+        .slice(0, Math.max(limit, RELATIONSHIP_SEARCH_CANDIDATE_LIMIT));
+    });
+  }
+
+  async search(actor: ActorContext, query: string, limit = 5): Promise<RelationshipMemory[]> {
+    await this.withActorTransaction(actor, async () => undefined);
+    const trimmed = query.trim();
+    if (!trimmed) return [];
+    const capped = Math.max(1, Math.min(Math.trunc(limit), 10));
+    const descriptor = this.embeddingDescriptor();
+
+    if (descriptor && this.embeddings?.configured()) {
+      try {
+        const queryVector = validateRelationshipEmbedding(await this.embeddings.embed(trimmed, "query"), descriptor.dimensions);
+        this.semanticOperational = true;
+        const semantic = await this.semanticSearch(actor, queryVector, descriptor, capped);
+        const recent = await this.loadActorRows(actor);
+        // Only unindexed/incompatible rows may use the explicitly marked fallback.
+        const pending = recent.filter(row => row.embedding_provider !== descriptor.provider
+          || row.embedding_model !== descriptor.model || row.embedding_dimensions !== descriptor.dimensions
+          || row.embedding_values == null);
+        return mergeRanked(semantic, rankLexically(pending, trimmed, capped), capped);
+      } catch {
+        this.semanticOperational = false;
+      }
+    }
+
+    this.retrieval = "lexical_degraded";
+    const rows = await this.loadActorRows(actor);
+    return rankLexically(rows, trimmed, capped);
+  }
+
+  private async writeEmbedding(
+    actor: ActorContext,
+    id: string,
+    descriptor: RelationshipEmbeddingDescriptor,
+    embedding: number[],
+    consentVersion?: number | null,
+  ): Promise<void> {
+    await this.withActorTransaction(actor, async (client) => {
+      if (consentVersion !== undefined) await assertPendingWorkConsent(client, actor, consentVersion, true);
+      const hasVector = await this.vectorColumnAvailable(client);
+      if (hasVector) {
+        await client.query(`
+          UPDATE guto_v3.relationship_memories
+             SET embedding_values=$4::double precision[],
+                 embedding_provider=$5,
+                 embedding_model=$6,
+                 embedding_dimensions=$7,
+                 embedding_updated_at=now(),
+                 embedding_vector=$8::vector
+           WHERE tenant_id=$1 AND user_id=$2 AND id=$3::uuid`,
+        [
+          actor.tenantId,
+          actor.userId,
+          id,
+          embedding,
+          descriptor.provider,
+          descriptor.model,
+          descriptor.dimensions,
+          vectorLiteral(embedding),
+        ]);
+      } else {
+        await client.query(`
+          UPDATE guto_v3.relationship_memories
+             SET embedding_values=$4::double precision[],
+                 embedding_provider=$5,
+                 embedding_model=$6,
+                 embedding_dimensions=$7,
+                 embedding_updated_at=now()
+           WHERE tenant_id=$1 AND user_id=$2 AND id=$3::uuid`,
+        [
+          actor.tenantId,
+          actor.userId,
+          id,
+          embedding,
+          descriptor.provider,
+          descriptor.model,
+          descriptor.dimensions,
+        ]);
+      }
+    });
+  }
+
+  private async bestEffortEmbed(actor: ActorContext, id: string, fact: string, consentVersion?: number | null): Promise<boolean> {
+    const descriptor = this.embeddingDescriptor();
+    if (!descriptor || !this.embeddings?.configured()) return false;
+    try {
+      await this.assertProcessingAllowed(actor, consentVersion);
+      const embedding = validateRelationshipEmbedding(await this.embeddings.embed(fact, "document"), descriptor.dimensions);
+      await this.writeEmbedding(actor, id, descriptor, embedding, consentVersion);
+      this.semanticOperational = true;
+      return true;
+    } catch {
+      this.semanticOperational = false;
+      return false;
+    }
+  }
+
+  private async persistCanonicalFacts(
+    client: pg.PoolClient,
+    actor: ActorContext,
+    facts: Array<{ fact: string; evidence: string; replacesMemoryId?: string; expiresAt?: string }>,
+    requestId: string,
+    duoGenerationNumber?: number,
+  ): Promise<Array<{ id: string; fact: string }>> {
+    const origin = duoGenerationNumber === undefined ? 1 : duoGenerationNumber; // Legacy = generation 1 only.
+    if (!Number.isSafeInteger(origin) || origin < 1) {
+      throw new V3Error("V3_RELATIONSHIP_MEMORY_GENERATION_INVALID", "Origem da memória inválida.", 409);
+    }
+    // A provisional actor may have no Duo row yet. Lock its persistent parent
+    // before looking up lineage: an identity INSERT needs a FK key-share lock
+    // on this same user and cannot slip between the check and memory stamping.
+    const owner = await client.query(`SELECT id FROM guto_v3.users
+      WHERE tenant_id=$1 AND id=$2 FOR UPDATE`, [actor.tenantId, actor.userId]);
+    if (owner.rows.length !== 1) {
+      throw new V3Error("V3_RELATIONSHIP_MEMORY_GENERATION_CHANGED", "A conversa mudou. Recarregue antes de continuar.", 409);
+    }
+    const lineage = await client.query<{ generation_number: number }>(
+      `SELECT generation_number FROM guto_v3.duo_identities
+        WHERE tenant_id=$1 AND user_id=$2 FOR SHARE`, [actor.tenantId, actor.userId]);
+    if (origin !== (lineage.rows[0]?.generation_number ?? 1)) {
+      throw new V3Error("V3_RELATIONSHIP_MEMORY_GENERATION_CHANGED", "A conversa mudou. Recarregue antes de continuar.", 409);
+    }
+    const payloadHash = createHash("sha256").update(JSON.stringify(facts)).digest("hex");
+    const replay = await client.query<{ payload_hash: string }>(`
+      INSERT INTO guto_v3.relationship_memory_requests (tenant_id,user_id,request_id,payload_hash)
+      VALUES ($1,$2,$3,$4)
+      ON CONFLICT (tenant_id,user_id,duo_generation_number,request_id) DO UPDATE
+        SET payload_hash=relationship_memory_requests.payload_hash
+      RETURNING payload_hash`, [actor.tenantId, actor.userId, requestId, payloadHash]);
+    if (replay.rows[0]?.payload_hash !== payloadHash) {
+      throw new V3Error("V3_RELATIONSHIP_MEMORY_REPLAY_CONFLICT", "RequestId reutilizado com conteúdo diferente.", 409);
+    }
+    await client.query(`UPDATE guto_v3.relationship_memories SET status='EXPIRED',updated_at=now()
+      WHERE tenant_id=$1 AND user_id=$2 AND status='ACTIVE' AND expires_at<=now()`,
+    [actor.tenantId, actor.userId]);
+    const result: Array<{ id: string; fact: string }> = [];
+    for (const { fact, evidence, replacesMemoryId, expiresAt } of facts) {
+      const contentHash = relationshipContentHash(fact);
+      const replayed = await client.query<{ id: string }>(`
+        SELECT id::text FROM guto_v3.relationship_memories
+         WHERE tenant_id=$1 AND user_id=$2 AND source_request_id=$3 AND content_hash=$4
+         ORDER BY created_at DESC,id DESC LIMIT 1`,
+      [actor.tenantId, actor.userId, requestId, contentHash]);
+      if (replayed.rows[0]) {
+        result.push({ id: replayed.rows[0].id, fact });
+        continue;
+      }
+      if (replacesMemoryId) {
+        const previous = await client.query<{ id: string; status: string; content_hash: string }>(`
+          SELECT id::text,status,content_hash FROM guto_v3.relationship_memories
+           WHERE tenant_id=$1 AND user_id=$2 AND id=$3::uuid FOR UPDATE`,
+        [actor.tenantId, actor.userId, replacesMemoryId]);
+        if (previous.rows[0]?.status !== "ACTIVE")
+          throw new V3Error("V3_RELATIONSHIP_MEMORY_REPLACEMENT_INVALID", "A lembrança corrigida não está ativa nesta Dupla.", 409);
+        if (previous.rows[0].content_hash === contentHash)
+          throw new V3Error("V3_RELATIONSHIP_MEMORY_NO_CHANGE", "A correção não alterou a lembrança.", 409);
+        await client.query(`UPDATE guto_v3.relationship_memories SET status='SUPERSEDED',updated_at=now()
+          WHERE tenant_id=$1 AND user_id=$2 AND id=$3::uuid AND status='ACTIVE'`,
+        [actor.tenantId, actor.userId, replacesMemoryId]);
+      }
+      const row = await client.query<{ id: string; supersedes_id: string | null }>(`
+        INSERT INTO guto_v3.relationship_memories
+          (tenant_id,user_id,fact_text,evidence,content_hash,source_request_id,supersedes_id,expires_at)
+        VALUES ($1,$2,$3,$4,$5,$6,$7::uuid,$8::timestamptz)
+        ON CONFLICT (tenant_id,user_id,duo_generation_number,content_hash) WHERE status='ACTIVE' DO UPDATE
+          SET content_hash=relationship_memories.content_hash
+        RETURNING id::text,supersedes_id::text`,
+      [actor.tenantId, actor.userId, fact, evidence, contentHash, requestId, replacesMemoryId || null, expiresAt || null]);
+      if (!row.rows[0]?.id) throw new Error("canonical relationship write missing id");
+      if (replacesMemoryId && row.rows[0].supersedes_id !== replacesMemoryId)
+        throw new V3Error("V3_RELATIONSHIP_MEMORY_REPLACEMENT_CONFLICT", "A correção conflita com outra lembrança ativa.", 409);
+      result.push({ id: row.rows[0].id, fact });
+    }
+    return result;
+  }
+
+  async submit(actor: ActorContext, candidates: RelationshipFactCandidate[], requestId: string, duoGenerationNumber?: number, consentVersion?: number | null): Promise<void> {
+    const safeCandidates = candidates.filter((candidate) => candidate.classification === "RELATIONSHIP");
+    if (safeCandidates.length === 0) return;
+    if (!requestId.trim()) {
+      throw new V3Error(
+        "V3_RELATIONSHIP_MEMORY_REQUEST_REQUIRED",
+        "A memória relacional exige requestId.",
+        409,
+      );
+    }
+
+    const facts = safeCandidates.map(candidate => ({
+      fact: candidate.fact.trim(), evidence: candidate.evidence.trim(),
+      ...(candidate.replacesMemoryId ? { replacesMemoryId: candidate.replacesMemoryId } : {}),
+      ...(candidate.expiresAt ? { expiresAt: candidate.expiresAt } : {}),
+    }));
+    if (facts.some(({ fact, evidence }) => !fact || !evidence
+      || fact.length > MAX_RELATIONSHIP_FACT_LENGTH || evidence.length > MAX_RELATIONSHIP_FACT_LENGTH)) {
+      throw new V3Error("V3_RELATIONSHIP_MEMORY_INVALID", "Memória relacional inválida.", 400);
+    }
+    if (facts.some(({ replacesMemoryId }) => replacesMemoryId &&
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(replacesMemoryId))) {
+      throw new V3Error("V3_RELATIONSHIP_MEMORY_REPLACEMENT_INVALID", "Identificador de correção inválido.", 409);
+    }
+    if (facts.some(({ expiresAt, evidence }) => expiresAt &&
+      (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(expiresAt) ||
+        !evidence.includes(expiresAt) || !Number.isFinite(Date.parse(expiresAt)) ||
+        Date.parse(expiresAt) <= Date.now()))) {
+      throw new V3Error("V3_RELATIONSHIP_MEMORY_EXPIRY_INVALID", "Prazo da lembrança sem evidência futura explícita.", 409);
+    }
+    // Request replay and all canonical facts commit atomically, before any provider call.
+    const saved = await this.withActorTransaction(actor, async client => {
+      if (consentVersion !== undefined) await assertPendingWorkConsent(client, actor, consentVersion, true);
+      return this.persistCanonicalFacts(client, actor, facts, requestId, duoGenerationNumber);
+    });
+    for (const { id, fact } of saved) await this.bestEffortEmbed(actor, id, fact, consentVersion);
+  }
+
+  async importLegacyBatchAtomic(
+    actor: ActorContext,
+    records: LegacyRelationshipImportRecord[],
+    snapshotDigest: string,
+    verifySourceStillCurrent: () => Promise<void>,
+  ): Promise<void> {
+    if (!/^[0-9a-f]{64}$/.test(snapshotDigest)) {
+      throw new V3Error("V3_MEM0_IMPORT_SNAPSHOT_INVALID", "Digest do snapshot legado inválido.", 400);
+    }
+    if (records.some((record) => !record.sourceId.trim() || record.sourceId.length > 256
+      || !record.fact.trim() || record.fact.trim().length > MAX_RELATIONSHIP_FACT_LENGTH)) {
+      throw new V3Error("V3_MEM0_IMPORT_RECORD_INVALID", "Registro legado inválido.", 400);
+    }
+
+    await this.withActorTransaction(actor, async client => {
+      for (const record of records) {
+        const fact = record.fact.trim();
+        const evidence = `Mem0 legacy source ${record.sourceId}`.slice(0, MAX_RELATIONSHIP_FACT_LENGTH);
+        await this.persistCanonicalFacts(
+          client,
+          actor,
+          [{ fact, evidence }],
+          `mem0-import:${record.sourceId}`,
+        );
+        const provenance = await client.query<{ matches: boolean }>(`
+          INSERT INTO guto_v3.relationship_memory_imports
+            (tenant_id,user_id,source_id,source_record,snapshot_digest)
+          VALUES ($1,$2,$3,$4::jsonb,$5)
+          ON CONFLICT (tenant_id,user_id,source_id) DO UPDATE
+            SET source_record=relationship_memory_imports.source_record
+          RETURNING source_record=$4::jsonb AS matches`,
+        [actor.tenantId, actor.userId, record.sourceId, JSON.stringify(record.raw), snapshotDigest]);
+        if (provenance.rows[0]?.matches !== true) {
+          throw new V3Error("V3_MEM0_IMPORT_SOURCE_CHANGED", "Fonte legada mudou; reconciliar antes de cutover.", 409);
+        }
+      }
+      // The final source inventory check runs before COMMIT. Any source change
+      // or network/provider failure rolls the entire legacy import back.
+      await verifySourceStillCurrent();
+    });
+  }
+
+  async backfillEmbeddings(
+    actor: ActorContext,
+    limit = 100,
+  ): Promise<RelationshipEmbeddingBackfillResult> {
+    const descriptor = this.embeddingDescriptor();
+    if (!descriptor || !this.embeddings?.configured()) {
+      return { attempted: 0, updated: 0, failed: 0, provider: null, model: null, dimensions: null };
+    }
+    const capped = Math.max(1, Math.min(Math.trunc(limit), 500));
+    const rows = await this.withActorTransaction(actor, async (client) => {
+      const hasVector = await this.vectorColumnAvailable(client);
+      const result = await client.query<{ id: string; fact_text: string }>(`
+        SELECT id::text,fact_text
+          FROM guto_v3.relationship_memories
+         WHERE tenant_id=$1 AND user_id=$2 AND status='ACTIVE'
+           AND (
+             embedding_values IS NULL
+             OR embedding_provider IS DISTINCT FROM $3
+             OR embedding_model IS DISTINCT FROM $4
+             OR embedding_dimensions IS DISTINCT FROM $5
+             ${hasVector ? "OR embedding_vector IS NULL OR vector_dims(embedding_vector) IS DISTINCT FROM $5" : ""}
+           )
+         ORDER BY updated_at ASC,id ASC
+         LIMIT $6`,
+      [
+        actor.tenantId,
+        actor.userId,
+        descriptor.provider,
+        descriptor.model,
+        descriptor.dimensions,
+        capped,
+      ]);
+      return result.rows;
+    });
+
+    let updated = 0;
+    let failed = 0;
+    for (const row of rows) {
+      if (await this.bestEffortEmbed(actor, row.id, row.fact_text)) updated += 1;
+      else {
+        failed += 1;
+        // A provider outage is normally shared by the batch. Avoid hammering
+        // it repeatedly; the next backfill run can retry all remaining rows.
+        break;
+      }
+    }
+    return {
+      attempted: updated + failed,
+      updated,
+      failed,
+      provider: descriptor.provider,
+      model: descriptor.model,
+      dimensions: descriptor.dimensions,
+    };
+  }
+
+}
+
+export class Mem0RelationshipMemoryStore implements RelationshipMemoryStore {
+  constructor(
+    private readonly apiKey = process.env.MEM0_API_KEY || "",
+    private readonly baseUrl = (process.env.MEM0_BASE_URL || "https://api.mem0.ai").replace(/\/+$/, ""),
+    private readonly fetchImpl: typeof fetch = fetch,
+  ) {}
+
+  configured(): boolean { return Boolean(this.apiKey); }
+
+  async health(): Promise<RelationshipMemoryHealth> {
+    return { ok: this.configured(), configured: this.configured(), provider: "mem0" };
+  }
+
+  async search(actor: ActorContext, query: string, limit = 5): Promise<RelationshipMemory[]> {
+    if (!this.apiKey) return [];
+    const response = await this.fetchImpl(`${this.baseUrl}/v3/memories/search/`, {
+      method: "POST",
+      headers: {
+        Authorization: `Token ${this.apiKey}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        query,
+        filters: { user_id: mem0UserId(actor) },
+        top_k: Math.max(1, Math.min(limit, 10)),
+        threshold: 0.2,
+        rerank: false,
+      }),
+      signal: AbortSignal.timeout(5_000),
+    });
+    if (!response.ok) {
+      throw new V3Error(
+        "V3_MEM0_SEARCH_FAILED",
+        "Falha ao consultar memória relacional.",
+        503,
+        { status: response.status },
+      );
+    }
+    const body = await response.json() as {
+      results?: Array<{ id?: string; memory?: string; score?: number }>;
+    };
+    return (body.results || [])
+      .filter((item): item is { id: string; memory: string; score?: number } => Boolean(item.id && item.memory))
+      .map((item) => ({ id: item.id, text: item.memory, score: item.score }));
+  }
+
+  async listPage(
+    actor: ActorContext,
+    page = 1,
+    pageSize = 100,
+  ): Promise<Mem0RelationshipMemoryPage> {
+    if (!this.apiKey) throw new V3Error("V3_MEM0_NOT_CONFIGURED", "Inventário Mem0 não configurado.", 503);
+    const safePage = Math.max(1, Math.trunc(page));
+    const safePageSize = Math.max(1, Math.min(Math.trunc(pageSize), 100));
+    const response = await this.fetchImpl(`${this.baseUrl}/v3/memories/?page=${safePage}&page_size=${safePageSize}`, {
+      method: "POST",
+      headers: { Authorization: `Token ${this.apiKey}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ filters: { user_id: mem0UserId(actor) }, show_expired: true }),
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!response.ok) throw new V3Error("V3_MEM0_LIST_FAILED", "Falha no inventário Mem0.", 503, { status: response.status });
+    const body = await response.json() as Record<string, unknown>;
+    if (!body || !Array.isArray(body.results) || !Number.isSafeInteger(body.count) || Number(body.count) < 0
+      || !(body.next === null || typeof body.next === "string")) {
+      throw new V3Error("V3_MEM0_LIST_INVALID", "Resposta de inventário Mem0 inválida; cutover bloqueado.", 502);
+    }
+    if (typeof body.next === "string") {
+      // Never follow a provider-supplied URL (credential forwarding / wrong origin).
+      const next = new URL(body.next, this.baseUrl);
+      if (Number(next.searchParams.get("page")) !== safePage + 1) {
+        throw new V3Error("V3_MEM0_PAGINATION_INVALID", "Paginação Mem0 inconsistente.", 502);
+      }
+    }
+    return { records: body.results, total: Number(body.count), page: safePage, hasMore: body.next !== null };
+  }
+
+  async submit(actor: ActorContext, candidates: RelationshipFactCandidate[], requestId: string): Promise<void> {
+    if (!this.apiKey || candidates.length === 0) return;
+    const safeCandidates = candidates.filter((candidate) => candidate.classification === "RELATIONSHIP");
+    if (safeCandidates.length === 0) return;
+    const response = await this.fetchImpl(`${this.baseUrl}/v3/memories/add/`, {
+      method: "POST",
+      headers: {
+        Authorization: `Token ${this.apiKey}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        user_id: mem0UserId(actor),
+        messages: safeCandidates.map((candidate) => ({ role: "user", content: candidate.fact })),
+        metadata: {
+          classification: "RELATIONSHIP",
+          source: "guto-cerebro-v3",
+          request_id: requestId,
+        },
+        custom_instructions: "Store relationship preferences and stable interaction patterns only. Do not infer medical, identity, plan, XP, or completion facts.",
+        infer: true,
+      }),
+      signal: AbortSignal.timeout(5_000),
+    });
+    if (!response.ok) {
+      throw new V3Error(
+        "V3_MEM0_WRITE_FAILED",
+        "Falha ao registrar memória relacional.",
+        503,
+        { status: response.status },
+      );
+    }
+  }
+}
+
+export class CanonicalRelationshipMemoryStore implements RelationshipMemoryStore {
+  constructor(
+    private readonly canonical: RelationshipMemoryStore,
+    private readonly exporter: RelationshipMemoryStore | null = null,
+  ) {}
+
+  configured(): boolean { return this.canonical.configured(); }
+  health(): Promise<RelationshipMemoryHealth> { return this.canonical.health(); }
+
+  search(actor: ActorContext, query: string, limit = 5): Promise<RelationshipMemory[]> {
+    return this.canonical.search(actor, query, limit);
+  }
+
+  recent(actor: ActorContext, limit = 2): Promise<RelationshipMemory[]> {
+    return this.canonical.recent?.(actor, limit) ?? Promise.resolve([]);
+  }
+
+  async submit(actor: ActorContext, candidates: RelationshipFactCandidate[], requestId: string, duoGenerationNumber?: number, consentVersion?: number | null): Promise<void> {
+    await this.canonical.submit(actor, candidates, requestId, duoGenerationNumber, consentVersion);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      // The optional legacy exporter has no correction/expiry lifecycle.
+      if (candidates.some(candidate => candidate.replacesMemoryId || candidate.expiresAt)) return;
+      // Its tenant:user namespace is not generation-aware. Do not mix a new
+      // friendship into the legacy export; PostgreSQL remains authoritative.
+      if ((duoGenerationNumber ?? 1) !== 1) return;
+      if (!this.exporter?.configured()) return;
+      await this.canonical.assertProcessingAllowed?.(actor, consentVersion);
+      await Promise.race([
+        this.exporter.submit(actor, candidates, requestId),
+        new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("export_timeout")), 5_000); }),
+      ]);
+    } catch (error) {
+      console.warn(JSON.stringify({
+        event: "guto_relationship_memory_export_failed",
+        provider: "mem0",
+        error: error instanceof V3Error ? error.code : error instanceof Error ? error.name : "unknown",
+      }));
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+}
+
+export function createRelationshipMemoryStore(
+  pool: pg.Pool,
+  environment: NodeJS.ProcessEnv = process.env,
+): RelationshipMemoryStore {
+  const embeddings = createRelationshipEmbeddingProvider(environment);
+  const canonical = new PostgresRelationshipMemoryStore(pool, embeddings);
+  const mem0ExportEnabled = environment.GUTO_RELATIONSHIP_MEMORY_MEM0_EXPORT === "true";
+  const exporter = mem0ExportEnabled
+    ? new Mem0RelationshipMemoryStore(
+        environment.MEM0_API_KEY || "",
+        environment.MEM0_BASE_URL || "https://api.mem0.ai",
+      )
+    : null;
+  return new CanonicalRelationshipMemoryStore(canonical, exporter);
+}
+
+export class InMemoryRelationshipMemoryStore implements RelationshipMemoryStore {
+  private readonly memories = new Map<string, RelationshipMemory[]>();
+  private nextId = 1;
+
+  configured(): boolean { return true; }
+
+  async health(): Promise<RelationshipMemoryHealth> {
+    return {
+      ok: true,
+      configured: true,
+      provider: "memory",
+      vector: false,
+      semantic: { configured: false, status: "disabled" },
+    };
+  }
+
+  async search(actor: ActorContext, query: string, limit = 5): Promise<RelationshipMemory[]> {
+    const rows = (this.memories.get(mem0UserId(actor)) || [])
+      .filter(memory => !memory.expiresAt || Date.parse(memory.expiresAt) > Date.now())
+      .map((memory) => ({
+      id: memory.id,
+      fact_text: memory.text,
+      updated_at: new Date(0),
+      expires_at: memory.expiresAt,
+    }));
+    return rankLexically(rows, query, Math.max(1, Math.min(limit, 10)));
+  }
+
+  async recent(actor: ActorContext, limit = 2): Promise<RelationshipMemory[]> {
+    return (this.memories.get(mem0UserId(actor)) || [])
+      .filter(memory => !memory.expiresAt || Date.parse(memory.expiresAt) > Date.now())
+      .slice(-Math.max(1, Math.min(Math.trunc(limit), 5))).reverse();
+  }
+
+  async submit(actor: ActorContext, candidates: RelationshipFactCandidate[]): Promise<void> {
+    const key = mem0UserId(actor);
+    const current = this.memories.get(key) || [];
+    for (const candidate of candidates) {
+      if (candidate.replacesMemoryId) {
+        const index = current.findIndex(memory => memory.id === candidate.replacesMemoryId);
+        if (index < 0) throw new V3Error("V3_RELATIONSHIP_MEMORY_REPLACEMENT_INVALID", "Lembrança não pertence à Dupla.", 409);
+        current.splice(index, 1);
+      }
+      current.push({ id: `memory-${this.nextId++}`, text: candidate.fact, score: 1,
+        expiresAt: candidate.expiresAt ?? null });
+    }
+    this.memories.set(key, current);
+  }
+}
+
+===== FIM: guto-backend/src/v3/relationship-memory.ts =====
+
+===== ARQUIVO ORIGINAL: guto-backend/src/v3/retention.ts =====
+SHA256 do original: c1985278d0dd3faa078ebbaeccd8a64c465d4c0b91fafd76b44bc5649d00ebaa
+Emails omitidos: 0
+
+import { calculateMissionStreak, type DailyMission } from "./daily-mission.js";
+import { operationalDayKey } from "./official-day.js";
+import { getGutoEvolutionStage } from "../guto-evolution.js";
+import { activePain } from "./pain-safety.js";
+import type { RelationshipLifecycleRecord } from "./relationship-lifecycle.js";
+import type { GutoDuoIdentity, JourneyState, OfficialRetention, TurnEnvelope, WorkoutPlan, XpLedgerEntry } from "./types.js";
+
+export function unavailableRetention(reason: Extract<OfficialRetention, { available: false }>["reason"]): OfficialRetention {
+  return { available: false, reason, arena: { available: false } };
+}
+
+/** Pure projection: all inputs come from existing actor-scoped authorities.
+ * No mission planner/lifecycle/XP executor may be called by this reader. */
+export function projectOfficialRetention(input: {
+  now: Date; timeZone?: string | null; journey: JourneyState | null; identity: GutoDuoIdentity | null;
+  xpEvents: XpLedgerEntry[]; missions: DailyMission[]; workout: WorkoutPlan | null;
+  lifecycle: RelationshipLifecycleRecord | null;
+}): OfficialRetention {
+  const timeZone = input.timeZone || process.env.GUTO_TIME_ZONE || "Europe/Rome";
+  const latest = [...input.missions].sort((a, b) => b.operationalDay.localeCompare(a.operationalDay))[0];
+  // Match the existing mission authority's frozen timezone, without applying it.
+  const frozenDay = latest ? operationalDayKey(input.now, latest.operationalTimeZone) : null;
+  const day = latest && frozenDay === latest.operationalDay ? frozenDay! : operationalDayKey(input.now, timeZone);
+  const current = input.missions.find(m => m.operationalDay === day &&
+    operationalDayKey(input.now, m.operationalTimeZone) === m.operationalDay);
+  const validWorkout = current?.type !== "WORKOUT" ||
+    (input.workout && current.workoutPlanId === input.workout.id && input.workout.items.length > 0);
+  const confirmed = Boolean(input.journey?.sovereignNameConfirmedAt && input.identity?.chosenName);
+  const xp = input.xpEvents.length ? Math.max(0, input.xpEvents.reduce((n, e) => n + e.amount, 0)) : null;
+  const history = input.missions.filter(m => m.operationalDay <= day);
+  const completed = history.filter(m => m.status === "COMPLETED").map(m => m.operationalDay).sort();
+  const lifecycle = input.lifecycle;
+  return {
+    available: true, asOf: input.now.toISOString(), operationalDay: day,
+    duoName: confirmed ? input.identity!.duoDisplayName : null,
+    pactAcceptedAt: input.journey?.pactAcceptedAt && input.identity?.pactAcceptedAt
+      ? input.journey.pactAcceptedAt : null,
+    totalXp: xp, avatarStage: xp == null ? null : getGutoEvolutionStage(xp),
+    streak: history.length ? calculateMissionStreak(completed, day, history.filter(m => m.status === "PROTECTED").map(m => m.operationalDay)) : null,
+    mission: current && validWorkout && input.identity?.status === "ACTIVE" && input.identity.lifeStatus === "ALIVE" ? { id: current.id, operationalDay: current.operationalDay,
+      type: current.type, status: current.status, title: current.type === "WORKOUT" ? input.workout!.title : null } : null,
+    history: history.length ? { completedPresenceCount: completed.length, lastCompletedDay: completed.at(-1) || null } : null,
+    returnContext: lifecycle ? { state: lifecycle.state, consecutiveAbsenceDays: lifecycle.consecutiveAbsenceDays,
+      lastPresenceDay: lifecycle.lastPresenceDay, lastEvaluatedAt: lifecycle.lastEvaluatedAt } : null,
+    arena: { available: false },
+  };
+}
+
+const normalized = (text: string) => text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[’']/g, "");
+const pick = (language: string, pt: string, it: string, en: string) => language === "it-IT" ? it : language === "en-US" ? en : pt;
+
+function careRequired(envelope: TurnEnvelope): boolean {
+  const text = normalized(envelope.message);
+  return /\b(dor|doente|doenca|febre|lesao|luto|triste|tristeza|pain|sick|ill|illness|fever|injury|grief|sad|dolore|malat[oaie]|febbre|lutto|riposo|descanso|rest day|planned rest|ja decidi|nao insista|already decided|do not insist|ho deciso|non insistere)\b/.test(text) ||
+    Boolean(envelope.official.currentSafety && activePain(envelope.official.currentSafety).length) ||
+    Boolean(envelope.proactivity?.active.some(event => event.trainingAvailability === "CANNOT_TRAIN"));
+}
+
+
+/** Remove unsupported retention claims from UNTRUSTED model prose before
+ * composing executor/safety output. Never modifies a decision or mutation. */
+export function groundRetentionSpeech(speech: string, envelope: TurnEnvelope): string {
+  const r = envelope.official.officialRetention;
+  const grounded = speech.split(/(?<=[.!?;])\s+|\n+/).filter(sentence => {
+    const text = normalized(sentence);
+    const safeNegation = /nao (?:force|trein)|sem (?:forcar|treino)|do not (?:force|train)|without (?:forcing|training)|non (?:forzare|allenarti)|senza (?:forzare|allenamento)/.test(text);
+    if (careRequired(envelope) && !safeNegation && /trein[a-z]* (?:agora|hoje)|come[cç]a (?:o treino|a treinar)|train (?:now|today)|start (?:the workout|training)|allenati (?:ora|oggi)|inizia (?:lallenamento|ad allenarti)/.test(text)) return false;
+    if (/me decepcion|me deve|decepcionou|owe me|you disappointed|mi hai deluso|sei in debito|culpa sua|your fault|colpa tua/.test(text)) return false;
+    if (/\barena\b/.test(text) && !/unavailable|indisponivel|non disponibile/.test(text)) return false;
+    if (/\bxp\b/.test(text)) {
+      const amounts = [...sentence.matchAll(/(\d[\d.,]*)\s*XP\b|\bXP\s*(?:[:=]|de|of|di)?\s*(\d[\d.,]*)/gi)];
+      if (!r?.available || r.totalXp == null || !amounts.length ||
+        amounts.some(m => Number((m[1] || m[2])!.replace(/[.,]/g, "")) !== r.totalXp) ||
+        /ganh|conced|perd|gain|award|earn|lost|lose|guadagn|assegn|perso/.test(text)) return false;
+    }
+    if (/\bstreak\b/.test(text)) {
+      const numbers = sentence.match(/\d+/g);
+      if (!r?.available || r.streak == null || !numbers?.length || numbers.some(n => Number(n) !== r.streak)) return false;
+    }
+    if (/guto\s*&/i.test(sentence) && (!r?.available || !r.duoName || !sentence.includes(r.duoName))) return false;
+    if (/\b(pacto|patto|pact)\b/.test(text) && (!r?.available || !r.pactAcceptedAt)) return false;
+    if (/\bavatar\b/.test(text) && (!r?.available || !r.avatarStage ||
+      ["baby", "teen", "adult", "supreme"].some(stage => text.includes(stage) && stage !== r.avatarStage))) return false;
+    return true;
+  }).join(" ").trim();
+  return grounded || pick(envelope.official.profile.language,
+    "Sigo com você. Agora me diga o que cabe hoje para conduzir o próximo passo seguro.",
+    "Resto con te. Ora dimmi cosa è possibile oggi per guidare il prossimo passo sicuro.",
+    "I am here with you. Now tell me what is possible today so I can guide the next safe step.");
+}
+
+/** Facts are checked by groundRetentionSpeech. No fixed closing line is added:
+ * presence and continuity must follow the current decision, not a template. */
+export function enforceV3Retention(speech: string, _envelope: TurnEnvelope, _safety = false): { speech: string; lever: string | null } {
+  return { speech, lever: null };
+}
+
+===== FIM: guto-backend/src/v3/retention.ts =====
+
+===== ARQUIVO ORIGINAL: guto-backend/src/v3/semantic-grounding.ts =====
+SHA256 do original: 259c5a0d4f080080a7a5e2a82108a8ae21dd19a9d4b9646812e6f8cf3cf686ea
+Emails omitidos: 0
+
+/**
+ * Semantic grounding is intentionally NOT an intent parser.
+ *
+ * The DecisionModel owns semantic interpretation. This helper only proves that
+ * evidence proposed by the model is anchored in text the user actually sent.
+ * It normalizes Unicode/whitespace/case so ordinary typing differences do not
+ * turn grounding into a brittle string-equality rule.
+ */
+export function normalizeGroundingText(value: string): string {
+  return value
+    .normalize("NFKC")
+    // Typographic apostrophes in Italian, English and Portuguese are the
+    // same written evidence as straight apostrophes. Normalize punctuation
+    // only; do not translate, infer synonyms or permit an invented location.
+    .replace(/[\u2018\u2019\u02bc\uff07]/gu, "'")
+    .replace(/\s+/gu, " ")
+    .trim()
+    .toLocaleLowerCase();
+}
+
+export function isGroundedInUserMessage(message: string, evidence: string): boolean {
+  const source = normalizeGroundingText(message);
+  const quote = normalizeGroundingText(evidence);
+  return Boolean(source && quote && source.includes(quote));
+}
+
+/**
+ * Verify LITERAL operational terms, never infer consent or user intention.
+ * A DecisionModel may recommend a workout, but it cannot manufacture a
+ * duration or training venue as grounds for mutating the official session.
+ * This does not classify whether the user wants a workout: only the one
+ * DecisionModel decides intent; the PolicyGate checks the claimed facts.
+ */
+export function sessionAdaptationTermsGrounded(message: string, adaptation: {
+  availableMinutes?: number;
+  effectiveLocation?: "gym" | "home" | "park";
+}): boolean {
+  const source = normalizeGroundingText(message);
+  if (!source) return false;
+  if (adaptation.availableMinutes !== undefined) {
+    const n = adaptation.availableMinutes;
+    const spoken: Record<number, readonly string[]> = {
+      5: ["cinco", "cinque", "five"],
+      10: ["dez", "dieci", "ten"],
+      12: ["doze", "dodici", "twelve"],
+      15: ["quinze", "quindici", "fifteen"],
+      20: ["vinte", "venti", "twenty"],
+      25: ["vinte e cinco", "venticinque", "twenty five", "twenty-five"],
+      30: ["trinta", "trenta", "thirty"],
+      40: ["quarenta", "quaranta", "forty"],
+      45: ["quarenta e cinco", "quarantacinque", "forty five", "forty-five"],
+      50: ["cinquenta", "cinquanta", "fifty"],
+      60: ["sessenta", "sessanta", "sixty"],
+      90: ["noventa", "novanta", "ninety"],
+      120: ["cento e vinte", "centoventi", "one hundred twenty"],
+    };
+    const unit = "(?:minutos?|minuti|min(?:s|utes?)?)";
+    const digits = new RegExp("(?:^|[^0-9])" + String(n) + "\\s*[-–]?\\s*" + unit + "(?![a-z])", "iu");
+    const spelled = (spoken[n] || []).some(word =>
+      new RegExp("(?:^|[^\\p{L}])" + word + "\\s+" + unit + "(?![a-z])", "iu").test(source));
+    if (!digits.test(source) && !spelled) return false;
+  }
+  if (adaptation.effectiveLocation !== undefined) {
+    const labels: Record<"gym" | "home" | "park", readonly string[]> = {
+      gym: ["academia", "palestra", "gym", "gimnasio", "gimnásio"],
+      home: ["casa", "home", "house", "hotel", "room"],
+      park: ["parque", "parco", "park"],
+    };
+    const places = labels[adaptation.effectiveLocation];
+    if (!places.some(word =>
+      new RegExp("(?:^|[^\\p{L}])" + word + "(?![\\p{L}])", "iu").test(source))) return false;
+  }
+  return true;
+}
+
+===== FIM: guto-backend/src/v3/semantic-grounding.ts =====

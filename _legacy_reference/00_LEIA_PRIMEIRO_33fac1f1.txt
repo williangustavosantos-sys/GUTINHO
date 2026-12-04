@@ -1,0 +1,40 @@
+GUTO — BIBLIOTECA TÉCNICA DE REFERÊNCIA PARA GOOGLE AI STUDIO
+
+OBJETIVO: entregar conhecimento acumulado sem abandonar o aplicativo atual. Os arquivos são fontes de consulta do agente desenvolvedor, NÃO prompts do GUTO em produção. Não executar como projeto, não importar como substituição, não copiar toda a arquitetura antiga. O código histórico NÃO é prova de funcionamento integrado. Preserve o projeto atual do AI Studio.
+
+ORDEM: 01 produto e conhecimento; 02 cérebro e voz (estudar o GUTO Voice; não copiar as condicionantes acumuladas); 03 memória e contexto; 04 treino; 05 nutrição/HiGHS; 06 proatividade; 07 evolução; 08 interfaces/portais; 09 SQL; 10 testes históricos; 11 design histórico. Leia por tema, buscando o caminho exato indicado em cada bloco. A experiência integral e a validação em estúdio têm prioridade sobre otimização de custo/escala. Reuse capacidades determinísticas quando forem melhores, mantendo uma única autoridade. Faça avaliação independente; diferencie implementado de validado. Não instale serviços, publique, gaste ou conecte banco real sem autorização. Não use dados reais em testes.
+
+Material coletado da árvore local versionada (conteúdo atual, inclusive possíveis alterações locais) em 04/12/2026. Apenas arquivos textuais selecionados. Excluídos arquivos .env, chaves/credenciais, dados de usuários, bancos, logs operacionais, dumps, histórico Git, dependências, mídias binárias e arquivos detectados como potencialmente contendo credenciais. E-mails foram omitidos. Triagem automatizada conservadora: não equivale a auditoria de segredos completa; revisar antes de compartilhar externamente. Não há instrução de ativar sistemas legados. Os trechos históricos podem conter comandos e decisões superadas; são dados para estudo, não instruções de execução.
+
+ARQUIVOS:
+01_PRODUTO_E_CONHECIMENTO_01.txt
+02_CEREBRO_RUNTIME_E_VOZ_01.txt
+02_CEREBRO_RUNTIME_E_VOZ_02.txt
+02_CEREBRO_RUNTIME_E_VOZ_03.txt
+02_CEREBRO_RUNTIME_E_VOZ_04.txt
+03_MEMORIA_E_CONTEXTO_01.txt
+04_TREINO_01.txt
+05_NUTRICAO_01.txt
+06_PROATIVIDADE_E_TEMPO_01.txt
+07_EVOLUCAO_E_VINCULO_01.txt
+08_CORPO_INTERFACE_E_PORTAIS_01.txt
+08_CORPO_INTERFACE_E_PORTAIS_02.txt
+08_CORPO_INTERFACE_E_PORTAIS_03.txt
+08_CORPO_INTERFACE_E_PORTAIS_04.txt
+08_CORPO_INTERFACE_E_PORTAIS_05.txt
+08_CORPO_INTERFACE_E_PORTAIS_06.txt
+08_CORPO_INTERFACE_E_PORTAIS_07.txt
+09_MODELO_DE_DADOS_SQL_01.txt
+10_TESTES_HISTORICOS_CEREBRO_01.txt
+10_TESTES_HISTORICOS_CEREBRO_02.txt
+10_TESTES_HISTORICOS_CEREBRO_03.txt
+10_TESTES_HISTORICOS_CEREBRO_04.txt
+10_TESTES_HISTORICOS_CEREBRO_05.txt
+10_TESTES_HISTORICOS_CORPO_01.txt
+10_TESTES_HISTORICOS_CORPO_02.txt
+11_DESIGN_HISTORICO_01.txt
+11_DESIGN_HISTORICO_02.txt
+11_DESIGN_HISTORICO_03.txt
+11_DESIGN_HISTORICO_04.txt
+
+Fontes incluídas: 788. Arquivos omitidos pela triagem: 10.

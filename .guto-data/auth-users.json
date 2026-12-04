@@ -1,0 +1,57 @@
+[
+  {
+    "id": "auth-admin",
+    "email": "admin@guto.studio",
+    "name": "Admin GUTO",
+    "role": "admin",
+    "orgId": null,
+    "linkedUserId": "admin-root",
+    "passwordSalt": "eb7a73b2c05d49eeacdfd8cbb453ea83",
+    "passwordHash": "84e397cb50a66c795cf26f28d635e8f0bddf2c6969c3cf4719c504bee52cb54f4e87ac1dd89554d1570331f2a00d3a49c89ffcae19c29ba9b5b9c0ece354b92c",
+    "createdAt": "2026-12-04T22:35:16.880Z"
+  },
+  {
+    "id": "auth-empresa",
+    "email": "gestao@studio-milano.guto",
+    "name": "Direção Studio Milano",
+    "role": "empresa",
+    "orgId": "org-studio-milano",
+    "linkedUserId": "empresa-milano",
+    "passwordSalt": "64fbea863b7b373dd0eefb2856e2fb64",
+    "passwordHash": "f7fcfb4a4dac62224dba824c16855e9ad7c0edc04825c04645c94fdd69c9eea9699100abece1355dd7c95f28fb7d1dd2e8662881482f42397558bc7fa26761c2",
+    "createdAt": "2026-12-04T22:35:16.880Z"
+  },
+  {
+    "id": "auth-coach",
+    "email": "coach@studio-milano.guto",
+    "name": "Coach Marco",
+    "role": "coach",
+    "orgId": "org-studio-milano",
+    "linkedUserId": "coach-marco",
+    "passwordSalt": "c57dac8cc6f1efb41118871185f0692c",
+    "passwordHash": "ece6266a97d8020c6237e2bc02a75f918fa07cee236c886d9331ca6f9581d5e72d5e8ee0dc2a6abb9320229928706cb099f0f609ab01de1c7ebf82a29b201ae8",
+    "createdAt": "2026-12-04T22:35:16.880Z"
+  },
+  {
+    "id": "auth-aluno-demo",
+    "email": "aluno@guto.studio",
+    "name": "Aluno Piloto",
+    "role": "aluno",
+    "orgId": "org-studio-milano",
+    "linkedUserId": "local-demo-lucas",
+    "passwordSalt": "96e225f9c556c65e63c4979d9e800eb2",
+    "passwordHash": "3f58094fa007314ae156eaf53ffd35d7ad426edb46ce36386b2e628aa509a7316b767e6b4aaad6472b962dde178045bb968728ea3c38ec8a0f49a40a44a7fbae",
+    "createdAt": "2026-12-04T22:35:16.880Z"
+  },
+  {
+    "id": "auth-individual",
+    "email": "individual@guto.app",
+    "name": "Usuário Individual",
+    "role": "individual",
+    "orgId": null,
+    "linkedUserId": "individual-pilot-1",
+    "passwordSalt": "3531da9dada49cfe8a296093f791dee6",
+    "passwordHash": "92513aef07ae5dd1f2c9a9ed2e6000b1076d9e6e303ba43cc3be0c39823108b558cc4738df1a8f2440a4e298e22334a5a75699c6387bff4ef661fc2df341b5c8",
+    "createdAt": "2026-12-04T22:35:16.880Z"
+  }
+]

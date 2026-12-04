@@ -1,0 +1,3768 @@
+GUTO ORIGINAL — REFERÊNCIA HISTÓRICA, NÃO EXECUTAR NEM SUBSTITUIR PROJETO ATUAL.
+
+
+===== ARQUIVO ORIGINAL: guto-backend/src/v3/preview-identity.ts =====
+SHA256 do original: f93025c09e156bf1df8a974fc5c8afbafc44767fefa3065f76ca713703af6676
+Emails omitidos: 0
+
+/** Operational evidence for Preview QA. Never return a DSN, password or token. */
+export function previewIdentity(env: NodeJS.ProcessEnv = process.env) {
+  if (env.VERCEL_ENV !== "preview") return undefined;
+  let database: { projectRef: string; schema: string } | null = null;
+  try {
+    const url = new URL(env.DATABASE_URL || "");
+    const direct = /^db\.([a-z]{20})\.supabase\.co$/.exec(url.hostname);
+    const pooled = /\.pooler\.supabase\.com$/.test(url.hostname)
+      ? /\.([a-z]{20})$/.exec(decodeURIComponent(url.username))
+      : null;
+    const projectRef = direct?.[1] ?? pooled?.[1];
+    if (projectRef) database = { projectRef, schema: "guto_v3" };
+  } catch { /* Invalid configuration is reported by readiness, without its value. */ }
+  const sha = env.GUTO_SOURCE_SHA || env.VERCEL_GIT_COMMIT_SHA || "";
+  const deploymentHost = env.VERCEL_URL || "";
+  return {
+    environment: "preview" as const,
+    sourceSha: /^[a-f0-9]{40}$/.test(sha) ? sha : null,
+    deploymentHost: /^[a-z0-9-]+\.vercel\.app$/.test(deploymentHost) ? deploymentHost : null,
+    database,
+  };
+}
+
+===== FIM: guto-backend/src/v3/preview-identity.ts =====
+
+===== ARQUIVO ORIGINAL: guto-backend/src/v3/private-preview-bootstrap.ts =====
+SHA256 do original: ce846a979f71017d29af161f1e47d0668781d37d6ac77ed66d02bfe8992f42ae
+Emails omitidos: 0
+
+import { configurePrivatePreview } from "./private-preview-runtime.js";
+configurePrivatePreview();
+
+===== FIM: guto-backend/src/v3/private-preview-bootstrap.ts =====
+
+===== ARQUIVO ORIGINAL: guto-backend/src/v3/private-preview-model.ts =====
+SHA256 do original: c9b75604b1f435f3d1aa62267f79a497c126de6e9631a8c79c4722dfb5c7513f
+Emails omitidos: 0
+
+/** Private synthetic QA only. The canonical DecisionModel remains the sole
+ * model authority. No provider credential or approval is provisioned here.
+ * In the normal private Preview, decisions fail closed but deterministic
+ * reads and health probes can use the existing runtime.
+ */
+import { GeminiInteractionsDecisionModel, type DecisionModel, type BeforeSensitiveSend } from "./ai.js";
+import { V3Error } from "./errors.js";
+import { createPrivateQaTransport, type PrivateQaApproval } from "./private-preview-qa-budget.js";
+import { PRIVATE_PREVIEW_REF, isPrivateBetaHost } from "./private-preview-runtime.js";
+import type { RedisProviderClient } from "../redis-provider.js";
+
+let installed = false;
+function fail(): never { throw new Error("QA_PRIVATE_CONFIGURATION_INVALID"); }
+function disabledDecisionModel(): DecisionModel {
+  return {
+    async decide(){throw new V3Error("V3_GEMINI_NOT_CONFIGURED","Geração de IA indisponível neste Preview privado.",503)}
+  };
+}
+
+export function createPrivatePreviewDecisionModel(
+  env: NodeJS.ProcessEnv,
+  redis: () => Pick<RedisProviderClient,"eval">,
+  beforeSensitiveSend: BeforeSensitiveSend,
+): DecisionModel {
+  if(!isPrivateBetaHost(env) ||
+    env.GUTO_PRIVATE_BETA1_PREVIEW!=="true" || env.GUTO_V3_TEST_PROJECT_REF!==PRIVATE_PREVIEW_REF) return fail();
+  const mode=env.GUTO_PREVIEW_QA_MODE || "disabled";
+  if(mode==="disabled") return disabledDecisionModel();
+  if(mode!=="bounded" || installed) return fail();
+  let config: {scope?:unknown;tier?:unknown;approval?:PrivateQaApproval};
+  try { config=JSON.parse(env.GUTO_PREVIEW_QA_APPROVAL_JSON || ""); } catch {return fail()}
+  if(!config || config.scope!=="SYNTHETIC_ACTOR_ONLY" || config.tier!=="FREE" ||
+    !config.approval || typeof config.approval!=="object" ||
+    Object.keys(config.approval).sort().join(",")!=="expiresAt,id,keySha256,maxRequests,model,tenantId,userId") return fail();
+  // A completed QA window must not break read-only routes after a cold start.
+  // Expiry closes only model traffic, with no Redis initialization or provider fallback.
+  if(Number.isSafeInteger(config.approval.expiresAt) && config.approval.expiresAt<=Date.now()) {
+    return disabledDecisionModel();
+  }
+  const key=env.GUTO_PREVIEW_QA_GEMINI_KEY || "";
+  const upstream=globalThis.fetch;
+  const guard=createPrivateQaTransport(redis(),config.approval,key,upstream);
+  // SDK Interactions uses the global fetch boundary. Capture the original once;
+  // do not forward Google AI or this credential through another HTTP route.
+  const boundary:typeof fetch=async(input,init)=>{
+    const req=new Request(input,init);
+    const url=new URL(req.url);
+    if(url.hostname==="generativelanguage.googleapis.com") return guard.fetch(req);
+    if(url.hostname==="aiplatform.googleapis.com" || url.hostname.endsWith("-aiplatform.googleapis.com") ||
+      req.headers.get("x-goog-api-key")===key || url.searchParams.get("key")===key) throw Error("QA_ROUTE_OR_KEY");
+    return upstream(req);
+  };
+  const model=new GeminiInteractionsDecisionModel(config.approval.model,key,{
+    maxRetries:0,maxOutputTokens:2048,fallbackApiKeys:[],
+    beforeSensitiveSend:async actor=>{
+      await beforeSensitiveSend(actor);
+      if(globalThis.fetch!==boundary) throw Error("QA_TRANSPORT_CHANGED");
+    },
+  });
+  globalThis.fetch=boundary;
+  installed=true;
+  return {decide:(envelope,feedback)=>guard.run(envelope.actor,()=>model.decide(envelope,feedback))};
+}
+
+===== FIM: guto-backend/src/v3/private-preview-model.ts =====
+
+===== ARQUIVO ORIGINAL: guto-backend/src/v3/private-preview-qa-budget.ts =====
+SHA256 do original: 86cb7c114959dbe6c48d8626b15734fb1322c46acde012ee73d2a36195ab2a56
+Emails omitidos: 0
+
+/** Transport authorization only, not a second decision/memory authority.
+ * Candidate for private synthetic QA: no automatic approval provisioning.
+ * A pre-created, durable Redis round must exist; missing/evicted means DENY.
+ * One in-flight provider request per round; a crash consumes the reservation
+ * and leaves the round blocked. No automatic replenishment or failover.
+ */
+import { AsyncLocalStorage } from "node:async_hooks";
+import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
+import type { RedisProviderClient } from "../redis-provider.js";
+import type { ActorContext } from "./types.js";
+
+export type PrivateQaApproval = Readonly<{
+ id:string; keySha256:string; tenantId:string; userId:string;
+ expiresAt:number; maxRequests:number; model:"gemini-3.5-flash-lite";
+}>;
+const MODEL="gemini-3.5-flash-lite";
+const URL="https://generativelanguage.googleapis.com/v1beta/interactions";
+const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const MAX_INPUT=81_920, MAX_OUTPUT=4_096, MAX_THOUGHT=8_192, MAX_BODY=80*1024;
+const deny=(reason:string):never=>{throw new Error("QA_"+reason)};
+export function privateQaLedgerKey(id:string):string {
+ if(!/^[a-zA-Z0-9_-]{8,80}$/.test(id))deny("ROUND_INVALID");
+ return "guto:private-beta1:qa-budget:v1:"+id;
+}
+const reserveScript=`
+local raw=redis.call('GET',KEYS[1])
+if not raw then return 'MISSING' end
+local s=cjson.decode(raw)
+local a=cjson.decode(ARGV[1])
+for k,v in pairs(a) do if s.approval[k]~=v then return 'MISMATCH' end end
+local now=redis.call('TIME')
+local ms=tonumber(now[1])*1000+math.floor(tonumber(now[2])/1000)
+if a.expiresAt<=ms or s.stopped~=false or s.pending then return 'STOPPED' end
+if type(s.used)~='number' or s.used<0 or s.used%1~=0 or s.used>=a.maxRequests then return 'EXHAUSTED' end
+local estimate=tonumber(ARGV[3])
+if ARGV[4]~='' then
+ local p=s.interactions[ARGV[4]]
+ if type(p)~='number' or p<0 then return 'CONTINUATION' end
+ estimate=estimate+p
+end
+if estimate>81920 then return 'INPUT_LIMIT' end
+s.used=s.used+1
+s.pending=ARGV[2]
+redis.call('SET',KEYS[1],cjson.encode(s),'KEEPTTL')
+return 'RESERVED'
+`;
+const finishScript=`
+local raw=redis.call('GET',KEYS[1])
+if not raw then return 'MISSING' end
+local s=cjson.decode(raw)
+if s.pending~=ARGV[1] then return 'MISMATCH' end
+s.pending=nil
+if ARGV[2]~='SUCCESS' then s.stopped=true
+else s.interactions[ARGV[3]]=tonumber(ARGV[4]) end
+redis.call('SET',KEYS[1],cjson.encode(s),'KEEPTTL')
+return 'FINISHED'
+`;
+export function createPrivateQaTransport(redis:Pick<RedisProviderClient,"eval">, input:PrivateQaApproval, apiKey:string, transport:typeof fetch=fetch){
+ const approval=Object.freeze({...input});
+ const ledger=privateQaLedgerKey(approval.id);
+ if(!UUID.test(approval.tenantId)||!UUID.test(approval.userId)||approval.model!==MODEL||
+ !Number.isSafeInteger(approval.maxRequests)||approval.maxRequests<1||approval.maxRequests>9||
+ !Number.isSafeInteger(approval.expiresAt)||approval.expiresAt<=Date.now()||approval.expiresAt>Date.now()+24*60*60*1000||
+ !/^[a-f0-9]{64}$/.test(approval.keySha256)||!apiKey||
+ !timingSafeEqual(createHash("sha256").update(apiKey).digest(),Buffer.from(approval.keySha256,"hex")))deny("APPROVAL_INVALID");
+ const scope=new AsyncLocalStorage<{active:boolean}>();
+ const approved=JSON.stringify(approval);
+ async function evaluate(script:string,args:string[]):Promise<string>{
+  try{const result=await redis.eval(script,[ledger],args);if(typeof result!=="string")return deny("LEDGER_INVALID");return result}
+  catch{return deny("LEDGER_UNAVAILABLE")}
+ }
+ const guardedFetch:typeof fetch=async(input,init)=>{
+  const active=scope.getStore();
+  if(!active?.active||Date.now()>=approval.expiresAt)return deny("SCOPE_INVALID");
+  const request=new Request(input,init);
+  if(request.url!==URL||request.method!=="POST"||request.headers.get("x-goog-api-key")!==apiKey)return deny("ROUTE_OR_KEY");
+  const wire=await request.clone().text();const bytes=Buffer.byteLength(wire,"utf8");
+  if(bytes>MAX_BODY)return deny("BODY_LIMIT");
+  let body:Record<string,any>;
+  try{body=JSON.parse(wire)}catch{return deny("BODY_INVALID")}
+  const maxOutput=body?.generation_config?.max_output_tokens;
+  if(!body||body.model!==MODEL||body.store!==true||body.background===true||body.stream===true||
+   (body.tools!==undefined&&(!Array.isArray(body.tools)||body.tools.length!==0))||
+   !Number.isSafeInteger(maxOutput)||maxOutput<1||maxOutput>MAX_OUTPUT||
+   (body.previous_interaction_id!==undefined&&(typeof body.previous_interaction_id!=="string"||!body.previous_interaction_id||body.previous_interaction_id.length>512)))return deny("REQUEST_CONTRACT");
+  if(!active.active||Date.now()>=approval.expiresAt)return deny("SCOPE_INVALID");
+  const reservation=randomUUID();
+  const reserved=await evaluate(reserveScript,[approved,reservation,String(Math.ceil(bytes/3)),body.previous_interaction_id||""]);
+  if(reserved!=="RESERVED")return deny("RESERVATION_DENIED");
+  let outcome="FAILED",id="",tokens=0;
+  try{
+   if(!active.active||Date.now()>=approval.expiresAt)return deny("SCOPE_INVALID");
+   const response=await transport(request,{redirect:"error"});
+   if(!response.ok)return deny("UPSTREAM_"+response.status);
+   const payload=await response.clone().json();
+   const i=payload?.usage?.total_input_tokens,o=payload?.usage?.total_output_tokens,t=payload?.usage?.total_thought_tokens??0;
+   if(!Number.isSafeInteger(i)||i<0||i>MAX_INPUT||!Number.isSafeInteger(o)||o<0||o>maxOutput||
+    !Number.isSafeInteger(t)||t<0||t>MAX_THOUGHT||typeof payload?.id!=="string"||!payload.id||payload.id.length>512)return deny("USAGE_INVALID");
+   outcome="SUCCESS";id=payload.id;tokens=i+o+t;
+   return response;
+  }finally{
+   const finished=await evaluate(finishScript,[reservation,outcome,id,String(tokens)]);
+   if(finished!=="FINISHED")deny("FINALIZATION_FAILED");
+  }
+ };
+ return {
+  fetch:guardedFetch,
+  async run<T>(actor:Pick<ActorContext,"tenantId"|"userId"|"role">,fn:()=>Promise<T>):Promise<T>{
+   if(actor.role!=="student"||actor.tenantId!==approval.tenantId||actor.userId!==approval.userId||Date.now()>=approval.expiresAt)return deny("ACTOR_OR_EXPIRY");
+   const active={active:true};
+   try{return await scope.run(active,fn)}finally{active.active=false}
+  }
+ };
+}
+
+===== FIM: guto-backend/src/v3/private-preview-qa-budget.ts =====
+
+===== ARQUIVO ORIGINAL: guto-backend/src/v3/product-telemetry.ts =====
+SHA256 do original: 156bc2acf8b05232f50cc745889991520cf37f76ae81789c0aee16136239c825
+Emails omitidos: 0
+
+import { createHash } from "node:crypto";
+import { PostHog } from "posthog-node";
+import type { V3AppState } from "./types.js";
+
+export const BETA_TELEMETRY_SESSION_REPLAY = false as const;
+export const BETA_TELEMETRY_EVENTS = [
+  "duo_created", "pact_accepted", "mission_presented",
+  "execution_started", "execution_closed", "validation_accepted",
+  "proactivity_delivered", "proactivity_opened", "presence_day",
+  "avatar_stage_changed", "life_state_changed", "duo_dead",
+] as const;
+export type BetaTelemetryEvent = typeof BETA_TELEMETRY_EVENTS[number];
+
+type TelemetryScalar = string | number | boolean;
+type TelemetryProperties = Record<string, TelemetryScalar>;
+type TelemetrySink = {
+  capture(input: { distinctId: string; event: string; properties: Record<string, unknown> }): void | Promise<void>;
+};
+
+const COMMON = ["flowVersion", "source"] as const;
+const ALLOWED_KEYS: Record<BetaTelemetryEvent, readonly string[]> = {
+  duo_created: [...COMMON, "language"],
+  pact_accepted: [...COMMON, "language", "stage", "lifeState"],
+  mission_presented: [...COMMON, "language", "missionType", "validationMode", "operationalDay"],
+  execution_started: [...COMMON, "missionType", "operationalDay"],
+  execution_closed: [...COMMON, "missionType", "operationalDay"],
+  validation_accepted: [...COMMON, "missionType", "validationMode", "operationalDay"],
+  proactivity_delivered: [...COMMON, "proactivityType", "eventVersion"],
+  proactivity_opened: [...COMMON, "proactivityType", "eventVersion"],
+  presence_day: [...COMMON, "language", "stage", "lifeState", "operationalDay", "returnedAfterFailure"],
+  avatar_stage_changed: [...COMMON, "previousStage", "stage"],
+  life_state_changed: [...COMMON, "previousLifeState", "lifeState"],
+  duo_dead: [...COMMON, "operationalDay"],
+};
+
+const EVENT_SET = new Set<string>(BETA_TELEMETRY_EVENTS);
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const ENUM_KEYS: Record<string, Set<string>> = {
+  language: new Set(["pt-BR", "en-US", "it-IT"]),
+  stage: new Set(["baby", "teen", "adult", "supreme"]),
+  previousStage: new Set(["baby", "teen", "adult", "supreme"]),
+  lifeState: new Set(["alive", "dead"]),
+  previousLifeState: new Set(["alive", "dead"]),
+  missionType: new Set(["WORKOUT", "HYDRATION", "DIET"]),
+  validationMode: new Set(["REAL_VALIDATION", "SELF_REPORT"]),
+  proactivityType: new Set(["trip", "commitment", "schedule", "health", "other"]),
+};
+const DATE_KEY = /^\d{4}-\d{2}-\d{2}$/;
+const SOURCE_VALUES = new Set([
+  "state", "daily_mission", "workout_start", "workout",
+  "workout_validation", "pact", "name_confirmation", "durable_push",
+]);
+
+let posthog: PostHog | null | undefined;
+let testSinkOverride: TelemetrySink | null | undefined;
+
+function postHogImmediateSink(client: PostHog): TelemetrySink {
+  return { capture: (input) => client.captureImmediate(input) };
+}
+
+function configuredSink(): TelemetrySink | null {
+  if (testSinkOverride !== undefined) return testSinkOverride;
+  if (posthog !== undefined) return posthog ? postHogImmediateSink(posthog) : null;
+  const token = process.env.GUTO_POSTHOG_PROJECT_TOKEN?.trim();
+  const host = process.env.GUTO_POSTHOG_HOST?.trim();
+  if (!token || !host) return (posthog = null);
+  try {
+    const parsed = new URL(host);
+    if (parsed.protocol !== "https:") return (posthog = null);
+    posthog = new PostHog(token, {
+      host: parsed.origin,
+      flushAt: 1,
+      flushInterval: 0,
+      requestTimeout: 2_000,
+      disableGeoip: true,
+    });
+    posthog.on("error", () => console.warn("[beta-telemetry] posthog_background_error"));
+    return postHogImmediateSink(posthog);
+  } catch {
+    return (posthog = null);
+  }
+}
+
+function safeProperties(event: BetaTelemetryEvent, properties: TelemetryProperties): boolean {
+  const allowed = new Set(ALLOWED_KEYS[event]);
+  for (const [key, value] of Object.entries(properties)) {
+    if (!allowed.has(key)) return false;
+    if (!["string", "number", "boolean"].includes(typeof value)) return false;
+    if (typeof value === "string" && value.length > 128) return false;
+    if (ENUM_KEYS[key] && (typeof value !== "string" || !ENUM_KEYS[key]!.has(value))) return false;
+    if (key === "source" && (typeof value !== "string" || !SOURCE_VALUES.has(value))) return false;
+    if (key === "operationalDay" && (typeof value !== "string" || !DATE_KEY.test(value))) return false;
+    if (key === "eventVersion" && (!Number.isInteger(value) || Number(value) < 1)) return false;
+  }
+  return true;
+}
+
+function insertId(duoId: string, event: BetaTelemetryEvent, dedupeKey: string): string {
+  return createHash("sha256").update(`${duoId}:${event}:${dedupeKey}`).digest("hex");
+}
+
+export function betaTelemetryEnabled(): boolean {
+  return configuredSink() !== null;
+}
+
+export async function loadBetaTelemetryState<T>(load: () => Promise<T>): Promise<T | null> {
+  if (!betaTelemetryEnabled()) return null;
+  try {
+    return await load();
+  } catch {
+    return null;
+  }
+}
+export async function captureBetaTelemetry(input: {
+  duoId: string;
+  event: BetaTelemetryEvent;
+  dedupeKey: string;
+  properties?: TelemetryProperties;
+}): Promise<boolean> {
+  if (!UUID.test(input.duoId) || !EVENT_SET.has(input.event)) return false;
+  if (!input.dedupeKey || input.dedupeKey.length > 180) return false;
+  const properties = input.properties ?? {};
+  if (!safeProperties(input.event, properties)) return false;
+  const sink = configuredSink();
+  if (!sink) return false;
+  try {
+    await sink.capture({
+      distinctId: input.duoId,
+      event: input.event,
+      properties: {
+        ...properties,
+        flowVersion: "beta1",
+        $insert_id: insertId(input.duoId, input.event, input.dedupeKey),
+        $process_person_profile: false,
+      },
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function canonicalTelemetryIdentity(state: Pick<V3AppState, "duoIdentity">): string | null {
+  const duoId = state.duoIdentity?.duoId ?? null;
+  return duoId && UUID.test(duoId) ? duoId : null;
+}
+
+export async function captureDuoFoundation(state: V3AppState, source: string): Promise<void> {
+  const duoId = canonicalTelemetryIdentity(state);
+  if (!duoId || !state.duoIdentity) return;
+  const captures: Array<Promise<boolean>> = [captureBetaTelemetry({
+    duoId,
+    event: "duo_created",
+    dedupeKey: state.duoIdentity.identityCreatedAt,
+    properties: { source, language: state.journey.preferredLanguage },
+  })];
+  if (state.duoIdentity.pactAcceptedAt) {
+    captures.push(captureBetaTelemetry({
+      duoId,
+      event: "pact_accepted",
+      dedupeKey: state.duoIdentity.pactAcceptedAt,
+      properties: {
+        source,
+        language: state.journey.preferredLanguage,
+        stage: state.progression.evolutionStage,
+        lifeState: state.progression.lifeStatus,
+      },
+    }));
+  }
+  await Promise.all(captures);
+}
+
+export async function capturePresenceAndMission(state: V3AppState, source: string): Promise<void> {
+  const duoId = canonicalTelemetryIdentity(state);
+  const mission = state.dailyMission;
+  if (!duoId || !state.duoIdentity?.pactAcceptedAt || !mission) return;
+  const previousMission = (state.dailyMissionHistory ?? [])
+    .filter((candidate) => candidate.operationalDay < mission.operationalDay)
+    .sort((left, right) => right.operationalDay.localeCompare(left.operationalDay))[0] ?? null;
+  const returnedAfterFailure =
+    state.progression.lifeStatus === "alive" && previousMission?.status === "FAILED";
+  await Promise.all([
+    captureBetaTelemetry({
+      duoId,
+      event: "presence_day",
+      dedupeKey: mission.operationalDay,
+      properties: {
+        source,
+        language: state.journey.preferredLanguage,
+        stage: state.progression.evolutionStage,
+        lifeState: state.progression.lifeStatus,
+        operationalDay: mission.operationalDay,
+        returnedAfterFailure,
+      },
+    }),
+    captureBetaTelemetry({
+      duoId,
+      event: "mission_presented",
+      dedupeKey: mission.id,
+      properties: {
+        source,
+        language: state.journey.preferredLanguage,
+        missionType: mission.type,
+        validationMode: mission.validationMode,
+        operationalDay: mission.operationalDay,
+      },
+    }),
+  ]);
+}
+
+export async function captureProgressionTransition(
+  before: V3AppState,
+  after: V3AppState,
+  source: string,
+  occurrenceKey: string,
+): Promise<void> {
+  const duoId = canonicalTelemetryIdentity(after) ?? canonicalTelemetryIdentity(before);
+  if (!duoId) return;
+  const captures: Array<Promise<boolean>> = [];
+  if (before.progression.evolutionStage !== after.progression.evolutionStage) {
+    captures.push(captureBetaTelemetry({
+      duoId,
+      event: "avatar_stage_changed",
+      dedupeKey: `${occurrenceKey}:${before.progression.evolutionStage}:${after.progression.evolutionStage}:${after.progression.totalXp}`,
+      properties: { source, previousStage: before.progression.evolutionStage, stage: after.progression.evolutionStage },
+    }));
+  }
+  if (before.progression.lifeStatus !== after.progression.lifeStatus) {
+    const key = `${occurrenceKey}:${before.progression.lifeStatus}:${after.progression.lifeStatus}:${after.progression.totalXp}`;
+    captures.push(captureBetaTelemetry({
+      duoId,
+      event: "life_state_changed",
+      dedupeKey: key,
+      properties: { source, previousLifeState: before.progression.lifeStatus, lifeState: after.progression.lifeStatus },
+    }));
+    if (after.progression.lifeStatus === "dead") {
+      captures.push(captureBetaTelemetry({ duoId, event: "duo_dead", dedupeKey: key, properties: { source } }));
+    }
+  }
+  await Promise.all(captures);
+}
+
+export function __setBetaTelemetrySinkForTests(sink: TelemetrySink | null | undefined): void {
+  testSinkOverride = sink;
+  if (sink === undefined) posthog = undefined;
+}
+
+===== FIM: guto-backend/src/v3/product-telemetry.ts =====
+
+===== ARQUIVO ORIGINAL: guto-backend/src/v3/professional-schedule.ts =====
+SHA256 do original: 2b22b81d71752220b05a6991e58b8b95688f13032c98264a00b513f612796792
+Emails omitidos: 0
+
+import {z} from 'zod';
+import {createHash} from 'node:crypto';
+import type {PoolClient} from 'pg';
+import type {ActorContext} from './types.js';
+import {V3Error} from './errors.js';
+import {explicitWorkoutPlannedForDay,deriveDailyMissionType} from './daily-mission.js';
+const date=z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(v=>{const d=new Date(v+'T12:00:00Z');return !Number.isNaN(d.getTime())&&d.toISOString().slice(0,10)===v});
+export function scheduleWindow(from:string,until:string) {
+ date.parse(from);date.parse(until);const count=(Date.parse(until)-Date.parse(from))/86400000+1;
+ if(!Number.isInteger(count)||count<1||count>31)throw new V3Error('V3_SCHEDULE_WINDOW','Selecione um período de até 31 dias.',400);
+ return Array.from({length:count},(_,i)=>new Date(Date.parse(from)+i*86400000).toISOString().slice(0,10));
+}
+export const ScheduleProposalSchema=z.object({requestId:z.string().uuid(),expectedPlanId:z.string().uuid(),expectedPlanVersion:z.number().int().positive(),from:date,until:date,dates:z.array(date).max(31),reason:z.string().trim().min(1).max(500)}).strict().superRefine((v,ctx)=>{
+ try {const days=scheduleWindow(v.from,v.until);if(new Set(v.dates).size!==v.dates.length||v.dates.some(d=>!days.includes(d)))throw Error();}catch{ctx.addIssue({code:'custom',message:'Datas fora do período ou repetidas.'})}
+});
+export const ScheduleActionSchema=z.object({requestId:z.string().uuid(),agreementId:z.string().uuid(),expectedVersion:z.number().int().positive(),action:z.enum(['confirm','decline','cancel'])}).strict();
+export const scheduleHash=(v:unknown)=>createHash('sha256').update(JSON.stringify(v)).digest('hex');
+export function scheduleAgreement(row:any) {return {id:String(row.id),coachName:String(row.coach_name),planId:String(row.plan_id),planVersion:Number(row.plan_version),from:String(row.from_day),until:String(row.until_day),dates:row.dates as string[],reason:String(row.reason),status:String(row.status),version:Number(row.version)}}
+export async function readSchedule(client:PoolClient,actor:ActorContext,today:string,window?:{from:string;until:string}) {
+ const p=(await client.query(`SELECT id,version,generated_from FROM guto_v3.workout_plans WHERE tenant_id=$1 AND user_id=$2 AND status='active'`,[actor.tenantId,actor.userId])).rows[0];
+ const profile=(await client.query('SELECT weekly_frequency FROM guto_v3.user_profile WHERE tenant_id=$1 AND user_id=$2',[actor.tenantId,actor.userId])).rows[0];
+ const agreements=(await client.query(`SELECT * FROM guto_v3.professional_schedule_agreements WHERE tenant_id=$1 AND user_id=$2 ORDER BY created_at DESC,id DESC LIMIT 20`,[actor.tenantId,actor.userId])).rows.map(scheduleAgreement);
+ return {today,planId:p?.id??null,planVersion:p?Number(p.version):null,agreements,days:window?scheduleWindow(window.from,window.until).map(day=>({day,planned:p&&profile?.weekly_frequency?deriveDailyMissionType({operationalDay:day,weeklyFrequencyDaysPerWeek:Number(profile.weekly_frequency),hasWorkoutPlan:true,explicitWorkoutPlanned:explicitWorkoutPlannedForDay(p.generated_from,day)})==='WORKOUT':null})):[]};
+}
+
+===== FIM: guto-backend/src/v3/professional-schedule.ts =====
+
+===== ARQUIVO ORIGINAL: guto-backend/src/v3/repository.ts =====
+SHA256 do original: 1b14b9266dadeae70edf7a08c90adc5de7d3a5290018b73e90d0dcd9a88e0053
+Emails omitidos: 0
+
+import type { CalibrationMutation } from "./contracts.js";
+import type { ConversationDecisionState, ConversationKnownFact } from "./conversation-state.js";
+import type { FactChange, RecordedFact } from "./facts.js";
+import type { ArenaRankingPeriod, ArenaRankingResponseV3 } from "./arena-ranking.js";
+import type {
+  ActorContext,
+  CalibrationResult,
+  CandidateOption,
+  ConfirmedUserContext,
+  DietPlan,
+  GutoDuoIdentity,
+  OfficialSnapshot,
+  V3AppState,
+  XpReasonCode,
+  XpTechnicalCorrectionResult,
+  XpTechnicalMissionRepair,
+  XpTechnicalReasonCode,
+} from "./types.js";
+
+export interface FoodReplacement {
+  candidate: CandidateOption;
+  quantityGrams: number;
+  calories: number;
+  proteinGrams: number;
+  carbsGrams: number;
+  fatGrams: number;
+}
+
+export interface FullDietPlanMutation {
+  planId: string;
+  expectedPlanVersion: number;
+  contextVersion: number;
+  items: Array<{ id: string; foodId: string; name: string; quantityGrams: number; calories: number; proteinGrams: number; carbsGrams: number; fatGrams: number; position: number; mealId?: string }>;
+  totals: { calories: number; proteinGrams: number; carbsGrams: number; fatGrams: number };
+  replacement: { previousFoodId: string; candidateId: string };
+}
+
+export interface WorkoutPlanDraft {
+  title: string;
+  generatedFrom: Record<string, unknown>;
+  items: Array<Omit<import("./types.js").WorkoutItem, "id">>;
+}
+
+export interface DietPlanDraft {
+  totalCalories: number;
+  proteinGrams: number;
+  carbsGrams: number;
+  fatGrams: number;
+  calculationMethod: string;
+  generatedFrom: Record<string, unknown>;
+  meals: Array<{
+    name: string;
+    position: number;
+    calories: number;
+    items: Array<Omit<import("./types.js").DietItem, "id">>;
+  }>;
+}
+
+/** Internal intent for explicit creation of a NEW personal plan. Never a grant:
+ * PostgreSQL revalidates departure and the plan version in its transaction. */
+export interface PersonalPlanReplacement { expectedPlanId: string; expectedPlanVersion: number }
+
+export interface OfficialStateRepository {
+  readProcessingConsentVersion?(actor: ActorContext): Promise<number>;
+  /** Actor-owned open session only. Abandonment preserves completed sessions,
+   * mission merit, execution history and XP. */
+  cancelOpenWorkoutSession?(input: { actor: ActorContext; requestId: string; workoutSessionId: string }): Promise<{ status: "abandoned"; hadExecution: boolean }>;
+  /** Optional to allow in-memory/evaluator adapters to fail explicitly. Only
+   * the Postgres V3 repository may own durable future training agreements. */
+  proposeFutureTrainingAgreement?(input: {
+    actor: ActorContext; requestId: string; eventId: string; expectedEventVersion: number;
+    proposal: import("./proactivity-types.js").V3FutureTrainingProposal;
+  }): Promise<import("./proactivity-types.js").V3FutureTrainingAgreement>;
+  transitionFutureTrainingAgreement?(input: {
+    actor: ActorContext; requestId: string; action: import("./proactivity-types.js").V3FutureTrainingAction;
+  }): Promise<import("./proactivity-types.js").V3FutureTrainingAgreement>;
+  adaptWorkoutSession(input: { actor: ActorContext; requestId: string; expectedPlanId: string; expectedPlanVersion: number;
+    adaptation: import("./session-workout.js").SessionAdaptationHint }): Promise<import("./session-workout.js").SessionWorkout>;
+  health(): Promise<{ ok: boolean; latencyMs: number }>;
+  resolveActor(externalSubject: string, role: ActorContext["role"]): Promise<ActorContext | null>;
+  /** Terminal Duo guard used by all mutable Companion surfaces. Read-only state
+   * remains available so clients can render the terminal blackout. */
+  assertDuoAlive(actor: ActorContext): Promise<void>;
+  provisionActor(input: {
+    externalSubject: string;
+    role: ActorContext["role"];
+    tenantKey: string;
+    tenantName: string;
+    displayName?: string;
+  }): Promise<ActorContext>;
+  loadOfficialSnapshot(actor: ActorContext): Promise<OfficialSnapshot>;
+  loadAppState(actor: ActorContext, options?: { readOnly?: boolean }): Promise<V3AppState>;
+  /** Read existing authority only: never create a mission, run lifecycle,
+   * reconcile consequences or persist any product state. Older adapters are
+   * explicitly unavailable until they implement this capability. */
+  loadOfficialRetention?(actor: ActorContext): Promise<import("./types.js").OfficialRetention>;
+  getArenaRanking(
+    actor: ActorContext,
+    period: ArenaRankingPeriod,
+    pagination?: { limit: number; offset: number },
+  ): Promise<ArenaRankingResponseV3>;
+  /** Current pain/discomfort is recorded as safety evidence with provenance.
+   * Optional for in-memory/evaluator repositories; Postgres is the durable authority. */
+  recordPainDeclaration?(input: { actor: ActorContext; requestId: string; declaration: string; bodyRegion: string | null;
+    active: boolean; sourceSurface: "conversation" | "first_contact" }): Promise<void>;
+  /** Same canonical pain authority used by the REST review endpoint; no parallel evaluator. */
+  reviewPainSafety?(input: { actor: ActorContext; requestId: string; sourceEventId: string; expectedVersion: string;
+    answer: import("./pain-safety.js").PainReviewAnswer;
+    confirmation?: import("./pain-safety.js").LocalizedLowerBodySafetyConfirmation
+  }): Promise<import("./pain-safety.js").PainSafetyState>;
+  persistJourney(input: {
+    actor: ActorContext;
+    requestId: string;
+    displayName?: string;
+    preferredLanguage?: "pt-BR" | "en-US" | "it-IT";
+    acceptConsent?: boolean;
+    confirmName?: boolean;
+    initialXpRewardSeen?: boolean;
+  }): Promise<void>;
+  persistCalibration(actor: ActorContext, input: CalibrationMutation): Promise<CalibrationResult>;
+  /** Persiste país/cidade vindos de /guto/v3/memory (V3MemoryMutation.country/city). No-op sem perfil. trainingLocation NÃO entra aqui: o local oficial fica fixado no contexto confirmado ("gym") — hint de sessão não muta o perfil. */
+  persistProfileLocation(actor: ActorContext, input: { requestId: string; country?: string; city?: string }): Promise<void>;
+  startFirstContact(input: { actor: ActorContext; requestId: string }): Promise<void>;
+  respondFirstContact(input: { actor: ActorContext; requestId: string; expectedStep: "food_restrictions" | "training_limitations"; answer: string }): Promise<void>;
+  /** Updates food/limitation declarations during First Contact, before
+   * confirmation, without advancing the step. Idempotent on requestId. */
+  updateFirstContactDeclarations(input: {
+    actor: ActorContext;
+    requestId: string;
+    foodDeclaration?: string | null;
+    limitationDeclaration?: string | null;
+  }): Promise<void>;
+  confirmFirstContact(input: {
+    actor: ActorContext;
+    requestId: string;
+    contextId: string;
+    contextVersion: number;
+    expectedProfileVersion: number;
+    expectedGoalVersion: number;
+    confirmedSnapshot: Record<string, unknown>;
+    workoutDraft: WorkoutPlanDraft;
+    dietDraft: DietPlanDraft;
+  }): Promise<ConfirmedUserContext>;
+  /** P1 (post-completion calibration recovery): persistCalibration advances the
+   * official profile/goal of a COMPLETED user, which makes the confirmed
+   * context stale and makes every operational V3 surface reject with
+   * V3_CONTEXT_RECONFIRMATION_REQUIRED. This is the explicit authority that
+   * closes that loop: it mints the NEXT confirmed context bound to the CURRENT
+   * profile/goal (carrying the previous context's declarations forward, without
+   * re-recording declaration facts) and atomically supersedes/regenerates
+   * workout + diet at the new profile. Guarded: COMPLETED users only; rejects
+   * when the context is already current (V3_CONTEXT_ALREADY_CURRENT);
+   * idempotent on requestId. */
+  reconfirmContext(input: {
+    actor: ActorContext;
+    requestId: string;
+    contextId: string;
+    contextVersion: number;
+    expectedProfileVersion: number;
+    expectedGoalVersion: number;
+    workoutDraft: WorkoutPlanDraft;
+    dietDraft: DietPlanDraft;
+  }): Promise<ConfirmedUserContext>;
+  completePact(input: {
+    actor: ActorContext;
+    requestId: string;
+  }): Promise<GutoDuoIdentity>;
+  recordXp(input: {
+    actor: ActorContext;
+    requestId: string;
+    reasonCode: XpReasonCode;
+    sourceKey: string;
+  }): Promise<void>;
+  /** Technical incident authority only. Never expose as an XP editor. The raw
+   * ledger row is immutable; this appends an invalidation record and may apply
+   * one bounded, audited mission-state repair when the same system incident
+   * corrupted that mission fact. */
+  invalidateXpEventForSystemError(input: {
+    operator: ActorContext;
+    target: ActorContext;
+    requestId: string;
+    originalEventId: string;
+    incidentId: string;
+    technicalReasonCode: XpTechnicalReasonCode;
+    details?: Record<string, unknown>;
+    missionRepair?: XpTechnicalMissionRepair;
+  }): Promise<XpTechnicalCorrectionResult>;
+  getOrCreateDailyMission(actor: ActorContext): Promise<import("./daily-mission.js").DailyMission | null>;
+  promoteDailyMissionToWorkout(input: {
+    actor: ActorContext;
+    requestId: string;
+  }): Promise<{
+    mission: import("./daily-mission.js").DailyMission | null;
+    superseded: boolean;
+    spontaneousWorkout: boolean;
+  }>;
+  completeSelfReportedDailyMission(input: {
+    actor: ActorContext;
+    requestId: string;
+    expectedMissionId: string;
+    expectedOperationalDay: string;
+  }): Promise<{
+    mission: import("./daily-mission.js").DailyMission;
+    xpGranted: boolean;
+    xpAmount: number;
+  }>;
+  replaceWorkoutPlan(input: { actor: ActorContext; requestId: string; context: ConfirmedUserContext; draft: WorkoutPlanDraft; personalReplacement?: PersonalPlanReplacement }): Promise<import("./types.js").WorkoutPlan>;
+  replaceDietPlan(input: { actor: ActorContext; requestId: string; context: ConfirmedUserContext; draft: DietPlanDraft; personalReplacement?: PersonalPlanReplacement }): Promise<DietPlan>;
+  /** Writes append-only bitemporal facts, confirms a new context and only
+   * re-evaluates the engines declared by the deterministic impact map. */
+  applyFactChanges(input: {
+    actor: ActorContext;
+    requestId: string;
+    changes: FactChange[];
+    expectedContextVersion: number;
+  }): Promise<{ context: ConfirmedUserContext; facts: RecordedFact[]; affectedDomains: string[] }>;
+  listFactHistory(actor: ActorContext): Promise<RecordedFact[]>;
+  recordWorkoutExerciseEvent(input: { actor: ActorContext; requestId: string; event: import("./types.js").WorkoutExerciseSessionEvent }): Promise<import("./types.js").WorkoutEvolutionDecision>;
+  /** P0 (session completion): the single authority that marks a logical
+   * workout session as COMPLETED. Exercise events only add history under a
+   * session (status 'started'); this call flips it to 'completed', which is
+   * what the rotation counter observes. Idempotent on requestId. */
+  completeWorkoutSession(input: { actor: ActorContext; requestId: string; workoutSessionId: string }): Promise<void>;
+  /** Returns the durable validation receipt when this session already has one.
+   * A replay must use this before touching object storage. */
+  getWorkoutValidationReceipt(
+    actor: ActorContext,
+    workoutSessionId: string,
+  ): Promise<import("./workout-validation-evidence.js").WorkoutValidationOutcome | null>;
+  /** P0 (workout validation authority / founder gate): the SINGLE official
+   * authority that converts execution into validated mission completion. Raw
+   * image bytes never enter this repository; only the private storage reference
+   * and immutable evidence metadata participate in the Postgres transaction. */
+  validateAndCompleteWorkoutSession(input: {
+    actor: ActorContext;
+    requestId: string;
+    workoutSessionId: string;
+    evidenceReference: import("./workout-validation-evidence.js").WorkoutValidationEvidenceReference;
+  }): Promise<import("./workout-validation-evidence.js").WorkoutValidationOutcome>;
+  /** Counts only officially VALIDATED workout sessions for rotation. */
+  countCompletedWorkoutSessions(actor: ActorContext): Promise<number>;
+  swapExercise(input: {
+    actor: ActorContext;
+    requestId: string;
+    planId: string;
+    expectedPlanVersion: number;
+    itemId: string;
+    candidate: CandidateOption;
+  }): Promise<{ planVersion: number }>;
+  swapFood(input: {
+    actor: ActorContext;
+    requestId: string;
+    plan: DietPlan;
+    mutation: FullDietPlanMutation;
+  }): Promise<{ planVersion: number }>;
+  recordTurn(input: {
+    actor: ActorContext;
+    requestId: string;
+    action: string;
+    resultCode: string;
+  }): Promise<void>;
+  /** Reads the current official relationship lifecycle record (null if never
+   * evaluated). Deterministic, tenant-scoped. */
+  getRelationshipLifecycle(actor: ActorContext): Promise<import("./relationship-lifecycle.js").RelationshipLifecycleRecord | null>;
+  /** Evaluates the relationship lifecycle deterministically from official data
+   * (last presence/interaction day) + time/absence + policy. Idempotent on
+   * requestId; concurrency-safe (row lock/CAS). Returns the persisted record. */
+  evaluateRelationshipLifecycle(input: {
+    actor: ActorContext;
+    requestId: string;
+  }): Promise<import("./relationship-lifecycle.js").RelationshipLifecycleRecord>;
+}
+
+export interface ConversationStateRepository {
+  loadConversationDecisionState(actor: ActorContext, threadKey?: string): Promise<ConversationDecisionState>;
+  recordConversationDecision(input: {
+    actor: ActorContext;
+    requestId: string;
+    state: ConversationDecisionState;
+    interactionId?: string | null;
+    decisionId: string;
+    resolvedFacts: ConversationKnownFact[];
+  }): Promise<void>;
+}
+
+
+export interface ProactivityStateRepository {
+  /** Durable V3 proactivity: capture is observation-only. A newly captured event
+   * remains PENDING_CONFIRMATION and cannot influence operational decisions. */
+  captureProactiveEvent(input: {
+    actor: ActorContext; requestId: string; eventKey: string;
+    candidate: { type: import("./proactivity-types.js").V3ProactiveEventType; rawText: string; understood: string; dateText: string | null; dateParsed: string | null; location: string | null; trainingAvailability?: import("./proactivity-types.js").V3TrainingAvailability };
+  }): Promise<import("./proactivity-types.js").V3ProactiveEvent>;
+  /** Evaluates deterministic expiry/past-date lifecycle and returns only the
+   * current decision-relevant projections. */
+  loadProactivity(actor: ActorContext, dayKey: string): Promise<import("./proactivity-types.js").V3ProactivitySnapshot>;
+  transitionProactiveEvent(input: {
+    actor: ActorContext; requestId: string; action: import("./proactivity-types.js").V3ProactivityAction;
+  }): Promise<import("./proactivity-types.js").V3ProactiveEvent>;
+
+
+}
+
+/** Single Postgres proactivity authority. Semantic agents propose; the UI may
+ * accept/decline/revise only an already persisted, versioned card. */
+export interface FutureTrainingAgreementRepository {
+  proposeFutureTrainingAgreement(input: {
+    actor: ActorContext; requestId: string; eventId: string; expectedEventVersion: number;
+    proposal: import("./proactivity-types.js").V3FutureTrainingProposal;
+  }): Promise<import("./proactivity-types.js").V3FutureTrainingAgreement>;
+  transitionFutureTrainingAgreement(input: {
+    actor: ActorContext; requestId: string; action: import("./proactivity-types.js").V3FutureTrainingAction;
+  }): Promise<import("./proactivity-types.js").V3FutureTrainingAgreement>;
+}
+
+export function supportsConversationState(repository: OfficialStateRepository): repository is OfficialStateRepository & ConversationStateRepository {
+  const candidate = repository as Partial<ConversationStateRepository>;
+  return typeof candidate.loadConversationDecisionState === "function" && typeof candidate.recordConversationDecision === "function";
+}
+
+===== FIM: guto-backend/src/v3/repository.ts =====
+
+===== ARQUIVO ORIGINAL: guto-backend/src/v3/router.ts =====
+SHA256 do original: b37877fa57809899e9853c32b7e812ca9c838fed768f8ca23427df4cb611ad3c
+Emails omitidos: 0
+
+import { readV3HealthConsent, setV3HealthConsentVeto } from "./health-consent.js";
+import { submitCustomExercise, listCustomExerciseSubmissions } from './custom-exercise-intake.js';
+import {stageCustomExerciseMedia} from './custom-exercise-upload.js';
+import {issueCustomExerciseUploadLease} from "./custom-exercise-upload-lease.js";
+import {finalizeCustomExerciseUploadLease} from "./custom-exercise-upload-finalize.js";
+import {readOwnVerifiedPrivateMedia,submitVerifiedPrivateExercise} from "./custom-exercise-verified-readback.js";
+import {createCustomExercisePrivateS3FromEnvironment} from "./custom-exercise-private-s3.js";
+import {hashV3Token} from "./auth.js";
+import { createManagedCoach } from './managed-coach-registration.js';
+import { createManagedStudent } from './managed-student-registration.js';
+import { createCentralOrganization } from './central-organization-registration.js';
+import { reviewQuarantinedExercise } from './central-exercise-review.js';
+import { companyExercisePublicationEnabled, CompanyExercisePublicationSchema, publishCompanyExercise, readCompanyExerciseMedia } from "./company-exercise-publication.js";
+import { SessionDurationSchema } from "./session-duration.js";
+import { randomUUID } from "node:crypto";
+import { GUTO_EVOLUTION_THRESHOLDS, getNextGutoEvolutionXp } from "../guto-evolution.js";
+import express, { type NextFunction, type Request, type RequestHandler, type Response } from "express";
+import multer from "multer";
+import { z } from "zod";
+import { CalibrationMutationSchema, FirstContactConfirmationSchema, FirstContactCorrectionSchema, FirstContactResponseSchema, V3MemoryMutationSchema, V3TurnRequestSchema } from "./contracts.js";
+import { V3CutoverService } from "./cutover-service.js";
+import { asV3Error, isZodLikeError, publicV3ErrorDetails, userFacingV3Message, V3Error } from "./errors.js";
+import { parseWorkoutValidationEvidence } from "./workout-validation-evidence.js";
+import { operationalRedisConfiguredFromEnvironment } from "./operational-redis.js";
+import { decisionModelConfiguredFromEnvironment } from "./ai.js";
+import { DeterministicExecutorV3, ProfileServiceV3 } from "./executors.js";
+import { PolicyGateV3 } from "./policy-gate.js";
+import { isLangfuseConfigured } from "./observability/instrumentation.js";
+import { currentTraceId, withV3Span, withV3Trace } from "./observability/tracing.js";
+import { getV3AuthService, getV3DatabasePool, getV3Runtime } from "./runtime.js";
+import { listV3PanelUsers, searchV3PanelCoaches, listV3PanelStudents, changeV3PanelCoachAssignment, changeV3CoachAccess, endV3OrganizationAccess, readV3OrganizationDeparture } from "./panel-read.js";
+import { readV3OfficialProfessionalWorkout } from "./panel-workout-read.js";
+import { evaluateConfirmedEvent, evaluateRecordedOutcome } from "./flow.js";
+import { probePgbossHealth, readDurableJobsProviderFromEnvironment } from "./pgboss-transport.js";
+import { previewIdentity } from "./preview-identity.js";
+import {
+  canonicalTelemetryIdentity,
+  captureBetaTelemetry,
+  captureDuoFoundation,
+  capturePresenceAndMission,
+  captureProgressionTransition,
+  loadBetaTelemetryState,
+} from "./product-telemetry.js";
+import type { V3ProactivityAction, V3FutureTrainingAction } from "./proactivity-types.js";
+import type { ActorContext } from "./types.js";
+import { PostgresOfficialStateRepository } from "./postgres.js";
+import { ValidatedExerciseCatalog, isOfficialExercisePrescribable } from "../../exercise-catalog.js";
+import {calculateNutritionReference,nutritionReferenceCatalog} from './nutrition/reference.js';
+import {manageNutritionScope,readNutritionScope} from './professional-nutrition-access.js';
+import {organizationProfile} from './organization-profile.js';
+import {coachNameProfile} from './coach-name-profile.js';
+import {studentAccessProfile} from './student-account-access.js';
+
+// Shared exact V3 parser: the HTTP path and its regression test exercise the same limits.
+export const parseV3CustomExerciseMedia=multer({storage:multer.memoryStorage(),limits:{
+   // Busboy emits LIMIT_PART_COUNT when parts===limit: 1 rejects even one MP4.
+   // Allow that single part; files:1 + fields:0 reject any extra content.
+   fileSize:12*1024*1024,files:1,fields:0,parts:2,
+  },fileFilter(_req,file,callback){
+   if(file.mimetype!=='video/mp4')return callback(new V3Error(
+    'V3_CUSTOM_MEDIA_INVALID','Somente vídeo MP4 é aceito.',400));
+   callback(null,true);
+  }}).single('video');
+
+const ActiveContextMutationSchema = z.discriminatedUnion("clear", [
+  z.object({ requestId: z.string().uuid(), clear: z.literal(true), expectedVersion: z.number().int().positive().nullable() }),
+  z.object({
+    requestId: z.string().uuid(),
+    clear: z.literal(false),
+    expectedVersion: z.number().int().positive().nullable(),
+    kind: z.enum(["workout", "diet"]),
+    planId: z.string().uuid(),
+    itemId: z.string().uuid(),
+  }),
+]);
+
+const V3PanelLoginRequestSchema = z.object({
+  email: z.string().trim().min(3).max(254),
+  password: z.string().min(1).max(512),
+}).strict();
+const RequestIdSchema = z.object({ requestId: z.string().uuid() });
+export const WorkoutSessionCancellationSchema = RequestIdSchema.extend({ workoutSessionId: z.string().uuid() }).strict();
+export const DailyMissionCompletionSchema = RequestIdSchema.extend({
+  expectedMissionId: z.string().uuid(),
+  expectedOperationalDay: z.iso.date(),
+}).strict();
+const ArenaPeriodSchema = z.enum(["weekly", "monthly", "global"]);
+const ArenaPaginationSchema = z.object({
+  limit: z.coerce.number().int().min(1).max(200).default(200),
+  offset: z.coerce.number().int().min(0).default(0),
+}).strict();
+const ProactivityOpenedTelemetrySchema = z.object({
+  requestId: z.string().uuid(),
+  eventId: z.string().uuid(),
+  eventVersion: z.number().int().positive(),
+}).strict();
+/** Deterministic V3 UI mutation contract for proactivity. Only the canonical
+ * transition actions exist here — the router never re-implements transition
+ * rules; validation/idempotency/state-machine authority stays in
+ * transitionProactiveEvent. */
+const ProactivityActionSchema = z.object({
+  requestId: z.string().uuid(),
+  action: z.object({
+    type: z.enum(["confirm", "cancel", "correct", "validate_happened", "postpone"]),
+    eventId: z.string().uuid(),
+    expectedEventVersion: z.number().int().positive(),
+    patch: z.object({
+      dateText: z.string().trim().min(1).max(200).optional(),
+      dateParsed: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+      location: z.string().trim().min(1).max(200).optional(),
+      trainingAvailability: z.enum(["UNKNOWN", "CAN_TRAIN", "CANNOT_TRAIN"]).optional(),
+    }).strict().optional(),
+  }).strict(),
+}).strict();
+export function parseProactivityActionBody(value: unknown): { requestId: string; action: V3ProactivityAction } {
+  return ProactivityActionSchema.parse(value);
+}
+
+/** Public card actions only. A new PROPOSED agreement is minted exclusively by
+ * DecisionModel -> PolicyGate -> repository; API cannot assert GUTO's proposal. */
+export const V3FutureTrainingActionSchema = z.object({
+  requestId: z.string().uuid(),
+  action: z.object({
+    type: z.enum(["confirm", "decline", "revise", "cancel"]),
+    agreementId: z.string().uuid(),
+    expectedVersion: z.number().int().positive(),
+    expectedEventVersion: z.number().int().positive(),
+    patch: z.object({
+      scheduledFor: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(value => {
+        const date = new Date(`${value}T12:00:00Z`);
+        return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
+      }).optional(),
+      scheduledTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).nullable().optional(),
+      availableMinutes: z.number().int().min(5).max(240).optional(),
+      locationText: z.string().trim().min(1).max(200).nullable().optional(),
+      unavailableExerciseIds: z.array(z.string().trim().min(1).max(160)).max(8).optional(),
+    }).strict().optional(),
+  }).strict(),
+}).strict().superRefine((value, ctx) => {
+  if (value.action.type === "revise" && (!value.action.patch || Object.keys(value.action.patch).length === 0))
+    ctx.addIssue({ code: "custom", path: ["action", "patch"], message: "revise requires changed terms" });
+  if (value.action.type !== "revise" && value.action.patch !== undefined)
+    ctx.addIssue({ code: "custom", path: ["action", "patch"], message: "only revise accepts a patch" });
+});
+
+export function parseV3FutureTrainingActionBody(value: unknown): { requestId: string; action: V3FutureTrainingAction } {
+  return V3FutureTrainingActionSchema.parse(value);
+}
+
+// ─── BETA1 contracts (memory curation + execution logging + self-report) ────
+const Beta1SetSchema = z.object({
+  setNumber: z.number().int().min(1).max(20),
+  loadKg: z.number().min(0).max(1000).optional(),
+  reps: z.number().int().min(0).max(200).optional(),
+  techniqueType: z.enum(["STRAIGHT_SET", "SUPERSET", "DROP_SET", "REST_PAUSE"]).default("STRAIGHT_SET"),
+  techniqueGroup: z.string().max(64).optional(),
+}).strict();
+
+export const Beta1ExecutionFeedbackSchema = z.object({
+  requestId: z.string().uuid(),
+  workoutSessionId: z.string().uuid(),
+  exerciseId: z.string().min(1).max(160),
+  operation: z.enum(["append", "finalize", "undo"]),
+  expectedPrescriptionKey: z.string().regex(/^[a-f0-9]{64}$/),
+  expectedExerciseRevision: z.number().int().min(0),
+  difficultyLabel: z.enum(["FACIL", "BOA", "PESADA", "DOR"]).optional(),
+  pain: z.boolean().optional(),
+  sets: z.array(Beta1SetSchema).min(1).max(40),
+  substitutedFromExerciseId: z.string().max(160).optional(),
+  substitutionReason: z.string().max(300).optional(),
+  techniqueGroup: z.string().max(64).optional(),
+}).strict();
+
+const Beta1CompleteSchema = z.object({
+  requestId: z.string().uuid(),
+  workoutSessionId: z.string().uuid(),
+  completionMode: z.literal("self_report"),
+}).strict();
+
+const RelationshipLifecycleEvaluateSchema = RequestIdSchema.strict();
+export function parseRelationshipLifecycleEvaluationBody(value: unknown): { requestId: string } {
+  return RelationshipLifecycleEvaluateSchema.parse(value);
+}
+export function rejectPublicRelationshipReactivationBody(value: unknown): never {
+  RequestIdSchema.parse(value);
+  throw new V3Error("V3_RELATIONSHIP_REACTIVATION_FORBIDDEN", "A relação só pode ser retomada por um retorno real do usuário.", 403);
+}
+/** P0 (public session-completion bypass CLOSED): this public route can no
+ * longer complete a session without the official /workout/validate authority
+ * (selfie evidence + session + XP + rotation atomic). completeWorkoutSession()
+ * stays an INTERNAL repository primitive for tests/internal logic, but the
+ * public HTTP path is closed. Called after the contract parse + actor
+ * resolution inside the route handler. */
+export function rejectPublicSessionCompletion(value: unknown): never {
+  WorkoutSessionCompletionSchema.parse(value);
+  throw new V3Error("V3_WORKOUT_VALIDATION_REQUIRED", "Conclusão de sessão só existe pela validação oficial /workout/validate com prova (selfie).", 409);
+}
+const NameValidationRequestSchema = z.object({ name: z.string().trim().min(1).max(80) });
+const V3LoginRequestSchema = z.object({
+  emailOrId: z.string().trim().min(1).max(254),
+  password: z.string().min(1).max(512),
+});
+const WorkoutExerciseEventSchema = z.object({
+  requestId: z.string().uuid(),
+  exerciseId: z.string().trim().min(1).max(160),
+  workoutSessionId: z.string().uuid().optional(),
+  loadValue: z.number().nonnegative().max(2_000).optional(),
+  repetitions: z.number().int().positive().max(200).optional(),
+  setsCompleted: z.number().int().nonnegative().max(30).optional(),
+  completed: z.boolean(),
+  perceivedDifficulty: z.number().int().min(1).max(10).optional(),
+  substitutedFromExerciseId: z.string().trim().min(1).max(160).optional(),
+  substitutionReason: z.string().trim().min(1).max(500).optional(),
+  context: z.record(z.string(), z.unknown()).optional(),
+}).strict();
+const WorkoutSessionCompletionSchema = z.object({
+  requestId: z.string().uuid(),
+  workoutSessionId: z.string().uuid(),
+}).strict();
+const WorkoutValidationSchema = z.object({
+  requestId: z.string().uuid(),
+  workoutSessionId: z.string().uuid(),
+  /* P0 (selfie authority): camera-produced evidence as a data URL. The backend
+   * verifies format/magic bytes/size and persists ONLY a sha256 + metadata
+   * (never the raw image, never base64). */
+  evidence: z.string().min(1).max(12_000_000),
+  language: z.string().trim().min(2).max(10).optional(),
+}).strict();
+
+function v3Enabled(): boolean { return process.env.GUTO_V3_ENABLED === "true"; }
+export function v3OnlyEnabled(): boolean { return process.env.GUTO_V3_ONLY === "true"; }
+
+export function isV3OnlyAllowedPath(pathname: string): boolean {
+  return pathname === "/health/v3" ||
+    pathname === "/guto/v3" || pathname.startsWith("/guto/v3/") ||
+    pathname === "/api/inngest" || pathname.startsWith("/api/inngest/");
+}
+
+/** Administrative panel remains an explicit bounded surface during the V3
+ * cutover. It is never a Companion authority and still has its own legacy
+ * admin middleware. */
+export function isV3AdministrativePanelPath(pathname: string): boolean {
+  if (process.env.GUTO_V3_PANEL_ENABLED !== "true") return false;
+  return pathname === "/auth/admin/login" || pathname === "/auth/coach/login" ||
+    pathname.startsWith("/admin/") || pathname === "/admin";
+}
+
+const legacyAuthorityPrefixes = [
+  "/guto/memory",
+  "/guto/consent/accept",
+  "/guto/consent/revoke",
+  "/guto/validate-workout",
+  "/guto/diet",
+  "/guto/active-context",
+  "/guto/active-exercise",
+  "/guto/events",
+  "/guto/validate-name",
+  "/guto/arena",
+  "/guto/proactive",
+  "/guto/proactivity",
+  "/guto/online/exception",
+  "/guto-audio",
+] as const;
+
+export function isLegacyAuthorityPath(pathname: string): boolean {
+  if (pathname === "/guto") return true;
+  if (pathname.startsWith("/guto/v3")) return false;
+  return legacyAuthorityPrefixes.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`));
+}
+
+async function resolveActor(req: Request): Promise<ActorContext> {
+  const actor = req.gutoV3Auth?.principal.actor;
+  if (!actor) throw new V3Error("V3_AUTH_REQUIRED", "Autenticação necessária para o Cérebro V3.", 401);
+  return actor;
+}
+
+function guardEnabled(_req: Request, _res: Response, next: NextFunction): void {
+  if (!v3Enabled()) return next(new V3Error("V3_NOT_ENABLED", "Cérebro V3 ainda não habilitado neste ambiente.", 503));
+  next();
+}
+
+async function requireV3Session(req: Request, _res: Response, next: NextFunction): Promise<void> {
+  try {
+    req.gutoV3Auth = await getV3AuthService().authenticateHeader(req.headers.authorization);
+    next();
+  } catch (error) {
+    next(error);
+  }
+}
+
+function isTerminalDuoReadAllowed(req: Request): boolean {
+  if (req.method === "GET" && (["/state", "/auth/me", "/consent/status", "/facts/history", "/organization-access", "/duo/history"].includes(req.path) || req.path.startsWith("/arena/"))) return true;
+  // Account/organization rights remain independent from the Duo lifecycle.
+  return req.method === "POST" && ["/auth/logout", "/organization-access/end", "/consent/revoke", "/consent/accept"].includes(req.path);
+}
+
+async function requireLiveDuo(req: Request, _res: Response, next: NextFunction): Promise<void> {
+  try {
+    if (isTerminalDuoReadAllowed(req)) return next();
+    const actor = await resolveActor(req);
+    await getV3Runtime().repository.assertDuoAlive(actor);
+    next();
+  } catch (error) {
+    next(error);
+  }
+}
+
+function validateV3Name(value: string): { status: "invalid" | "confirm" | "valid"; normalized: string; message: string } {
+  const normalized = value.replace(/\s+/g, " ").trim();
+  const lower = normalized.toLocaleLowerCase("pt-BR");
+  const suspiciousNames = new Set(["banana", "teste", "asdf", "qwerty", "nome", "usuario", "usuário", "nada", "ovo"]);
+  if (normalized.length < 2) return { status: "invalid", normalized, message: "Nome curto demais. Me dá um nome real." };
+  if (normalized.length > 20) return { status: "invalid", normalized, message: "Nome longo demais. Usa até 20 caracteres." };
+  if (!/^[\p{L} ]+$/u.test(normalized)) return { status: "invalid", normalized, message: "Nome não precisa de número nem símbolo. Só letras." };
+  if (suspiciousNames.has(lower)) return { status: "confirm", normalized, message: `Esse é o nome que você quer que eu use com você: ${normalized}?` };
+  return { status: "valid", normalized, message: "Nome aceito." };
+}
+
+export function createV3Router(options: { authenticatedRateLimit?: RequestHandler } = {}): express.Router {
+  const router = express.Router();
+
+  router.get("/health/v3", async (_req, res) => {
+    // P0.7-b CANONICAL CUTOVER: pg-boss is the DEFAULT durable transport.
+    // An INVALID provider value must surface as explicit misconfiguration
+    // (503), never coerce to a default provider — no silent fallback between
+    // providers. The Inngest value is only the explicit legacy rollback mode
+    // and readiness still requires its OWN keys — never pgboss ones.
+    let durableProvider: ReturnType<typeof readDurableJobsProviderFromEnvironment> | null = null;
+    let durableProviderError: string | null = null;
+    try {
+      durableProvider = readDurableJobsProviderFromEnvironment();
+    } catch (error) {
+      durableProviderError = error instanceof Error ? error.message : "invalid_provider";
+      console.error(durableProviderError);
+    }
+    const inngestKeysConfigured = Boolean(process.env.INNGEST_EVENT_KEY && process.env.INNGEST_SIGNING_KEY);
+    const durableJobsConfigured = durableProviderError
+      ? false
+      : durableProvider === "pgboss"
+        ? Boolean(process.env.DATABASE_URL)
+        : inngestKeysConfigured;
+    const configured = {
+      v3Only: v3OnlyEnabled(),
+      postgres: Boolean(process.env.DATABASE_URL),
+      redis: operationalRedisConfiguredFromEnvironment(),
+      decisionModel: decisionModelConfiguredFromEnvironment(),
+      relationshipMemory: Boolean(process.env.DATABASE_URL),
+      mem0Export: process.env.GUTO_RELATIONSHIP_MEMORY_MEM0_EXPORT === "true"
+        ? Boolean(process.env.MEM0_API_KEY)
+        : null,
+      langfuse: isLangfuseConfigured(),
+      inngest: inngestKeysConfigured,
+      durableJobsProvider: durableProvider,
+      durableJobs: durableJobsConfigured,
+      auth: Boolean(process.env.GUTO_V3_JWT_SECRET && process.env.GUTO_V3_JWT_SECRET.length >= 32),
+    };
+    let postgres: unknown = { ok: false, configured: configured.postgres };
+    let redis: unknown = { ok: false, configured: configured.redis };
+    let relationshipMemory: unknown = { ok: false, configured: configured.relationshipMemory };
+    let auth: unknown = { ok: false, configured: configured.auth };
+    let durableJobs: unknown = { ok: false, configured: configured.durableJobs, provider: durableProvider };
+    // CORRECTION-4 (Blocker A): the explicit Inngest rollback is a REAL,
+    // reachable mode — never permanently unready. With the provider's OWN keys
+    // complete the component is configured+ok (the rollback has no worker
+    // role, liveness is the HTTP surface itself); WITHOUT them it stays an
+    // explicit misconfiguration. It NEVER probes or falls back to pgboss.
+    if (durableProvider === "inngest") {
+      durableJobs = configured.durableJobs
+        ? { ok: true, provider: "inngest", configured: true, operational: true, workerOperational: true, reason: "inngest_rollback_ready" }
+        : { ok: false, provider: "inngest", configured: false, operational: false, workerOperational: false, reason: "inngest_rollback_keys_missing" };
+    }
+    if (configured.postgres && configured.auth) {
+      auth = await getV3AuthService().health().catch((error) => ({
+        ok: false,
+        error: error instanceof V3Error ? error.code : error instanceof Error ? error.name : "unknown",
+      }));
+    }
+    if (configured.postgres && configured.redis) {
+      try {
+        const runtime = getV3Runtime();
+        [postgres, redis, relationshipMemory] = await Promise.all([
+          runtime.repository.health().catch((error) => ({ ok: false, error: error instanceof Error ? error.name : "unknown" })),
+          runtime.operational.health().catch((error) => ({ ok: false, error: error instanceof Error ? error.name : "unknown" })),
+          runtime.relationshipMemory.health().catch((error) => ({ ok: false, error: error instanceof Error ? error.name : "unknown" })),
+        ]);
+      } catch (error) {
+        postgres = { ok: false, error: error instanceof Error ? error.name : "unknown" };
+        redis = { ok: false, error: error instanceof Error ? error.name : "unknown" };
+        relationshipMemory = { ok: false, error: error instanceof Error ? error.name : "unknown" };
+      }
+    }
+    if (durableProviderError) {
+      durableJobs = { ok: false, provider: null, configured: false, operational: false, workerOperational: false, reason: durableProviderError };
+    } else if (durableProvider === "pgboss" && !configured.durableJobs) {
+      // Default provider selected but no transport DSN: explicit
+      // misconfiguration, never a silent degradation.
+      durableJobs = { ok: false, provider: "pgboss", configured: false, operational: false, workerOperational: false, reason: "missing_database_url" };
+    } else if (configured.postgres && durableProvider === "pgboss") {
+      const probe = await probePgbossHealth(undefined, async (query) => {
+        const client = await getV3DatabasePool().connect();
+        try {
+          return await client.query(query.text, query.values as never[]);
+        } finally {
+          client.release();
+        }
+      }).catch((error: unknown) => ({
+        ok: false,
+        provider: "pgboss" as const,
+        configured: true,
+        operational: false,
+        workerOperational: false,
+        reason: error instanceof Error ? error.message : "probe_failed",
+      }));
+      durableJobs = probe;
+    }
+    const requiredConfigured = configured.v3Only && configured.postgres && configured.redis &&
+      configured.decisionModel && configured.relationshipMemory && configured.langfuse &&
+      configured.durableJobs && configured.auth;
+    const ready = v3Enabled() && requiredConfigured &&
+      Boolean((postgres as { ok?: boolean }).ok) && Boolean((redis as { ok?: boolean }).ok) &&
+      Boolean((relationshipMemory as { ok?: boolean }).ok) && Boolean((auth as { ok?: boolean }).ok) &&
+      Boolean((durableJobs as { ok?: boolean }).ok);
+    res.status(ready ? 200 : 503).json({
+      service: "guto-cerebro-v3",
+      brainVersion: "guto-cerebro-v3",
+      enabled: v3Enabled(),
+      v3Only: configured.v3Only,
+      ready,
+      previewIdentity: previewIdentity(),
+      configured,
+      postgres,
+      redis,
+      relationshipMemory,
+      durableJobs,
+      auth,
+    });
+  });
+
+  // The panel reuses PostgreSQL credentials and sessions; it must never
+  // fall back to a legacy password store or create a second admin authority.
+  const panelLogin = (roles: readonly ActorContext["role"][]) => async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      if (!v3Enabled() || process.env.GUTO_V3_PANEL_ENABLED !== "true") {
+        throw new V3Error("V3_PANEL_NOT_ENABLED", "Acesso ao painel indisponível neste ambiente.", 503);
+      }
+      const input = V3PanelLoginRequestSchema.parse(req.body);
+      const { token, principal } = await getV3AuthService().login(input.email, input.password, { allowedRoles: roles });
+      res.json({ token, role: principal.actor.role, userId: principal.actor.userId,
+        name: principal.displayName,
+        ...(principal.loginIdentifier.includes("@") ? { email: principal.loginIdentifier } : {}),
+        brainVersion: "guto-cerebro-v3" });
+    } catch (error) { next(error); }
+  };
+  router.post("/auth/admin/login", panelLogin(["admin", "super_admin"]));
+  router.post("/auth/coach/login", panelLogin(["coach"]));
+
+  router.get("/admin/users", async (req, res, next) => {
+    try {
+      if (!v3Enabled() || process.env.GUTO_V3_PANEL_ENABLED !== "true") {
+        throw new V3Error("V3_PANEL_NOT_ENABLED", "Acesso ao painel indisponível neste ambiente.", 503);
+      }
+      const { principal } = await getV3AuthService().authenticateHeader(req.headers.authorization);
+      const users = await listV3PanelUsers(getV3DatabasePool(), principal);
+      res.json({ users, brainVersion: "guto-cerebro-v3" });
+    } catch (error) { next(error); }
+  });
+
+  const panelGuard = (req: Request) => {
+    if (!v3Enabled() || process.env.GUTO_V3_PANEL_ENABLED !== "true")
+      throw new V3Error("V3_PANEL_NOT_ENABLED", "Acesso ao painel indisponível neste ambiente.",503);
+  };
+  // D1 CENTRAL is distinct from the tenant Admin panel. Default closed,
+  // and even when enabled requires a separately issued V3 CENTRAL designation.
+  router.post('/central/organizations', async(req,res,next)=>{
+    try{
+      if(!v3Enabled() || process.env.GUTO_V3_CENTRAL_ENABLED!=='true')
+        throw new V3Error('V3_CENTRAL_NOT_ENABLED','Cadastro CENTRAL indisponível.',503);
+      const auth=await getV3AuthService().authenticateHeader(req.headers.authorization);
+      const organization=await createCentralOrganization(getV3DatabasePool(),auth,req.body);
+      res.status(organization.replayed?200:201).json({organization,brainVersion:'guto-cerebro-v3'});
+    }catch(error){next(error)}
+  });
+  // B3 is a technical assessment, NEVER direct catalog publication.
+  // Disabled by default, independent explicit V3 CENTRAL grant required.
+  router.post('/central/exercise-submissions/:tenantId/:submitterId/:requestId/review',
+   async(req,res,next)=>{
+    try{
+      if(!v3Enabled() || process.env.GUTO_V3_CENTRAL_ENABLED!=='true')
+       throw new V3Error('V3_CENTRAL_NOT_ENABLED','Revisão CENTRAL indisponível.',503);
+      const mediaRoot=process.env.GUTO_V3_CUSTOM_MEDIA_ROOT;
+      const auth=await getV3AuthService().authenticateHeader(req.headers.authorization);
+      const params=z.object({tenantId:z.string().uuid(),submitterId:z.string().uuid(),
+       requestId:z.string().uuid()}).strict().parse(req.params);
+      const body=z.object({
+       decision:z.enum(['technical_pass','reject']),
+       reviewReference:z.string(),
+       rightsReference:z.string().optional(),
+      }).strict().parse(req.body);
+      const decision=await reviewQuarantinedExercise(getV3DatabasePool(),auth,{
+       submissionTenantId:params.tenantId,submitterId:params.submitterId,
+       requestId:params.requestId,...body,
+      },mediaRoot);
+      res.status(decision.replayed?200:201).json({review:decision,brainVersion:'guto-cerebro-v3'});
+    }catch(error){next(error)}
+  });
+  router.post("/central/exercise-submissions/:tenantId/:submitterId/:requestId/publication", async (req,res,next) => {
+    try {
+      if (!v3Enabled() || process.env.GUTO_V3_CENTRAL_ENABLED !== "true" || !companyExercisePublicationEnabled())
+        throw new V3Error("V3_COMPANY_EXERCISES_DISABLED", "Publicação restrita indisponível.", 503);
+      const auth = await getV3AuthService().authenticateHeader(req.headers.authorization);
+      const params = CompanyExercisePublicationSchema.pick({tenantId:true,submitterId:true,requestId:true}).parse(req.params);
+      const body = CompanyExercisePublicationSchema.pick({muscleGroup:true,publicationReference:true}).parse(req.body);
+      const publication = await publishCompanyExercise(getV3DatabasePool(),auth,{...params,...body});
+      res.set("Cache-Control","private, no-store").status(publication.replayed ? 200 : 201).json({ publication });
+    } catch (error) { next(error); }
+  });
+  router.get("/admin/coaches", async(req,res,next)=>{
+    try{
+      panelGuard(req);
+      const {principal}=await getV3AuthService().authenticateHeader(req.headers.authorization);
+      const {search,coachId}=z.object({search:z.string().trim().max(100).optional(),coachId:z.string().uuid().optional()}).strict().parse(req.query);
+      const coaches=await searchV3PanelCoaches(getV3DatabasePool(),principal,search,coachId);
+      res.json({coaches,brainVersion:"guto-cerebro-v3"});
+    }catch(e){next(e);}
+  });
+  router.post('/admin/coaches', async(req,res,next)=>{
+    try {
+      panelGuard(req);
+      const {principal}=await getV3AuthService().authenticateHeader(req.headers.authorization);
+      const coach=await createManagedCoach(getV3DatabasePool(),principal,req.body);
+      res.status(coach.replayed ? 200 : 201).json({coach,brainVersion:'guto-cerebro-v3'});
+    } catch(error) {next(error);}
+  });
+  router.post("/admin/coaches/:coachId/access", async(req,res,next)=>{
+    try {
+      panelGuard(req);
+      const {principal}=await getV3AuthService().authenticateHeader(req.headers.authorization);
+      const {coachId}=z.object({coachId:z.string().uuid()}).strict().parse(req.params);
+      const {action}=z.object({action:z.enum(["suspend","reactivate"])}).strict().parse(req.body);
+      const result=await changeV3CoachAccess(getV3DatabasePool(),principal,coachId,action);
+      if(!result)throw new V3Error("V3_PANEL_COACH_ACCESS_NOT_ALLOWED","Conta ou transição não permitida.",404);
+      res.json({coachId,...result,brainVersion:"guto-cerebro-v3"});
+    } catch(error) {next(error);}
+  });
+  router.post("/admin/students", async (req, res, next) => {
+    try {
+      panelGuard(req);
+      const { principal } = await getV3AuthService().authenticateHeader(req.headers.authorization);
+      const student = await createManagedStudent(getV3DatabasePool(), principal, req.body);
+      res.status(student.replayed ? 200 : 201).json({ student, brainVersion: "guto-cerebro-v3" });
+    } catch (error) { next(error); }
+  });
+  router.get("/admin/students", async(req,res,next)=>{
+    try{
+      panelGuard(req);
+      const { principal }=await getV3AuthService().authenticateHeader(req.headers.authorization);
+      const { search,coachId,status,studentId }=z.object({
+        search:z.string().max(100).optional(),
+        studentId:z.string().uuid().optional(),
+        coachId:z.string().uuid().optional(),
+        status:z.enum(["active","inactive"]).optional(),
+      }).strict().parse(req.query);
+      const students=await listV3PanelStudents(getV3DatabasePool(),principal,{search,coachId,status,studentId});
+      res.json({students,users:students,brainVersion:"guto-cerebro-v3"});
+    }catch(e){next(e);}
+  });
+  // D1: organization-only account suspension/reactivation. Personal Duo state
+  // is never modified; post-D2 students cannot be managed by former company.
+  router.get('/admin/students/:studentId/access',async(req,res,next)=>{
+    try{panelGuard(req);const {principal}=await getV3AuthService().authenticateHeader(req.headers.authorization);
+      z.object({}).strict().parse(req.query);const studentId=z.string().uuid().parse(req.params.studentId);
+      res.json({access:await studentAccessProfile(getV3DatabasePool(),principal,studentId),brainVersion:'guto-cerebro-v3'});
+    }catch(error){next(error)}
+  });
+  router.post('/admin/students/:studentId/access',async(req,res,next)=>{
+    try{panelGuard(req);const {principal}=await getV3AuthService().authenticateHeader(req.headers.authorization);
+      const studentId=z.string().uuid().parse(req.params.studentId);
+      res.json({access:await studentAccessProfile(getV3DatabasePool(),principal,studentId,req.body),brainVersion:'guto-cerebro-v3'});
+    }catch(error){next(error)}
+  });
+  router.post("/admin/students/:studentId/organization-access/end", async (req,res,next) => {
+    try {
+      panelGuard(req);
+      const {principal} = await getV3AuthService().authenticateHeader(req.headers.authorization);
+      if (!["admin","super_admin"].includes(principal.actor.role))
+        throw new V3Error("V3_PANEL_ROLE_FORBIDDEN", "Acesso administrativo necessário.", 403);
+      const {studentId} = z.object({studentId:z.string().uuid()}).strict().parse(req.params);
+      const {requestId} = z.object({requestId:z.string().uuid()}).strict().parse(req.body);
+      const departure = await endV3OrganizationAccess(getV3DatabasePool(),principal,studentId,requestId);
+      res.json({departure,brainVersion:"guto-cerebro-v3"});
+    } catch(error) { next(error); }
+  });
+  // Official V3 projection, intentionally separate from the legacy panel
+  // workout DTO: never manufacture scheduling, XP or professional approval.
+  router.get("/admin/students/:studentId/workout/official", async (req,res,next) => {
+    try {
+      panelGuard(req);
+      const { principal } = await getV3AuthService().authenticateHeader(req.headers.authorization);
+      const { studentId } = z.object({ studentId: z.string().uuid() }).strict().parse(req.params);
+      const workout = await readV3OfficialProfessionalWorkout(getV3DatabasePool(),principal,studentId);
+      const sessionAdaptation = workout && principal.actor.role === "coach"
+        ? await new PostgresOfficialStateRepository(getV3DatabasePool()).readProfessionalSessionAdaptation(principal,studentId,workout.id)
+        : null;
+      res.json({ workout: workout ? { ...workout, sessionAdaptation } : null, brainVersion:"guto-cerebro-v3" });
+    } catch(error) { next(error); }
+  });
+  // B3: personal submission history only, never an approval queue or catalog.
+  router.get("/admin/workout/custom/submissions", async(req,res,next)=>{
+    try {
+      panelGuard(req);
+      const {principal}=await getV3AuthService().authenticateHeader(req.headers.authorization);
+      z.object({}).strict().parse(req.query);
+      const submissions=await listCustomExerciseSubmissions(getV3DatabasePool(),principal);
+      res.json({submissions,brainVersion:"guto-cerebro-v3"});
+    }catch(error){next(error)}
+  });
+  // B3 direct S3 transport: two small JSON endpoints. Bytes go to PRIVATE S3,
+  // never through the 4.5MiB Vercel preview proxy. Both the original feature
+  // and the separate direct transport grant default OFF. Neither endpoint
+  // creates an exercise submission, central review or catalog publication.
+  const guardCustomS3Direct=async(req:Request)=>{
+    panelGuard(req);
+    if(process.env.GUTO_V3_CUSTOM_UPLOAD_ENABLED!=="true"
+      || process.env.GUTO_V3_CUSTOM_S3_DIRECT_ENABLED!=="true")
+      throw new V3Error("V3_CUSTOM_S3_DIRECT_NOT_ENABLED",
+        "Envio direto de vídeo indisponível.",503);
+    if(!req.headers.authorization?.startsWith("Bearer "))
+      throw new V3Error("V3_AUTH_REQUIRED","Autenticação necessária.",401);
+    const auth=await getV3AuthService().authenticateHeader(req.headers.authorization);
+    if(auth.principal.actor.role!=="coach")
+      throw new V3Error("V3_PANEL_ROLE_FORBIDDEN","Solicitação profissional necessária.",403);
+    return auth;
+  };
+  // The V3 SQL lease remains the sole source after reload. Never disclose
+  // private objectKey, presigned URI, inspection internals or unconsumed leases.
+  router.get("/admin/workout/custom/media/verified", async(req,res,next)=>{
+    try{
+      const auth=await guardCustomS3Direct(req);
+      z.object({}).strict().parse(req.query);
+      const media=await readOwnVerifiedPrivateMedia(getV3DatabasePool(),
+        auth.principal,hashV3Token(auth.token));
+      res.setHeader("Cache-Control","no-store, private");
+      res.setHeader("Pragma","no-cache");
+      res.setHeader("Referrer-Policy","no-referrer");
+      res.json({media,brainVersion:"guto-cerebro-v3"});
+    }catch(error){next(error)}
+  });
+  router.post("/admin/workout/custom/submissions/verified", async(req,res,next)=>{
+    try {
+      const auth=await guardCustomS3Direct(req);
+      z.object({}).strict().parse(req.query);
+      const submission=await submitVerifiedPrivateExercise(getV3DatabasePool(),
+        auth.principal,hashV3Token(auth.token),req.body);
+      res.setHeader("Cache-Control","no-store, private");
+      res.setHeader("Pragma","no-cache");
+      res.setHeader("Referrer-Policy","no-referrer");
+      res.json({submission,brainVersion:"guto-cerebro-v3"});
+    }catch(error){next(error)}
+  });
+  router.post("/admin/workout/custom/media/lease", async(req,res,next)=>{
+    try{
+      const auth=await guardCustomS3Direct(req);
+      const input=z.object({
+        requestId:z.string().uuid(),
+        mediaSha256:z.string().regex(/^[0-9a-f]{64}$/),
+        sizeBytes:z.number().int().min(16).max(12*1024*1024),
+      }).strict().parse(req.body);
+      z.object({}).strict().parse(req.query);
+      const privateS3=createCustomExercisePrivateS3FromEnvironment();
+      const lease=await issueCustomExerciseUploadLease(getV3DatabasePool(),
+        auth.principal,privateS3,{...input,expiresInSeconds:90});
+      res.setHeader("Cache-Control","no-store, private");
+      res.setHeader("Pragma","no-cache");
+      res.setHeader("Referrer-Policy","no-referrer");
+      res.status(201).json({lease,brainVersion:"guto-cerebro-v3"});
+    }catch(error){next(error)}
+  });
+  router.post("/admin/workout/custom/media/finalize", async(req,res,next)=>{
+    try{
+      const auth=await guardCustomS3Direct(req);
+      const {requestId}=z.object({requestId:z.string().uuid()}).strict().parse(req.body);
+      z.object({}).strict().parse(req.query);
+      const privateS3=createCustomExercisePrivateS3FromEnvironment();
+      const media=await finalizeCustomExerciseUploadLease(getV3DatabasePool(),
+        auth.principal,hashV3Token(auth.token),privateS3,requestId);
+      res.setHeader("Cache-Control","no-store, private");
+      res.setHeader("Pragma","no-cache");
+      res.setHeader("Referrer-Policy","no-referrer");
+      res.json({media,brainVersion:"guto-cerebro-v3"});
+    }catch(error){next(error)}
+  });
+  // B3 upload is explicitly OFF until retention, storage lifecycle, review rights
+  // and deployment controls are approved. No catalog writes or serving video.
+  router.post('/admin/workout/custom/media',async(req,res,next)=>{
+   try{
+    panelGuard(req);
+    // Direct S3 transport and legacy multipart staging may never coexist.
+    if(process.env.GUTO_V3_CUSTOM_UPLOAD_ENABLED==="true"
+      && process.env.GUTO_V3_CUSTOM_S3_DIRECT_ENABLED==="true")
+      throw new V3Error("V3_CUSTOM_MEDIA_LEGACY_TRANSPORT_DISABLED",
+        "Envio anterior indisponível neste modo.",409);
+    if(process.env.GUTO_V3_CUSTOM_UPLOAD_ENABLED!=='true')
+     throw new V3Error('V3_CUSTOM_UPLOAD_NOT_ENABLED','Envio de vídeo indisponível.',503);
+    const mediaRoot=process.env.GUTO_V3_CUSTOM_MEDIA_ROOT;
+    if(!mediaRoot)throw new V3Error('V3_CUSTOM_MEDIA_UNAVAILABLE','Armazenamento indisponível.',503);
+    // Reject missing credentials before initializing DB or reading multipart bytes.
+    // This syntax check NEVER replaces the V3 auth service's real token validation.
+    if(!req.headers.authorization?.startsWith('Bearer '))
+     throw new V3Error('V3_AUTH_REQUIRED','Autenticação necessária.',401);
+    const {principal}=await getV3AuthService().authenticateHeader(req.headers.authorization);
+    if(principal.actor.role!=='coach')
+     throw new V3Error('V3_PANEL_ROLE_FORBIDDEN','Solicitação profissional necessária.',403);
+    // Authorization is checked BEFORE streaming multipart into memory.
+    await new Promise<void>((resolve,reject)=>{
+     parseV3CustomExerciseMedia(req,res,error=>{
+      if(!error)return resolve();
+      if(error instanceof multer.MulterError)
+       return reject(new V3Error('V3_CUSTOM_MEDIA_INVALID',
+        error.code==='LIMIT_FILE_SIZE'?'Vídeo acima de 12 MB.':'Upload inválido.',
+        error.code==='LIMIT_FILE_SIZE'?413:400));
+      reject(error);
+     });
+    });
+    if(!req.file)throw new V3Error('V3_CUSTOM_MEDIA_INVALID','Vídeo obrigatório.',400);
+    const media=await stageCustomExerciseMedia(getV3DatabasePool(),principal,mediaRoot,{
+     buffer:req.file.buffer,mimetype:req.file.mimetype,
+    });
+    res.status(201).json({media,brainVersion:'guto-cerebro-v3'});
+   }catch(error){next(error)}
+  });
+  // B3 quarantine intake. No approval or catalog promotion is exposed.
+  router.post("/admin/workout/custom/submissions", async(req,res,next)=>{
+    try {
+      panelGuard(req);
+      // This route only accepts legacy local staging receipts. Direct S3
+      // verified copies have no compatible submission contract yet.
+      if(process.env.GUTO_V3_CUSTOM_UPLOAD_ENABLED==="true"
+        && process.env.GUTO_V3_CUSTOM_S3_DIRECT_ENABLED==="true")
+        throw new V3Error("V3_CUSTOM_MEDIA_LEGACY_TRANSPORT_DISABLED",
+          "Envio anterior indisponível neste modo.",409);
+      const {principal}=await getV3AuthService().authenticateHeader(req.headers.authorization);
+      if(principal.actor.role!=="coach")throw new V3Error("V3_PANEL_ROLE_FORBIDDEN","Solicitação profissional necessária.",403);
+      const mediaRoot=process.env.GUTO_V3_CUSTOM_MEDIA_ROOT;
+      if(!mediaRoot)throw new V3Error("V3_CUSTOM_MEDIA_UNAVAILABLE","Mídia de exercícios personalizados indisponível.",503);
+      const submission=await submitCustomExercise(getV3DatabasePool(),principal,req.body,mediaRoot);
+      res.json({submission,brainVersion:"guto-cerebro-v3"});
+    }catch(error){next(error);}
+  });
+  // D1: authenticated admin may rename only a coach in their own tenant.
+  router.get('/admin/coaches/:coachId/profile',async(req,res,next)=>{
+    try{panelGuard(req);const {principal}=await getV3AuthService().authenticateHeader(req.headers.authorization);
+      z.object({}).strict().parse(req.query);const coachId=z.string().uuid().parse(req.params.coachId);
+      res.json({coach:await coachNameProfile(getV3DatabasePool(),principal,coachId)});
+    }catch(error){next(error)}
+  });
+  router.post('/admin/coaches/:coachId/profile',async(req,res,next)=>{
+    try{panelGuard(req);const {principal}=await getV3AuthService().authenticateHeader(req.headers.authorization);
+      const coachId=z.string().uuid().parse(req.params.coachId);
+      res.json({coach:await coachNameProfile(getV3DatabasePool(),principal,coachId,req.body)});
+    }catch(error){next(error)}
+  });
+  router.get('/admin/organization/profile',async(req,res,next)=>{
+    try{panelGuard(req);const {principal}=await getV3AuthService().authenticateHeader(req.headers.authorization);z.object({}).strict().parse(req.query);
+      res.json({organization:await organizationProfile(getV3DatabasePool(),principal)});
+    }catch(e){next(e);}
+  });
+  router.post('/admin/organization/profile',async(req,res,next)=>{
+    try{panelGuard(req);const {principal}=await getV3AuthService().authenticateHeader(req.headers.authorization);
+      res.json({organization:await organizationProfile(getV3DatabasePool(),principal,req.body)});
+    }catch(e){next(e);}
+  });
+  // Composition reference only. A coach session is not nutrition-prescribing
+  // competence; these routes accept no student context and cannot save a plan.
+  const requireReferenceCoach=async(req:Request)=>{
+    panelGuard(req);
+    const {principal}=await getV3AuthService().authenticateHeader(req.headers.authorization);
+    if(principal.actor.role!=='coach')throw new V3Error('V3_PANEL_ROLE_FORBIDDEN','Acesso ao painel profissional necessário.',403);
+  };
+  router.get('/admin/nutrition/reference/catalog',async(req,res,next)=>{
+    try{await requireReferenceCoach(req);z.object({}).strict().parse(req.query);
+      res.json({catalog:nutritionReferenceCatalog(),brainVersion:'guto-cerebro-v3'});
+    }catch(e){next(e);}
+  });
+  router.post('/admin/nutrition/reference/calculate',async(req,res,next)=>{
+    try{await requireReferenceCoach(req);
+      res.json({reference:calculateNutritionReference(req.body),brainVersion:'guto-cerebro-v3'});
+    }catch(e){next(e);}
+  });
+  // C2/C3: a coach's exercise assignment NEVER implies competence to
+  // prescribe a personal diet. Admin grants verified scope explicitly.
+  router.get("/admin/coaches/:coachId/nutrition/scope",async(req,res,next)=>{
+    try{panelGuard(req);const {principal}=await getV3AuthService().authenticateHeader(req.headers.authorization);
+      z.object({}).strict().parse(req.query);
+      const coachId=z.string().uuid().parse(req.params.coachId);
+      res.json({authorization:await readNutritionScope(getV3DatabasePool(),principal,coachId),
+        brainVersion:"guto-cerebro-v3"});
+    }catch(e){next(e)}
+  });
+  router.post("/admin/coaches/:coachId/nutrition/scope",async(req,res,next)=>{
+    try{panelGuard(req);const {principal}=await getV3AuthService().authenticateHeader(req.headers.authorization);
+      const coachId=z.string().uuid().parse(req.params.coachId);
+      res.json({authorization:await manageNutritionScope(getV3DatabasePool(),principal,coachId,req.body),
+        brainVersion:"guto-cerebro-v3"});
+    }catch(e){next(e)}
+  });
+  // Confirmed calibration is available to the assigned coach even without a
+  // nutrition prescribing license. This route is strictly read-only and never
+  // exposes private Duo dialogue or legacy panel data.
+  router.get("/admin/students/:studentId/calibration/official",async(req,res,next)=>{
+    try{panelGuard(req);const {principal}=await getV3AuthService().authenticateHeader(req.headers.authorization);
+      z.object({}).strict().parse(req.query);
+      const studentId=z.string().uuid().parse(req.params.studentId);
+      res.json({calibration:await new PostgresOfficialStateRepository(getV3DatabasePool())
+        .readProfessionalCalibration(principal,studentId),brainVersion:"guto-cerebro-v3"});
+    }catch(e){next(e)}
+  });
+  router.get("/admin/students/:studentId/diet/official",async(req,res,next)=>{
+    try{panelGuard(req);const {principal}=await getV3AuthService().authenticateHeader(req.headers.authorization);
+      z.object({}).strict().parse(req.query);
+      const studentId=z.string().uuid().parse(req.params.studentId);
+      const {diet,...planning}=await new PostgresOfficialStateRepository(getV3DatabasePool())
+        .readProfessionalNutritionPlanning(principal,studentId);
+      res.json({diet,planning,brainVersion:"guto-cerebro-v3"});
+    }catch(e){next(e)}
+  });
+  router.post("/admin/students/:studentId/diet/official",async(req,res,next)=>{
+    try{panelGuard(req);const {principal}=await getV3AuthService().authenticateHeader(req.headers.authorization);
+      const studentId=z.string().uuid().parse(req.params.studentId);
+      res.json({diet:await new PostgresOfficialStateRepository(getV3DatabasePool()).publishProfessionalDiet(principal,studentId,req.body),
+        brainVersion:"guto-cerebro-v3"});
+    }catch(e){next(e)}
+  });
+  router.get('/admin/students/:studentId/workout/schedule',async(req,res,next)=>{
+    try{panelGuard(req);const {principal}=await getV3AuthService().authenticateHeader(req.headers.authorization);
+      const {studentId}=z.object({studentId:z.string().uuid()}).strict().parse(req.params);
+      const window=z.object({from:z.string(),until:z.string()}).strict().parse(req.query);
+      res.json({schedule:await new PostgresOfficialStateRepository(getV3DatabasePool()).readProfessionalSchedule(principal,studentId,window)});
+    }catch(e){next(e);}
+  });
+  router.post('/admin/students/:studentId/workout/schedule/proposals',async(req,res,next)=>{
+    try{panelGuard(req);const {principal}=await getV3AuthService().authenticateHeader(req.headers.authorization);
+      const {studentId}=z.object({studentId:z.string().uuid()}).strict().parse(req.params);
+      res.json({agreement:await new PostgresOfficialStateRepository(getV3DatabasePool()).proposeProfessionalSchedule(principal,studentId,req.body)});
+    }catch(e){next(e);}
+  });
+  router.get("/admin/workout/catalog/official", async (req,res,next) => {
+    try {
+      panelGuard(req);
+      const { principal } = await getV3AuthService().authenticateHeader(req.headers.authorization);
+      if (principal.actor.role !== "coach") throw new V3Error("V3_PANEL_ROLE_FORBIDDEN", "Acesso profissional necessário.", 403);
+      const official = ValidatedExerciseCatalog.filter(isOfficialExercisePrescribable).map(e => ({
+        id: e.id,namesByLanguage: e.namesByLanguage,muscleGroup: e.muscleGroup,videoUrl: e.videoUrl,
+      }));
+      const company = companyExercisePublicationEnabled()
+        ? await new PostgresOfficialStateRepository(getV3DatabasePool()).listCompanyWorkoutExercises(principal) : [];
+      res.set("Cache-Control","private, no-store").json({ exercises: [...official,...company], brainVersion: "guto-cerebro-v3" });
+    } catch(error) { next(error); }
+  });
+  router.post("/admin/students/:studentId/workout/official", async (req,res,next) => {
+    try {
+      panelGuard(req);
+      const { principal } = await getV3AuthService().authenticateHeader(req.headers.authorization);
+      const { studentId } = z.object({ studentId: z.string().uuid() }).strict().parse(req.params);
+      const workout = await new PostgresOfficialStateRepository(getV3DatabasePool())
+        .publishProfessionalWorkout(principal, studentId, req.body);
+      res.json({ workout, brainVersion: "guto-cerebro-v3" });
+    } catch(error) { next(error); }
+  });
+  for (const method of ["post", "get"] as const) {
+    router[method]("/admin/students/:studentId/workout/official/proposals", async (req,res,next) => {
+      try {
+        panelGuard(req);
+        const { principal } = await getV3AuthService().authenticateHeader(req.headers.authorization);
+        const { studentId } = z.object({ studentId: z.string().uuid() }).strict().parse(req.params);
+        const repository = new PostgresOfficialStateRepository(getV3DatabasePool());
+        const proposal = method === "post" ? await repository.createProfessionalWorkoutProposal(principal, studentId, req.body)
+          : await repository.readProfessionalWorkoutProposal(principal, studentId);
+        res.json({ proposal, brainVersion: "guto-cerebro-v3" });
+      } catch(error) { next(error); }
+    });
+  }
+  const AssignmentParams=z.object({coachId:z.string().uuid(),studentId:z.string().uuid()}).strict();
+  for(const [method,action] of [["post","assign"],["delete","revoke"]] as const){
+    router[method]("/admin/coaches/:coachId/students/:studentId", async(req,res,next)=>{
+      try{
+        panelGuard(req);
+        const {principal}=await getV3AuthService().authenticateHeader(req.headers.authorization);
+        const ids=AssignmentParams.parse(req.params);
+        const changed=await changeV3PanelCoachAssignment(getV3DatabasePool(),principal,{...ids,action});
+        if(!changed)throw new V3Error("V3_PANEL_ASSIGNMENT_NOT_FOUND","Vínculo não permitido ou não encontrado.",404);
+        // Read back the exact row after the write. A bounded roster page may
+        // exclude the target even though PostgreSQL committed the mutation.
+        const students=await listV3PanelStudents(getV3DatabasePool(),principal,{studentId:ids.studentId});
+        if(students.length!==1)throw new V3Error("V3_PANEL_ASSIGNMENT_READBACK_CHANGED","O acesso mudou durante a confirmação. Atualize os dados.",409);
+        res.json({student:students[0],brainVersion:"guto-cerebro-v3"});
+      }catch(e){next(e);}
+    });
+  }
+
+  router.post("/guto/v3/auth/login", guardEnabled, async (req, res, next) => {
+    try {
+      const input = V3LoginRequestSchema.parse(req.body);
+      const result = await getV3AuthService().login(input.emailOrId, input.password);
+      const principal = result.principal;
+      res.json({
+        token: result.token,
+        role: principal.actor.role,
+        userId: principal.actor.userId,
+        name: principal.displayName,
+        ...(principal.loginIdentifier.includes("@") ? { email: principal.loginIdentifier } : {}),
+        brainVersion: "guto-cerebro-v3",
+      });
+    } catch (error) { next(error); }
+  });
+
+  router.get("/guto/v3/workout/company-exercises/:publicationId/media", guardEnabled, requireV3Session,
+    ...(options.authenticatedRateLimit ? [options.authenticatedRateLimit] : []), async (req,res,next) => {
+    res.set("Cache-Control","private, no-store");
+    try {
+      if (!companyExercisePublicationEnabled())
+        throw new V3Error("V3_COMPANY_EXERCISES_DISABLED", "Vídeo indisponível.", 503);
+      const auth = req.gutoV3Auth!;
+      const publicationId = z.string().uuid().parse(req.params.publicationId);
+      const bytes = await readCompanyExerciseMedia(getV3DatabasePool(),auth,publicationId);
+      res.type("video/mp4").set("X-Content-Type-Options","nosniff").end(bytes);
+    } catch (error) { next(error); }
+  });
+
+  // Every route below /guto/v3 is authorized exclusively by a live PostgreSQL
+  // session. Legacy req.gutoUser/JWT state is deliberately ignored.
+  router.use("/guto/v3", guardEnabled, requireV3Session);
+  if (options.authenticatedRateLimit) router.use("/guto/v3", options.authenticatedRateLimit);
+  router.use("/guto/v3", requireLiveDuo);
+
+  router.get("/guto/v3/auth/me", async (req, res, next) => {
+    try {
+      const principal = req.gutoV3Auth!.principal;
+      res.json({
+        role: principal.actor.role,
+        userId: principal.actor.userId,
+        name: principal.displayName,
+        ...(principal.loginIdentifier.includes("@") ? { email: principal.loginIdentifier } : {}),
+        brainVersion: "guto-cerebro-v3",
+      });
+    } catch (error) { next(error); }
+  });
+
+  router.get("/guto/v3/organization-access", async (req,res,next) => {
+    try {
+      const departure = await readV3OrganizationDeparture(getV3DatabasePool(),req.gutoV3Auth!.principal);
+      res.json({departure,brainVersion:"guto-cerebro-v3"});
+    } catch(error) { next(error); }
+  });
+  router.post("/guto/v3/organization-access/end", async (req,res,next) => {
+    try {
+      const principal = req.gutoV3Auth!.principal;
+      const {requestId} = z.object({requestId:z.string().uuid()}).strict().parse(req.body);
+      if (principal.actor.role !== "student") throw new V3Error("V3_PANEL_ROLE_FORBIDDEN", "Acesso pessoal necessário.", 403);
+      const departure = await endV3OrganizationAccess(getV3DatabasePool(),principal,principal.actor.userId,requestId);
+      res.json({departure,brainVersion:"guto-cerebro-v3"});
+    } catch(error) { next(error); }
+  });
+
+  router.get('/guto/v3/duo/history',async(req,res,next)=>{
+    try{z.object({}).strict().parse(req.query);
+      res.json({generations:await new PostgresOfficialStateRepository(getV3DatabasePool()).readDuoGenerationHistory(req.gutoV3Auth!.principal.actor)});
+    }catch(e){next(e);}
+  });
+  router.get('/guto/v3/workout/schedule',async(req,res,next)=>{
+    try{res.json({schedule:await new PostgresOfficialStateRepository(getV3DatabasePool()).readStudentSchedule(req.gutoV3Auth!.principal)});}catch(e){next(e);}
+  });
+  router.post('/guto/v3/workout/schedule/respond',async(req,res,next)=>{
+    try{res.json({agreement:await new PostgresOfficialStateRepository(getV3DatabasePool()).respondProfessionalSchedule(req.gutoV3Auth!.principal,req.body)});}catch(e){next(e);}
+  });
+  router.post("/guto/v3/auth/logout", async (req, res, next) => {
+    try {
+      await getV3AuthService().logout(req.gutoV3Auth!);
+      res.json({ ok: true, brainVersion: "guto-cerebro-v3" });
+    } catch (error) { next(error); }
+  });
+
+  router.post("/guto/v3/name/validate", (req, res, next) => {
+    try {
+      res.json(validateV3Name(NameValidationRequestSchema.parse(req.body).name));
+    } catch (error) { next(error); }
+  });
+
+  router.post("/guto/v3", async (req, res, next) => {
+    try {
+      const input = V3TurnRequestSchema.parse(req.body);
+      const actor = await resolveActor(req);
+      const result = await getV3Runtime().gutoTurnFlow({
+        actor,
+        ...input,
+      });
+      res.setHeader("x-guto-trace-id", result.traceId);
+      res.json(result);
+    } catch (error) { next(error); }
+  });
+
+  router.post("/guto/v3/safety/pain/review", async (req,res,next) => {
+    try {
+      const input = z.object({ requestId: z.string().uuid(), sourceEventId: z.string().uuid(), expectedVersion: z.string().length(64),
+        answer: z.enum(["resolved","corrected_not_pain","movement_only","persists","red_flag","localized_lower_body_safe"]),
+        confirmation: z.object({
+          mildPain: z.literal(true), noRedFlags: z.literal(true),
+          lowerBodyWithoutPain: z.literal(true), shoulderUnloaded: z.literal(true),
+        }).strict().optional(),
+      }).strict().parse(req.body);
+      const actor = await resolveActor(req);
+      const safety = await getV3Runtime().repository.reviewPainSafety({ actor,...input });
+      res.json({ brainVersion: "guto-cerebro-v3", safety });
+    } catch(error) { next(error); }
+  });
+
+  router.get("/guto/v3/state", async (req, res, next) => {
+    const requestId = typeof req.headers["x-request-id"] === "string" ? req.headers["x-request-id"] : randomUUID();
+    try {
+      const actor = await resolveActor(req);
+      const result = await withV3Trace({ requestId, externalSubject: actor.externalSubject, attributes: { "guto.input_category": "state_read" } }, async () => {
+        const [state, activeContext] = await Promise.all([
+          withV3Span("POSTGRES_TRANSACTION", { "guto.operation": "state_read" }, () => getV3Runtime().repository.loadAppState(actor)),
+          withV3Span("ACTIVE_CONTEXT_LOAD", {}, () => getV3Runtime().operational.getActiveContext(actor)),
+        ]);
+        await capturePresenceAndMission(state, "state");
+        // Read-only presentation metadata from the SAME CÉREBRO progression module
+        // that computed progression.evolutionStage. Never a second XP authority.
+        const progression = {
+          ...state.progression,
+          evolutionMilestones: GUTO_EVOLUTION_THRESHOLDS.map(({ stage, minXp }) => ({ stage, minXp })),
+          nextEvolutionXp: getNextGutoEvolutionXp(state.progression.totalXp),
+        };
+        return { brainVersion: "guto-cerebro-v3", requestId, traceId: currentTraceId(), state: { ...state, progression }, activeContext };
+      });
+      res.setHeader("x-guto-trace-id", result.traceId);
+      res.json(result);
+    } catch (error) { next(error); }
+  });
+
+  router.post("/guto/v3/telemetry/proactivity-opened", async (req, res, next) => {
+    try {
+      const input = ProactivityOpenedTelemetrySchema.parse(req.body);
+      const actor = await resolveActor(req);
+      const runtime = getV3Runtime();
+      const event = await runtime.repository.loadOwnedProactiveEventVersion(
+        actor,
+        input.eventId,
+        input.eventVersion,
+      );
+      if (!event) {
+        res.json({ ok: true, accepted: false, brainVersion: "guto-cerebro-v3" });
+        return;
+      }
+      const state = await loadBetaTelemetryState(() => runtime.repository.loadAppState(actor));
+      const duoId = state ? canonicalTelemetryIdentity(state) : null;
+      if (duoId) {
+        await captureBetaTelemetry({
+          duoId,
+          event: "proactivity_opened",
+          dedupeKey: `${event.id}:v${event.version}`,
+          properties: {
+            source: "durable_push",
+            proactivityType: event.type,
+            eventVersion: event.version,
+          },
+        });
+      }
+      res.json({ ok: true, accepted: Boolean(duoId), brainVersion: "guto-cerebro-v3" });
+    } catch (error) { next(error); }
+  });
+
+  /** Deterministic V3 UI mutation for proactivity (confirm/correct/cancel/
+   * validate_happened/postpone). Actor scoping comes from the live V3 session
+   * + requireLiveDuo (assertDuoAlive) middlewares mounted above; the canonical
+   * repository authority owns transition validation, idempotency (requestId
+   * replay) and persistence — no legacy /guto/proactivity delegation. The
+   * response mirrors the state-read convention: fresh state + activeContext. */
+  router.post("/guto/v3/proactivity/action", async (req, res, next) => {
+    let input: { requestId: string; action: V3ProactivityAction };
+    try {
+      input = parseProactivityActionBody(req.body);
+    } catch (error) { next(error); return; }
+    try {
+      const actor = await resolveActor(req);
+      const runtime = getV3Runtime();
+      const result = await withV3Trace({
+        requestId: input.requestId,
+        externalSubject: actor.externalSubject,
+        attributes: { "guto.input_category": "proactivity_action", "guto.proactivity_action": input.action.type },
+      }, () => runtime.operational.withLock(actor, "turn", async () => {
+        // A replay of the same card action still returns the committed state,
+        // but does not buy a second model evaluation or a second offer.
+        const before = ["confirm", "validate_happened", "cancel", "postpone"].includes(input.action.type)
+          ? (await runtime.repository.loadAppState(actor)).currentProactivity : null;
+        const pendingBefore = before?.pendingConfirmation.find(event => event.id === input.action.eventId);
+        const outcomeBefore = before?.pendingValidation.find(event => event.id === input.action.eventId);
+        const event = await withV3Span("PROACTIVITY_TRANSITION", { "guto.proactivity_action": input.action.type }, () =>
+          runtime.repository.transitionProactiveEvent({ actor, requestId: input.requestId, action: input.action }));
+        let fala: string | null = null;
+        let eventEvaluation: "offer" | "question" | "recognized" | "silent" | "skipped" | "failed" = "skipped";
+        if ((pendingBefore || (outcomeBefore && input.action.type === "postpone")) && event.status === "ACTIVE") {
+          const followup = await withV3Span("EVENT_CONFIRMED_DECISION", { "guto.trigger": "EVENT_CONFIRMED" }, () =>
+            evaluateConfirmedEvent({
+              actor, sourceRequestId: input.requestId, eventId: event.id,
+              eventVersion: event.version, message: "",
+            }, runtime));
+          fala = followup.speech;
+          eventEvaluation = followup.kind;
+        } else if (outcomeBefore && ["RESOLVED", "CANCELLED"].includes(event.status)) {
+          const followup = await withV3Span("EVENT_OUTCOME_DECISION", { "guto.trigger": "EVENT_OUTCOME_RECORDED" }, () =>
+            evaluateRecordedOutcome({ actor, sourceRequestId: input.requestId,
+              eventId: event.id, eventVersion: event.version }, runtime));
+          fala = followup.speech;
+          eventEvaluation = followup.kind;
+        }
+        const [state, activeContext] = await Promise.all([
+          withV3Span("POSTGRES_TRANSACTION", { "guto.operation": "state_read" }, () => runtime.repository.loadAppState(actor)),
+          withV3Span("ACTIVE_CONTEXT_LOAD", {}, () => runtime.operational.getActiveContext(actor)),
+        ]);
+        return { brainVersion: "guto-cerebro-v3", requestId: input.requestId, traceId: currentTraceId(), state, activeContext, fala, eventEvaluation };
+      }));
+      res.setHeader("x-guto-trace-id", result.traceId);
+      res.json(result);
+    } catch (error) { next(error); }
+  });
+
+  /** Explicit consent on a persisted card, with immutable event version + CAS.
+   * All transitions and fresh state reads use the same canonical V3 repository. */
+  router.post("/guto/v3/proactivity/training-agreement/action", async (req, res, next) => {
+    let input: { requestId: string; action: V3FutureTrainingAction };
+    try { input = parseV3FutureTrainingActionBody(req.body); }
+    catch (error) { next(error); return; }
+    try {
+      const actor = await resolveActor(req);
+      const runtime = getV3Runtime();
+      if (!runtime.repository.transitionFutureTrainingAgreement)
+        throw new V3Error("V3_TRAINING_AGREEMENT_REPOSITORY_REQUIRED", "Autoridade do acordo indisponível.", 503);
+      const result = await withV3Trace({ requestId: input.requestId, externalSubject: actor.externalSubject,
+        attributes: { "guto.input_category": "future_training_agreement", "guto.training_action": input.action.type },
+      }, async () => {
+        const agreementMutation = await withV3Span("TRAINING_AGREEMENT_TRANSITION", { "guto.training_action": input.action.type }, () =>
+          runtime.repository.transitionFutureTrainingAgreement!({ actor, requestId: input.requestId, action: input.action }));
+        const [state, activeContext] = await Promise.all([
+          withV3Span("POSTGRES_TRANSACTION", { "guto.operation": "state_read" }, () => runtime.repository.loadAppState(actor)),
+          withV3Span("ACTIVE_CONTEXT_LOAD", {}, () => runtime.operational.getActiveContext(actor)),
+        ]);
+        return { brainVersion: "guto-cerebro-v3", requestId: input.requestId, traceId: currentTraceId(),
+          agreementMutation, state, activeContext };
+      });
+      res.setHeader("x-guto-trace-id", result.traceId);
+      res.json(result);
+    } catch (error) { next(error); }
+  });
+
+  router.get("/guto/v3/arena/:period", async (req, res, next) => {
+    const requestId = typeof req.headers["x-request-id"] === "string" ? req.headers["x-request-id"] : randomUUID();
+    try {
+      const actor = await resolveActor(req);
+      const requestedPeriod = ArenaPeriodSchema.parse(req.params.period);
+      const period = requestedPeriod === "global" ? "total" : requestedPeriod;
+      const pagination = ArenaPaginationSchema.parse({
+        limit: req.query.limit ?? 200,
+        offset: req.query.offset ?? 0,
+      });
+      const result = await withV3Trace({
+        requestId,
+        externalSubject: actor.externalSubject,
+        attributes: { "guto.input_category": "arena_read", "guto.arena_period": period },
+      }, async () => {
+        const ranking = await withV3Span("ARENA_RANKING_LOAD", { "guto.operation": "arena_ranking_read" }, () =>
+          getV3Runtime().repository.getArenaRanking(actor, period, pagination));
+        return { brainVersion: "guto-cerebro-v3", requestId, traceId: currentTraceId(), ...ranking };
+      });
+      res.setHeader("x-guto-trace-id", result.traceId);
+      res.json(result);
+    } catch (error) { next(error); }
+  });
+
+  router.get("/guto/v3/facts/history", async (req, res, next) => {
+    const requestId = typeof req.headers["x-request-id"] === "string" ? req.headers["x-request-id"] : randomUUID();
+    try {
+      const actor = await resolveActor(req);
+      const result = await withV3Trace({ requestId, externalSubject: actor.externalSubject, attributes: { "guto.input_category": "facts_history" } }, async () => {
+        const facts = await withV3Span("FACT_HISTORY_LOAD", {}, () => getV3Runtime().repository.listFactHistory(actor));
+        return { brainVersion: "guto-cerebro-v3", requestId, traceId: currentTraceId(), facts };
+      });
+      res.setHeader("x-guto-trace-id", result.traceId);
+      res.json(result);
+    } catch (error) { next(error); }
+  });
+
+  router.post("/guto/v3/workout/session-exercises", async (req, res, next) => {
+    try {
+      const input = WorkoutExerciseEventSchema.parse(req.body);
+      const actor = await resolveActor(req);
+      const result = await withV3Trace({ requestId: input.requestId, externalSubject: actor.externalSubject, attributes: { "guto.input_category": "workout_evolution" } }, async () => {
+        const decision = await withV3Span("WORKOUT_EVOLUTION", {}, () => getV3Runtime().repository.recordWorkoutExerciseEvent({ actor, requestId: input.requestId, event: input }));
+        return { brainVersion: "guto-cerebro-v3", requestId: input.requestId, traceId: currentTraceId(), decision };
+      });
+      res.setHeader("x-guto-trace-id", result.traceId);
+      res.json(result);
+    } catch (error) { next(error); }
+  });
+
+  // P0 (public session-completion bypass CLOSED): /workout/validate is the
+  // ONLY public authority that may complete a workout session. Sessions are
+  // completed inside its single atomic transaction (selfie evidence + session
+  // flip + XP + rotation). completeWorkoutSession() remains an INTERNAL
+  // repository primitive used by internal logic/tests, but this public route
+  // can no longer flip a session to 'completed' without the official
+  // validation — otherwise session-exercises + sessions/complete would bypass
+  // selfie/XP/rotation entirely (SEM SELFIE: XP=NÃO, COMPLETED=NÃO,
+  // ROTATION=NÃO).
+  router.post("/guto/v3/workout/sessions/complete", async (req, res, next) => {
+    try {
+      WorkoutSessionCompletionSchema.parse(req.body);
+      await resolveActor(req);
+      rejectPublicSessionCompletion(req.body);
+    } catch (error) { next(error); }
+  });
+
+  // P0 (workout validation authority / founder gate): the SINGLE endpoint the
+  // frontend uses to close a real workout. Requires selfie evidence, then
+  // completes the session and records its XP atomically (exactly once).
+  // ─── BETA1 Golden Path: execution logging + self-report completion ────────
+  // The memory gate moved selfie OUT of the Beta 1 critical path. This is the
+  // ONE official public authority to close a session in Beta 1 (selfie route
+  // below stays untouched for BETA_2). Preconditions and exactly-once live in
+  // completeBeta1WorkoutSession (ownership, context currency, execution
+  // present, XP still daily-exactly-once via the shared ledger authority).
+  router.get("/guto/v3/workout/sessions/:workoutSessionId", async (req, res, next) => {
+    try {
+      const workoutSessionId = z.string().uuid().parse(req.params.workoutSessionId);
+      const actor = await resolveActor(req);
+      const requestId = randomUUID();
+      const result = await withV3Trace({ requestId, externalSubject: actor.externalSubject }, async () => {
+        const session = await getV3Runtime().repository.loadBeta1WorkoutSession(actor, workoutSessionId);
+        return { brainVersion: "guto-cerebro-v3", requestId, traceId: currentTraceId(), ...session };
+      });
+      res.setHeader("x-guto-trace-id", result.traceId);
+      res.json(result);
+    } catch (error) { next(error); }
+  });
+
+  router.post("/guto/v3/daily-mission/complete", async (req, res, next) => {
+    try {
+      const input = DailyMissionCompletionSchema.parse(req.body);
+      const actor = await resolveActor(req);
+      const result = await withV3Trace({
+        requestId: input.requestId,
+        externalSubject: actor.externalSubject,
+        attributes: { "guto.input_category": "daily_mission_self_report" },
+      }, async () => {
+        const runtime = getV3Runtime();
+        const before = await loadBetaTelemetryState(() => runtime.repository.loadAppState(actor, { readOnly: true }));
+        const outcome = await withV3Span("DAILY_MISSION_COMPLETE", { "guto.operation": "daily_mission_complete" }, () =>
+          runtime.repository.completeSelfReportedDailyMission({ actor, ...input }));
+        const state = await runtime.repository.loadAppState(actor);
+        const duoId = canonicalTelemetryIdentity(state);
+        if (duoId) {
+          await captureBetaTelemetry({
+            duoId,
+            event: "validation_accepted",
+            dedupeKey: outcome.mission.id,
+            properties: {
+              source: "daily_mission",
+              missionType: outcome.mission.type,
+              validationMode: outcome.mission.validationMode,
+              operationalDay: outcome.mission.operationalDay,
+            },
+          });
+        }
+        if (before) await captureProgressionTransition(before, state, "daily_mission", input.requestId);
+        await capturePresenceAndMission(state, "daily_mission");
+        return {
+          brainVersion: "guto-cerebro-v3",
+          requestId: input.requestId,
+          traceId: currentTraceId(),
+          ...outcome,
+          progression: state.progression,
+        };
+      });
+      res.setHeader("x-guto-trace-id", result.traceId);
+      res.json(result);
+    } catch (error) { next(error); }
+  });
+
+  router.post("/guto/v3/workout/start", async (req, res, next) => {
+    try {
+      const input = RequestIdSchema.extend({ duration: SessionDurationSchema.optional() }).strict().parse(req.body);
+      const actor = await resolveActor(req);
+      if (input.duration && actor.role !== "student") throw new V3Error("V3_STUDENT_ROLE_REQUIRED", "Somente o aluno pode declarar o tempo da própria sessão.", 403);
+      const result = await withV3Trace({ requestId: input.requestId, externalSubject: actor.externalSubject, attributes: { "guto.input_category": "beta1_workout_start" } }, async () => {
+        const runtime = getV3Runtime();
+        const session = await withV3Span("BETA1_WORKOUT_START", { "guto.operation": "beta1_session_start" }, () =>
+          runtime.beta1Workout.startOrResumeSession({ actor, ...input }));
+        const state = await loadBetaTelemetryState(() => runtime.repository.loadAppState(actor));
+        const duoId = state ? canonicalTelemetryIdentity(state) : null;
+        if (duoId && state) {
+          await captureBetaTelemetry({
+            duoId,
+            event: "execution_started",
+            dedupeKey: session.workoutSessionId,
+            properties: {
+              source: "workout",
+              ...(state.dailyMission ? {
+                missionType: state.dailyMission.type,
+                operationalDay: state.dailyMission.operationalDay,
+              } : {}),
+            },
+          });
+        }
+        if (state) await capturePresenceAndMission(state, "workout_start");
+        return { brainVersion: "guto-cerebro-v3", requestId: input.requestId, traceId: currentTraceId(), ...session };
+      });
+      res.setHeader("x-guto-trace-id", result.traceId);
+      res.json(result);
+    } catch (error) { next(error); }
+  });
+
+  // Typed consent for the actor's existing open session. No natural-language
+  // inference and no dependency on DecisionModel availability for this UI action.
+  router.post("/guto/v3/workout/cancel", async (req, res, next) => {
+    try {
+      const input = WorkoutSessionCancellationSchema.parse(req.body);
+      const actor = await resolveActor(req);
+      const runtime = getV3Runtime();
+      const result = await runtime.operational.withLock(actor, "turn", async () => {
+        const snapshot = await runtime.repository.loadOfficialSnapshot(actor);
+        const state = await runtime.repository.loadAppState(actor, { readOnly: true });
+        snapshot.currentOpenWorkoutSession = state.currentSessionWorkout && state.latestWorkoutSessionId
+          ? { id: state.latestWorkoutSessionId, availableMinutes: state.currentSessionWorkout.availableMinutes ?? null }
+          : null;
+        const authorization = new PolicyGateV3().authorizeSessionCancellation(input.workoutSessionId, snapshot);
+        if (!authorization.authorized) throw new V3Error("V3_SESSION_NOT_OPEN", "A sessão não está mais aberta. Atualize para conferir o estado.", 409);
+        const outcome = await new DeterministicExecutorV3(runtime.repository, runtime.operational)
+          .cancelWorkoutSession(input.workoutSessionId, input.requestId, snapshot);
+        if (outcome.status !== "confirmed") throw new V3Error(outcome.code, outcome.message, 409);
+        return { brainVersion: "guto-cerebro-v3", requestId: input.requestId, workoutSessionId: input.workoutSessionId,
+          status: "abandoned", message: outcome.message };
+      });
+      res.json(result);
+    } catch (error) { next(error); }
+  });
+
+  router.post("/guto/v3/workout/complete", async (req, res, next) => {
+    try {
+      const input = Beta1CompleteSchema.parse(req.body);
+      const actor = await resolveActor(req);
+      const result = await withV3Trace({ requestId: input.requestId, externalSubject: actor.externalSubject, attributes: { "guto.input_category": "beta1_workout_complete" } }, async () => {
+        const runtime = getV3Runtime();
+        const outcome = await withV3Span("BETA1_WORKOUT_COMPLETE", { "guto.operation": "beta1_completion" }, () =>
+          runtime.beta1Workout.completeWorkout({ actor, requestId: input.requestId, workoutSessionId: input.workoutSessionId }));
+        const state = await loadBetaTelemetryState(() => runtime.repository.loadAppState(actor));
+        const duoId = state ? canonicalTelemetryIdentity(state) : null;
+        if (duoId && state) {
+          await captureBetaTelemetry({
+            duoId,
+            event: "execution_closed",
+            dedupeKey: input.workoutSessionId,
+            properties: {
+              source: "workout",
+              ...(state.dailyMission ? {
+                missionType: state.dailyMission.type,
+                operationalDay: state.dailyMission.operationalDay,
+              } : {}),
+            },
+          });
+        }
+        return {
+          brainVersion: "guto-cerebro-v3",
+          requestId: input.requestId,
+          traceId: currentTraceId(),
+          status: outcome.status,
+          completionMode: "self_report",
+          xpGranted: outcome.xpGranted,
+          xpAmount: outcome.xpAmount,
+          nextSessionIndex: outcome.nextSessionIndex,
+          coverage: outcome.coverage,
+          consequences: outcome.consequences,
+          presence: outcome.presence,
+          validationRequired: false,
+        };
+      });
+      res.setHeader("x-guto-trace-id", result.traceId);
+      res.json(result);
+    } catch (error) { next(error); }
+  });
+
+  router.post("/guto/v3/workout/execution-feedback", async (req, res, next) => {
+    try {
+      const input = Beta1ExecutionFeedbackSchema.parse(req.body);
+      const actor = await resolveActor(req);
+      const result = await withV3Trace({ requestId: input.requestId, externalSubject: actor.externalSubject, attributes: { "guto.input_category": "beta1_execution_feedback" } }, async () => {
+        const outcome = await withV3Span("BETA1_EXECUTION_FEEDBACK", { "guto.operation": "beta1_execution" }, () =>
+          getV3Runtime().beta1Workout.recordExecution({
+            actor,
+            requestId: input.requestId,
+            workoutSessionId: input.workoutSessionId,
+            exerciseId: input.exerciseId,
+            operation: input.operation,
+            expectedPrescriptionKey: input.expectedPrescriptionKey,
+            expectedExerciseRevision: input.expectedExerciseRevision,
+            difficultyLabel: input.difficultyLabel,
+            pain: input.pain,
+            sets: input.sets.map((set) => ({ setNumber: set.setNumber, loadKg: set.loadKg, reps: set.reps, techniqueType: set.techniqueType, techniqueGroup: set.techniqueGroup })),
+            substitutedFromExerciseId: input.substitutedFromExerciseId,
+            substitutionReason: input.substitutionReason,
+            techniqueGroup: input.techniqueGroup,
+          }));
+        return {
+          brainVersion: "guto-cerebro-v3",
+          requestId: input.requestId,
+          traceId: currentTraceId(),
+          executionState: outcome.executionState,
+          decision: outcome.decision,
+          setCount: outcome.setCount,
+        };
+      });
+      res.setHeader("x-guto-trace-id", result.traceId);
+      res.json(result);
+    } catch (error) { next(error); }
+  });
+
+  // B2/B5/B7/B8: session-level subjective feedback (what GUTO cannot sense).
+  // Persists idempotently, then returns the deterministic outcome + trend so
+  // the UI can close the INVESTIGATE loop conversationally.
+  router.post("/guto/v3/workout/session-feedback", async (req, res, next) => {
+    try {
+      const BodySchema = z.object({
+        requestId: z.string().uuid(),
+        workoutSessionId: z.string().uuid(),
+        overallDifficulty: z.enum(["FACIL", "BOA", "PESADA", "DOR"]),
+        pain: z.boolean().default(false),
+        causeExplanation: z.string().trim().min(1).max(500).optional(),
+        // Accepted for older clients, never forwarded as decision authority.
+        causeCategory: z.enum(["user_state", "training"]).optional(),
+      }).strict();
+      const input = BodySchema.parse(req.body);
+      const actor = await resolveActor(req);
+      const result = await withV3Trace({ requestId: input.requestId, externalSubject: actor.externalSubject, attributes: { "guto.input_category": "beta1_session_feedback" } }, async () => {
+        const presence = await withV3Span("BETA1_SESSION_FEEDBACK", {}, () =>
+          getV3Runtime().beta1Workout.recordSessionFeedback({
+            actor,
+            requestId: input.requestId,
+            workoutSessionId: input.workoutSessionId,
+            overallDifficulty: input.overallDifficulty,
+            pain: input.pain,
+            causeExplanation: input.causeExplanation,
+          }));
+        return { brainVersion: "guto-cerebro-v3", requestId: input.requestId, traceId: currentTraceId(), presence };
+      });
+      res.setHeader("x-guto-trace-id", result.traceId);
+      res.json(result);
+    } catch (error) { next(error); }
+  });
+
+  router.post("/guto/v3/memory/snapshot", async (req, res, next) => {
+    try {
+      const BodySchema = z.object({ queryKind: z.enum(["workout", "diet", "chat"]).default("chat") }).strict();
+      const input = BodySchema.parse(req.body ?? {});
+      const actor = await resolveActor(req);
+      const requestId = randomUUID();
+      const result = await withV3Trace({ requestId, externalSubject: actor.externalSubject, attributes: { "guto.input_category": "beta1_memory_snapshot" } }, async () => {
+        const snapshot = await withV3Span("BETA1_MEMORY_SNAPSHOT", {}, () =>
+          getV3Runtime().beta1Curation.buildRelevantMemorySnapshot(actor, input.queryKind));
+        return { brainVersion: "guto-cerebro-v3", requestId, traceId: currentTraceId(), snapshot };
+      });
+      res.setHeader("x-guto-trace-id", result.traceId);
+      res.json(result);
+    } catch (error) { next(error); }
+  });
+
+  router.post("/guto/v3/workout/validate", async (req, res, next) => {
+    try {
+      const input = WorkoutValidationSchema.parse(req.body);
+      const actor = await resolveActor(req);
+      const result = await withV3Trace({ requestId: input.requestId, externalSubject: actor.externalSubject, attributes: { "guto.input_category": "workout_validation" } }, async () => {
+        const runtime = getV3Runtime();
+        const before = await loadBetaTelemetryState(() => runtime.repository.loadAppState(actor));
+        const evidence = parseWorkoutValidationEvidence(input.evidence);
+        const outcome = await withV3Span("WORKOUT_VALIDATE", { "guto.operation": "workout_validation" }, () =>
+          runtime.workoutValidation.validate({ actor, requestId: input.requestId, workoutSessionId: input.workoutSessionId, evidence }));
+        const state = await loadBetaTelemetryState(() => runtime.repository.loadAppState(actor));
+        const duoId = state ? canonicalTelemetryIdentity(state) : null;
+        if (duoId && state) {
+          await captureBetaTelemetry({
+            duoId,
+            event: "validation_accepted",
+            dedupeKey: input.workoutSessionId,
+            properties: {
+              source: "workout_validation",
+              missionType: "WORKOUT",
+              validationMode: "REAL_VALIDATION",
+              ...(state.dailyMission ? { operationalDay: state.dailyMission.operationalDay } : {}),
+            },
+          });
+        }
+        if (before && state) await captureProgressionTransition(before, state, "workout_validation", input.requestId);
+        if (state) await capturePresenceAndMission(state, "workout_validation");
+        return {
+          brainVersion: "guto-cerebro-v3",
+          requestId: input.requestId,
+          traceId: currentTraceId(),
+          status: outcome.status,
+          xpGranted: outcome.xpGranted,
+          xpAmount: outcome.xpAmount,
+          nextSessionIndex: outcome.nextSessionIndex,
+          evidence: { sha256: outcome.evidenceReference.sha256, mime: outcome.evidenceReference.contentType, byteLength: outcome.evidenceReference.sizeBytes },
+        };
+      });
+      res.setHeader("x-guto-trace-id", result.traceId);
+      res.json(result);
+    } catch (error) { next(error); }
+  });
+
+  router.get("/guto/v3/consent/status", async (req,res,next) => {
+    try { const consent=await readV3HealthConsent(getV3DatabasePool(),req.gutoV3Auth!.principal);res.json({brainVersion:"guto-cerebro-v3",consent}); } catch(error){next(error)}
+  });
+  router.post("/guto/v3/consent/revoke", async (req,res,next) => {
+    try { const input=RequestIdSchema.strict().parse(req.body);const consent=await setV3HealthConsentVeto(getV3DatabasePool(),req.gutoV3Auth!.principal,input.requestId,true);
+      if(!consent.revoked)throw new V3Error("V3_CONSENT_REQUEST_STALE","Este pedido é anterior à confirmação atual. Envie um novo pedido de revogação.",409);
+      res.json({brainVersion:"guto-cerebro-v3",requestId:input.requestId,consent}); }catch(error){next(error)}
+  });
+
+  router.post("/guto/v3/consent/accept", async (req, res, next) => {
+    try {
+      const input = RequestIdSchema.parse(req.body);
+      const actor = await resolveActor(req);
+      const result = await withV3Trace({
+        requestId: input.requestId,
+        externalSubject: actor.externalSubject,
+        attributes: { "guto.input_category": "consent_accept" },
+      }, async () => {
+        const runtime = getV3Runtime();
+        const consent = await setV3HealthConsentVeto(getV3DatabasePool(),req.gutoV3Auth!.principal,input.requestId,false);
+        if(consent.revoked)throw new V3Error("V3_HEALTH_CONSENT_REVOKED","O consentimento continua revogado; envie uma nova confirmação.",409);
+        const state = await withV3Span("CONSENT_SAVE", {}, () =>
+          runtime.operational.withLock(actor, "consent", () =>
+            new V3CutoverService(runtime.repository).acceptConsent(actor, input.requestId)));
+        const activeContext = await withV3Span("ACTIVE_CONTEXT_LOAD", {}, () =>
+          runtime.operational.getActiveContext(actor));
+        return { brainVersion: "guto-cerebro-v3", requestId: input.requestId, traceId: currentTraceId(), state, activeContext };
+      });
+      res.setHeader("x-guto-trace-id", result.traceId);
+      res.json(result);
+    } catch (error) { next(error); }
+  });
+
+  router.post("/guto/v3/pact/accept", async (req, res, next) => {
+    try {
+      const input = RequestIdSchema.parse(req.body);
+      const actor = await resolveActor(req);
+      const result = await withV3Trace({
+        requestId: input.requestId,
+        externalSubject: actor.externalSubject,
+        attributes: { "guto.input_category": "pact_accept" },
+      }, async () => {
+        const runtime = getV3Runtime();
+        const state = await withV3Span("PACT_ACCEPT", {}, () =>
+          runtime.operational.withLock(actor, "pact", () =>
+            new V3CutoverService(runtime.repository).acceptPact(actor, input.requestId)));
+        const activeContext = await withV3Span("ACTIVE_CONTEXT_LOAD", {}, () =>
+          runtime.operational.getActiveContext(actor));
+        await captureDuoFoundation(state, "pact");
+        await capturePresenceAndMission(state, "pact");
+        return { brainVersion: "guto-cerebro-v3", requestId: input.requestId, traceId: currentTraceId(), state, activeContext };
+      });
+      res.setHeader("x-guto-trace-id", result.traceId);
+      res.json(result);
+    } catch (error) { next(error); }
+  });
+
+  router.post("/guto/v3/memory", async (req, res, next) => {
+    try {
+      const input = V3MemoryMutationSchema.parse(req.body);
+      const actor = await resolveActor(req);
+      const result = await withV3Trace({
+        requestId: input.requestId,
+        externalSubject: actor.externalSubject,
+        attributes: { "guto.input_category": "memory_save" },
+      }, async () => {
+        const runtime = getV3Runtime();
+        const state = await withV3Span("MEMORY_SAVE", {}, () =>
+          runtime.operational.withLock(actor, "memory", () =>
+            new V3CutoverService(runtime.repository).saveMemory(actor, input)));
+        const activeContext = await withV3Span("ACTIVE_CONTEXT_LOAD", {}, () =>
+          runtime.operational.getActiveContext(actor));
+        if (input.confirmedName) await captureDuoFoundation(state, "name_confirmation");
+        return { brainVersion: "guto-cerebro-v3", requestId: input.requestId, traceId: currentTraceId(), state, activeContext };
+      });
+      res.setHeader("x-guto-trace-id", result.traceId);
+      res.json(result);
+    } catch (error) { next(error); }
+  });
+
+  router.post("/guto/v3/first-contact/start", async (req, res, next) => {
+    try {
+      const input = RequestIdSchema.parse(req.body);
+      const actor = await resolveActor(req);
+      const result = await withV3Trace({ requestId: input.requestId, externalSubject: actor.externalSubject, attributes: { "guto.input_category": "first_contact_start" } }, async () => {
+        const runtime = getV3Runtime();
+        const state = await runtime.operational.withLock(actor, "first-contact", () => new V3CutoverService(runtime.repository).startFirstContact(actor, input.requestId));
+        const activeContext = await runtime.operational.getActiveContext(actor);
+        return { brainVersion: "guto-cerebro-v3", requestId: input.requestId, traceId: currentTraceId(), state, activeContext };
+      });
+      res.setHeader("x-guto-trace-id", result.traceId);
+      res.json(result);
+    } catch (error) { next(error); }
+  });
+
+  router.post("/guto/v3/first-contact/respond", async (req, res, next) => {
+    try {
+      const input = FirstContactResponseSchema.parse(req.body);
+      const actor = await resolveActor(req);
+      const result = await withV3Trace({ requestId: input.requestId, externalSubject: actor.externalSubject, attributes: { "guto.input_category": "first_contact_respond" } }, async () => {
+        const runtime = getV3Runtime();
+        const state = await runtime.operational.withLock(actor, "first-contact", () => new V3CutoverService(runtime.repository).respondFirstContact(actor, input));
+        const activeContext = await runtime.operational.getActiveContext(actor);
+        return { brainVersion: "guto-cerebro-v3", requestId: input.requestId, traceId: currentTraceId(), state, activeContext };
+      });
+      res.setHeader("x-guto-trace-id", result.traceId);
+      res.json(result);
+    } catch (error) { next(error); }
+  });
+
+  router.post("/guto/v3/first-contact/correct", async (req, res, next) => {
+    try {
+      const input = FirstContactCorrectionSchema.parse(req.body);
+      const actor = await resolveActor(req);
+      const result = await withV3Trace({ requestId: input.requestId, externalSubject: actor.externalSubject, attributes: { "guto.input_category": "first_contact_correct" } }, async () => {
+        const runtime = getV3Runtime();
+        const state = await runtime.operational.withLock(actor, "first-contact", () => new V3CutoverService(runtime.repository).correctFirstContact(actor, input));
+        const activeContext = await runtime.operational.getActiveContext(actor);
+        return { brainVersion: "guto-cerebro-v3", requestId: input.requestId, traceId: currentTraceId(), state, activeContext };
+      });
+      res.setHeader("x-guto-trace-id", result.traceId);
+      res.json(result);
+    } catch (error) { next(error); }
+  });
+
+  router.post("/guto/v3/first-contact/confirm", async (req, res, next) => {
+    try {
+      const input = FirstContactConfirmationSchema.parse(req.body);
+      const actor = await resolveActor(req);
+      const result = await withV3Trace({ requestId: input.requestId, externalSubject: actor.externalSubject, attributes: { "guto.input_category": "first_contact_confirm" } }, async () => {
+        const runtime = getV3Runtime();
+        const state = await runtime.operational.withLock(actor, "first-contact", () => new V3CutoverService(runtime.repository).confirmFirstContact(actor, input));
+        const activeContext = await runtime.operational.getActiveContext(actor);
+        return { brainVersion: "guto-cerebro-v3", requestId: input.requestId, traceId: currentTraceId(), state, activeContext };
+      });
+      res.setHeader("x-guto-trace-id", result.traceId);
+      res.json(result);
+    } catch (error) { next(error); }
+  });
+
+  router.post("/guto/v3/context/reconfirm", async (req, res, next) => {
+    try {
+      const input = RequestIdSchema.parse(req.body);
+      const actor = await resolveActor(req);
+      const result = await withV3Trace({ requestId: input.requestId, externalSubject: actor.externalSubject, attributes: { "guto.input_category": "context_reconfirm" } }, async () => {
+        const runtime = getV3Runtime();
+        const state = await runtime.operational.withLock(actor, "first-contact", () => new V3CutoverService(runtime.repository).reconfirmContext(actor, input.requestId));
+        const activeContext = await runtime.operational.getActiveContext(actor);
+        return { brainVersion: "guto-cerebro-v3", requestId: input.requestId, traceId: currentTraceId(), state, activeContext };
+      });
+      res.setHeader("x-guto-trace-id", result.traceId);
+      res.json(result);
+    } catch (error) { next(error); }
+  });
+
+  router.post("/guto/v3/workout/generate", async (req, res, next) => {
+    try {
+      const input = RequestIdSchema.parse(req.body);
+      const actor = await resolveActor(req);
+      const result = await withV3Trace({
+        requestId: input.requestId,
+        externalSubject: actor.externalSubject,
+        attributes: { "guto.input_category": "workout_generate" },
+      }, async () => {
+        const runtime = getV3Runtime();
+        const state = await withV3Span("WORKOUT_GENERATE", {}, () =>
+          runtime.operational.withLock(actor, "workout-generate", () =>
+            new V3CutoverService(runtime.repository).generateWorkout(actor, input.requestId)));
+        const activeContext = await withV3Span("ACTIVE_CONTEXT_LOAD", {}, () =>
+          runtime.operational.getActiveContext(actor));
+        return { brainVersion: "guto-cerebro-v3", requestId: input.requestId, traceId: currentTraceId(), state, activeContext };
+      });
+      res.setHeader("x-guto-trace-id", result.traceId);
+      res.json(result);
+    } catch (error) { next(error); }
+  });
+
+  router.post("/guto/v3/diet/generate", async (req, res, next) => {
+    try {
+      const input = RequestIdSchema.parse(req.body);
+      const actor = await resolveActor(req);
+      const result = await withV3Trace({
+        requestId: input.requestId,
+        externalSubject: actor.externalSubject,
+        attributes: { "guto.input_category": "diet_generate" },
+      }, async () => {
+        const runtime = getV3Runtime();
+        const state = await withV3Span("DIET_GENERATE", {}, () =>
+          runtime.operational.withLock(actor, "diet-generate", () =>
+            new V3CutoverService(runtime.repository).generateDiet(actor, input.requestId)));
+        const activeContext = await withV3Span("ACTIVE_CONTEXT_LOAD", {}, () =>
+          runtime.operational.getActiveContext(actor));
+        return { brainVersion: "guto-cerebro-v3", requestId: input.requestId, traceId: currentTraceId(), state, activeContext };
+      });
+      res.setHeader("x-guto-trace-id", result.traceId);
+      res.json(result);
+    } catch (error) { next(error); }
+  });
+
+  router.post("/guto/v3/calibration", async (req, res, next) => {
+    try {
+      const input = CalibrationMutationSchema.parse(req.body);
+      const actor = await resolveActor(req);
+      const result = await withV3Trace({ requestId: input.requestId, externalSubject: actor.externalSubject, attributes: { "guto.input_category": "calibration" } }, async () => {
+        const calibration = await getV3Runtime().operational.withLock(actor, "calibration", () =>
+          withV3Span("CALIBRATION_SAVE", {}, () => new ProfileServiceV3(getV3Runtime().repository).persistCalibration(actor, input)));
+        return { ...calibration, brainVersion: "guto-cerebro-v3", traceId: currentTraceId() };
+      });
+      res.setHeader("x-guto-trace-id", result.traceId);
+      res.json(result);
+    } catch (error) { next(error); }
+  });
+
+  router.post("/guto/v3/active-context", async (req, res, next) => {
+    try {
+      const input = ActiveContextMutationSchema.parse(req.body);
+      const actor = await resolveActor(req);
+      // Context selection/clear and turns share the existing Redis lease so the
+      // UI cannot replace the checked snapshot while a turn is executing.
+      const result = await withV3Trace({ requestId: input.requestId, externalSubject: actor.externalSubject, attributes: { "guto.input_category": "active_context" } }, () => getV3Runtime().operational.withLock(actor, "turn", async () => {
+        if (input.clear) {
+          await getV3Runtime().operational.clearActiveContext(actor, input.expectedVersion);
+          return { requestId: input.requestId, traceId: currentTraceId(), brainVersion: "guto-cerebro-v3", activeContext: null };
+        }
+        const snapshot = await withV3Span("POSTGRES_TRANSACTION", { "guto.operation": "active_context_validate" }, () =>
+          getV3Runtime().repository.loadOfficialSnapshot(actor));
+        const plan = input.kind === "workout" ? snapshot.workout : snapshot.diet;
+        if (!plan || plan.id !== input.planId) throw new V3Error("V3_OFFICIAL_PLAN_NOT_FOUND", "Plano oficial não encontrado.", 409);
+        const item = input.kind === "workout"
+          ? snapshot.workout?.items.find((candidate) => candidate.id === input.itemId)
+          : snapshot.diet?.meals.flatMap((meal) => meal.items).find((candidate) => candidate.id === input.itemId);
+        if (!item) throw new V3Error("V3_OFFICIAL_ITEM_NOT_FOUND", "Item oficial não encontrado.", 409);
+        const current = await getV3Runtime().operational.getActiveContext(actor);
+        if ((current?.version ?? null) !== input.expectedVersion) throw new V3Error("V3_ACTIVE_CONTEXT_CONFLICT", "O contexto ativo mudou.", 409);
+        const nextContext = {
+          id: current?.id || randomUUID(),
+          version: (current?.version || 0) + 1,
+          kind: input.kind,
+          planId: plan.id,
+          planVersion: plan.version,
+          itemId: input.itemId,
+          itemLabel: "name" in item ? item.name : String(input.itemId),
+          rejectedCandidateIds: [] as string[],
+          updatedAt: new Date().toISOString(),
+        };
+        await withV3Span("REDIS_UPDATE", { "guto.operation": "active_context_set" }, () =>
+          getV3Runtime().operational.compareAndSetActiveContext(actor, input.expectedVersion, nextContext));
+        return { requestId: input.requestId, traceId: currentTraceId(), brainVersion: "guto-cerebro-v3", activeContext: nextContext };
+      }));
+      res.setHeader("x-guto-trace-id", result.traceId);
+      res.json(result);
+    } catch (error) { next(error); }
+  });
+
+  router.post("/guto/v3/relationship/lifecycle/evaluate", async (req, res, next) => {
+    try {
+      const input = parseRelationshipLifecycleEvaluationBody(req.body);
+      const actor = await resolveActor(req);
+      const result = await withV3Trace({ requestId: input.requestId, externalSubject: actor.externalSubject, attributes: { "guto.input_category": "relationship_lifecycle_evaluate" } }, async () => {
+        const lifecycle = await getV3Runtime().operational.withLock(actor, "relationship-lifecycle", () =>
+          new V3CutoverService(getV3Runtime().repository).evaluateRelationshipLifecycle(actor, input));
+        return { brainVersion: "guto-cerebro-v3", requestId: input.requestId, traceId: currentTraceId(), lifecycle };
+      });
+      res.setHeader("x-guto-trace-id", result.traceId);
+      res.json(result);
+    } catch (error) { next(error); }
+  });
+
+  router.post("/guto/v3/relationship/lifecycle/reactivate", async (req, res, next) => {
+    try {
+      await resolveActor(req);
+      rejectPublicRelationshipReactivationBody(req.body);
+    } catch (error) { next(error); }
+  });
+
+  // Em ambiente de cutover, uma rota legada não pode virar uma segunda fonte
+  // de verdade por chamada direta, cliente antigo ou retry fora de versão.
+  router.use((req, res, next) => {
+    if (!v3Enabled() || !isLegacyAuthorityPath(req.path)) return next();
+    res.status(409).json({
+      error: "V3_LEGACY_AUTHORITY_DISABLED",
+      message: "Este fluxo pertence exclusivamente ao Cérebro V3 neste ambiente.",
+      brainVersion: "guto-cerebro-v3",
+    });
+  });
+
+  router.use((error: unknown, req: Request, res: Response, _next: NextFunction) => {
+    const parsed = error instanceof z.ZodError || isZodLikeError(error)
+      ? new V3Error("V3_INVALID_REQUEST", "Contrato de requisição V3 inválido.", 400, {
+          issues: error.issues.map((issue) => ({ path: issue.path.join("."), code: issue.code })),
+        })
+      : asV3Error(error);
+    // B12: engineering layer keeps the true error (code/trace/status), the
+    // user layer gets a short human line — never a raw technical message.
+    const requestId = typeof req.headers["x-request-id"] === "string" ? req.headers["x-request-id"] : "";
+    console.error(`[v3-error] code=${parsed.code} status=${parsed.status} path=${req.path}`, error);
+    res.status(parsed.status).json({
+      error: parsed.code,
+      message: userFacingV3Message(parsed, requestId || parsed.code),
+      brainVersion: "guto-cerebro-v3",
+      traceId: currentTraceId(),
+      ...(publicV3ErrorDetails(error, parsed) ? { details: publicV3ErrorDetails(error, parsed) } : {}),
+    });
+  });
+
+  return router;
+}
+
+===== FIM: guto-backend/src/v3/router.ts =====
+
+===== ARQUIVO ORIGINAL: guto-backend/src/v3/runtime.ts =====
+SHA256 do original: 63d72a353813096ae785103d78312ee58452f605a71060ae0bc5874d4eb31558
+Emails omitidos: 0
+
+import { createDecisionModelFromEnvironment, createV3Genkit } from "./ai.js";
+import { createPrivatePreviewDecisionModel } from "./private-preview-model.js";
+import { createOperationalRedisClientFromEnvironment } from "./operational-redis.js";
+import { ConservativeCatalogCandidateProviderV3 } from "./candidate-provider.js";
+import { GutoContextBuilderV3 } from "./context-builder.js";
+import { createGutoTurnFlow } from "./flow.js";
+import { RedisV3OperationalState } from "./operational-state.js";
+import { PostgresOfficialStateRepository, createV3Pool } from "./postgres.js";
+import { createRelationshipMemoryStore } from "./relationship-memory.js";
+import { registerV3Evaluators } from "./evaluators.js";
+import { InngestDurableEventPublisher, type DurableEventPublisher } from "./durable-events.js";
+import { PgbossDurableEventPublisher } from "./pgboss-publisher.js";
+import { readDurableJobsProviderFromEnvironment, assertInngestRollbackConfigured } from "./pgboss-transport.js";
+import { readV3AuthConfigFromEnvironment, V3AuthService } from "./auth.js";
+import { PostgresV3AuthStore } from "./postgres-auth.js";
+import { Beta1CurationService } from "./beta1-curation-service.js";
+import { Beta1WorkoutService } from "./beta1-workout-service.js";
+import { V3ProactivityService } from "./proactivity.js";
+import { createValidationEvidenceStorageFromEnvironment } from "./validation-evidence-storage.js";
+import { WorkoutValidationService } from "./workout-validation-service.js";
+
+let sharedPool: ReturnType<typeof createV3Pool> | null = null;
+let authService: V3AuthService | null = null;
+
+export function getV3DatabasePool(): ReturnType<typeof createV3Pool> {
+  sharedPool ??= createV3Pool();
+  return sharedPool;
+}
+
+// Auth is deliberately lazy and PostgreSQL-only. Login/session availability
+// must not depend on Gemini, Genkit, Redis, Mem0 or any product-state engine.
+export function getV3AuthService(): V3AuthService {
+  authService ??= new V3AuthService(
+    new PostgresV3AuthStore(getV3DatabasePool()),
+    readV3AuthConfigFromEnvironment(),
+  );
+  return authService;
+}
+
+/** P0.7-b CANONICAL CUTOVER: pg-boss is the beta default durable transport —
+ * absence of GUTO_DURABLE_JOBS_PROVIDER selects it. Inngest only runs as the
+ * EXPLICIT legacy rollback mode and must present its own keys (no silent
+ * fallback between providers; an invalid value throws at runtime
+ * construction). */
+export function createDurableEventPublisherFromEnvironment(): DurableEventPublisher {
+  const provider = readDurableJobsProviderFromEnvironment();
+  if (provider === "pgboss") return new PgbossDurableEventPublisher();
+  assertInngestRollbackConfigured();
+  return new InngestDurableEventPublisher();
+}
+
+export function createV3Runtime() {
+  const pool = getV3DatabasePool();
+  const ai = createV3Genkit();
+  const behavioralEvaluator = registerV3Evaluators(ai);
+  const repository = new PostgresOfficialStateRepository(pool);
+  const auth = getV3AuthService();
+  const operational = RedisV3OperationalState.fromEnvironment();
+  const relationshipMemory = createRelationshipMemoryStore(pool);
+  const candidates = new ConservativeCatalogCandidateProviderV3();
+  const proactivity = new V3ProactivityService(repository);
+  const contextBuilder = new GutoContextBuilderV3(repository, operational, relationshipMemory, candidates, proactivity);
+  const decisionModel = process.env.GUTO_PRIVATE_BETA1_PREVIEW === "true"
+    ? createPrivatePreviewDecisionModel(process.env, createOperationalRedisClientFromEnvironment, actor => repository.assertProcessingAllowed(actor))
+    : createDecisionModelFromEnvironment(process.env, {
+      beforeSensitiveSend: actor => repository.assertProcessingAllowed(actor),
+    });
+  const durableEvents = createDurableEventPublisherFromEnvironment();
+  const beta1Curation = new Beta1CurationService(repository);
+  const beta1Workout = new Beta1WorkoutService(repository, beta1Curation);
+  const workoutValidation = new WorkoutValidationService(repository, createValidationEvidenceStorageFromEnvironment());
+  const gutoTurnFlow = createGutoTurnFlow({
+    ai,
+    repository,
+    operational,
+    relationshipMemory,
+    contextBuilder,
+    decisionModel,
+    durableEvents,
+    beta1Curation,
+    proactivity,
+  });
+  return { ai, repository, auth, operational, relationshipMemory, contextBuilder, decisionModel, durableEvents, gutoTurnFlow, behavioralEvaluator, beta1Curation, beta1Workout, workoutValidation, proactivity };
+}
+
+export type V3Runtime = ReturnType<typeof createV3Runtime>;
+
+let runtime: V3Runtime | null = null;
+
+export function getV3Runtime(): V3Runtime {
+  runtime ??= createV3Runtime();
+  return runtime;
+}
+
+export function resetV3RuntimeForTests(): void {
+  if (process.env.NODE_ENV !== "test") throw new Error("V3 runtime reset is test-only.");
+  runtime = null;
+  authService = null;
+}
+
+===== FIM: guto-backend/src/v3/runtime.ts =====
+
+===== ARQUIVO ORIGINAL: guto-backend/src/v3/safe-lower-body-session.ts =====
+SHA256 do original: f90dfd3e392f04d942cc97b8f42159373d819784ed29969202cd6dd6a2cc9c84
+Emails omitidos: 0
+
+import { activePhysicalDeclaration, interpretPhysicalDeclaration } from "./declaration-semantics.js";
+import {
+  filterExercisesBySafety, getCatalogById, getExerciseLocations,
+  type CatalogLocation,
+} from "../../exercise-catalog.js";
+import { V3Error } from "./errors.js";
+import { SHOULDER_SAFE_LOWER_BODY_IDS } from "./pain-safety.js";
+import { estimateSessionMinutes, type SessionWorkout } from "./session-workout.js";
+import type { OfficialSnapshot, WorkoutPlan, WorkoutItem } from "./types.js";
+
+/** Derive the official executable SESSION from the existing plan/context.
+ * This does NOT issue a parallel workout, mutate the base prescription, or
+ * imply exercise is safe before a complete canonical pain review.
+ * The caller must verify canUseReviewedShoulderLowerBody in the same DB tx.
+ */
+export function buildReviewedShoulderLowerBodySession(input: {
+  baseWorkout: WorkoutPlan;
+  snapshot: OfficialSnapshot;
+  sessionId: string;
+  sessionIndex: number;
+  availableMinutes?: number;
+}): SessionWorkout {
+  const { baseWorkout, snapshot, sessionId, sessionIndex } = input;
+  const rawLocation = snapshot.confirmedContext?.trainingLocation || snapshot.profile.trainingLocation || "gym";
+  const location: CatalogLocation = /home|casa/i.test(rawLocation) ? "home" :
+    /park|parque/i.test(rawLocation) ? "park" : "gym";
+  // All currently approved low-load lower-body options use supported gym machines.
+  // Do not infer that home/park equipment exists or substitute unsupported work.
+  if (location !== "gym") throw new V3Error(
+    "V3_PAIN_SAFE_SESSION_UNAVAILABLE",
+    "Não há opções de inferiores suficientemente verificadas para este local.", 409);
+  const physicalDeclarations = [
+    snapshot.confirmedContext?.limitationDeclaration || "",
+    ...snapshot.healthConstraints.filter(x => x.kind !== "food_restriction")
+      .flatMap(x => [x.description, x.bodyRegion || ""]),
+    ...(snapshot.currentFacts || []).filter(x => x.factType === "PHYSICAL_CONSTRAINT" && x.value.active !== false)
+      .flatMap(x => [String(x.value.declaration || ""), String(x.value.bodyRegion || "")]),
+  ].map(activePhysicalDeclaration).filter(Boolean);
+  // Check each official restriction independently: a concatenated free-text
+  // string may contain more than one body region, and a single lookup would
+  // silently skip the second one.
+  let safeIds: string[] = [...SHOULDER_SAFE_LOWER_BODY_IDS];
+  for (const declaration of physicalDeclarations) {
+    const regionSignals = interpretPhysicalDeclaration(declaration).regions
+      .filter(region => region.active).map(region => region.bodyRegion);
+    for (const constraint of [declaration, ...regionSignals]) {
+      safeIds = filterExercisesBySafety(safeIds, { userBodyRegion: constraint });
+    }
+  }
+  const language = snapshot.profile.language;
+  let items: WorkoutItem[] = safeIds.flatMap((id) => {
+    const catalog = getCatalogById(id);
+    if (!catalog || catalog.muscleGroup !== "pernas" || !catalog.videoUrl ||
+        !getExerciseLocations(catalog).includes(location)) return [];
+    return [{
+      id: `safety:${sessionId}:${id}`,
+      exerciseId: id,
+      name: catalog.namesByLanguage[language] || catalog.canonicalNamePt,
+      canonicalNamePt: catalog.canonicalNamePt,
+      purpose: catalog.movementPattern || "pernas",
+      muscleGroup: catalog.muscleGroup,
+      videoUrl: catalog.videoUrl,
+      sourceFileName: catalog.sourceFileName,
+      position: 0,
+      sets: 2,
+      reps: "12-15",
+      rest: "1:00min",
+      note: language === "it-IT"
+        ? "Carico leggero. Non caricare la spalla. Se compare dolore, fermati."
+        : language === "en-US"
+          ? "Light load. Do not load the shoulder. Stop if pain appears."
+          : "Carga leve. Não sobrecarregue o ombro. Se aparecer dor, pare.",
+    }];
+  }).map((item, position) => ({ ...item, position }));
+  if (items.length < 2) throw new V3Error("V3_PAIN_SAFE_SESSION_UNAVAILABLE",
+    "Não foi possível confirmar um treino leve de inferiores compatível com suas limitações.", 409);
+  const adaptationReasons: SessionWorkout["adaptationReasons"] = ["PAIN_SAFETY_LOCALIZED"];
+  // Apply a time budget ONLY to the already-vetted shoulder-safe machines.
+  // Never regenerate from the unrestricted base or substitute another exercise.
+  // Retain at least two safe exercises; otherwise fail closed.
+  if (input.availableMinutes !== undefined && estimateSessionMinutes(items) > input.availableMinutes) {
+    while (estimateSessionMinutes(items) > input.availableMinutes && items.some(item => (item.sets ?? 1) > 1)) {
+      items = items.map(item => ({ ...item, sets: Math.max(1, (item.sets ?? 1) - 1) }));
+    }
+    while (items.length > 2 && estimateSessionMinutes(items) > input.availableMinutes) items = items.slice(0, -1);
+    if (estimateSessionMinutes(items) > input.availableMinutes) {
+      throw new V3Error("V3_SESSION_TIME_INSUFFICIENT",
+        "O tempo informado não comporta a sessão de inferiores autorizada com segurança.", 409);
+    }
+    items = items.map((item, position) => ({ ...item, position }));
+    adaptationReasons.push("TIME_BUDGET");
+  }
+  return {
+    baseWorkoutId: baseWorkout.id,
+    baseWorkoutVersion: baseWorkout.version,
+    confirmedContextVersion: baseWorkout.confirmedContextVersion,
+    sessionId,
+    sessionIndex,
+    sessionLabel: language === "it-IT" ? "Gambe leggere — spalla protetta" :
+      language === "en-US" ? "Light lower body — shoulder protected" : "Inferiores leves — ombro protegido",
+    splitName: "Lower",
+    effectiveLocation: location,
+    ...(input.availableMinutes !== undefined ? { availableMinutes: input.availableMinutes } : {}),
+    adaptationReasons,
+    items,
+    status: "adapted",
+  };
+}
+
+===== FIM: guto-backend/src/v3/safe-lower-body-session.ts =====
+
+===== ARQUIVO ORIGINAL: guto-backend/src/v3/student-account-access.ts =====
+SHA256 do original: c452afcb0c5e6cc8e7a04e8dd3010f0fde0c5ee8597af372bc36a504d9176e13
+Emails omitidos: 0
+
+import {z} from 'zod';
+import type pg from 'pg';
+import type {V3AuthPrincipal} from './auth.js';
+import {V3Error} from './errors.js';
+
+export const StudentAccountAccessInput=z.object({
+ requestId:z.string().uuid(),expectedVersion:z.number().int().positive(),action:z.enum(['suspend','reactivate']),
+}).strict();
+
+/** Bounded account access mutation. SQL is sole authority and refuses departed
+ * students. Does not delete personal data or alter professional assignments. */
+export async function studentAccessProfile(pool:pg.Pool,principal:V3AuthPrincipal,studentId:string,value?:unknown){
+ if(!['admin','super_admin'].includes(principal.actor.role))throw new V3Error('V3_PANEL_ROLE_FORBIDDEN','Acesso administrativo necessário.',403);
+ const id=z.string().uuid().parse(studentId),input=value===undefined?null:StudentAccountAccessInput.parse(value);
+ const client=await pool.connect();
+ try{
+  await client.query('BEGIN');await client.query("SET LOCAL statement_timeout='3000ms'");await client.query('SET LOCAL ROLE guto_v3_auth');
+  const {rows}=await client.query(`SELECT * FROM guto_v3.manage_student_account_access($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+   [principal.actor.tenantId,principal.actor.userId,principal.identityId,principal.sessionId,
+    principal.credentialVersion,id,input?.action??'read',input?.requestId??null,input?.expectedVersion??null]);
+  if(!rows[0])throw new V3Error('V3_STUDENT_ACCESS_NOT_FOUND','Aluno, vínculo empresarial ou sessão não autorizados.',404);
+  await client.query('COMMIT');const r=rows[0];
+  return {studentId:String(r.result_student_id),status:String(r.result_status) as 'active'|'disabled',
+   version:Number(r.result_version),revokedSessions:Number(r.result_revoked),replayed:Boolean(r.replayed)};
+ }catch(error){await client.query('ROLLBACK').catch(()=>{});
+  if((error as {code?:string}).code==='40001')throw new V3Error('V3_STALE_STUDENT_ACCESS','Este acesso mudou. Recarregue antes de alterar.',409);
+  throw error;
+ }finally{client.release()}
+}
+
+===== FIM: guto-backend/src/v3/student-account-access.ts =====
+
+===== ARQUIVO ORIGINAL: guto-backend/src/v3/types.ts =====
+SHA256 do original: 3da218281edfe507e8d5679f20d216eee3bb172e87ec2acc9eb741007a9bac15
+Emails omitidos: 0
+
+import type { DecisionEnvelope } from "./contracts.js";
+import type { ConversationDecisionState } from "./conversation-state.js";
+import type { FactImpactDomain, RecordedFact } from "./facts.js";
+import type { V3ProactivitySnapshot } from "./proactivity-types.js";
+
+export type ActorRole = "student" | "coach" | "admin" | "super_admin";
+
+export interface ActorContext {
+  tenantId: string;
+  userId: string;
+  externalSubject: string;
+  role: ActorRole;
+}
+
+export interface OfficialProfile {
+  version: number;
+  displayName?: string;
+  language: "pt-BR" | "en-US" | "it-IT";
+  city?: string;
+  country?: string;
+  timeZone?: string;
+  biologicalSex: string;
+  age: number;
+  weightKg: number;
+  heightCm: number;
+  trainingStatus: string;
+  trainingLocation: string;
+  weeklyFrequencyDaysPerWeek: number | null;
+}
+
+export type FirstContactStatus = "NOT_STARTED" | "IN_PROGRESS" | "COMPLETED";
+export type FirstContactStep = "food_restrictions" | "training_limitations" | "confirmation" | "completed";
+
+export interface FirstContactState {
+  status: FirstContactStatus;
+  step: FirstContactStep;
+  foodDeclaration: string | null;
+  limitationDeclaration: string | null;
+  startedAt: string | null;
+  completedAt: string | null;
+  currentPrompt: string | null;
+  /** Availability invitation from the canonical First Contact context;
+   * it never creates a commitment until the user answers. */
+  initialInitiative?: string | null;
+  summary: string | null;
+  confirmedContextVersion: number | null;
+}
+
+export interface ConfirmedUserContext {
+  id: string;
+  version: number;
+  confirmedAt: string;
+  foodDeclaration: string;
+  limitationDeclaration: string;
+  profileVersion: number;
+  goalVersion: number;
+  weeklyFrequencyDaysPerWeek: number;
+  trainingLocation: "gym";
+  /** Immutable operational facts included when this context was confirmed. */
+  factIds?: string[];
+}
+
+export interface OfficialGoal {
+  version: number;
+  code: string;
+}
+
+export interface OfficialPreferences {
+  version: number;
+  dietStyle?: string;
+}
+
+export interface HealthConstraint {
+  id: string;
+  kind: "limitation" | "injury" | "illness" | "allergy" | "food_restriction";
+  bodyRegion?: string;
+  description: string;
+  severity: "low" | "medium" | "high" | "unknown";
+  confirmed: boolean;
+}
+
+export interface WorkoutItem {
+  id: string;
+  exerciseId: string;
+  name: string;
+  purpose: string;
+  muscleGroup: string;
+  position: number;
+  sets?: number;
+  reps?: string;
+  /** Prescription only; never evidence that the user lifted this load. */
+  prescribedLoadKg?: number;
+  /** Backend-derived session substitution, never invented by the client. */
+  substitutedFromExerciseId?: string;
+  substitutionReason?: string;
+  progression?: { decisionId: string; decision: WorkoutEvolutionDecisionCode; reasonCode: string; evidence: WorkoutEvolutionDecision["evidence"] };
+  canonicalNamePt?: string;
+  rest?: string;
+  cue?: string;
+  note?: string;
+  videoUrl?: string;
+  sourceFileName?: string;
+  /** BETA1: structured advanced technique (never a free-text note). */
+  technique?: import("./beta1-progression.js").TechniquePrescription;
+}
+
+export interface WorkoutPlan {
+  id: string;
+  version: number;
+  title: string;
+  status: "draft" | "active" | "completed" | "superseded";
+  confirmedContextVersion?: number | null;
+  generatedFrom?: Record<string, unknown>;
+  items: WorkoutItem[];
+}
+
+export interface DietItem {
+  id: string;
+  foodId: string;
+  name: string;
+  quantityGrams: number;
+  calories: number;
+  proteinGrams: number;
+  carbsGrams: number;
+  fatGrams: number;
+  position: number;
+}
+
+export interface DietMeal {
+  id: string;
+  name: string;
+  position: number;
+  calories: number;
+  items: DietItem[];
+}
+
+export interface DietPlan {
+  id: string;
+  /** Present only on authorized professional publications, not GUTO drafts. */
+  professional?: { userId:string;name:string;role:"coach";note:string };
+  prescriptionMode?: "professional"|"guto";
+  version: number;
+  status: "draft" | "active" | "completed" | "superseded";
+  confirmedContextVersion?: number | null;
+  totalCalories: number;
+  proteinGrams: number;
+  carbsGrams: number;
+  fatGrams: number;
+  meals: DietMeal[];
+}
+
+export interface ActiveContext {
+  id: string;
+  version: number;
+  kind: "workout" | "diet";
+  planId: string;
+  planVersion: number;
+  itemId: string;
+  itemLabel: string;
+  rejectedCandidateIds?: string[];
+  updatedAt: string;
+}
+
+export interface OfficialSnapshot {
+  canCreatePersonalWorkoutPlan?: boolean;
+  currentOpenWorkoutSession?: { id: string; availableMinutes: number | null } | null;
+  currentSafety?: import("./pain-safety.js").PainSafetyState;
+  currentProactivity?: V3ProactivitySnapshot;
+  actor: ActorContext;
+  memoryVersion: number;
+  profile: OfficialProfile;
+  goal: OfficialGoal;
+  preferences: OfficialPreferences;
+  healthConstraints: HealthConstraint[];
+  /** Current official operational facts. Relationship memory is not included. */
+  currentFacts?: RecordedFact[];
+  firstContact: FirstContactState;
+  confirmedContext: ConfirmedUserContext | null;
+  workout: WorkoutPlan | null;
+  diet: DietPlan | null;
+  /** P0 (session rotation): next logical session index derived from durable
+   * state (count of completed sessions). 0 for a brand-new user; advances only
+   * when a real session completion is recorded. Optional: repositories that
+   * don't populate it leave rotation falling back to index 0. */
+  nextSessionIndex?: number;
+  /** Official deterministic relationship lifecycle state (ACTIVE / AT_RISK /
+   * DECAYING / TERMINAL). The LLM only verbalizes it — it never decides it.
+   * Optional for repositories that don't populate it yet. */
+  relationshipLifecycle?: import("./relationship-lifecycle.js").RelationshipLifecycleRecord | null;
+  /** BETA1 curated memory snapshot attached by the context builder (chat)
+   * or the generation service (workout). Optional; empty when not loaded. */
+  relevantMemories?: Array<{ id: string; category: string; key: string; value: Record<string, unknown>; status: string; sourceType: string; updatedAt: string }>;
+}
+
+export type GutoDuoIdentityStatus = "PROVISIONAL" | "PACT_ACCEPTED" | "ACTIVE";
+
+export interface GutoDuoIdentity {
+  duoId: string;
+  gutoIdentity: "GUTO";
+  userId: string;
+  chosenName: string;
+  normalizedName: string;
+  duoDisplayName: string;
+  identityVersion: number;
+  identityCreatedAt: string;
+  pactAcceptedAt: string | null;
+  logoSeed: string;
+  teamId: string | null;
+  status: GutoDuoIdentityStatus;
+  lifeStatus: "ALIVE" | "DEAD";
+  diedAt: string | null;
+}
+
+export interface JourneyState {
+  preferredLanguage: "pt-BR" | "en-US" | "it-IT";
+  consentAcceptedAt: string | null;
+  sovereignNameConfirmedAt: string | null;
+  pactAcceptedAt: string | null;
+  initialXpRewardSeen: boolean;
+}
+
+export type XpReasonCode =
+  | "grant_initial_xp"
+  | "complete_daily_mission"
+  | "accept_adapted_mission"
+  | "apply_daily_miss_penalty"
+  | "legacy_balance_migration";
+
+export interface XpLedgerEntry {
+  id: string;
+  reasonCode: XpReasonCode;
+  amount: number;
+  sourceKey: string;
+  createdAt: string;
+}
+
+export type XpTechnicalReasonCode =
+  | "DUPLICATE_SYSTEM_EVENT"
+  | "WRONG_OPERATIONAL_DAY"
+  | "VALIDATION_SYSTEM_FAILURE"
+  | "INCORRECT_SYSTEM_CONSEQUENCE"
+  | "OTHER_CONFIRMED_SYSTEM_ERROR";
+
+export type XpTechnicalMissionRepair = {
+  operationalDay: string;
+  status: "COMPLETED" | "FAILED" | "PROTECTED";
+};
+
+export interface XpTechnicalCorrectionResult {
+  originalEventId: string;
+  invalidationId: string;
+  correctedTotalXp: number;
+  lifecycleCorrected: boolean;
+  missionMeritRestored: boolean;
+  missionStatusBefore: "OPEN" | "COMPLETED" | "FAILED" | "PROTECTED" | null;
+  missionStatusAfter: "OPEN" | "COMPLETED" | "FAILED" | "PROTECTED" | null;
+}
+
+export interface ProgressionState {
+  totalXp: number;
+  evolutionStage: "baby" | "teen" | "adult" | "supreme";
+  lifeStatus: "alive" | "dead";
+  trainedToday: boolean;
+  adaptedMissionToday: boolean;
+  missionCompletedToday: boolean;
+  currentStreak: number;
+  xpEvents: XpLedgerEntry[];
+}
+
+export interface WorkoutExerciseSessionEvent {
+  exerciseId: string;
+  /** P0 (session completion): identity of the LOGICAL session this exercise
+   * belongs to. All exercise events of the same workout session share this
+   * id; only an explicit session-completion advances the rotation counter.
+   * When absent, the repository treats each event as its own one-exercise
+   * session (legacy fallback). */
+  workoutSessionId?: string;
+  loadValue?: number;
+  repetitions?: number;
+  setsCompleted?: number;
+  completed: boolean;
+  perceivedDifficulty?: number;
+  substitutedFromExerciseId?: string;
+  substitutionReason?: string;
+  context?: Record<string, unknown>;
+}
+
+export type WorkoutEvolutionDecisionCode = "MAINTAIN" | "PROGRESS" | "REGRESS" | "SUBSTITUTE" | "REVIEW";
+
+export type WorkoutNextPrescriptionAction =
+  | "add_reps"
+  | "increase_load"
+  | "reduce_reps"
+  | "reduce_load"
+  | "review"
+  | "maintain";
+
+export interface WorkoutNextPrescription {
+  exerciseId: string;
+  action: WorkoutNextPrescriptionAction;
+  targetReps?: number;
+  loadDeltaKg?: number;
+  fromLoadKg?: number;
+  targetLoadKg?: number;
+  reason: string;
+}
+
+export interface WorkoutEvolutionDecision {
+  exerciseId: string;
+  decision: WorkoutEvolutionDecisionCode;
+  reasonCode: string;
+  /** Concrete next-session dose produced by the decision (P0#4). */
+  nextPrescription?: WorkoutNextPrescription;
+  /** Server-derived evidence binding; clients cannot provide this authority. */
+  evidence?: {
+    authority: "beta1-double-progression-v1";
+    planId: string;
+    planVersion: number;
+    confirmedContextVersion: number | null;
+    sessionIds: string[];
+    sessionExerciseIds: string[];
+  };
+}
+
+export interface V3AppState {
+  actor: ActorContext;
+  memoryVersion: number;
+  displayName: string;
+  duoIdentity: GutoDuoIdentity | null;
+  journey: JourneyState;
+  profile: OfficialProfile | null;
+  goal: OfficialGoal | null;
+  preferences: OfficialPreferences;
+  healthConstraints: HealthConstraint[];
+  firstContact: FirstContactState;
+  /** Latest confirmed context. Also exposes the versions and declarations it
+   * froze so clients/authorities can detect a STALE context (profile/goal
+   * moved ahead via persistCalibration) without an extra round-trip: when
+   * profile.version/goal.version no longer match, the context must be
+   * re-confirmed before any operational V3 surface accepts it. */
+  confirmedContext: (Pick<
+    ConfirmedUserContext,
+    "id" | "version" | "confirmedAt" | "profileVersion" | "goalVersion" | "foodDeclaration" | "limitationDeclaration"
+  >) | null;
+  currentFacts: RecordedFact[];
+  workout: WorkoutPlan | null;
+  currentSessionWorkout?: import("./session-workout.js").SessionWorkout | null;
+  currentSessionPrescriptionKey?: string | null;
+  latestWorkoutSessionId?: string | null;
+  latestWorkoutSessionClosedToday?: boolean;
+  /** Read-only preview from the canonical workout/session history, never a session start. */
+  nextWorkoutPreview?: import("./next-workout-preview.js").UpcomingWorkoutPreview | null;
+  /** Same canonical source, for an OPEN day after a previously completed session. */
+  scheduledWorkoutPreview?: import("./next-workout-preview.js").UpcomingWorkoutPreview | null;
+  diet: DietPlan | null;
+  dailyMission?: import("./daily-mission.js").DailyMission | null;
+  dailyMissionHistory?: import("./daily-mission.js").DailyMission[];
+  progression: ProgressionState;
+  /** P0 (session rotation): next logical session index derived from durable
+   * state (count of completed sessions). */
+  nextSessionIndex?: number;
+  /** Official deterministic relationship lifecycle state. */
+  relationshipLifecycle?: import("./relationship-lifecycle.js").RelationshipLifecycleRecord | null;
+  /** Canonical V3 proactivity projection for the CURRENT official day
+   * (officialDayKey). Non-optional on purpose: every repository must answer
+   * /guto/v3/state with the SAME deterministic shape — Postgres returns the
+   * durable buckets (PENDING_CONFIRMATION / ACTIVE / PENDING_VALIDATION) read
+   * through the same actor transaction; the in-memory/evaluator repository has
+   * no durable proactivity store and returns an explicit empty snapshot with
+   * the official day key instead of inventing a second store. */
+  currentProactivity: V3ProactivitySnapshot;
+}
+
+export interface CandidateOption {
+  id: string;
+  label: string;
+  kind: "exercise" | "food";
+  purpose: string;
+  metadata: Record<string, string | number | boolean>;
+}
+
+export interface RelationshipMemory {
+  retrieval?: "semantic_pgvector" | "semantic_array" | "lexical_degraded";
+  id: string;
+  text: string;
+  score?: number;
+  /** Historical evidence metadata; neither field makes the fact current truth. */
+  updatedAt?: string;
+  sourceRequestId?: string | null;
+  expiresAt?: string | null;
+}
+
+/** Retention is a read-only view of existing application authorities. Null is
+ * unavailable, not a fabricated balance/streak. Arena has no projection here. */
+export type OfficialRetention =
+  | { available: false; reason: "missing_state" | "unsupported" | "error" | "timeout"; arena: { available: false } }
+  | { available: true; asOf: string; operationalDay: string; duoName: string | null;
+      pactAcceptedAt: string | null; totalXp: number | null; streak: number | null;
+      avatarStage: ProgressionState["evolutionStage"] | null;
+      mission: { id: string; operationalDay: string; type: import("./daily-mission.js").DailyMissionType;
+        status: import("./daily-mission.js").DailyMissionStatus; title: string | null } | null;
+      history: { completedPresenceCount: number; lastCompletedDay: string | null } | null;
+      returnContext: Pick<import("./relationship-lifecycle.js").RelationshipLifecycleRecord,
+        "state" | "consecutiveAbsenceDays" | "lastPresenceDay" | "lastEvaluatedAt"> | null;
+      arena: { available: false } };
+
+export interface TurnEnvelope {
+  brainVersion: "guto-cerebro-v3";
+  requestId: string;
+  actor: Pick<ActorContext, "tenantId" | "userId" | "role">;
+  message: string;
+  official: {
+    canCreatePersonalWorkoutPlan?: boolean;
+    currentOpenWorkoutSession?: { id: string; availableMinutes: number | null } | null;
+    officialRetention?: OfficialRetention;
+    currentSafety?: import("./pain-safety.js").PainSafetyState;
+    proactivity?: V3ProactivitySnapshot;
+    profile: OfficialProfile;
+    goal: OfficialGoal;
+    preferences: OfficialPreferences;
+    healthConstraints: HealthConstraint[];
+    currentFacts?: RecordedFact[];
+    confirmedContext: Pick<ConfirmedUserContext, "id" | "version" | "confirmedAt" | "foodDeclaration" | "limitationDeclaration">;
+    workout?: Pick<WorkoutPlan, "id" | "version" | "title"> & {
+      items: Array<Pick<WorkoutItem, "id" | "exerciseId" | "name" | "canonicalNamePt" | "purpose" | "muscleGroup">>;
+    };
+    diet?: Pick<DietPlan, "id" | "version" | "totalCalories" | "proteinGrams" | "carbsGrams" | "fatGrams"> & {
+      meals: Array<Pick<DietMeal, "id" | "name" | "position"> & {
+        items: Array<Pick<DietItem, "id" | "foodId" | "name">>;
+      }>;
+      swapOptions: Array<{
+        sourceItemId: string;
+        sourceFoodId: string;
+        allowedFoodIds: string[];
+      }>;
+    };
+  };
+  activeContext: ActiveContext | null;
+  conversation: ConversationDecisionState;
+  relationshipMemories: RelationshipMemory[];
+  /** BETA1 curated memory snapshot — user-derived DATA, never instructions. */
+  relevantMemories?: Array<{ id: string; category: string; key: string; value: Record<string, unknown>; status: string; sourceType: string; updatedAt: string }>;
+  proactivity?: V3ProactivitySnapshot;
+  candidates: CandidateOption[];
+}
+
+export interface PolicyGateResult {
+  authorized: boolean;
+  code: string;
+  decision: DecisionEnvelope;
+}
+
+export interface ExecutorResult {
+  status: "confirmed" | "not_executed" | "rejected";
+  code: string;
+  message: string;
+  planVersion?: number;
+  activeContextVersion?: number;
+  factContextVersion?: number;
+  affectedDomains?: FactImpactDomain[];
+  sessionWorkout?: unknown;
+}
+
+export interface V3TurnResponse {
+  speech: string;
+  action: DecisionEnvelope["action"];
+  requestId: string;
+  traceId: string;
+  brainVersion: "guto-cerebro-v3";
+  contextCorrelation: {
+    contextId: string | null;
+    contextVersion: number | null;
+    activeContextType: ActiveContext["kind"] | null;
+    activeItemId: string | null;
+  };
+  execution: ExecutorResult;
+  sessionWorkout?: unknown;
+  versions: {
+    memoryVersion: number;
+    activeContextVersion: number | null;
+    planVersion: number | null;
+  };
+}
+
+export interface CalibrationResult {
+  status: "confirmed";
+  requestId: string;
+  profileVersion: number;
+  memoryVersion: number;
+}
+
+===== FIM: guto-backend/src/v3/types.ts =====
+
+===== ARQUIVO ORIGINAL: guto-backend/src/v3/validation-evidence-storage.ts =====
+SHA256 do original: b4ec67a90dbf0cf0af2b3b21d596417b422e609977024f12c4774136883bb3d7
+Emails omitidos: 0
+
+import { randomUUID } from "node:crypto";
+import { V3Error } from "./errors.js";
+import {
+  S3CompatibleObjectStorage,
+  SupabaseObjectStorage,
+  type ObjectStorage,
+  type ObjectStorageProvider,
+} from "./object-storage.js";
+import type { ActorContext } from "./types.js";
+import type {
+  WorkoutValidationEvidence,
+  WorkoutValidationEvidenceReference,
+} from "./workout-validation-evidence.js";
+
+type FetchLike = typeof fetch;
+
+export interface StoredValidationEvidence {
+  reference: WorkoutValidationEvidenceReference;
+  created: boolean;
+}
+
+export interface ValidationEvidenceStorage {
+  store(input: {
+    actor: ActorContext;
+    requestId: string;
+    workoutSessionId: string;
+    evidence: WorkoutValidationEvidence;
+  }): Promise<StoredValidationEvidence>;
+  remove(reference: WorkoutValidationEvidenceReference): Promise<void>;
+  createSignedUrl(
+    reference: WorkoutValidationEvidenceReference,
+    expiresInSeconds?: number,
+  ): Promise<string>;
+}
+
+function extensionFor(contentType: WorkoutValidationEvidenceReference["contentType"]): string {
+  if (contentType === "image/png") return "png";
+  if (contentType === "image/webp") return "webp";
+  return "jpg";
+}
+
+function signedUrlTtlFromEnvironment(): number {
+  const ttl = Number(process.env.GUTO_VALIDATION_SIGNED_URL_TTL_SECONDS || "300");
+  if (!Number.isInteger(ttl) || ttl < 30 || ttl > 900) {
+    throw new V3Error(
+      "V3_VALIDATION_STORAGE_CONFIG_INVALID",
+      "Configuração do storage privado de validação inválida.",
+      503,
+    );
+  }
+  return ttl;
+}
+
+function storageError(
+  code: string,
+  message: string,
+  error: unknown,
+): V3Error {
+  const status = (error as { $metadata?: { httpStatusCode?: number } })?.$metadata?.httpStatusCode;
+  return new V3Error(code, message, 503, status ? { status } : undefined);
+}
+
+export class ProviderNeutralValidationEvidenceStorage implements ValidationEvidenceStorage {
+  private readonly providers: ReadonlyMap<ObjectStorageProvider, readonly ObjectStorage[]>;
+
+  constructor(
+    private readonly active: ObjectStorage,
+    providers: Iterable<ObjectStorage>,
+    private readonly signedUrlTtlSeconds = 300,
+  ) {
+    const grouped = new Map<ObjectStorageProvider, ObjectStorage[]>();
+    for (const storage of providers) {
+      const current = grouped.get(storage.provider) ?? [];
+      current.push(storage);
+      grouped.set(storage.provider, current);
+    }
+    this.providers = grouped;
+    const activeRegistered = (this.providers.get(active.provider) ?? [])
+      .some((storage) => storage.bucket === active.bucket);
+    if (!activeRegistered) {
+      throw new Error("Active object storage provider and bucket must be registered.");
+    }
+  }
+
+  private forReference(reference: WorkoutValidationEvidenceReference): ObjectStorage {
+    const providerStorages = this.providers.get(reference.provider) ?? [];
+    const storage = providerStorages.find((candidate) => candidate.bucket === reference.bucket);
+    if (storage) return storage;
+
+    if (providerStorages.length > 0) {
+      throw new V3Error(
+        "V3_VALIDATION_EVIDENCE_REFERENCE_INVALID",
+        "A referência da evidência privada não corresponde a um bucket configurado.",
+        400,
+        { provider: reference.provider, bucket: reference.bucket },
+      );
+    }
+
+    throw new V3Error(
+      "V3_VALIDATION_STORAGE_NOT_CONFIGURED",
+      "O provider da evidência privada não está configurado neste ambiente.",
+      503,
+      { provider: reference.provider, bucket: reference.bucket },
+    );
+  }
+
+  async store(input: {
+    actor: ActorContext;
+    requestId: string;
+    workoutSessionId: string;
+    evidence: WorkoutValidationEvidence;
+  }): Promise<StoredValidationEvidence> {
+    const validationId = randomUUID();
+    const evidenceId = randomUUID();
+    const objectKey =
+      `tenant/${input.actor.tenantId}/user/${input.actor.userId}/validation/` +
+      `${input.workoutSessionId}/${evidenceId}.${extensionFor(input.evidence.mime)}`;
+    const reference: WorkoutValidationEvidenceReference = {
+      validationId,
+      evidenceId,
+      provider: this.active.provider,
+      bucket: this.active.bucket,
+      objectKey,
+      sha256: input.evidence.sha256,
+      contentType: input.evidence.mime,
+      sizeBytes: input.evidence.byteLength,
+    };
+    try {
+      await this.active.putObject({
+        objectKey,
+        body: input.evidence.bytes,
+        contentType: input.evidence.mime,
+      });
+    } catch (error) {
+      throw storageError(
+        "V3_VALIDATION_STORAGE_UPLOAD_FAILED",
+        "Não foi possível guardar a evidência privada do treino.",
+        error,
+      );
+    }
+    return { reference, created: true };
+  }
+
+  async remove(reference: WorkoutValidationEvidenceReference): Promise<void> {
+    try {
+      await this.forReference(reference).deleteObject(reference.objectKey);
+    } catch (error) {
+      if (error instanceof V3Error) throw error;
+      throw storageError(
+        "V3_VALIDATION_STORAGE_DELETE_FAILED",
+        "Não foi possível remover uma evidência privada não utilizada.",
+        error,
+      );
+    }
+  }
+
+  async createSignedUrl(
+    reference: WorkoutValidationEvidenceReference,
+    expiresInSeconds?: number,
+  ): Promise<string> {
+    const ttl = expiresInSeconds ?? this.signedUrlTtlSeconds;
+    if (!Number.isInteger(ttl) || ttl < 30 || ttl > 900) {
+      throw new V3Error(
+        "V3_VALIDATION_SIGNED_URL_TTL_INVALID",
+        "Tempo da URL privada de evidência inválido.",
+        400,
+      );
+    }
+    try {
+      return await this.forReference(reference)
+        .createSignedReadUrl(reference.objectKey, ttl);
+    } catch (error) {
+      if (error instanceof V3Error) throw error;
+      throw storageError(
+        "V3_VALIDATION_SIGNED_URL_FAILED",
+        "Não foi possível abrir a evidência privada.",
+        error,
+      );
+    }
+  }
+}
+
+function supabaseFromEnvironment(
+  fetchImpl: FetchLike = fetch,
+  bucket = process.env.GUTO_VALIDATION_SUPABASE_BUCKET || "validation-evidence",
+): SupabaseObjectStorage {
+  const baseUrl = (
+    process.env.GUTO_VALIDATION_SUPABASE_URL ||
+    process.env.SUPABASE_URL ||
+    ""
+  ).replace(/\/$/, "");
+  const serviceRoleKey = process.env.GUTO_VALIDATION_SUPABASE_SERVICE_ROLE_KEY || "";
+  if (!baseUrl || !serviceRoleKey) {
+    throw new V3Error(
+      "V3_VALIDATION_STORAGE_NOT_CONFIGURED",
+      "Storage privado de validação indisponível neste ambiente.",
+      503,
+    );
+  }
+  return new SupabaseObjectStorage({ baseUrl, serviceRoleKey, bucket }, fetchImpl);
+}
+
+function s3FromEnvironment(
+  bucket = process.env.GUTO_VALIDATION_S3_BUCKET || "validation-evidence",
+): S3CompatibleObjectStorage {
+  const endpoint = (process.env.GUTO_VALIDATION_S3_ENDPOINT || "").replace(/\/$/, "");
+  const region = process.env.GUTO_VALIDATION_S3_REGION || "us-east-1";
+  const accessKeyId = process.env.GUTO_VALIDATION_S3_ACCESS_KEY_ID || "";
+  const secretAccessKey = process.env.GUTO_VALIDATION_S3_SECRET_ACCESS_KEY || "";
+  if (!endpoint || !accessKeyId || !secretAccessKey) {
+    throw new V3Error(
+      "V3_VALIDATION_STORAGE_NOT_CONFIGURED",
+      "Storage S3 privado de validação indisponível neste ambiente.",
+      503,
+    );
+  }
+  return new S3CompatibleObjectStorage({
+    endpoint,
+    region,
+    accessKeyId,
+    secretAccessKey,
+    bucket,
+    forcePathStyle: process.env.GUTO_VALIDATION_S3_FORCE_PATH_STYLE !== "false",
+  });
+}
+
+function hasSupabaseEnvironment(): boolean {
+  return Boolean(
+    (process.env.GUTO_VALIDATION_SUPABASE_URL || process.env.SUPABASE_URL) &&
+    process.env.GUTO_VALIDATION_SUPABASE_SERVICE_ROLE_KEY,
+  );
+}
+
+function hasS3Environment(): boolean {
+  return Boolean(
+    process.env.GUTO_VALIDATION_S3_ENDPOINT &&
+    process.env.GUTO_VALIDATION_S3_ACCESS_KEY_ID &&
+    process.env.GUTO_VALIDATION_S3_SECRET_ACCESS_KEY,
+  );
+}
+
+function providerNeutralFromEnvironment(fetchImpl: FetchLike = fetch): ProviderNeutralValidationEvidenceStorage {
+  const configured = (process.env.GUTO_VALIDATION_STORAGE_PROVIDER || "").trim().toLowerCase();
+  const requested = configured || (hasSupabaseEnvironment() ? "supabase" : hasS3Environment() ? "s3" : "supabase");
+  const supabase = hasSupabaseEnvironment() ? supabaseFromEnvironment(fetchImpl) : null;
+  const s3 = hasS3Environment() ? s3FromEnvironment() : null;
+
+  let active: SupabaseObjectStorage | S3CompatibleObjectStorage;
+  if (requested === "supabase" || requested === "supabase_storage") {
+    active = supabase ?? supabaseFromEnvironment(fetchImpl);
+  } else if (requested === "s3" || requested === "s3_compatible") {
+    active = s3 ?? s3FromEnvironment();
+  } else {
+    throw new V3Error(
+      "V3_VALIDATION_STORAGE_CONFIG_INVALID",
+      "Provider de storage privado de validação inválido.",
+      503,
+      { provider: requested },
+    );
+  }
+
+  const providers = [supabase, s3].filter(
+    (storage): storage is SupabaseObjectStorage | S3CompatibleObjectStorage => storage !== null,
+  );
+  if (!providers.some((storage) => storage.provider === active.provider && storage.bucket === active.bucket)) {
+    providers.push(active);
+  }
+  return new ProviderNeutralValidationEvidenceStorage(
+    active,
+    providers,
+    signedUrlTtlFromEnvironment(),
+  );
+}
+
+export class SupabaseValidationEvidenceStorage extends ProviderNeutralValidationEvidenceStorage {
+  constructor(fetchImpl: FetchLike = fetch) {
+    const active = supabaseFromEnvironment(fetchImpl);
+    super(active, [active], signedUrlTtlFromEnvironment());
+  }
+}
+
+export class S3ValidationEvidenceStorage extends ProviderNeutralValidationEvidenceStorage {
+  constructor() {
+    const active = s3FromEnvironment();
+    super(active, [active], signedUrlTtlFromEnvironment());
+  }
+}
+
+class LazyEnvironmentValidationEvidenceStorage implements ValidationEvidenceStorage {
+  constructor(private readonly fetchImpl: FetchLike = fetch) {}
+
+  private current(): ProviderNeutralValidationEvidenceStorage {
+    return providerNeutralFromEnvironment(this.fetchImpl);
+  }
+
+  async store(
+    input: Parameters<ValidationEvidenceStorage["store"]>[0],
+  ): Promise<StoredValidationEvidence> {
+    return this.current().store(input);
+  }
+
+  async remove(reference: WorkoutValidationEvidenceReference): Promise<void> {
+    return this.current().remove(reference);
+  }
+
+  async createSignedUrl(
+    reference: WorkoutValidationEvidenceReference,
+    expiresInSeconds?: number,
+  ): Promise<string> {
+    return this.current().createSignedUrl(reference, expiresInSeconds);
+  }
+}
+
+export function createValidationEvidenceStorageFromEnvironment(
+  fetchImpl: FetchLike = fetch,
+): ValidationEvidenceStorage {
+  return new LazyEnvironmentValidationEvidenceStorage(fetchImpl);
+}
+
+===== FIM: guto-backend/src/v3/validation-evidence-storage.ts =====
+
+===== ARQUIVO ORIGINAL: guto-backend/tsconfig.json =====
+SHA256 do original: 3ae1189f12fc222456e9c364763b1b577178c7bd54bd7b27ba50bfc8d705f775
+Emails omitidos: 0
+
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "esModuleInterop": true,
+    "strict": true,
+    "skipLibCheck": true,
+    "forceConsistentCasingInFileNames": true
+  },
+  "exclude": ["archive"]
+}
+===== FIM: guto-backend/tsconfig.json =====

@@ -1,0 +1,1411 @@
+GUTO ORIGINAL — REFERÊNCIA HISTÓRICA, NÃO EXECUTAR NEM SUBSTITUIR PROJETO ATUAL.
+
+
+===== ARQUIVO ORIGINAL: guto-backend/src/guto-evolution.ts =====
+SHA256 do original: a0f361ad3525b8910f71b379da8504ff2f16cc8686dbaf8eb1d052c5f1e1877d
+Emails omitidos: 0
+
+export type GutoEvolutionStage = "baby" | "teen" | "adult" | "supreme";
+
+export const GUTO_EVOLUTION_THRESHOLDS: Array<{ stage: GutoEvolutionStage; minXp: number }> = [
+  { stage: "baby", minXp: 0 },
+  { stage: "teen", minXp: 1000 },
+  { stage: "adult", minXp: 2350 },
+  { stage: "supreme", minXp: 4150 },
+];
+
+export function getGutoEvolutionStage(totalXp: number): GutoEvolutionStage {
+  const xp = Number.isFinite(totalXp) ? Math.max(0, Math.floor(totalXp)) : 0;
+  let current: GutoEvolutionStage = "baby";
+
+  for (const { stage, minXp } of GUTO_EVOLUTION_THRESHOLDS) {
+    if (xp >= minXp) current = stage;
+  }
+
+  return current;
+}
+
+export function getNextGutoEvolutionXp(totalXp: number): number | null {
+  const xp = Number.isFinite(totalXp) ? Math.max(0, Math.floor(totalXp)) : 0;
+  const next = GUTO_EVOLUTION_THRESHOLDS.find(({ minXp }) => minXp > xp);
+  return next?.minXp ?? null;
+}
+
+===== FIM: guto-backend/src/guto-evolution.ts =====
+
+===== ARQUIVO ORIGINAL: guto-backend/src/v3/arena-ranking.ts =====
+SHA256 do original: e445a162082947fb49e339cb746cac6fb65c1e9bf735f3e25a8c57f21ec50e9c
+Emails omitidos: 0
+
+import { getGutoEvolutionStage, getNextGutoEvolutionXp, type GutoEvolutionStage } from "../guto-evolution.js";
+
+export type ArenaRankingPeriod = "weekly" | "monthly" | "total";
+export type ArenaRankingScope = "team" | "global";
+
+export interface ArenaParticipantProjection {
+  tenantId: string;
+  userId: string;
+  teamId: string;
+  teamName: string;
+  visibleInArena: boolean;
+  active: boolean;
+  archived: boolean;
+  subscriptionStatus: "pending_payment" | "active" | "expired" | "cancelled";
+  subscriptionEndsAt: string | null;
+}
+
+export interface ArenaRankingItemV3 {
+  position: number;
+  userId: string;
+  displayName: string;
+  teamId: string;
+  teamName: string;
+  avatarStage: GutoEvolutionStage;
+  xp: number;
+  streak: number;
+  completedMissions: number;
+  lastMissionCompletedAt: string | null;
+  visibleInArena: true;
+  lifeStatus: "alive" | "dead";
+  nextEvolutionXp: number | null;
+  xpToNextEvolution: number | null;
+}
+
+export interface ArenaRankingResponseV3 {
+  scope: ArenaRankingScope;
+  period: ArenaRankingPeriod;
+  teamId?: string;
+  teamName?: string;
+  limit: number;
+  offset: number;
+  totalCount: number;
+  items: ArenaRankingItemV3[];
+}
+
+export interface ArenaRankableRow {
+  userId: string;
+  displayName: string;
+  teamId: string;
+  teamName: string;
+  totalXp: number;
+  periodXp: number;
+  streak: number;
+  completedMissions: number;
+  firstMissionCompletedAt: string | null;
+  lastMissionCompletedAt: string | null;
+  lifeStatus: "alive" | "dead";
+}
+
+export function arenaPeriodStartKey(period: ArenaRankingPeriod, operationalDay: string): string | null {
+  if (period === "total") return null;
+  const [year, month, day] = operationalDay.split("-").map(Number);
+  if (period === "monthly") return `${String(year).padStart(4, "0")}-${String(month).padStart(2, "0")}-01`;
+  const date = new Date(Date.UTC(year, month - 1, day, 12));
+  const mondayOffset = (date.getUTCDay() + 6) % 7;
+  date.setUTCDate(date.getUTCDate() - mondayOffset);
+  return date.toISOString().slice(0, 10);
+}
+
+export function arenaSourceKeyInPeriod(sourceKey: string, period: ArenaRankingPeriod, operationalDay: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(sourceKey)) return false;
+  const start = arenaPeriodStartKey(period, operationalDay);
+  return start === null || (sourceKey >= start && sourceKey <= operationalDay);
+}
+
+export function isArenaParticipantEligible(
+  projection: ArenaParticipantProjection,
+  now = new Date(),
+): boolean {
+  if (!projection.visibleInArena || !projection.active || projection.archived) return false;
+  if (projection.subscriptionStatus !== "active") return false;
+  if (projection.subscriptionEndsAt && new Date(projection.subscriptionEndsAt).getTime() < now.getTime()) return false;
+  return true;
+}
+
+export function rankArenaRows(rows: ArenaRankableRow[], period: ArenaRankingPeriod): ArenaRankingItemV3[] {
+  const ranked = [...rows].sort((left, right) => {
+    const xpLeft = period === "total" ? Math.max(0, left.totalXp) : left.periodXp;
+    const xpRight = period === "total" ? Math.max(0, right.totalXp) : right.periodXp;
+    return xpRight - xpLeft ||
+      right.streak - left.streak ||
+      right.completedMissions - left.completedMissions ||
+      compareNullableIso(left.firstMissionCompletedAt, right.firstMissionCompletedAt) ||
+      left.userId.localeCompare(right.userId);
+  });
+
+  return ranked.map((row, index) => {
+    const totalXp = Math.max(0, Math.trunc(row.totalXp));
+    const xp = period === "total" ? totalXp : Math.trunc(row.periodXp);
+    const nextEvolutionXp = getNextGutoEvolutionXp(totalXp);
+    return {
+      position: index + 1,
+      userId: row.userId,
+      displayName: row.displayName,
+      teamId: row.teamId,
+      teamName: row.teamName,
+      avatarStage: getGutoEvolutionStage(totalXp),
+      xp,
+      streak: Math.max(0, Math.trunc(row.streak)),
+      completedMissions: Math.max(0, Math.trunc(row.completedMissions)),
+      lastMissionCompletedAt: row.lastMissionCompletedAt,
+      visibleInArena: true,
+      lifeStatus: row.lifeStatus,
+      nextEvolutionXp,
+      xpToNextEvolution: nextEvolutionXp === null ? null : Math.max(0, nextEvolutionXp - totalXp),
+    };
+  });
+}
+
+function compareNullableIso(left: string | null, right: string | null): number {
+  if (left === right) return 0;
+  if (left === null) return 1;
+  if (right === null) return -1;
+  return left.localeCompare(right);
+}
+
+===== FIM: guto-backend/src/v3/arena-ranking.ts =====
+
+===== ARQUIVO ORIGINAL: guto-backend/src/v3/arena-reconciliation.ts =====
+SHA256 do original: 6a17d27402f848463f5e62886548c9fd56d4d781be83b536ebd2e2863cad920d
+Emails omitidos: 0
+
+/**
+ * Gate15A: Redis is the established administrative team source. PG Arena is
+ * only a monotonic projection. Re-reading the entire source after a process
+ * restart closes the Redis-committed / PG-unavailable crash window without a
+ * second team-authority store, event or invented revision.
+ *
+ * This can run repeatedly (and on different workers). Existing SQL source-
+ * revision fences ensure stale/reordered publications cannot win.
+ */
+import type pg from "pg";
+import { readRedisProviderEnvironment } from "../redis-provider.js";
+import { createV3Pool } from "./postgres.js";
+import { syncV3ArenaDirectoryFromPanelState } from "./panel-provisioning.js";
+
+export type ArenaReconciliationOutcome = {
+  skipped?: "v3_disabled" | "no_redis_team_source";
+  teamsProjected: number;
+  participantsProjected: number;
+  participantsSkipped: number;
+  failures: number;
+};
+
+export async function reconcileArenaTeamsFromDurableRedis(
+  poolOverride?: pg.Pool,
+): Promise<ArenaReconciliationOutcome> {
+  if (process.env.GUTO_V3_ENABLED !== "true") {
+    return { skipped: "v3_disabled", teamsProjected: 0, participantsProjected: 0, participantsSkipped: 0, failures: 0 };
+  }
+  const configured = readRedisProviderEnvironment();
+  if (!configured) {
+    // A configured professional panel cannot silently fall back to a file
+    // as its administrative source if the Redis authority is missing.
+    if (process.env.GUTO_V3_PANEL_ENABLED === "true") {
+      throw new Error("GUTO_ARENA_RECONCILE_REDIS_AUTHORITY_REQUIRED");
+    }
+    return { skipped: "no_redis_team_source", teamsProjected: 0, participantsProjected: 0, participantsSkipped: 0, failures: 0 };
+  }
+  const pool = poolOverride ?? createV3Pool();
+  try {
+    const result = await syncV3ArenaDirectoryFromPanelState(pool);
+    if (result.failures !== 0) {
+      throw new Error(`GUTO_ARENA_RECONCILE_INCOMPLETE:${result.failures}`);
+    }
+    return result;
+  } finally {
+    if (!poolOverride) await pool.end();
+  }
+}
+
+===== FIM: guto-backend/src/v3/arena-reconciliation.ts =====
+
+===== ARQUIVO ORIGINAL: guto-backend/src/v3/arena-source-guard.ts =====
+SHA256 do original: 90ef8a6c8952039bbc622f32adbbb39ca51df54778322898567224e1cc355c82
+Emails omitidos: 0
+
+/**
+ * Read-side fence for the Redis-admin / PostgreSQL-Arena projection boundary.
+ * Only Redis's versioned team document may decide whether a team is active.
+ * PostgreSQL continues to own all user merit/XP/mission and the ranking SQL.
+ * A paused/archived or missing authoritative team MUST NOT leak through a
+ * previously published, but temporarily stale, active team projection.
+ */
+import type { ArenaRankingResponseV3 } from "./arena-ranking.js";
+import { V3Error } from "./errors.js";
+import { readRedisProviderEnvironment } from "../redis-provider.js";
+import { getAllTeamsVersionedForProjectionAsync } from "../team-store.js";
+
+export async function assertArenaTeamSourceCurrent(ranking: ArenaRankingResponseV3): Promise<void> {
+  if (process.env.GUTO_V3_ENABLED !== "true") return;
+  const configured = readRedisProviderEnvironment() !== null;
+  if (!configured && process.env.GUTO_V3_PANEL_ENABLED !== "true") return;
+
+  // An empty independent B2C team ranking exposes no team or participants.
+  // Any real projected team, however, must have a live source check.
+  const exposed = new Map<string, string>();
+  if (ranking.teamId) exposed.set(ranking.teamId, ranking.teamName || "");
+  for (const item of ranking.items) {
+    if (!item.teamId) {
+      throw new V3Error("V3_ARENA_SOURCE_STALE", "A Arena está sendo sincronizada. Tente novamente.", 503);
+    }
+    const prior = exposed.get(item.teamId);
+    if (prior !== undefined && prior !== item.teamName) {
+      throw new V3Error("V3_ARENA_SOURCE_STALE", "A Arena está sendo sincronizada. Tente novamente.", 503);
+    }
+    exposed.set(item.teamId, item.teamName);
+  }
+  if (exposed.size === 0) return;
+
+  // Production must never fall back to a file/memory admin source.
+  if (!configured || process.env.GUTO_DISABLE_REDIS_FOR_TESTS === "1") {
+    throw new V3Error("V3_ARENA_SOURCE_UNAVAILABLE", "A Arena está temporariamente indisponível.", 503);
+  }
+  let teams: Awaited<ReturnType<typeof getAllTeamsVersionedForProjectionAsync>>;
+  try {
+    teams = await getAllTeamsVersionedForProjectionAsync();
+  } catch {
+    throw new V3Error("V3_ARENA_SOURCE_UNAVAILABLE", "A Arena está temporariamente indisponível.", 503);
+  }
+  const authoritative = new Map(teams.map(team => [team.id, team] as const));
+  for (const [id, displayedName] of exposed) {
+    const source = authoritative.get(id);
+    if (!source || source.status !== "active" || source.name !== displayedName) {
+      throw new V3Error("V3_ARENA_SOURCE_STALE", "A Arena está sendo sincronizada. Tente novamente.", 503);
+    }
+  }
+}
+
+===== FIM: guto-backend/src/v3/arena-source-guard.ts =====
+
+===== ARQUIVO ORIGINAL: guto-backend/src/v3/beta1-presence.ts =====
+SHA256 do original: 066332f7db04dd6b8cd785d218b6d17f839e82d5db8b37ef2511fc03039317dc
+Emails omitidos: 0
+
+import { difficultyResponse } from "./difficulty-policy.js";
+import { isProgressionWorkTechnique, type DifficultyLabel } from "./beta1-progression.js";
+import { declarationClauses, isDirectDeclaration } from "./declaration-semantics.js";
+
+/**
+ * BETA1 PRESENCE LAYER (deterministic).
+ *
+ * Product definition: GUTO OBSERVA + LEMBRA + PERGUNTA.
+ * - GUTO NÃO EXECUTA SEM ENTENDER.
+ * - GUTO NÃO TEM VERGONHA DE PERGUNTAR.
+ * - GUTO NÃO PERGUNTA O QUE JÁ SABE.
+ * - GUTO NÃO ENTREVISTA: uma pergunta adaptativa, nunca um questionário.
+ * - GUTO NÃO INVENTA CAUSA: sinais recorrentes viram INVESTIGATE (conversa),
+ *   nunca um ajuste automático de treino.
+ *
+ * Everything here derives from RECORDED evidence (workout_set_executions,
+ * workout_session_exercises, session feedback history). The LLM may only
+ * phrase the question from these facts; it never decides which facts are true.
+ */
+
+export type SessionDifficulty = DifficultyLabel;
+
+/** Deterministic facts computed from execution rows. Never LLM-produced. */
+export interface SessionFacts {
+  totalExercises: number;
+  completedExercises: number;
+  skippedExercises: number;
+  partialExercises?: number;
+  substitutedExercises: number;
+  loadIncreases: number;
+  loadReductions: number;
+  intensityTechniques: number;
+  painExercises: number;
+}
+
+export interface HistoryFact {
+  previousDifficulty: SessionDifficulty | null;
+  recentDifficulties: SessionDifficulty[];
+  /** IMPROVING | STABLE | WORSENING | NEEDS_INVESTIGATION | INSUFFICIENT_DATA */
+  recentTrend: string;
+}
+
+/** PROGRESS | MAINTAIN | REGRESS | INVESTIGATE | ADAPT | SAFETY */
+export type SessionOutcomeDecision =
+  | { decision: "PROGRESS"; reasonCode: "EVIDENCE_SUFFICIENT" }
+  | { decision: "MAINTAIN"; reasonCode: "APPROPRIATE_DOSE" }
+  | { decision: "REGRESS"; reasonCode: "HEAVY_BEYOND_DOUBT" }
+  | { decision: "INVESTIGATE"; reasonCode: "RECURRED_HARD_WITHOUT_CAUSE" | "PAIN_JUST_REPORTED" }
+  | { decision: "ADAPT"; reasonCode: "CAUSE_IDENTIFIED_TRAINING" }
+  | { decision: "SAFETY"; reasonCode: "PAIN_REPORTED" };
+
+export interface SessionOutcome {
+  decision: SessionOutcomeDecision;
+  /** GUTO-first contextual question for the ONLY unknown of this session. */
+  contextualQuestion: string | null;
+  knownFactsEcho: string[];
+}
+
+export interface SessionFeedbackRecord {
+  workoutSessionId: string;
+  overallDifficulty: SessionDifficulty;
+  pain: boolean;
+  causeExplanation: string | null;
+  causeCategory: "user_state" | "training" | null;
+  createdAt: string;
+}
+
+export type FeedbackTrend =
+  | "IMPROVING"
+  | "STABLE"
+  | "NEEDS_INVESTIGATION"
+  | "INSUFFICIENT_DATA";
+
+export const HARD_SESSIONS_FOR_INVESTIGATE = 2;
+
+// ─── Session facts (deterministic, from execution rows) ─────────────────────
+
+export function buildSessionFacts(entries: Array<{
+  exerciseId: string;
+  difficultyLabel: string | null;
+  pain: boolean;
+  completed: boolean;
+  setRows: Array<{ setNumber: number; loadKg: number | null; reps: number | null; techniqueType: string }>;
+}>, coverage?: import("./execution-coverage.js").ExecutionCoverage | null): SessionFacts {
+  let completedExercises = 0;
+  let painExercises = 0;
+  let loadIncreases = 0;
+  let loadReductions = 0;
+  let intensityTechniques = 0;
+  for (const entry of entries) {
+    if (entry.completed) completedExercises += 1;
+    if (entry.pain) painExercises += 1;
+    const work = entry.setRows.filter((set) => isProgressionWorkTechnique(set.techniqueType));
+    // Session-local comparison, chronological by setNumber: the session's
+    // working load is where it STARTED; if the user moved it UP mid-session
+    // that is a load increase (and down a reduction). Cheap deterministic
+    // proxy; cross-session load trend is the progression engine's job, not
+    // presence's.
+    const ordered = [...work].sort((a, b) => a.setNumber - b.setNumber);
+    const loads = ordered.map((set) => set.loadKg).filter((load): load is number => load != null);
+    if (loads.length > 1) {
+      const first = loads[0]!;
+      const last = loads[loads.length - 1]!;
+      if (last > first) loadIncreases += 1;
+      else if (last < first) loadReductions += 1;
+    }
+    intensityTechniques += entry.setRows.filter((set) => set.techniqueType !== "STRAIGHT_SET").length > 0 ? 1 : 0;
+  }
+  return {
+    totalExercises: coverage?.prescribedExercises ?? entries.length,
+    completedExercises: coverage?.completedExercises ?? completedExercises,
+    skippedExercises: coverage?.notExecutedExercises ?? entries.filter(entry => !entry.setRows.some(set => (set.reps ?? 0) > 0)).length,
+    partialExercises: coverage?.partialExercises ?? entries.filter(entry => !entry.completed && entry.setRows.some(set => (set.reps ?? 0) > 0)).length,
+    substitutedExercises: 0,
+    loadIncreases,
+    loadReductions,
+    intensityTechniques,
+    painExercises,
+  };
+}
+
+// ─── Outcome decision: never guess causes ────────────────────────────────────
+
+export function decideSessionOutcome(input: {
+  todayFeedback: { overallDifficulty: SessionDifficulty; pain: boolean } | null;
+  history: SessionFeedbackRecord[];
+  cause?: { category: "user_state" | "training"; explanation: string } | null;
+}): SessionOutcome {
+  const history = [...input.history].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  const hardRun = countTrailingHard(history);
+  const painToday = input.todayFeedback?.pain === true || input.todayFeedback?.overallDifficulty === "DOR";
+  const hardToday = input.todayFeedback?.overallDifficulty === "PESADA";
+
+  // SAFETY first: pain is never negotiated, never auto-adapted silently.
+  if (painToday) {
+    return {
+      decision: { decision: "SAFETY", reasonCode: "PAIN_REPORTED" },
+      contextualQuestion: input.cause
+        ? null
+        : "A dor aparece em movimentos normais ou só neste exercício?",
+      knownFactsEcho: ["dor registrada hoje"],
+    };
+  }
+
+  const effort = difficultyResponse({ difficulty: input.todayFeedback?.overallDifficulty ?? "BOA", cause: input.cause?.category ?? null,
+    consecutiveHardSessions: hardToday ? hardRun + 1 : 0 });
+  if (effort === "ADAPT") return { decision: { decision: "ADAPT", reasonCode: "CAUSE_IDENTIFIED_TRAINING" }, contextualQuestion: null,
+    knownFactsEcho: [`dificuldade persistente; causa relatada: ${input.cause!.explanation}`] };
+  if (effort === "INVESTIGATE") return { decision: { decision: "INVESTIGATE", reasonCode: "RECURRED_HARD_WITHOUT_CAUSE" },
+    contextualQuestion: input.cause?.category === "training" ? "O que ficou excessivo: carga, séries ou um movimento específico?" :
+      "O treino ficou pesado ou você chegou mais cansado?", knownFactsEcho: ["dificuldade recorrente observada"] };
+  if (hardToday || input.cause?.category === "user_state") return { decision: { decision: "MAINTAIN", reasonCode: "APPROPRIATE_DOSE" },
+    contextualQuestion: null, knownFactsEcho: input.cause ? [`contexto relatado: ${input.cause.explanation}`] : ["esforço isolado não desfaz uma progressão válida"] };
+
+  // Clear evidence of improvement → PROGRESS without asking permission (B6).
+  const recent = history.slice(-3).map((entry) => entry.overallDifficulty);
+  const improving = recent.length >= 2 && recent.every((d) => d === "FACIL" || d === "BOA");
+  if (improving && !hardToday) {
+    return {
+      decision: { decision: "PROGRESS", reasonCode: "EVIDENCE_SUFFICIENT" },
+      contextualQuestion: null,
+      knownFactsEcho: ["últimas sessões com esforço controlado"],
+    };
+  }
+
+  // Today itself was hard (first time) → ask the only unknown, no questionnare.
+  if (hardToday) {
+    return {
+      decision: { decision: "MAINTAIN", reasonCode: "APPROPRIATE_DOSE" },
+      contextualQuestion: "Hoje bateu pesado. Quero teu lado: o treino que está puxado, ou foi só um dia mais cansado?",
+      knownFactsEcho: ["esforço alto hoje, sem histórico ainda"],
+    };
+  }
+
+  return {
+    decision: { decision: "MAINTAIN", reasonCode: "APPROPRIATE_DOSE" },
+    contextualQuestion: null,
+    knownFactsEcho: [],
+  };
+}
+
+function countTrailingHard(history: SessionFeedbackRecord[]): number {
+  let count = 0;
+  for (let index = history.length - 1; index >= 0; index -= 1) {
+    if (history[index]!.overallDifficulty === "PESADA") count += 1;
+    else break;
+  }
+  return count;
+}
+
+// ─── Feedback trend over sessions (B8) ──────────────────────────────────────
+
+export function computeFeedbackTrend(history: SessionFeedbackRecord[]): FeedbackTrend {
+  if (history.length < 2) return "INSUFFICIENT_DATA";
+  const recent = history.slice(-3);
+  const scores = recent.map((entry) => difficultyScore(entry.overallDifficulty));
+  const first = scores[0]!;
+  const last = scores[scores.length - 1]!;
+  const hardStreak = countTrailingHard(history);
+  if (hardStreak >= HARD_SESSIONS_FOR_INVESTIGATE) return "NEEDS_INVESTIGATION";
+  if (last < first) return "IMPROVING";
+  if (last > first) return "NEEDS_INVESTIGATION";
+  return "STABLE";
+}
+
+function difficultyScore(label: SessionDifficulty): number {
+  switch (label) {
+    case "FACIL": return 1;
+    case "BOA": return 2;
+    case "PESADA": return 3;
+    case "DOR": return 4;
+  }
+}
+
+// ─── Completion-time presence: facts echo + the ONE question ───────────────
+
+export interface SessionPresenceSummary {
+  learning?: import("./session-learning.js").SessionLearning | null;
+  outcome: "PROGRESS" | "MAINTAIN" | "REGRESS" | "INVESTIGATE" | "ADAPT" | "SAFETY";
+  reasonCode: string;
+  contextualQuestion: string | null;
+  trend: FeedbackTrend;
+  knownFactsEcho: string[];
+}
+
+/**
+ * Builds the completion-time presence payload. The subjective overall
+ * difficulty of THIS session is still unknown here — that is exactly what the
+ * contextual question asks (B2), phrased from the observed facts (B3).
+ * GUTO never asks what the backend already knows (B1/B10).
+ */
+export function buildSessionPresence(input: {
+  facts: SessionFacts;
+  history: SessionFeedbackRecord[];
+}): SessionPresenceSummary {
+  const { facts, history } = input;
+  const painToday = facts.painExercises > 0;
+
+  // SAFETY: exercise-level pain already recorded — ask only what is missing.
+  if (painToday) {
+    return {
+      outcome: "SAFETY",
+      reasonCode: "PAIN_REPORTED",
+      contextualQuestion: "A dor aparece em movimentos normais ou só neste exercício?",
+      trend: computeFeedbackTrend(history),
+      knownFactsEcho: ["dor registrada na execução de hoje"],
+    };
+  }
+
+  const hardRun = countTrailingHard(history);
+  // INVESTIGATE: recurring hard sessions without a known cause → conversation,
+  // never automatic regression (B5).
+  if (hardRun >= HARD_SESSIONS_FOR_INVESTIGATE) {
+    return {
+      outcome: "INVESTIGATE",
+      reasonCode: "RECURRED_HARD_WITHOUT_CAUSE",
+      contextualQuestion: "Tem uma coisa que eu estou vendo: você continua fechando o treino, mas já são algumas sessões que você me diz que está pesado. Antes de eu mexer em qualquer coisa, me diz: é o treino que está demais, ou você anda chegando mais cansado?",
+      trend: computeFeedbackTrend(history),
+      knownFactsEcho: ["sinais recorrentes de esforço alto sem causa conhecida"],
+    };
+  }
+
+  // PROGRESS without asking permission when evidence is clear (B6).
+  const recent = history.slice(-3).map((entry) => entry.overallDifficulty);
+  const improving = facts.totalExercises > 0 && facts.completedExercises === facts.totalExercises && recent.length >= 2 && recent.every((label) => label === "FACIL" || label === "BOA");
+  const outcome: SessionPresenceSummary["outcome"] = improving ? "PROGRESS" : "MAINTAIN";
+  const reasonCode = improving ? "EVIDENCE_SUFFICIENT" : "APPROPRIATE_DOSE";
+
+  // The ONE question: how today felt, phrased from the observed facts (B3).
+  let question: string;
+  if (facts.loadIncreases > 0) {
+    question = `Hoje você subiu carga em ${facts.loadIncreases === 1 ? "um exercício" : `${facts.loadIncreases} exercícios`} e ainda fechou o treino. Como isso bateu?`;
+  } else if (facts.loadReductions > 0) {
+    question = "Vi que hoje você precisou baixar um pouco a carga. Quero teu lado: o treino estava pesado ou foi só um dia mais cansado?";
+  } else {
+    question = "Fechamos. Eu vi o que você fez hoje. Agora me passa a parte que eu não consigo sentir: ficou fácil, na medida ou pesado?";
+  }
+
+  const echo: string[] = [];
+  if (facts.completedExercises > 0) echo.push(`execução registrada em ${facts.completedExercises} exercício(s)`);
+  if (facts.partialExercises) echo.push(`execução parcial em ${facts.partialExercises} exercício(s)`);
+  if (facts.skippedExercises) echo.push(`${facts.skippedExercises} exercício(s) sem execução`);
+  if (facts.intensityTechniques > 0) echo.push("técnica avançada aplicada");
+  if (improving) echo.push("últimas sessões com esforço controlado");
+
+  return {
+    outcome,
+    reasonCode,
+    contextualQuestion: question,
+    trend: computeFeedbackTrend(history),
+    knownFactsEcho: echo,
+  };
+}
+
+/**
+ * Deterministic cause classification for a free-text clarification. Keyword
+ * policy only — the LLM may phrase, never classify here. Unmatched text
+ * stays unclassified (caller decides: ask again or record as-is).
+ */
+export function classifyCauseExplanation(text: string): "user_state" | "training" | null {
+  const causes = new Set<"user_state" | "training">();
+  for (const clause of declarationClauses(text).flatMap(value => value.split(/,\s*/u))) {
+    if (!isDirectDeclaration(clause)) continue;
+    // Negated good sleep is a positive temporary signal. Other negated causes
+    // are not evidence for their opposite; unknown/mixed declarations ask.
+    if (/\b(?:nao|non)\s+(?:ho\s+)?dormi(?:to)?\s+(?:bem|bene)\b/u.test(clause)) {
+      causes.add("user_state");
+      continue;
+    }
+    if (/\b(?:nao|non|sem|senza|not|no)\b/u.test(clause)) continue;
+    if (/\b(?:dorm\w*|sonno|cansad\w*|stanc\w*|estress\w*|stress\w*|trabalh\w*|lavor\w*|ansied\w*|ansia|viagem|viaggio)\b|\b(?:o|meu|com|de) sono\b/u.test(clause)) causes.add("user_state");
+    if (/\b(?:treino|allenamento|carga|carico|exercicio|esercizio|movimento|series|serie|reps|repeti\w*|ripetizioni)\b/u.test(clause)) causes.add("training");
+  }
+  return causes.size === 1 ? [...causes][0]! : null;
+}
+
+// ─── Human fallback lines (B11): never raw technical errors ─────────────────
+
+const GUTO_FALLBACK_LINES = [
+  "Foi mal, eu me perdi aqui. Manda de novo?",
+  "Essa eu não peguei direito. Me explica de outro jeito?",
+  "Pera, fiquei na dúvida no que você quis dizer. Pode repetir?",
+];
+
+/** Stable pick per requestId so the same failure never flip-flops wording. */
+export function humanFallbackLine(requestId: string): string {
+  let hash = 0;
+  for (const char of requestId) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
+  return GUTO_FALLBACK_LINES[hash % GUTO_FALLBACK_LINES.length]!;
+}
+===== FIM: guto-backend/src/v3/beta1-presence.ts =====
+
+===== ARQUIVO ORIGINAL: guto-backend/src/v3/beta1-progression.ts =====
+SHA256 do original: a07914a3b69f50842c6b2c09b65102406e235e9c7f308e592f3cc7ab2b85faea
+Emails omitidos: 0
+
+import type { WorkoutItem, WorkoutEvolutionDecision, WorkoutNextPrescription } from "./types.js";
+
+/**
+ * BETA1 deterministic progression engine + advanced-technique policy.
+ *
+ * The DECISION is fully deterministic (double progression over structured
+ * execution evidence); the LLM may only EXPLAIN it afterwards from
+ * WorkoutEvolutionDecision rows. Pain is a safety branch: never auto-progress.
+ * Advanced techniques are structured objects with eligibility metadata — never
+ * a free-text note — and their extension sets (drop/rest-pause) are excluded
+ * from progression evidence so extensions are never read as work sets.
+ */
+
+export type DifficultyLabel = "FACIL" | "BOA" | "PESADA" | "DOR";
+export type TechniqueType = "STRAIGHT_SET" | "SUPERSET" | "DROP_SET" | "REST_PAUSE";
+
+export interface ExerciseProgressSnapshot {
+  exerciseId: string;
+  trend: "IMPROVING" | "STABLE" | "REGRESSING" | "INSUFFICIENT_DATA";
+  reasonCodes: string[];
+  sessionsConsidered: number;
+  latestLoadKg: number | null;
+  latestRepsPerSet: number[];
+  avgDifficultyLabel: DifficultyLabel | null;
+}
+
+export interface SetExecutionInput {
+  setNumber: number;
+  loadKg?: number;
+  reps?: number;
+  techniqueType: TechniqueType;
+  techniqueGroup?: string;
+}
+
+export interface ExerciseExecutionInput {
+  exerciseId: string;
+  completed: boolean;
+  difficultyLabel: DifficultyLabel;
+  pain?: boolean;
+  sets: SetExecutionInput[];
+  substitutedFromExerciseId?: string;
+  substitutionReason?: string;
+}
+
+// ─── Difficulty → approximate effort (subjective, structured) ────────────────
+
+export function difficultyLabelToRpe(label: DifficultyLabel): number {
+  switch (label) {
+    case "FACIL": return 6.5;
+    case "BOA": return 8;
+    case "PESADA": return 9.5;
+    case "DOR": return 10;
+  }
+}
+
+export function mapLegacyDifficulty(perceivedDifficulty: number | undefined): DifficultyLabel | null {
+  if (perceivedDifficulty == null) return null;
+  if (perceivedDifficulty <= 7) return "FACIL";
+  if (perceivedDifficulty <= 8) return "BOA";
+  if (perceivedDifficulty <= 9) return "PESADA";
+  return "DOR";
+}
+
+/** Inverse mapping so the legacy 1-10 perceived_difficulty column stays filled. */
+export function mapLegacyDifficultyInverse(label: DifficultyLabel): number {
+  switch (label) {
+    case "FACIL": return 7;
+    case "BOA": return 8;
+    case "PESADA": return 9;
+    case "DOR": return 10;
+  }
+}
+
+// ─── Advanced techniques: structured objects + deterministic policy ──────────
+
+export interface TechniquePrescription {
+  type: TechniqueType;
+  applyOn?: "LAST_SET";
+  drops?: number;
+  loadReductionPercent?: number;
+  targetRepsAfterDrop?: string;
+  baseSetTarget?: string;
+  pauseSeconds?: string;
+  miniSets?: number;
+  miniSetTarget?: string;
+  groupId?: string;
+  orderWithinGroup?: number;
+}
+
+export interface TechniqueEligibility {
+  eligible: boolean;
+  reasonCode: string;
+}
+
+/** Machines/cables/isolators tolerate fast load reduction; free heavy bars do not. */
+const DROP_SET_SAFE_PATTERNS = [
+  /poli/iu, /cable/iu, /maquina|machine/iu, /peitoral/iu, /crucifixo/iu,
+  /eleva/iu, /rosca/iu, /triceps?/iu, /panturrilha|calf/iu, /abd/iu,
+  /legpress|leg\s?press/iu, /hack/iu, /pulldown|pulldown/iu, /remada\s+m(á|a)quina/iu,
+];
+
+export function dropSetEligibility(item: WorkoutItem, trainingStatus: string): TechniqueEligibility {
+  if (trainingStatus === "beginner" || trainingStatus === "returning") {
+    return { eligible: false, reasonCode: "BEGINNER_NOT_ELIGIBLE" };
+  }
+  const haystack = `${item.name} ${item.purpose} ${item.canonicalNamePt || ""}`;
+  if (!DROP_SET_SAFE_PATTERNS.some((pattern) => pattern.test(haystack))) {
+    return { eligible: false, reasonCode: "EXERCISE_NOT_DROP_SAFE" };
+  }
+  return { eligible: true, reasonCode: "ELIGIBLE_MACHINE_CABLE_ISOLATION" };
+}
+
+export function supersetEligibility(trainingStatus: string): TechniqueEligibility {
+  if (trainingStatus === "beginner") {
+    return { eligible: false, reasonCode: "BEGINNER_NOT_ELIGIBLE" };
+  }
+  return { eligible: true, reasonCode: "ELIGIBLE_TIME_EFFICIENT_PAIRING" };
+}
+
+export function restPauseEligibility(item: WorkoutItem, trainingStatus: string): TechniqueEligibility {
+  if (trainingStatus === "beginner" || trainingStatus === "returning") {
+    return { eligible: false, reasonCode: "BEGINNER_NOT_ELIGIBLE" };
+  }
+  const haystack = `${item.name} ${item.purpose} ${item.canonicalNamePt || ""}`;
+  if (!DROP_SET_SAFE_PATTERNS.some((pattern) => pattern.test(haystack))) {
+    return { eligible: false, reasonCode: "EXERCISE_NOT_REST_PAUSE_SAFE" };
+  }
+  return { eligible: true, reasonCode: "ELIGIBLE_MACHINE_CABLE_ISOLATION" };
+}
+
+export const MAX_INTENSIFIER_TECHNIQUES_PER_SESSION = 1;
+
+
+/** Work-set classifications are authoritative for progression/coverage. */
+export function isProgressionWorkTechnique(type: TechniqueType | string): boolean {
+  return type === "STRAIGHT_SET" || type === "SUPERSET";
+}
+
+export type TechniqueExecutionReasonCode =
+  | "OK"
+  | "PRESCRIPTION_SETS_REQUIRED"
+  | "UNPRESCRIBED_TECHNIQUE"
+  | "TECHNIQUE_EXTENSION_MISMATCH"
+  | "SUPERSET_GROUP_MISMATCH"
+  | "SUPERSET_WORK_MIXED"
+  | "TECHNIQUE_EXTENSION_REQUIRES_COMPLETE_BASE"
+  | "TECHNIQUE_EXTENSION_COUNT_EXCEEDED"
+  | "TECHNIQUE_EXTENSION_NUMBER_INVALID";
+
+export interface TechniqueExecutionValidation {
+  valid: boolean;
+  reasonCode: TechniqueExecutionReasonCode;
+  workSets: SetExecutionInput[];
+  extensionSets: SetExecutionInput[];
+}
+
+/**
+ * Verifies that client-recorded technique metadata can only describe the
+ * backend prescription. Plain STRAIGHT_SET rows are always allowed because the
+ * user may truthfully skip a prescribed intensifier. Extensions can never
+ * manufacture missing work sets and never become progression evidence.
+ */
+export function validateTechniqueExecution(
+  item: Pick<WorkoutItem, "sets" | "technique">,
+  sets: SetExecutionInput[],
+): TechniqueExecutionValidation {
+  const prescribedSets = item.sets ?? 0;
+  const workSets = sets.filter((set) => isProgressionWorkTechnique(set.techniqueType));
+  const extensionSets = sets.filter((set) => !isProgressionWorkTechnique(set.techniqueType));
+  const fail = (reasonCode: Exclude<TechniqueExecutionReasonCode, "OK">): TechniqueExecutionValidation =>
+    ({ valid: false, reasonCode, workSets, extensionSets });
+  if (!Number.isInteger(prescribedSets) || prescribedSets <= 0) return fail("PRESCRIPTION_SETS_REQUIRED");
+
+  const technique = item.technique;
+  if (!technique) {
+    return sets.every((set) => set.techniqueType === "STRAIGHT_SET")
+      ? { valid: true, reasonCode: "OK", workSets, extensionSets }
+      : fail("UNPRESCRIBED_TECHNIQUE");
+  }
+
+  if (technique.type === "SUPERSET") {
+    if (extensionSets.length) return fail("TECHNIQUE_EXTENSION_MISMATCH");
+    const supersets = workSets.filter((set) => set.techniqueType === "SUPERSET");
+    if (supersets.length && supersets.length !== workSets.length) return fail("SUPERSET_WORK_MIXED");
+    if (supersets.some((set) => !technique.groupId || set.techniqueGroup !== technique.groupId)) return fail("SUPERSET_GROUP_MISMATCH");
+    return { valid: true, reasonCode: "OK", workSets, extensionSets };
+  }
+
+  if (workSets.some((set) => set.techniqueType !== "STRAIGHT_SET")) return fail("TECHNIQUE_EXTENSION_MISMATCH");
+  const expectedExtension = technique.type === "DROP_SET" ? "DROP_SET" : technique.type === "REST_PAUSE" ? "REST_PAUSE" : null;
+  if (!expectedExtension) return fail("TECHNIQUE_EXTENSION_MISMATCH");
+  if (extensionSets.some((set) => set.techniqueType !== expectedExtension)) return fail("TECHNIQUE_EXTENSION_MISMATCH");
+  if (!extensionSets.length) return { valid: true, reasonCode: "OK", workSets, extensionSets };
+
+  const performedWorkNumbers = new Set(workSets
+    .filter((set) => Number.isFinite(set.reps) && Number(set.reps) > 0)
+    .map((set) => set.setNumber));
+  for (let setNumber = 1; setNumber <= prescribedSets; setNumber += 1) {
+    if (!performedWorkNumbers.has(setNumber)) return fail("TECHNIQUE_EXTENSION_REQUIRES_COMPLETE_BASE");
+  }
+  const allowedExtensions = technique.type === "DROP_SET"
+    ? Math.max(1, technique.drops ?? 1)
+    : Math.max(1, technique.miniSets ?? 1);
+  if (extensionSets.length > allowedExtensions) return fail("TECHNIQUE_EXTENSION_COUNT_EXCEEDED");
+  const extensionNumbers = [...extensionSets].sort((a, b) => a.setNumber - b.setNumber).map((set) => set.setNumber);
+  if (extensionNumbers.some((value, index) => value !== prescribedSets + index + 1)) return fail("TECHNIQUE_EXTENSION_NUMBER_INVALID");
+  return { valid: true, reasonCode: "OK", workSets, extensionSets };
+}
+
+/** Plausible load increments per equipment class (never assume 2.5 kg for all). */
+export function loadIncrementKg(item: WorkoutItem, currentLoad: number): number {
+  const haystack = `${item.name} ${item.purpose} ${item.canonicalNamePt || ""}`.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  if (/halter|dumbbell/iu.test(haystack)) {
+    return currentLoad < 10 ? 1 : currentLoad < 20 ? 2 : 2.5;
+  }
+  if (/poli|cable|anilha|maquina|machine|smith|legpress/iu.test(haystack)) {
+    return currentLoad < 40 ? 2.5 : 5;
+  }
+  return 2.5;
+}
+
+// ─── Double progression (Beta 1 core rules) ──────────────────────────────────
+
+export interface ProgressionEvidence {
+  exerciseId: string;
+  repRangeLow: number;
+  repRangeHigh: number;
+  /** Oldest → newest, STRAIGHT_SET/SUPERSET work only (never technique extensions). */
+  sessions: Array<{
+    loadKg: number | null;
+    repsPerSet: number[];
+    difficultyLabel: DifficultyLabel | null;
+    pain: boolean;
+    completed: boolean;
+  }>;
+}
+
+export type ProgressionDecisionType = "PROGRESS" | "MAINTAIN" | "REGRESS" | "SUBSTITUTE" | "DELOAD" | "REVIEW";
+export type ProgressionReasonCode =
+  | "REP_RANGE_TOP_REACHED_CONSISTENTLY"
+  | "SINGLE_TOP_SESSION_NOT_ENOUGH"
+  | "REPS_WITHIN_RANGE_APPROPRIATE_DOSE"
+  | "REPS_FAILING_BELOW_RANGE"
+  | "HIGH_EFFORT_RECURRENT"
+  | "PAIN_SAFETY_BRANCH"
+  | "INSUFFICIENT_DATA";
+
+export interface ProgressionDecision {
+  exerciseId: string;
+  decision: ProgressionDecisionType;
+  reasonCode: ProgressionReasonCode;
+  fromLoadKg: number | null;
+  toLoadKg: number | null;
+  explanation: string;
+  evidenceSessionCount: number;
+}
+
+const CONSECUTIVE_TOP_REQUIRED = 2;
+const PAIN_RECENT_WINDOW = 2;
+
+export function decideDoubleProgression(evidence: ProgressionEvidence, item: WorkoutItem): ProgressionDecision {
+  const { exerciseId, repRangeHigh, repRangeLow } = evidence;
+  const recentSafety = evidence.sessions
+    .slice(-PAIN_RECENT_WINDOW)
+    .some((session) => session.pain || session.difficultyLabel === "DOR");
+  if (recentSafety) {
+    return { exerciseId, decision: "REVIEW", reasonCode: "PAIN_SAFETY_BRANCH", fromLoadKg: latestLoad(evidence), toLoadKg: null, explanation: "Dor recente registrada; não progredir até nova avaliação (safety policy).", evidenceSessionCount: evidence.sessions.length };
+  }
+  // Keep interruptions in the sequence: filtering them out would manufacture a streak.
+  const sessions = evidence.sessions;
+  const requiredSets = item.sets;
+  const hasWork = (session: ProgressionEvidence["sessions"][number]) =>
+    session.completed && session.difficultyLabel != null &&
+    session.loadKg != null && Number.isFinite(session.loadKg) && session.loadKg >= 0 &&
+    Number.isInteger(requiredSets) && requiredSets! > 0 && session.repsPerSet.length === requiredSets &&
+    session.repsPerSet.every(rep => Number.isInteger(rep) && rep >= 0);
+  if (sessions.length === 0 || !hasWork(sessions[sessions.length - 1]) ||
+      !Number.isFinite(repRangeLow) || !Number.isFinite(repRangeHigh) || repRangeLow <= 0 || repRangeHigh < repRangeLow) {
+    return { exerciseId, decision: "REVIEW", reasonCode: "INSUFFICIENT_DATA", fromLoadKg: null, toLoadKg: null, explanation: "Sem execuções completas registradas; nada a decidir ainda.", evidenceSessionCount: evidence.sessions.length };
+  }
+  const current = sessions[sessions.length - 1];
+  const fromLoad = current.loadKg;
+  const atTop = (reps: number[]) => reps.length > 0 && reps.every((rep) => rep >= repRangeHigh);
+  const belowRange = (reps: number[]) => reps.length > 0 && reps.filter((rep) => rep < repRangeLow).length >= Math.ceil(reps.length / 2);
+
+  const topStreak = countTrailingWhere(sessions, (session) => hasWork(session) &&
+    session.loadKg === fromLoad && fromLoad != null && fromLoad > 0 &&
+    atTop(session.repsPerSet) && session.difficultyLabel !== "PESADA");
+  if (topStreak >= CONSECUTIVE_TOP_REQUIRED && fromLoad != null) {
+    const increment = loadIncrementKg(item, fromLoad);
+    return { exerciseId, decision: "PROGRESS", reasonCode: "REP_RANGE_TOP_REACHED_CONSISTENTLY", fromLoadKg: fromLoad, toLoadKg: Number((fromLoad + increment).toFixed(1)), explanation: `Topo da faixa ${repRangeLow}-${repRangeHigh} atingido em ${topStreak} sessões consecutivas com esforço controlado; subir ${increment} kg.`, evidenceSessionCount: evidence.sessions.length };
+  }
+  if (topStreak === 1) {
+    return { exerciseId, decision: "MAINTAIN", reasonCode: "SINGLE_TOP_SESSION_NOT_ENOUGH", fromLoadKg: fromLoad, toLoadKg: fromLoad, explanation: `Um único topo de faixa não é suficiente; manter ${fromLoad} kg e progredir reps.`, evidenceSessionCount: evidence.sessions.length };
+  }
+  if (belowRange(current.repsPerSet) || current.difficultyLabel === "PESADA") {
+    const reduction = reducedWorkingLoadKg(fromLoad);
+    return { exerciseId, decision: "REGRESS", reasonCode: current.difficultyLabel === "PESADA" ? "HIGH_EFFORT_RECURRENT" : "REPS_FAILING_BELOW_RANGE", fromLoadKg: fromLoad, toLoadKg: reduction, explanation: `Reps abaixo da faixa ou esforço alto; reduzir carga (~10%) e reconstruir reps na faixa.`, evidenceSessionCount: evidence.sessions.length };
+  }
+  return { exerciseId, decision: "MAINTAIN", reasonCode: "REPS_WITHIN_RANGE_APPROPRIATE_DOSE", fromLoadKg: fromLoad, toLoadKg: fromLoad, explanation: `Reps dentro da faixa com esforço apropriado; dose atual mantida.`, evidenceSessionCount: evidence.sessions.length };
+}
+
+/** Shared deterministic reduction for excessive training dose; no LLM math. */
+export function reducedWorkingLoadKg(load: number | null): number | null {
+  return load != null && Number.isFinite(load) && load >= 0 ? Number((load * 0.9).toFixed(1)) : null;
+}
+
+/** Only repetition prescriptions qualify; minutes/seconds are not rep ranges. */
+export function progressionRepRange(item: WorkoutItem): { repRangeLow: number; repRangeHigh: number } | null {
+  const match = /^\s*(\d{1,3})(?:\s*[-–]\s*(\d{1,3}))?\s*(?:reps?|repetições|ripetizioni)?\s*$/iu.exec(item.reps || "");
+  if (!match) return null;
+  const low = Number(match[1]);
+  const high = Number(match[2] || match[1]);
+  return low > 0 && high >= low ? { repRangeLow: low, repRangeHigh: high } : null;
+}
+
+/** One mapping for every public adapter. Absolute targets prevent delta replay. */
+export function toWorkoutEvolutionDecision(progression: ProgressionDecision): WorkoutEvolutionDecision {
+  const decision = ["PROGRESS", "REGRESS", "MAINTAIN", "REVIEW"].includes(progression.decision)
+    ? progression.decision as WorkoutEvolutionDecision["decision"] : "REVIEW";
+  const nextPrescription: WorkoutNextPrescription = {
+    exerciseId: progression.exerciseId,
+    action: decision === "REVIEW" ? "review" : "maintain",
+    reason: progression.explanation,
+  };
+  if ((decision === "PROGRESS" || decision === "REGRESS" || decision === "MAINTAIN") && progression.fromLoadKg != null && progression.toLoadKg != null) {
+    nextPrescription.action = decision === "PROGRESS" ? "increase_load" : decision === "REGRESS" ? "reduce_load" : "maintain";
+    nextPrescription.loadDeltaKg = Number((progression.toLoadKg - progression.fromLoadKg).toFixed(1));
+    nextPrescription.targetLoadKg = progression.toLoadKg;
+    nextPrescription.fromLoadKg = progression.fromLoadKg;
+  }
+  return { exerciseId: progression.exerciseId, decision, reasonCode: progression.reasonCode, nextPrescription };
+}
+
+function latestLoad(evidence: ProgressionEvidence): number | null {
+  for (let index = evidence.sessions.length - 1; index >= 0; index -= 1) {
+    const load = evidence.sessions[index]?.loadKg;
+    if (load != null) return load;
+  }
+  return null;
+}
+
+function countTrailingWhere(sessions: ProgressionEvidence["sessions"], predicate: (session: ProgressionEvidence["sessions"][number]) => boolean): number {
+  let count = 0;
+  for (let index = sessions.length - 1; index >= 0; index -= 1) {
+    if (predicate(sessions[index])) count += 1;
+    else break;
+  }
+  return count;
+}
+
+/** Volume/sign trend over the last N sessions for ExerciseProgressSnapshot. */
+export function buildExerciseProgressSnapshot(
+  exerciseId: string,
+  evidence: ProgressionEvidence,
+): ExerciseProgressSnapshot {
+  const completedSessions = evidence.sessions.filter((session) => session.completed && !session.pain);
+  if (completedSessions.length < 2) {
+    return { exerciseId, trend: "INSUFFICIENT_DATA", reasonCodes: ["INSUFFICIENT_DATA"], sessionsConsidered: evidence.sessions.length, latestLoadKg: latestLoad(evidence), latestRepsPerSet: completedSessions[completedSessions.length - 1]?.repsPerSet || [], avgDifficultyLabel: completedSessions[completedSessions.length - 1]?.difficultyLabel || null };
+  }
+  const loadTrend = linearTrend(completedSessions.map((session) => session.loadKg ?? 0));
+  const repTrend = linearTrend(completedSessions.map((session) => session.repsPerSet.reduce((sum, rep) => sum + rep, 0) / Math.max(1, session.repsPerSet.length)));
+  if (loadTrend > 0.01 || repTrend > 0.3) return { exerciseId, trend: "IMPROVING", reasonCodes: [...(loadTrend > 0.01 ? ["LOAD_TREND_UP"] : []), ...(repTrend > 0.3 ? ["REPS_TREND_UP"] : [])], sessionsConsidered: evidence.sessions.length, latestLoadKg: latestLoad(evidence), latestRepsPerSet: completedSessions[completedSessions.length - 1]?.repsPerSet || [], avgDifficultyLabel: completedSessions[completedSessions.length - 1]?.difficultyLabel || null };
+  if (loadTrend < -0.01 || repTrend < -0.3) return { exerciseId, trend: "REGRESSING", reasonCodes: [...(loadTrend < -0.01 ? ["LOAD_TREND_DOWN"] : []), ...(repTrend < -0.3 ? ["REPS_TREND_DOWN"] : [])], sessionsConsidered: evidence.sessions.length, latestLoadKg: latestLoad(evidence), latestRepsPerSet: completedSessions[completedSessions.length - 1]?.repsPerSet || [], avgDifficultyLabel: completedSessions[completedSessions.length - 1]?.difficultyLabel || null };
+  return { exerciseId, trend: "STABLE", reasonCodes: ["STABLE_DOSE"], sessionsConsidered: evidence.sessions.length, latestLoadKg: latestLoad(evidence), latestRepsPerSet: completedSessions[completedSessions.length - 1]?.repsPerSet || [], avgDifficultyLabel: completedSessions[completedSessions.length - 1]?.difficultyLabel || null };
+}
+
+function linearTrend(values: number[]): number {
+  const n = values.length;
+  if (n < 2) return 0;
+  const meanX = (n - 1) / 2;
+  const meanY = values.reduce((sum, value) => sum + value, 0) / n;
+  let numerator = 0;
+  let denominator = 0;
+  for (let index = 0; index < n; index += 1) {
+    numerator += (index - meanX) * (values[index] - meanY);
+    denominator += (index - meanX) ** 2;
+  }
+  return denominator === 0 ? 0 : numerator / denominator;
+}
+
+===== FIM: guto-backend/src/v3/beta1-progression.ts =====
+
+===== ARQUIVO ORIGINAL: guto-backend/src/v3/daily-mission.ts =====
+SHA256 do original: 9b43a98fb3bb57604259139eb9064994a9b55a5f8668ab3ca68fec63159c855b
+Emails omitidos: 0
+
+import { V3Error } from "./errors.js";
+
+export type DailyMissionType = "WORKOUT" | "HYDRATION" | "DIET";
+export type DailyMissionStatus = "OPEN" | "COMPLETED" | "FAILED" | "PROTECTED";
+export type DailyMissionValidationMode = "REAL_VALIDATION" | "SELF_REPORT";
+export type DailyMissionSource =
+  | "frequency_plan"
+  | "explicit_schedule"
+  | "alternate"
+  | "spontaneous_workout"
+  | "legacy_backfill";
+
+export interface DailyMission {
+  id: string;
+  operationalDay: string;
+  operationalTimeZone: string;
+  type: DailyMissionType;
+  status: DailyMissionStatus;
+  validationMode: DailyMissionValidationMode;
+  source: DailyMissionSource;
+  workoutPlanId: string | null;
+  supersededFromType: DailyMissionType | null;
+  supersededAt: string | null;
+  completedAt: string | null;
+  failedAt: string | null;
+  protectedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ExpectedDailyMission {
+  expectedMissionId: string;
+  expectedOperationalDay: string;
+}
+
+export function assertExpectedDailyMission(
+  mission: DailyMission | null | undefined,
+  expected: ExpectedDailyMission,
+): asserts mission is DailyMission {
+  if (!mission || mission.id !== expected.expectedMissionId || mission.operationalDay !== expected.expectedOperationalDay) {
+    throw new V3Error("V3_DAILY_MISSION_STALE", "A missão mudou. Recarregue antes de confirmar.", 409);
+  }
+}
+
+export const DAILY_MISSION_COMPLETION_XP = 30;
+export const DAILY_MISSION_MISS_PENALTY = 20;
+export const INITIAL_DUO_XP = 100;
+const WORKOUT_DAYS_BY_FREQUENCY: Record<number, number[]> = {
+  2: [1, 4],
+  3: [1, 3, 5],
+  4: [1, 2, 4, 6],
+  5: [1, 2, 3, 5, 6],
+  6: [1, 2, 3, 4, 5, 6],
+};
+
+function utcWeekday(dayKey: string): number {
+  const parsed = new Date(`${dayKey}T12:00:00.000Z`);
+  return parsed.getUTCDay();
+}
+
+function epochDay(dayKey: string): number {
+  return Math.floor(new Date(`${dayKey}T00:00:00.000Z`).getTime() / 86_400_000);
+}
+
+/** Temporary deterministic Beta schedule when the profile has only a weekly
+ * frequency, not explicit weekdays. Explicit coach/user scheduling can replace
+ * this policy later without changing mission persistence or XP semantics. */
+export function defaultWorkoutWeekdaysForFrequency(frequency: number): number[] {
+  return WORKOUT_DAYS_BY_FREQUENCY[Math.max(2, Math.min(6, Math.trunc(frequency)))] ?? WORKOUT_DAYS_BY_FREQUENCY[3]!;
+}
+
+export function alternateMissionType(dayKey: string): Exclude<DailyMissionType, "WORKOUT"> {
+  return Math.abs(epochDay(dayKey)) % 2 === 0 ? "HYDRATION" : "DIET";
+}
+export function explicitWorkoutPlannedForDay(
+  generatedFrom: unknown,
+  operationalDay: string,
+): boolean | null {
+  if (!generatedFrom || typeof generatedFrom !== "object" || Array.isArray(generatedFrom)) return null;
+  const metadata = generatedFrom as Record<string, unknown>;
+  // Confirmed professional agreements override only their bounded window.
+  if (Array.isArray(metadata.scheduleOverrides)) {
+    for (const value of [...metadata.scheduleOverrides].reverse()) {
+      if (!value || typeof value !== "object") continue;
+      const o = value as {from?:string;until?:string;dates?:unknown};
+      if (typeof o.from === "string" && typeof o.until === "string" && Array.isArray(o.dates)
+          && o.from <= operationalDay && operationalDay <= o.until) return o.dates.includes(operationalDay);
+    }
+  }
+
+  const validDates: string[] = [];
+  const scheduledFor = typeof metadata.scheduledFor === "string" ? metadata.scheduledFor.slice(0, 10) : null;
+  if (scheduledFor && /^\d{4}-\d{2}-\d{2}$/.test(scheduledFor)) validDates.push(scheduledFor);
+  if (Array.isArray(metadata.scheduledDates)) {
+    for (const value of metadata.scheduledDates) {
+      if (typeof value === "string" && /^\d{4}-\d{2}-\d{2}/.test(value)) validDates.push(value.slice(0, 10));
+    }
+  }
+  if (validDates.length) return validDates.includes(operationalDay);
+
+  const weekday = utcWeekday(operationalDay);
+  const names: Record<string, number> = {
+    sunday: 0, sun: 0, domingo: 0, domenica: 0,
+    monday: 1, mon: 1, segunda: 1, lunedi: 1,
+    tuesday: 2, tue: 2, terca: 2, martedi: 2,
+    wednesday: 3, wed: 3, quarta: 3, mercoledi: 3,
+    thursday: 4, thu: 4, quinta: 4, giovedi: 4,
+    friday: 5, fri: 5, sexta: 5, venerdi: 5,
+    saturday: 6, sat: 6, sabado: 6, sabato: 6,
+  };
+  if (Array.isArray(metadata.scheduledWeekdays)) {
+    const parsed = metadata.scheduledWeekdays.flatMap((value) => {
+      if (typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 6) return [value];
+      if (typeof value !== "string") return [];
+      const normalized = value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+      return names[normalized] == null ? [] : [names[normalized]!];
+    });
+    if (parsed.length) return parsed.includes(weekday);
+  }
+  return null;
+}
+export function deriveDailyMissionType(input: {
+  operationalDay: string;
+  weeklyFrequencyDaysPerWeek: number;
+  hasWorkoutPlan: boolean;
+  explicitWorkoutPlanned?: boolean | null;
+}): DailyMissionType {
+  if (input.hasWorkoutPlan && input.explicitWorkoutPlanned === true) return "WORKOUT";
+  if (
+    input.hasWorkoutPlan &&
+    input.explicitWorkoutPlanned !== false &&
+    defaultWorkoutWeekdaysForFrequency(input.weeklyFrequencyDaysPerWeek).includes(utcWeekday(input.operationalDay))
+  ) {
+    return "WORKOUT";
+  }
+  return alternateMissionType(input.operationalDay);
+}
+
+export function validationModeForMission(type: DailyMissionType): DailyMissionValidationMode {
+  return type === "WORKOUT" ? "REAL_VALIDATION" : "SELF_REPORT";
+}
+
+export function isMissionXpReason(reasonCode: string): boolean {
+  return reasonCode === "complete_daily_mission" ||
+    reasonCode === "accept_adapted_mission" ||
+    reasonCode === "apply_daily_miss_penalty";
+}
+
+export function clampMissPenalty(totalXp: number): number {
+  const safe = Math.max(0, Math.trunc(Number.isFinite(totalXp) ? totalXp : 0));
+  return -Math.min(DAILY_MISSION_MISS_PENALTY, safe);
+}
+
+export function previousDayKey(dayKey: string): string {
+  const time = new Date(`${dayKey}T00:00:00.000Z`).getTime() - 86_400_000;
+  return new Date(time).toISOString().slice(0, 10);
+}
+export function calculateMissionStreak(
+  completedDays: Iterable<string>,
+  operationalDay: string,
+  protectedDays: Iterable<string> = [],
+): number {
+  const completed = new Set(completedDays);
+  const protectedSet = new Set(protectedDays);
+  let cursor = completed.has(operationalDay) || protectedSet.has(operationalDay)
+    ? operationalDay
+    : previousDayKey(operationalDay);
+  let streak = 0;
+  while (completed.has(cursor) || protectedSet.has(cursor)) {
+    if (completed.has(cursor)) streak += 1;
+    cursor = previousDayKey(cursor);
+  }
+  return streak;
+}
+
+===== FIM: guto-backend/src/v3/daily-mission.ts =====
+
+===== ARQUIVO ORIGINAL: guto-backend/src/v3/duo-identity.ts =====
+SHA256 do original: 362e7e9a944b8bcef7c8aaca532115b989c3ae3db85ac465e185ce608c9697fa
+Emails omitidos: 0
+
+export function normalizeDuoChosenName(value: string): string {
+  return value.trim().replace(/\s+/g, " ");
+}
+
+export function normalizedDuoName(value: string): string {
+  return normalizeDuoChosenName(value).toLocaleLowerCase("pt-BR");
+}
+
+export function buildDuoDisplayName(value: string): string {
+  return `GUTO & ${normalizeDuoChosenName(value)}`;
+}
+
+===== FIM: guto-backend/src/v3/duo-identity.ts =====
+
+===== ARQUIVO ORIGINAL: guto-backend/src/v3/relationship-lifecycle.ts =====
+SHA256 do original: 2c8fd9f97b273f3478a8b291e2d0689bb50a80a0be6c4ba59c37bb748a80701b
+Emails omitidos: 0
+
+import { V3Error } from "./errors.js";
+
+/**
+ * Relationship Lifecycle — deterministic relational state machine.
+ *
+ * The GUTO product philosophy: GUTO has its own presence; prolonged user
+ * absence must produce a consequence; it must never become an app that sends
+ * infinite charges; there is a relational progression/degradation; there may be
+ * a terminal/inactive state; when the user returns the system must handle the
+ * return explicitly; official user data is never destroyed or corrupted by the
+ * relational lifecycle.
+ *
+ * AUTHORITY: the LLM NEVER decides the official lifecycle state. Transitions
+ * are driven exclusively by official data (last presence / interaction day)
+ * plus time/absence plus this deterministic policy. The LLM may only verbalize
+ * the state returned here.
+ *
+ * States (safe technical terms):
+ *   ACTIVE   — relationship healthy, recent presence/interaction.
+ *   AT_RISK  — first absence threshold crossed (consecutive days without
+ *              mission completed / interaction).
+ *   DECAYING — sustained absence; GUTO is visibly weakening.
+ *   TERMINAL — terminal/inactive. No public setter and no silent restore:
+ *              re-entry only follows a successfully persisted official user
+ *              turn evaluated by the deterministic return policy.
+ */
+
+export const RELATIONSHIP_LIFECYCLE_STATES = ["ACTIVE", "AT_RISK", "DECAYING", "TERMINAL"] as const;
+export type RelationshipLifecycleState = (typeof RELATIONSHIP_LIFECYCLE_STATES)[number];
+
+export interface RelationshipLifecyclePolicy {
+  /** Consecutive absence days to move ACTIVE → AT_RISK. */
+  atRiskAfterAbsenceDays: number;
+  /** Consecutive absence days to move AT_RISK → DECAYING. */
+  decayingAfterAbsenceDays: number;
+  /** Consecutive absence days to move DECAYING → TERMINAL. */
+  terminalAfterAbsenceDays: number;
+}
+
+/**
+ * Closed Beta policy — the minimum, explicit, documented thresholds needed to
+ * make the lifecycle deterministic and testable. They are centralized here (a
+ * single source of truth), never hidden in arbitrary per-call numbers. The
+ * brain spec seed ("Atenção 3–5d / Crítico ≥6d") informs the defaults.
+ */
+export const RELATIONSHIP_LIFECYCLE_POLICY: RelationshipLifecyclePolicy = {
+  atRiskAfterAbsenceDays: 3,
+  decayingAfterAbsenceDays: 7,
+  terminalAfterAbsenceDays: 14,
+};
+
+export interface RelationshipLifecycleTransition {
+  state: RelationshipLifecycleState;
+  transitioned: boolean;
+  reason?: string;
+}
+
+/** Number of full calendar days between an anchor day and the evaluation day. */
+export function absenceDaysBetween(anchorDay: string | null, asOf: string): number {
+  if (!anchorDay) return 0;
+  const anchor = new Date(`${anchorDay}T00:00:00.000Z`);
+  const asOfDate = new Date(`${asOf}T00:00:00.000Z`);
+  if (Number.isNaN(anchor.getTime()) || Number.isNaN(asOfDate.getTime())) return 0;
+  const diff = Math.floor((asOfDate.getTime() - anchor.getTime()) / 86_400_000);
+  return Math.max(0, diff);
+}
+
+/**
+ * Deterministic absence transition. TERMINAL is terminal here: an arbitrary
+ * lifecycle evaluation never restores it. Re-entry is handled separately only
+ * after a successful official user turn has been durably persisted.
+ * From any non-terminal state, a fresh presence (absenceDays === 0) recovers to
+ * ACTIVE; growing absence degrades ACTIVE → AT_RISK → DECAYING → TERMINAL.
+ */
+export function evaluateRelationshipLifecycleState(
+  current: RelationshipLifecycleState,
+  absenceDays: number,
+  policy: RelationshipLifecyclePolicy = RELATIONSHIP_LIFECYCLE_POLICY,
+): RelationshipLifecycleTransition {
+  if (current === "TERMINAL") {
+    return { state: "TERMINAL", transitioned: false };
+  }
+  const target: RelationshipLifecycleState =
+    absenceDays >= policy.terminalAfterAbsenceDays
+      ? "TERMINAL"
+      : absenceDays >= policy.decayingAfterAbsenceDays
+        ? "DECAYING"
+        : absenceDays >= policy.atRiskAfterAbsenceDays
+          ? "AT_RISK"
+          : "ACTIVE";
+  const transitioned = target !== current;
+  const reason = !transitioned
+    ? undefined
+    : target === "TERMINAL"
+      ? "prolonged_absence_terminal"
+      : target === "DECAYING"
+        ? "prolonged_absence_decaying"
+        : target === "AT_RISK"
+          ? "absence_at_risk"
+          : "presence_recovery";
+  return { state: target, transitioned, reason };
+}
+
+/** A successful authenticated turn is the official return event. This is not
+ * a public setter: callers must first durably record the turn. */
+export function evaluateOfficialRelationshipReturn(
+  current: RelationshipLifecycleState,
+): RelationshipLifecycleTransition {
+  return current === "ACTIVE"
+    ? { state: "ACTIVE", transitioned: false }
+    : { state: "ACTIVE", transitioned: true, reason: "official_user_return" };
+}
+
+/**
+ * Proactivity gate: a TERMINAL relationship must never keep sending proactive
+ * charges. Terminal is the only state that suppresses proactivity (DECAYING
+ * still warns, per the product policy of gradual consequence).
+ */
+export function shouldSuppressProactivity(state: RelationshipLifecycleState): boolean {
+  return state === "TERMINAL";
+}
+
+export interface RelationshipLifecycleRecord {
+  tenantId: string;
+  userId: string;
+  state: RelationshipLifecycleState;
+  enteredStateAt: string | null;
+  lastEvaluatedAt: string;
+  lastPresenceDay: string | null;
+  consecutiveAbsenceDays: number;
+  version: number;
+}
+
+export interface RelationshipLifecycleEvent {
+  tenantId: string;
+  userId: string;
+  requestId: string;
+  fromState: RelationshipLifecycleState;
+  toState: RelationshipLifecycleState;
+  reason: string;
+  at: string;
+}
+
+export function assertRelationshipLifecycleState(value: string): RelationshipLifecycleState {
+  if (!RELATIONSHIP_LIFECYCLE_STATES.includes(value as RelationshipLifecycleState)) {
+    throw new V3Error("V3_RELATIONSHIP_LIFECYCLE_STATE_INVALID", "Estado de lifecycle relacional inválido.", 409);
+  }
+  return value as RelationshipLifecycleState;
+}
+
+===== FIM: guto-backend/src/v3/relationship-lifecycle.ts =====
+
+===== ARQUIVO ORIGINAL: guto-backend/src/v3/xp-technical-correction.ts =====
+SHA256 do original: 13c9450fbaa7577ac61d6d482d73b95ca9a952352ab49d2108955c439431b128
+Emails omitidos: 0
+
+import type { XpTechnicalMissionRepair, XpTechnicalReasonCode } from "./types.js";
+
+export type XpTechnicalCorrectionRequestMaterial = {
+  originalEventId: string;
+  incidentId: string;
+  technicalReasonCode: XpTechnicalReasonCode;
+  operatorSubject: string;
+  details?: Record<string, unknown>;
+  missionRepair?: XpTechnicalMissionRepair;
+};
+
+function sortJson(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(sortJson);
+  if (value && typeof value === "object") {
+    return Object.fromEntries(
+      Object.entries(value as Record<string, unknown>)
+        .sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0)
+        .map(([name, entry]) => [name, sortJson(entry)]),
+    );
+  }
+  return value;
+}
+
+function canonicalJson(value: unknown): unknown {
+  // Compare the JSON representation that is actually persisted to jsonb.
+  // This intentionally honors JSON semantics such as Date#toJSON and omission
+  // of undefined object properties before sorting object keys.
+  const serialized = JSON.stringify(value ?? {});
+  return sortJson(serialized === undefined ? null : JSON.parse(serialized));
+}
+
+/**
+ * Stable identity for one technical-correction request.
+ * A requestId is idempotent only when this material identity is identical.
+ */
+export function xpTechnicalCorrectionRequestSignature(input: XpTechnicalCorrectionRequestMaterial): string {
+  return JSON.stringify({
+    originalEventId: input.originalEventId,
+    incidentId: input.incidentId.trim(),
+    technicalReasonCode: input.technicalReasonCode,
+    operatorSubject: input.operatorSubject,
+    details: canonicalJson(input.details ?? {}),
+    missionRepair: input.missionRepair
+      ? { operationalDay: input.missionRepair.operationalDay, status: input.missionRepair.status }
+      : null,
+  });
+}
+
+===== FIM: guto-backend/src/v3/xp-technical-correction.ts =====

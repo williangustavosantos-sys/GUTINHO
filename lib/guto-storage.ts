@@ -31,6 +31,7 @@ export interface GutoRepository {
     state: GutoState,
     expectedRevision?: number,
   ): Promise<GutoState>;
+  listAllUserIds(): Promise<string[]>;
 }
 
 const DATA_DIR = path.join(process.cwd(), '.guto-data');
@@ -116,5 +117,10 @@ export const serverFileGutoRepository: GutoRepository = {
       await fs.rename(tempPath, STORE_FILE);
       return persisted;
     });
+  },
+
+  async listAllUserIds(): Promise<string[]> {
+    const map = await readStoreMap();
+    return Object.keys(map);
   },
 };

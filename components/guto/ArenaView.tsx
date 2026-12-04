@@ -1,7 +1,7 @@
 'use client';
 
-import { useState } from 'react';
-import { Award, Flame, Gift, Shield, Swords, Target, Trophy } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Award, Flame, Gift, Loader2, Shield, Swords, Target, Trophy } from 'lucide-react';
 import GutoAvatar from './GutoAvatar';
 import {
   calculateEvolutionStage,
@@ -13,6 +13,17 @@ import type { AppTab, GutoState } from '@/lib/guto-types';
 
 type ArenaScope = 'semana' | 'mes' | 'individual';
 
+interface ArenaRankedEntry {
+  rank: number;
+  userId: string;
+  duplaName: string;
+  stageLabel: string;
+  xp: number;
+  streakDays: number;
+  validatedWorkouts: number;
+  isCurrentUser?: boolean;
+}
+
 interface ArenaViewProps {
   state: GutoState;
   onNavigate: (tab: AppTab) => void;
@@ -20,6 +31,9 @@ interface ArenaViewProps {
 
 export default function ArenaView({ state, onNavigate }: ArenaViewProps) {
   const [scope, setScope] = useState<ArenaScope>('individual');
+  const [entries, setEntries] = useState<ArenaRankedEntry[]>([]);
+  const [loadedScope, setLoadedScope] = useState<'semana' | 'mes' | null>(null);
+  const loadingArena = scope !== 'individual' && loadedScope !== scope;
 
   const evolution = calculateEvolutionStage(state.xpTotal);
   const streakDays = calculateStreakDays(state.xpByDate, state.activeDate);
@@ -29,6 +43,34 @@ export default function ArenaView({ state, onNavigate }: ArenaViewProps) {
   const completedCommitments = state.commitments.filter(
     (c) => c.date === state.activeDate && c.status === 'concluido',
   ).length;
+
+  useEffect(() => {
+    if (scope === 'individual') return;
+    let cancelled = false;
+    const period = scope === 'semana' ? 'weekly' : 'monthly';
+    const qs = new URLSearchParams({
+      period,
+      scope: state.access.tenantId ? 'team' : 'global',
+      userId: state.access.userId,
+      ...(state.access.tenantId ? { orgId: state.access.tenantId } : {}),
+    });
+    fetch(`/api/studio/arena?${qs.toString()}`)
+      .then((res) => res.json())
+      .then((data: { ok?: boolean; entries?: ArenaRankedEntry[] }) => {
+        if (!cancelled && data.ok && Array.isArray(data.entries)) {
+          setEntries(data.entries);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setEntries([]);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadedScope(scope);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [scope, state.access.tenantId, state.access.userId]);
 
   return (
     <div className="flex-1 min-h-0 flex flex-col gap-2 overflow-hidden">
@@ -93,26 +135,70 @@ export default function ArenaView({ state, onNavigate }: ArenaViewProps) {
 
       {/* Main Content Area (100% fits in remaining viewport height!) */}
       {scope !== 'individual' ? (
-        <div className="flex-1 min-h-0 guto-card rounded-[22px] p-5 flex flex-col items-center justify-center text-center gap-3">
-          <div className="w-12 h-12 rounded-full bg-cyan-50/90 dark:bg-cyan-500/15 border-2 border-cyan-200/90 dark:border-cyan-500/35 flex items-center justify-center">
-            <Swords className="w-6 h-6 text-cyan-500" />
-          </div>
-          <div className="space-y-1 max-w-xs">
-            <p className="font-display text-xs font-extrabold uppercase tracking-[0.08em] text-[#0D2235] dark:text-white">
-              Ranking de equipe ({scope === 'semana' ? 'Semana' : 'Mês'}) não vinculado
+        <div className="flex-1 min-h-0 guto-card rounded-[22px] p-3 flex flex-col gap-2 overflow-hidden">
+          <div className="flex items-center justify-between px-1">
+            <p className="font-display text-[10.5px] font-extrabold uppercase tracking-[0.1em] text-cyan-700 dark:text-cyan-300">
+              {state.access.tenantName
+                ? `Ranking Real · ${state.access.tenantName}`
+                : 'Ranking Real de Duplas Ativas'}
             </p>
-            <p className="text-[11.5px] leading-relaxed text-slate-600 dark:text-slate-300">
-              O GUTO não inventa competidores fictícios. Ao vincular sua academia ou grupo real, o
-              ranking semanal aparecerá aqui.
-            </p>
+            <span className="font-mono text-[10px] font-bold text-slate-500">
+              {scope === 'semana' ? '7 dias' : '30 dias'}
+            </span>
           </div>
-          <button
-            type="button"
-            onClick={() => setScope('individual')}
-            className="guto-cyan-cta rounded-full px-5 py-2.5 text-[11px] font-extrabold uppercase tracking-[0.12em] cursor-pointer"
-          >
-            VER MINHA DUPLA
-          </button>
+
+          {loadingArena ? (
+            <div className="flex-1 flex items-center justify-center gap-2 text-xs text-slate-500">
+              <Loader2 className="w-4 h-4 animate-spin text-cyan-500" />
+              Carregando ranking real...
+            </div>
+          ) : entries.length === 0 ? (
+            <div className="flex-1 flex flex-col items-center justify-center text-center gap-3 p-3">
+              <div className="w-11 h-11 rounded-full bg-cyan-50/90 dark:bg-cyan-500/15 border-2 border-cyan-200/90 dark:border-cyan-500/35 flex items-center justify-center">
+                <Swords className="w-5 h-5 text-cyan-500" />
+              </div>
+              <p className="text-[11.5px] leading-relaxed text-slate-600 dark:text-slate-300 max-w-xs">
+                Ainda não há outras Duplas ativadas neste grupo. O GUTO nunca inventa competidores fictícios.
+              </p>
+              <button
+                type="button"
+                onClick={() => setScope('individual')}
+                className="guto-cyan-cta rounded-full px-5 py-2 text-[11px] font-extrabold uppercase tracking-[0.12em] cursor-pointer"
+              >
+                VER MINHA DUPLA
+              </button>
+            </div>
+          ) : (
+            <div className="flex-1 min-h-0 overflow-y-auto space-y-1.5 pr-0.5">
+              {entries.map((row) => (
+                <div
+                  key={row.userId}
+                  className={`rounded-2xl px-3 py-2 flex items-center justify-between gap-2 border ${
+                    row.isCurrentUser
+                      ? 'bg-cyan-50/90 dark:bg-cyan-950/40 border-cyan-400/80'
+                      : 'bg-white/80 dark:bg-slate-900/60 border-slate-200/80 dark:border-slate-800'
+                  }`}
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span className="w-6 h-6 rounded-full bg-cyan-100 dark:bg-cyan-900/60 font-mono text-[11px] font-extrabold text-cyan-800 dark:text-cyan-200 flex items-center justify-center shrink-0">
+                      #{row.rank}
+                    </span>
+                    <div className="min-w-0">
+                      <p className="font-display text-xs font-extrabold text-[#0D2235] dark:text-white truncate">
+                        {row.duplaName}
+                      </p>
+                      <p className="font-mono text-[10px] text-slate-500 dark:text-slate-400">
+                        {row.stageLabel} · {row.streakDays}d seq · {row.validatedWorkouts} treinos
+                      </p>
+                    </div>
+                  </div>
+                  <span className="shrink-0 font-mono text-xs font-extrabold text-cyan-700 dark:text-cyan-300 tabular-nums">
+                    {row.xp} XP
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       ) : (
         <div className="flex-1 min-h-0 flex flex-col justify-between gap-2">

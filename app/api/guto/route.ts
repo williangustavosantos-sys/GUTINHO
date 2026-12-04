@@ -71,6 +71,7 @@ export async function POST(req: NextRequest) {
       history: body.history,
       activeTab: body.activeTab,
       modelRunner: createGeminiModelRunner(ai),
+      embeddingClient: ai,
       allowWebSearch: Boolean(body.allowWebSearch),
       resolveLiveWeather: city
         ? () => fetchLocalWeatherForCity(city, baseState.activation.calibration.country)

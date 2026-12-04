@@ -18,7 +18,7 @@ export interface EvolutionStageInfo {
 }
 
 export interface DuplaPacto {
-  signedAt: string; // ISO date
+  signedAt: string; // ISO date YYYY-MM-DD
   statement: string;
   active: boolean;
 }
@@ -28,6 +28,7 @@ export interface XpProtectionState {
   reason?: string;
   activatedAt?: string;
   activatedBy?: 'user' | 'guto';
+  reviewAfterDate?: string; // YYYY-MM-DD when GUTO should check if protection can end
 }
 
 export interface GoalSettings {
@@ -72,17 +73,21 @@ export interface WorkoutSet {
 export interface WorkoutExercise {
   id: string;
   kbId?: string;
+  catalogId?: string;
   name: string;
   muscleGroup: string;
   movementPattern?: MovementPattern;
   equipment?: EquipmentType;
+  techniqueType?: 'STRAIGHT_SET' | 'SUPERSET' | 'DROP_SET' | 'REST_PAUSE';
+  repRangeLow?: number;
+  repRangeHigh?: number;
   restSeconds: number;
   notes?: string;
   adaptedFromName?: string;
   sets: WorkoutSet[];
 }
 
-export type WorkoutStatus = 'pendente' | 'em_andamento' | 'concluido' | 'adaptado';
+export type WorkoutStatus = 'pendente' | 'em_andamento' | 'concluido' | 'adaptado' | 'descanso';
 
 export interface WorkoutSession {
   id: string;
@@ -94,10 +99,66 @@ export interface WorkoutSession {
   durationMin: number;
   baseDurationMin: number;
   adaptedForMinutes?: number;
+  adaptationReason?: string;
+  prescribedBy?: 'guto_initial' | 'coach';
+  coachName?: string;
   activeExerciseId?: string;
   validatedAt?: string;
   status: WorkoutStatus;
   exercises: WorkoutExercise[];
+}
+
+export type DayOfWeekIndex = 0 | 1 | 2 | 3 | 4 | 5 | 6; // 0 = Sun, 1 = Mon ... 6 = Sat
+
+export interface WeeklyPlanDay {
+  dayOfWeek: DayOfWeekIndex;
+  isRestDay: boolean;
+  title: string;
+  focus: string;
+  durationMin: number;
+  scheduledTime: string; // HH:MM
+  coachNotes?: string;
+  exercises: WorkoutExercise[];
+}
+
+export interface WeeklyTrainingPlan {
+  updatedAt: string;
+  prescribedBy: 'guto_initial' | 'coach';
+  coachId?: string;
+  coachName?: string;
+  sourceLabel: string;
+  days: WeeklyPlanDay[];
+}
+
+export interface WorkoutHistoryEntry {
+  id: string;
+  date: string; // YYYY-MM-DD
+  title: string;
+  status: WorkoutStatus;
+  durationMin: number;
+  baseDurationMin: number;
+  adapted: boolean;
+  adaptationSummary?: string;
+  completedSets: number;
+  totalSets: number;
+  tonnageKg: number;
+  validatedAt?: string;
+}
+
+/**
+ * Structured professional signal shared with the student's Coach.
+ * HARD INVARIANT: NEVER includes private Duo conversation messages or personal life disclosures.
+ */
+export interface CoachAdaptationAlert {
+  id: string;
+  date: string; // YYYY-MM-DD
+  createdAt: string;
+  kind: 'workout_adapted' | 'limitation_flagged' | 'workout_completed' | 'missed_session';
+  originalTitle: string;
+  summary: string;
+  appliedChanges: string[];
+  preservesOriginalPrescription: boolean;
+  acknowledgedByCoach?: boolean;
 }
 
 export type MealCategory = 'cafe' | 'almoco' | 'lanche' | 'jantar' | 'pos_treino';
@@ -191,7 +252,8 @@ export type ProposalType =
   | 'reschedule_commitment'
   | 'update_official_diet'
   | 'update_settings'
-  | 'save_permanent_memory';
+  | 'save_permanent_memory'
+  | 'update_weekly_plan';
 
 export interface PendingProposal {
   id: string;
@@ -231,16 +293,25 @@ export interface ProactiveRuntimeState {
   lastEvaluatedAt?: string;
   lastDecision?: 'contacted' | 'silent';
   lastSilenceReason?: string;
+  queuedPushOutbox?: Array<{
+    id: string;
+    createdAt: string;
+    date: string;
+    title: string;
+    body: string;
+    triggerKinds: string[];
+    delivered: boolean;
+  }>;
 }
 
 /**
  * Multi-tenant & professional collaboration boundary contract.
- * In single-node demo mode, tenantId/userId stay local; in production,
- * professionals only read/write scoped prescription slices and NEVER access Dupla messages.
+ * Professionals ONLY read/write scoped prescription slices and NEVER access Dupla messages.
  */
 export interface AccessContext {
   userId: string;
-  tenantId: string | null; // null = independent individual GUTO experience
+  tenantId: string | null; // null or 'org-guto-individual' = independent individual GUTO experience
+  tenantName?: string;
   linkedProfessionals: Array<{
     id: string;
     role: 'treinador' | 'nutricionista';
@@ -278,19 +349,92 @@ export interface ActivationState {
   calibration: BodyCalibration;
 }
 
+export type OperationalFactType =
+  | 'GOAL'
+  | 'BODY_WEIGHT'
+  | 'TRAINING_FREQUENCY'
+  | 'EXPERIENCE_LEVEL'
+  | 'FOOD_CONSTRAINT'
+  | 'FOOD_EXCLUSION'
+  | 'PHYSICAL_CONSTRAINT'
+  | 'LOCATION'
+  | 'BEHAVIORAL_PREFERENCE';
+
+export type OperationalFactDomain =
+  | 'WORKOUT'
+  | 'NUTRITION'
+  | 'PROGRESS'
+  | 'PROACTIVITY'
+  | 'SESSION';
+
+export interface OperationalFact {
+  id: string;
+  factType: OperationalFactType;
+  canonicalKey: string;
+  summary: string;
+  value: Record<string, unknown>;
+  scope: 'profile' | 'session';
+  source: 'user_declared' | 'calibration' | 'system';
+  validFrom: string; // YYYY-MM-DD
+  validTo: string | null;
+  recordedAt: string; // ISO
+  supersededAt: string | null;
+  supersededBy: string | null;
+}
+
 export interface GutoState {
   version: 2;
   revision: number; // Monotonic optimistic-concurrency revision owned by server persistence
-  activeDate: string; // YYYY-MM-DD
+  activeDate: string; // YYYY-MM-DD (operational day)
+  timezone?: string; // IANA timezone e.g. America/Sao_Paulo, Europe/Rome
+  duoCreatedAt?: string; // ISO date YYYY-MM-DD when the Duo was born
   activation: ActivationState;
   pacto: DuplaPacto;
   xpProtection: XpProtectionState;
+  relationshipLifecycle?: {
+    state: 'ACTIVE' | 'AT_RISK' | 'DECAYING' | 'DORMANT_PENDING_VALIDATION';
+    lastPresenceDay: string | null;
+    consecutiveAbsenceDays: number;
+    enteredStateAt: string;
+    lastEvaluatedAt: string;
+    returnedFromDormant?: boolean;
+  };
+  dailyMissions?: Array<{
+    operationalDay: string;
+    type: 'WORKOUT' | 'HYDRATION' | 'DIET';
+    status: 'OPEN' | 'COMPLETED' | 'FAILED' | 'PROTECTED';
+    validationMode: 'REAL_VALIDATION' | 'SELF_REPORT';
+    protectedReason?: string;
+    completedAt?: string;
+  }>;
   settings: GoalSettings;
   workout: WorkoutSession;
+  weeklyPlan: WeeklyTrainingPlan;
+  workoutHistory: WorkoutHistoryEntry[];
+  exerciseFeedbackHistory?: Array<{
+    date: string;
+    exerciseId: string;
+    exerciseName: string;
+    repRangeLow: number;
+    repRangeHigh: number;
+    sets: Array<{
+      setNumber: number;
+      loadKg: number;
+      reps: number;
+      techniqueType: 'STRAIGHT_SET' | 'SUPERSET' | 'DROP_SET' | 'REST_PAUSE';
+      completed: boolean;
+    }>;
+    difficulty: 'FACIL' | 'BOA' | 'PESADA' | 'DOR';
+    cause: 'training' | 'user_state' | null;
+    pain: boolean;
+    painRegion?: string;
+  }>;
+  coachAlerts: CoachAdaptationAlert[];
   dietPlan: OfficialDietPlan;
   meals: MealEntry[];
   waterByDate: Record<string, number>;
   commitments: Commitment[];
+  operationalFacts?: OperationalFact[];
   memories: MemoryEntry[];
   proposals: PendingProposal[];
   messages: DuplaMessage[];
@@ -359,4 +503,48 @@ export interface ToolExecutionResult {
   xpAwarded?: number;
   proposalCreated?: PendingProposal;
   data?: Record<string, unknown>;
+}
+
+// =========================================================================
+// STUDIO HIERARCHY: ADMIN -> EMPRESA -> COACH -> ALUNO (+ GUTO INDIVIDUAL)
+// =========================================================================
+
+export interface StudioOrganization {
+  id: string;
+  name: string;
+  city: string;
+  country: string;
+  kind: 'studio' | 'individual_internal';
+  active: boolean;
+  createdAt: string;
+}
+
+export interface StudioCoach {
+  id: string;
+  orgId: string;
+  name: string;
+  email: string;
+  specialty: string;
+  active: boolean;
+  createdAt: string;
+}
+
+export interface StudioStudentRecord {
+  userId: string;
+  orgId: string;
+  coachId: string | null;
+  name: string;
+  email: string;
+  inviteCode: string;
+  language: AppLanguage;
+  activated: boolean;
+  createdAt: string;
+  activatedAt?: string;
+}
+
+export interface StudioDirectoryState {
+  version: 1;
+  organizations: StudioOrganization[];
+  coaches: StudioCoach[];
+  students: StudioStudentRecord[];
 }

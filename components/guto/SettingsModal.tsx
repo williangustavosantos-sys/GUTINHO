@@ -1,8 +1,11 @@
 'use client';
 
 import { useRef, useState } from 'react';
+import Link from 'next/link';
 import {
   Activity,
+  Bell,
+  Building2,
   Download,
   Loader2,
   Moon,
@@ -54,8 +57,54 @@ export default function SettingsModal({
   const fileRef = useRef<HTMLInputElement | null>(null);
   const [tab, setTab] = useState<'perfil' | 'app' | 'dados'>('perfil');
   const [importStatus, setImportStatus] = useState<string | null>(null);
+  const [pushStatus, setPushStatus] = useState<string | null>(null);
+  const [enablingPush, setEnablingPush] = useState(false);
 
   if (!open) return null;
+
+  const handleEnableWebPush = async () => {
+    setEnablingPush(true);
+    setPushStatus(null);
+    try {
+      if (typeof window === 'undefined' || !('serviceWorker' in navigator) || !('PushManager' in window)) {
+        setPushStatus('Este navegador não suporta Web Push.');
+        return;
+      }
+      const perm = await Notification.requestPermission();
+      if (perm !== 'granted') {
+        setPushStatus('Permissão de notificação não concedida.');
+        return;
+      }
+      const reg = await navigator.serviceWorker.register('/sw.js');
+      const keyRes = await fetch(`/api/guto/push/subscribe?userId=${encodeURIComponent(state.access.userId)}`);
+      const keyData = (await keyRes.json()) as { ok?: boolean; vapidPublicKey?: string };
+      if (!keyData.ok || !keyData.vapidPublicKey) {
+        setPushStatus('Chave VAPID indisponível no servidor.');
+        return;
+      }
+      const base64 = keyData.vapidPublicKey.replace(/-/g, '+').replace(/_/g, '/');
+      const padding = '='.repeat((4 - (base64.length % 4)) % 4);
+      const raw = atob(base64 + padding);
+      const appServerKey = new Uint8Array(raw.length);
+      for (let i = 0; i < raw.length; i += 1) appServerKey[i] = raw.charCodeAt(i);
+
+      const sub = await reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: appServerKey,
+      });
+      const saveRes = await fetch('/api/guto/push/subscribe', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ userId: state.access.userId, subscription: sub.toJSON() }),
+      });
+      const saved = (await saveRes.json()) as { ok?: boolean; error?: string };
+      setPushStatus(saved.ok ? 'Notificações com app fechado ativadas.' : saved.error ?? 'Erro ao ativar.');
+    } catch {
+      setPushStatus('Não foi possível registrar o Web Push neste navegador.');
+    } finally {
+      setEnablingPush(false);
+    }
+  };
 
   const { settings } = state;
   const { calibration } = state.activation;
@@ -334,7 +383,53 @@ export default function SettingsModal({
                   </button>
                 </div>
                 <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-snug">
-                  Sinais locais avaliados a custo zero. A IA só age quando há gatilho real inédito.
+                  Sinais locais avaliados sem limite arbitrário de contatos. A IA só age quando há acontecimento real inédito.
+                </p>
+                <div className="pt-1 flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    disabled={enablingPush}
+                    onClick={() => void handleEnableWebPush()}
+                    className="guto-cyan-outline rounded-full px-3 py-1.5 inline-flex items-center gap-1.5 text-[10.5px] font-bold text-[#0D2235] dark:text-cyan-100 cursor-pointer disabled:opacity-50"
+                  >
+                    {enablingPush ? (
+                      <Loader2 className="w-3 h-3 animate-spin" />
+                    ) : (
+                      <Bell className="w-3 h-3 text-cyan-600" />
+                    )}
+                    Ativar Push (app fechado)
+                  </button>
+                  {pushStatus && (
+                    <span className="text-[10px] font-semibold text-cyan-700 dark:text-cyan-300 truncate">
+                      {pushStatus}
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              <div className="guto-card rounded-[20px] p-3 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1 text-[10px] font-extrabold uppercase tracking-[0.12em] text-cyan-700 dark:text-cyan-400">
+                    <Building2 className="w-3.5 h-3.5" />
+                    ESTÚDIO &amp; COACH
+                  </span>
+                  <Link
+                    href="/studio"
+                    onClick={onClose}
+                    className="guto-cyan-cta rounded-full px-3 py-1 text-[10.5px] font-extrabold"
+                  >
+                    Abrir Portal
+                  </Link>
+                </div>
+                <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-snug">
+                  Vínculo atual:{' '}
+                  <strong className="text-[#0D2235] dark:text-white">
+                    {state.access.tenantName ?? 'GUTO Individual'}
+                  </strong>
+                  {state.access.linkedProfessionals.find((p) => p.role === 'treinador')?.name
+                    ? ` · ${state.access.linkedProfessionals.find((p) => p.role === 'treinador')?.name}`
+                    : ''}
+                  . Conversas privadas nunca são compartilhadas.
                 </p>
               </div>
             </>

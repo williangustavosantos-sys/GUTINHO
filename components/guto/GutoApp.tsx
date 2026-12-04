@@ -23,10 +23,17 @@ import ArenaView from './ArenaView';
 import EvolveView from './EvolveView';
 import JourneyView from './JourneyView';
 import SettingsModal from './SettingsModal';
-import { createInitialGutoState } from '@/lib/guto-seed';
+import { createInitialGutoState, getLocalIsoDate } from '@/lib/guto-seed';
+import {
+  getNavLabels,
+  getProposalConfirmationLine,
+  getProposalRejectionLine,
+} from '@/lib/guto-i18n';
+import { buildWorkoutSessionForDate } from '@/lib/guto-plans';
 import {
   adaptWorkoutForMinutes,
   adjustXpReserve,
+  advanceStateToDate,
   appendDecisionAudit,
   applyInitialCalibration,
   calculateEvolutionStage,
@@ -122,39 +129,64 @@ export default function GutoApp({
     latestStateRef.current = state;
   }, [state]);
 
-  // Post-hydration reconciliation: restore local backup if server had no record, then sync server state
+  // Post-hydration reconciliation: restore returning Duo from server (catching Coach updates + date rollover)
   useEffect(() => {
     let cancelled = false;
-    const userId = latestStateRef.current.access.userId;
+    const initialUserId = latestStateRef.current.access.userId;
 
     async function reconcilePersistence() {
       try {
-        if (!loadedFromServer) {
-          const res = await fetch(`/api/state?userId=${encodeURIComponent(userId)}`, {
-            cache: 'no-store',
-          });
-          if (res.ok && !cancelled) {
-            const data = (await res.json()) as { state: GutoState | null };
-            if (data.state) {
-              const validated = validateGutoStateSnapshot(data.state);
-              if (validated) {
-                setState(validated);
-                return;
-              }
-            }
+        if (loadedFromServer) {
+          const today = getLocalIsoDate();
+          if (latestStateRef.current.activation.completed && today > latestStateRef.current.activeDate) {
+            setState((prev) => advanceStateToDate(prev, today));
           }
+          return;
+        }
 
-          if (!cancelled) {
-            const localBackup = readLocalBackupState();
-            if (localBackup) {
-              setState(localBackup);
+        const localBackup = readLocalBackupState();
+        const targetUserId =
+          localBackup && localBackup.access.userId !== 'pending-onboarding'
+            ? localBackup.access.userId
+            : initialUserId !== 'pending-onboarding'
+              ? initialUserId
+              : null;
+
+        if (!targetUserId) {
+          return;
+        }
+
+        const res = await fetch(`/api/state?userId=${encodeURIComponent(targetUserId)}`, {
+          cache: 'no-store',
+        });
+        if (res.ok && !cancelled) {
+          const data = (await res.json()) as { state: GutoState | null };
+          if (data.state) {
+            const validated = validateGutoStateSnapshot(data.state);
+            if (validated) {
+              const today = getLocalIsoDate();
+              const rolled =
+                validated.activation.completed && today > validated.activeDate
+                  ? advanceStateToDate(validated, today)
+                  : validated;
+              setState(rolled);
+              return;
             }
           }
+        }
+
+        if (!cancelled && localBackup && localBackup.access.userId !== 'pending-onboarding') {
+          const today = getLocalIsoDate();
+          const rolled =
+            localBackup.activation.completed && today > localBackup.activeDate
+              ? advanceStateToDate(localBackup, today)
+              : localBackup;
+          setState(rolled);
         }
       } catch {
         if (!cancelled && !loadedFromServer) {
           const localBackup = readLocalBackupState();
-          if (localBackup) {
+          if (localBackup && localBackup.access.userId !== 'pending-onboarding') {
             setState(localBackup);
           }
         }
@@ -174,6 +206,7 @@ export default function GutoApp({
   // Persist unified operational reality to localStorage and debounced server store after hydration
   useEffect(() => {
     if (!hasHydratedServer) return;
+    if (state.access.userId === 'pending-onboarding') return;
     try {
       window.localStorage.setItem(STORAGE_KEY_V2, JSON.stringify(state));
     } catch {
@@ -495,7 +528,7 @@ export default function GutoApp({
       const confirmMsg: DuplaMessage = {
         id: generateDeterministicId('msg-p'),
         role: 'guto',
-        content: `Feito. ${result.message}`,
+        content: getProposalConfirmationLine(prev.settings.language, result.message),
         timestamp: new Date().toISOString(),
       };
       return {
@@ -515,7 +548,7 @@ export default function GutoApp({
       const replyMsg: DuplaMessage = {
         id: generateDeterministicId('msg-r'),
         role: 'guto',
-        content: `Beleza, não salvei "${target.title}". Seguimos sem alterar nada.`,
+        content: getProposalRejectionLine(prev.settings.language, target.title),
         timestamp: new Date().toISOString(),
       };
       return {
@@ -577,12 +610,16 @@ export default function GutoApp({
 
   const handleResetWorkoutAdaptation = () => {
     setState((prev) => {
-      const fresh = createInitialGutoState(prev.activeDate).workout;
+      const fresh = buildWorkoutSessionForDate(
+        prev.weeklyPlan,
+        prev.activeDate,
+        prev.settings.objective,
+      );
       return {
         ...prev,
         workout: {
           ...fresh,
-          status: prev.workout.status === 'concluido' ? 'concluido' : 'em_andamento',
+          status: prev.workout.status === 'concluido' ? 'concluido' : fresh.status,
         },
       };
     });
@@ -759,16 +796,9 @@ export default function GutoApp({
     }));
   };
 
-  const handleCompleteLogin = (email: string, inviteCode: string) => {
-    setState((prev) => ({
-      ...prev,
-      activation: {
-        ...prev.activation,
-        inviteEmail: email,
-        inviteCode,
-        currentStep: 3,
-      },
-    }));
+  const handleCompleteLogin = (redeemedState: GutoState) => {
+    skipNextServerSyncRef.current = true;
+    setState(redeemedState);
   };
 
   const handleConfirmConsent = () => {
@@ -803,10 +833,37 @@ export default function GutoApp({
   };
 
   const handleConfirmPacto = () => {
+    const snapshotBeforePacto = latestStateRef.current;
+    // Instant local transition so user feels zero lag, followed by real Gemini birth greeting!
     setState((prev) => completeActivationPacto(prev));
     setActiveTab('guto');
     setAvatarMood('celebrating');
     setTimeout(() => setAvatarMood('idle'), 2600);
+
+    void fetch('/api/guto/first-contact', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ state: snapshotBeforePacto }),
+    })
+      .then(async (res) => {
+        if (!res.ok) return;
+        const data = (await res.json()) as { ok?: boolean; nextState?: GutoState };
+        if (data.ok && data.nextState) {
+          const validated = validateGutoStateSnapshot(data.nextState);
+          if (validated) {
+            skipNextServerSyncRef.current = true;
+            setState((curr) => {
+              // Só substitui se o usuário ainda não enviou novas mensagens enquanto o primeiro contato carregava
+              const userHasSpoken = curr.messages.some((m) => m.role === 'user');
+              if (userHasSpoken) return curr;
+              return validated;
+            });
+          }
+        }
+      })
+      .catch(() => {
+        // Localized deterministic birth message already displayed
+      });
   };
 
   const handleReplayActivation = () => {
@@ -1026,6 +1083,7 @@ export default function GutoApp({
               const Icon = item.icon;
               const active = activeTab === item.id;
               const showDot = item.id === 'guto' && pendingProposalsCount > 0 && !active;
+              const localizedNav = getNavLabels(state.settings.language);
               return (
                 <button
                   key={item.id}
@@ -1045,7 +1103,7 @@ export default function GutoApp({
                       active ? 'text-white' : 'text-slate-600 dark:text-slate-400'
                     }`}
                   >
-                    {item.label}
+                    {localizedNav[item.id]}
                   </span>
                   {showDot && (
                     <span className="absolute top-1 right-1.5 w-2 h-2 rounded-full bg-cyan-500 shadow-[0_0_8px_rgba(6,182,212,0.9)]" />

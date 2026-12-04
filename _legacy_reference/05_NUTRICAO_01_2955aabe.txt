@@ -1,0 +1,2799 @@
+GUTO ORIGINAL — REFERÊNCIA HISTÓRICA, NÃO EXECUTAR NEM SUBSTITUIR PROJETO ATUAL.
+
+
+===== ARQUIVO ORIGINAL: guto-backend/src/food-catalog.ts =====
+SHA256 do original: 057602fad70ada61260b45d2a61a39c5259587cc2660e3643f90fa456b7e9d72
+Emails omitidos: 0
+
+/**
+ * GUTO Food Catalog
+ *
+ * Lista validada de alimentos com identificadores estáveis, nomes em 4 idiomas
+ * e disponibilidade por país. Esse arquivo é DADO, não lógica — toda a decisão
+ * sobre o que pode entrar na dieta vive em `food-availability.ts`.
+ *
+ * Princípio: language escreve, country alimenta. Os nomes em 4 idiomas servem
+ * só para renderização. As bases de cada país controlam o que vai pro plano.
+ */
+
+export type FoodLanguage = "pt-BR" | "it-IT" | "en-US";
+
+export type FoodCountry =
+  | "italy"
+  | "brazil"
+  | "spain"
+  | "portugal"
+  | "usa"
+  | "uk"
+  | "germany"
+  | "france"
+  | "argentina";
+
+export type FoodCategory =
+  | "protein"
+  | "carb"
+  | "fat"
+  | "vegetable"
+  | "fruit"
+  | "dairy"
+  | "legume"
+  | "snack";
+
+export type FoodAvailability = "common" | "available" | "rare" | "avoid";
+
+export interface FoodItem {
+  id: string;
+  category: FoodCategory;
+  names: Record<FoodLanguage, string>;
+  aliases?: Partial<Record<FoodLanguage, string[]>>;
+  countries: Partial<Record<FoodCountry, FoodAvailability>>;
+  /** Free-form tags useful for meal block selection (e.g. "breakfast", "high_protein", "gluten_free"). */
+  tags?: string[];
+  /** Stable allergen identifiers (e.g. "milk", "egg", "peanut", "gluten", "soy", "shellfish"). */
+  allergens?: string[];
+  /**
+   * Resolved restriction tags that should EXCLUDE this food. Examples:
+   * "lactose_intolerance", "milk_allergy", "vegan", "no_pork".
+   */
+  avoidIf?: string[];
+  /** Default substitute IDs grouped by category. Optional — availability lookup is the canonical fallback. */
+  substitutes?: string[];
+}
+
+// ─── Catálogo seed ────────────────────────────────────────────────────────────
+// Suficiente para café/almoço/jantar e cobertura BR + IT + ES + PT.
+// Não é a lista final — é a semente. Adicione mais conforme as MealBlocks crescerem.
+
+export const foodCatalog: FoodItem[] = [
+  // ── Proteínas ──────────────────────────────────────────────────────────────
+  {
+    id: "chicken_breast",
+    category: "protein",
+    names: {
+      "pt-BR": "frango grelhado",
+      "it-IT": "pollo grigliato",
+      "en-US": "grilled chicken",
+    },
+    aliases: {
+      "pt-BR": ["frango", "peito de frango"],
+      "it-IT": ["pollo", "petto di pollo"],
+      "en-US": ["chicken", "chicken breast"],
+    },
+    countries: { italy: "common", brazil: "common", spain: "common", portugal: "common", usa: "common", uk: "common", germany: "common", france: "common", argentina: "common" },
+    tags: ["high_protein", "lean", "lunch", "dinner"],
+    substitutes: ["tuna_canned", "eggs", "white_fish"],
+  },
+  {
+    id: "tuna_canned",
+    category: "protein",
+    names: {
+      "pt-BR": "atum em conserva",
+      "it-IT": "tonno in scatola",
+      "en-US": "canned tuna",
+    },
+    countries: { italy: "common", brazil: "common", spain: "common", portugal: "common", usa: "common", uk: "common", germany: "available", france: "common", argentina: "common" },
+    tags: ["high_protein", "fast", "lunch"],
+    allergens: ["fish"],
+    substitutes: ["chicken_breast", "eggs"],
+  },
+  {
+    id: "eggs",
+    category: "protein",
+    names: { "pt-BR": "ovos", "it-IT": "uova", "en-US": "eggs" },
+    countries: { italy: "common", brazil: "common", spain: "common", portugal: "common", usa: "common", uk: "common", germany: "common", france: "common", argentina: "common" },
+    tags: ["high_protein", "breakfast", "snack"],
+    allergens: ["egg"],
+    substitutes: ["greek_yogurt", "tuna_canned"],
+  },
+  {
+    id: "white_fish",
+    category: "protein",
+    names: { "pt-BR": "peixe branco", "it-IT": "pesce bianco", "en-US": "white fish" },
+    countries: { italy: "common", brazil: "available", spain: "common", portugal: "common", usa: "available", uk: "common", germany: "available", france: "common", argentina: "available" },
+    tags: ["high_protein", "lean", "dinner"],
+    allergens: ["fish"],
+    substitutes: ["chicken_breast", "tuna_canned"],
+  },
+  {
+    id: "bresaola",
+    category: "protein",
+    names: { "pt-BR": "bresaola", "it-IT": "bresaola", "en-US": "bresaola" },
+    countries: { italy: "common", brazil: "rare", spain: "available", portugal: "rare", usa: "rare", uk: "available", germany: "available", france: "available", argentina: "rare" },
+    tags: ["high_protein", "snack"],
+    substitutes: ["chicken_breast", "tuna_canned"],
+  },
+
+  // ── Carboidratos ───────────────────────────────────────────────────────────
+  {
+    id: "rice",
+    category: "carb",
+    names: { "pt-BR": "arroz", "it-IT": "riso", "en-US": "rice" },
+    countries: { italy: "common", brazil: "common", spain: "common", portugal: "common", usa: "common", uk: "common", germany: "common", france: "common", argentina: "common" },
+    tags: ["lunch", "dinner"],
+    substitutes: ["pasta", "potato", "oats"],
+  },
+  {
+    id: "pasta",
+    category: "carb",
+    names: { "pt-BR": "macarrão", "it-IT": "pasta", "en-US": "pasta" },
+    countries: { italy: "common", brazil: "common", spain: "common", portugal: "common", usa: "common", uk: "common", germany: "common", france: "common", argentina: "common" },
+    tags: ["lunch", "dinner"],
+    allergens: ["gluten"],
+    substitutes: ["rice", "potato"],
+  },
+  {
+    id: "oats",
+    category: "carb",
+    names: { "pt-BR": "aveia", "it-IT": "avena", "en-US": "oats" },
+    countries: { italy: "common", brazil: "common", spain: "common", portugal: "common", usa: "common", uk: "common", germany: "common", france: "common", argentina: "common" },
+    tags: ["breakfast", "fiber"],
+    allergens: ["gluten"],
+    substitutes: ["wholegrain_bread", "rice_cakes"],
+  },
+  {
+    id: "wholegrain_bread",
+    category: "carb",
+    names: { "pt-BR": "pão integral", "it-IT": "pane integrale", "en-US": "whole grain bread" },
+    countries: { italy: "common", brazil: "common", spain: "common", portugal: "common", usa: "common", uk: "common", germany: "common", france: "common", argentina: "common" },
+    tags: ["breakfast", "snack"],
+    allergens: ["gluten"],
+    substitutes: ["oats", "rice_cakes", "potato"],
+  },
+  {
+    id: "potato",
+    category: "carb",
+    names: { "pt-BR": "batata", "it-IT": "patata", "en-US": "potato" },
+    countries: { italy: "common", brazil: "common", spain: "common", portugal: "common", usa: "common", uk: "common", germany: "common", france: "common", argentina: "common" },
+    tags: ["lunch", "dinner"],
+    substitutes: ["rice", "sweet_potato"],
+  },
+  {
+    id: "sweet_potato",
+    category: "carb",
+    names: { "pt-BR": "batata-doce", "it-IT": "patata dolce", "en-US": "sweet potato" },
+    countries: { italy: "available", brazil: "common", spain: "available", portugal: "available", usa: "common", uk: "common", germany: "available", france: "available", argentina: "common" },
+    tags: ["lunch", "dinner"],
+    substitutes: ["potato", "rice"],
+  },
+  {
+    id: "tapioca",
+    category: "carb",
+    names: { "pt-BR": "tapioca", "it-IT": "tapioca", "en-US": "tapioca" },
+    countries: { italy: "rare", brazil: "common", spain: "rare", portugal: "available", usa: "rare", uk: "rare", germany: "rare", france: "rare", argentina: "rare" },
+    tags: ["breakfast", "gluten_free"],
+    substitutes: ["oats", "wholegrain_bread", "rice_cakes"],
+  },
+
+  // ── Laticínios ─────────────────────────────────────────────────────────────
+  {
+    id: "greek_yogurt",
+    category: "dairy",
+    names: { "pt-BR": "iogurte grego", "it-IT": "yogurt greco", "en-US": "Greek yogurt" },
+    countries: { italy: "common", brazil: "common", spain: "common", portugal: "common", usa: "common", uk: "common", germany: "common", france: "common", argentina: "available" },
+    tags: ["breakfast", "snack", "high_protein"],
+    allergens: ["milk"],
+    avoidIf: ["lactose_intolerance", "milk_allergy", "vegan"],
+    substitutes: ["soy_yogurt", "eggs"],
+  },
+  {
+    id: "soy_yogurt",
+    category: "dairy",
+    names: { "pt-BR": "iogurte de soja", "it-IT": "yogurt di soia", "en-US": "soy yogurt" },
+    countries: { italy: "available", brazil: "available", spain: "available", portugal: "available", usa: "available", uk: "available", germany: "common", france: "available", argentina: "rare" },
+    tags: ["breakfast", "snack"],
+    allergens: ["soy"],
+    substitutes: ["greek_yogurt", "eggs"],
+  },
+  {
+    id: "cottage_cheese",
+    category: "dairy",
+    names: { "pt-BR": "cottage", "it-IT": "ricotta", "en-US": "cottage cheese" },
+    countries: { italy: "common", brazil: "available", spain: "common", portugal: "common", usa: "common", uk: "common", germany: "common", france: "common", argentina: "available" },
+    tags: ["breakfast", "snack", "high_protein"],
+    allergens: ["milk"],
+    avoidIf: ["lactose_intolerance", "milk_allergy", "vegan"],
+    substitutes: ["greek_yogurt", "eggs"],
+  },
+
+  // ── Frutas / verduras / leguminosas / gorduras ─────────────────────────────
+  {
+    id: "banana",
+    category: "fruit",
+    names: { "pt-BR": "banana", "it-IT": "banana", "en-US": "banana" },
+    countries: { italy: "common", brazil: "common", spain: "common", portugal: "common", usa: "common", uk: "common", germany: "common", france: "common", argentina: "common" },
+    tags: ["breakfast", "snack"],
+    substitutes: ["apple", "berries"],
+  },
+  {
+    id: "apple",
+    category: "fruit",
+    names: { "pt-BR": "maçã", "it-IT": "mela", "en-US": "apple" },
+    countries: { italy: "common", brazil: "common", spain: "common", portugal: "common", usa: "common", uk: "common", germany: "common", france: "common", argentina: "common" },
+    tags: ["snack"],
+    substitutes: ["banana", "berries"],
+  },
+  {
+    id: "berries",
+    category: "fruit",
+    names: { "pt-BR": "frutas vermelhas", "it-IT": "frutti di bosco", "en-US": "berries" },
+    countries: { italy: "common", brazil: "available", spain: "common", portugal: "available", usa: "common", uk: "common", germany: "common", france: "common", argentina: "available" },
+    tags: ["breakfast", "snack"],
+    substitutes: ["banana", "apple"],
+  },
+  {
+    id: "zucchini",
+    category: "vegetable",
+    names: { "pt-BR": "abobrinha", "it-IT": "zucchine", "en-US": "zucchini" },
+    countries: { italy: "common", brazil: "common", spain: "common", portugal: "common", usa: "common", uk: "common", germany: "common", france: "common", argentina: "common" },
+    tags: ["lunch", "dinner"],
+    substitutes: ["broccoli", "spinach"],
+  },
+  {
+    id: "broccoli",
+    category: "vegetable",
+    names: { "pt-BR": "brócolis", "it-IT": "broccoli", "en-US": "broccoli" },
+    countries: { italy: "common", brazil: "common", spain: "common", portugal: "common", usa: "common", uk: "common", germany: "common", france: "common", argentina: "common" },
+    tags: ["lunch", "dinner"],
+    substitutes: ["zucchini", "spinach"],
+  },
+  {
+    id: "spinach",
+    category: "vegetable",
+    names: { "pt-BR": "espinafre", "it-IT": "spinaci", "en-US": "spinach" },
+    countries: { italy: "common", brazil: "available", spain: "common", portugal: "common", usa: "common", uk: "common", germany: "common", france: "common", argentina: "available" },
+    tags: ["lunch", "dinner"],
+    substitutes: ["broccoli", "zucchini"],
+  },
+  {
+    id: "lentils",
+    category: "legume",
+    names: { "pt-BR": "lentilha", "it-IT": "lenticchie", "en-US": "lentils" },
+    countries: { italy: "common", brazil: "common", spain: "common", portugal: "common", usa: "common", uk: "common", germany: "common", france: "common", argentina: "common" },
+    tags: ["lunch", "dinner", "fiber"],
+    substitutes: ["chickpeas", "beans"],
+  },
+  {
+    id: "beans",
+    category: "legume",
+    names: { "pt-BR": "feijão", "it-IT": "fagioli", "en-US": "beans" },
+    countries: { italy: "available", brazil: "common", spain: "common", portugal: "common", usa: "available", uk: "available", germany: "available", france: "available", argentina: "common" },
+    tags: ["lunch", "fiber"],
+    substitutes: ["lentils", "chickpeas"],
+  },
+  {
+    id: "chickpeas",
+    category: "legume",
+    names: { "pt-BR": "grão-de-bico", "it-IT": "ceci", "en-US": "chickpeas" },
+    countries: { italy: "common", brazil: "available", spain: "common", portugal: "common", usa: "common", uk: "common", germany: "common", france: "common", argentina: "available" },
+    tags: ["lunch", "fiber"],
+    substitutes: ["lentils", "beans"],
+  },
+  {
+    id: "olive_oil",
+    category: "fat",
+    names: { "pt-BR": "azeite de oliva", "it-IT": "olio d'oliva", "en-US": "olive oil" },
+    countries: { italy: "common", brazil: "common", spain: "common", portugal: "common", usa: "common", uk: "common", germany: "common", france: "common", argentina: "common" },
+    tags: ["lunch", "dinner"],
+    substitutes: ["avocado"],
+  },
+  {
+    id: "avocado",
+    category: "fat",
+    names: { "pt-BR": "abacate", "it-IT": "avocado", "en-US": "avocado" },
+    countries: { italy: "available", brazil: "common", spain: "common", portugal: "available", usa: "common", uk: "common", germany: "available", france: "available", argentina: "available" },
+    tags: ["breakfast", "snack"],
+    substitutes: ["olive_oil"],
+  },
+  {
+    id: "almonds",
+    category: "fat",
+    names: { "pt-BR": "amêndoas", "it-IT": "mandorle", "en-US": "almonds" },
+    countries: { italy: "common", brazil: "available", spain: "common", portugal: "common", usa: "common", uk: "common", germany: "common", france: "common", argentina: "available" },
+    tags: ["snack"],
+    allergens: ["tree_nut"],
+    substitutes: ["avocado"],
+  },
+  {
+    id: "rice_cakes",
+    category: "carb",
+    names: { "pt-BR": "biscoito de arroz", "it-IT": "gallette di riso", "en-US": "rice cakes" },
+    countries: { italy: "common", brazil: "available", spain: "common", portugal: "common", usa: "common", uk: "common", germany: "common", france: "common", argentina: "available" },
+    tags: ["snack", "gluten_free"],
+    substitutes: ["wholegrain_bread", "oats"],
+  },
+];
+
+// ─── Meal blocks ──────────────────────────────────────────────────────────────
+
+export type MealType = "breakfast" | "lunch" | "dinner" | "snack";
+
+export interface MealBlock {
+  id: string;
+  mealType: MealType;
+  ingredientIds: string[];
+  countryCompatibility: FoodCountry[];
+  goalCompatibility: Array<"fat_loss" | "muscle_gain" | "conditioning" | "consistency" | "mobility_health">;
+  tags?: string[];
+  /** Resolved restriction tags that exclude the WHOLE block. */
+  avoidIf?: string[];
+}
+
+export const mealBlocks: MealBlock[] = [
+  // Breakfasts
+  {
+    id: "breakfast_yogurt_oats_banana",
+    mealType: "breakfast",
+    ingredientIds: ["greek_yogurt", "oats", "banana"],
+    countryCompatibility: ["italy", "brazil", "spain", "portugal", "usa", "uk", "germany", "france", "argentina"],
+    goalCompatibility: ["fat_loss", "muscle_gain", "consistency", "conditioning"],
+    tags: ["fast", "balanced"],
+    avoidIf: ["lactose_intolerance", "milk_allergy"],
+  },
+  {
+    id: "breakfast_eggs_bread_avocado",
+    mealType: "breakfast",
+    ingredientIds: ["eggs", "wholegrain_bread", "avocado"],
+    countryCompatibility: ["italy", "brazil", "spain", "portugal", "usa", "uk", "germany", "france", "argentina"],
+    goalCompatibility: ["muscle_gain", "fat_loss", "consistency"],
+    tags: ["high_protein"],
+    avoidIf: ["egg_allergy"],
+  },
+  {
+    id: "breakfast_tapioca_eggs",
+    mealType: "breakfast",
+    ingredientIds: ["tapioca", "eggs"],
+    countryCompatibility: ["brazil", "portugal"],
+    goalCompatibility: ["fat_loss", "muscle_gain", "consistency"],
+    tags: ["gluten_free", "high_protein"],
+    avoidIf: ["egg_allergy"],
+  },
+  {
+    id: "breakfast_oats_berries",
+    mealType: "breakfast",
+    ingredientIds: ["oats", "berries", "almonds"],
+    countryCompatibility: ["italy", "spain", "portugal", "usa", "uk", "germany", "france", "argentina"],
+    goalCompatibility: ["fat_loss", "consistency", "mobility_health"],
+    tags: ["fiber"],
+    avoidIf: ["tree_nut_allergy"],
+  },
+
+  // Lunches
+  {
+    id: "lunch_chicken_rice_zucchini",
+    mealType: "lunch",
+    ingredientIds: ["chicken_breast", "rice", "zucchini", "olive_oil"],
+    countryCompatibility: ["italy", "brazil", "spain", "portugal", "usa", "uk", "germany", "france", "argentina"],
+    goalCompatibility: ["muscle_gain", "fat_loss", "conditioning", "consistency"],
+    tags: ["balanced"],
+  },
+  {
+    id: "lunch_pasta_tuna_broccoli",
+    mealType: "lunch",
+    ingredientIds: ["pasta", "tuna_canned", "broccoli", "olive_oil"],
+    countryCompatibility: ["italy", "spain", "portugal", "usa", "uk", "germany", "france", "argentina", "brazil"],
+    goalCompatibility: ["muscle_gain", "consistency", "conditioning"],
+    avoidIf: ["fish_allergy", "celiac"],
+  },
+  {
+    id: "lunch_beans_rice_chicken",
+    mealType: "lunch",
+    ingredientIds: ["beans", "rice", "chicken_breast"],
+    countryCompatibility: ["brazil", "argentina", "portugal"],
+    goalCompatibility: ["muscle_gain", "consistency"],
+    tags: ["balanced", "fiber"],
+  },
+  {
+    id: "lunch_lentils_potato_olive",
+    mealType: "lunch",
+    ingredientIds: ["lentils", "potato", "spinach", "olive_oil"],
+    countryCompatibility: ["italy", "spain", "portugal", "france", "germany", "uk"],
+    goalCompatibility: ["fat_loss", "mobility_health", "consistency"],
+    tags: ["fiber", "vegetarian_friendly"],
+  },
+
+  // Dinners
+  {
+    id: "dinner_fish_potato_spinach",
+    mealType: "dinner",
+    ingredientIds: ["white_fish", "potato", "spinach", "olive_oil"],
+    countryCompatibility: ["italy", "spain", "portugal", "france", "germany", "uk", "usa", "argentina", "brazil"],
+    goalCompatibility: ["fat_loss", "muscle_gain", "consistency"],
+    avoidIf: ["fish_allergy"],
+  },
+  {
+    id: "dinner_chicken_sweet_potato_broccoli",
+    mealType: "dinner",
+    ingredientIds: ["chicken_breast", "sweet_potato", "broccoli"],
+    countryCompatibility: ["brazil", "usa", "uk", "argentina", "italy", "spain"],
+    goalCompatibility: ["muscle_gain", "fat_loss"],
+  },
+
+  // Snacks
+  {
+    id: "snack_yogurt_almonds",
+    mealType: "snack",
+    ingredientIds: ["greek_yogurt", "almonds"],
+    countryCompatibility: ["italy", "brazil", "spain", "portugal", "usa", "uk", "germany", "france", "argentina"],
+    goalCompatibility: ["muscle_gain", "consistency", "fat_loss"],
+    avoidIf: ["lactose_intolerance", "milk_allergy", "tree_nut_allergy"],
+  },
+  {
+    id: "snack_apple_almonds",
+    mealType: "snack",
+    ingredientIds: ["apple", "almonds"],
+    countryCompatibility: ["italy", "brazil", "spain", "portugal", "usa", "uk", "germany", "france", "argentina"],
+    goalCompatibility: ["fat_loss", "muscle_gain", "consistency"],
+    avoidIf: ["tree_nut_allergy"],
+  },
+  {
+    id: "snack_bresaola_rice_cakes",
+    mealType: "snack",
+    ingredientIds: ["bresaola", "rice_cakes"],
+    countryCompatibility: ["italy"],
+    goalCompatibility: ["muscle_gain", "fat_loss"],
+    tags: ["high_protein"],
+  },
+];
+
+// ─── Lookup helpers ───────────────────────────────────────────────────────────
+
+const foodById = new Map(foodCatalog.map((f) => [f.id, f]));
+
+export function getFoodById(id: string): FoodItem | undefined {
+  return foodById.get(id);
+}
+
+/**
+ * Resolve o ID estável de um alimento a partir do NOME de exibição (o que o chat
+ * envia, ex.: "Aveia em flocos"). Normaliza acentos/caixa e casa contra os nomes
+ * em todos os idiomas e os aliases. Tenta match exato e, depois, substring
+ * (preferindo o nome mais específico). Sem match → undefined (o GUTO não chuta).
+ */
+export function resolveFoodIdByName(name: string): string | undefined {
+  const norm = (v: string) =>
+    v.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().trim();
+  const n = norm(name);
+  if (!n) return undefined;
+
+  // 1) Match exato por nome (qualquer idioma) ou alias.
+  for (const food of foodCatalog) {
+    const names = Object.values(food.names).map(norm);
+    const aliases = Object.values(food.aliases ?? {})
+      .flat()
+      .filter((a): a is string => Boolean(a))
+      .map(norm);
+    if (names.includes(n) || aliases.includes(n)) return food.id;
+  }
+
+  // 2) Match aproximado por substring — escolhe o nome mais específico (mais longo)
+  //    para evitar falso-positivo ("pão" casando em "pão integral").
+  let best: { id: string; len: number } | undefined;
+  for (const food of foodCatalog) {
+    const names = Object.values(food.names).map(norm);
+    const aliases = Object.values(food.aliases ?? {})
+      .flat()
+      .filter((a): a is string => Boolean(a))
+      .map(norm);
+    for (const candidate of [...names, ...aliases]) {
+      if (!candidate) continue;
+      if (n.includes(candidate) || candidate.includes(n)) {
+        if (!best || candidate.length > best.len) best = { id: food.id, len: candidate.length };
+      }
+    }
+  }
+  return best?.id;
+}
+
+export function getMealBlockById(id: string): MealBlock | undefined {
+  return mealBlocks.find((b) => b.id === id);
+}
+
+===== FIM: guto-backend/src/food-catalog.ts =====
+
+===== ARQUIVO ORIGINAL: guto-backend/src/nutrition.ts =====
+SHA256 do original: be841d1703579979f16f1121ed4a94c37da44907c54d9901902bac6cc5bdd2ac
+Emails omitidos: 0
+
+/**
+ * GUTO Nutrition Engine
+ *
+ * Calcula BMR (Mifflin-St Jeor), TDEE e macros baseados no perfil do usuário.
+ * Valida porções geradas pela IA para evitar absurdos nutricionais.
+ * NÃO delega cálculos para a IA — todos os números vêm daqui.
+ */
+
+export type NutritionGoal =
+  | "fat_loss"
+  | "muscle_gain"
+  | "conditioning"
+  | "mobility_health"
+  | "consistency";
+
+export type TrainingLevel = "beginner" | "returning" | "consistent" | "advanced";
+export type BiologicalSex = "male" | "female";
+
+export interface NutritionProfile {
+  biologicalSex: BiologicalSex;
+  userAge: number;
+  heightCm: number;
+  weightKg: number;
+  trainingLevel: TrainingLevel;
+  trainingGoal: NutritionGoal;
+  country?: string;
+  countryCode?: string;
+  city?: string;
+  foodRestrictions?: string;
+}
+
+export interface DietMacros {
+  bmr: number;
+  tdee: number;
+  targetKcal: number;
+  proteinG: number;
+  carbsG: number;
+  fatG: number;
+  goal: NutritionGoal;
+}
+
+// ─── BMR / TDEE ───────────────────────────────────────────────────────────────
+
+function calculateBMR(
+  sex: BiologicalSex,
+  weightKg: number,
+  heightCm: number,
+  age: number
+): number {
+  // Mifflin-St Jeor
+  const base = 10 * weightKg + 6.25 * heightCm - 5 * age;
+  if (sex === "female") return Math.round(base - 161);
+  return Math.round(base + 5);
+}
+
+const ACTIVITY_FACTOR: Record<TrainingLevel, number> = {
+  beginner: 1.25,
+  returning: 1.35,
+  consistent: 1.50,
+  advanced: 1.55,
+};
+
+function calculateTDEE(bmr: number, level: TrainingLevel): number {
+  return Math.round(bmr * ACTIVITY_FACTOR[level]);
+}
+
+// ─── Caloric target ───────────────────────────────────────────────────────────
+
+function calculateTargetKcal(tdee: number, goal: NutritionGoal): number {
+  switch (goal) {
+    case "fat_loss":
+      return Math.round(tdee - 400); // middle of -300/-500 range
+    case "muscle_gain":
+      return Math.round(tdee + 275); // middle of +200/+350 range
+    case "conditioning":
+    case "mobility_health":
+      return tdee;
+    case "consistency":
+      return Math.round(tdee - 100);
+    default:
+      return tdee;
+  }
+}
+
+function applySafeCalorieFloor(profile: NutritionProfile, targetKcal: number, tdee: number): number {
+  // GUTO is not a medical/nutrition prescription. Avoid unsafe aggressive deficits,
+  // especially for teens and very light/older users.
+  if (profile.userAge < 18) return Math.max(targetKcal, tdee);
+  const floor = profile.biologicalSex === "female" ? 1200 : 1400;
+  return Math.max(targetKcal, floor);
+}
+
+// ─── Protein per kg ───────────────────────────────────────────────────────────
+
+const PROTEIN_PER_KG: Record<NutritionGoal, number> = {
+  fat_loss: 1.8,
+  muscle_gain: 1.9, // midpoint of 1.8-2.0
+  conditioning: 1.5,
+  mobility_health: 1.4,
+  consistency: 1.5,
+};
+
+// ─── Macros ───────────────────────────────────────────────────────────────────
+
+export function calculateMacros(profile: NutritionProfile): DietMacros {
+  const bmr = calculateBMR(
+    profile.biologicalSex,
+    profile.weightKg,
+    profile.heightCm,
+    profile.userAge
+  );
+  const tdee = calculateTDEE(bmr, profile.trainingLevel);
+  const targetKcal = applySafeCalorieFloor(
+    profile,
+    calculateTargetKcal(tdee, profile.trainingGoal),
+    tdee
+  );
+
+  const proteinG = Math.round(profile.weightKg * PROTEIN_PER_KG[profile.trainingGoal]);
+  const proteinKcal = proteinG * 4;
+
+  // Fat = 25-30% of target kcal
+  const fatG = Math.round((targetKcal * 0.27) / 9);
+  const fatKcal = fatG * 9;
+
+  // Carbs fill the rest
+  const carbsG = Math.max(0, Math.round((targetKcal - proteinKcal - fatKcal) / 4));
+
+  return {
+    bmr,
+    tdee,
+    targetKcal,
+    proteinG,
+    carbsG,
+    fatG,
+    goal: profile.trainingGoal,
+  };
+}
+
+// ─── Portion validation ───────────────────────────────────────────────────────
+
+interface PortionLimit {
+  unit: "g" | "units";
+  min: number;
+  max: number;
+}
+
+const PORTION_LIMITS: { keywords: string[]; limits: PortionLimit }[] = [
+  {
+    keywords: ["frango", "carne", "peixe", "chicken", "meat", "fish", "pollo", "carne", "pollo", "poulet", "manzo"],
+    limits: { unit: "g", min: 100, max: 220 },
+  },
+  {
+    keywords: ["ovo", "egg", "uovo", "huevo"],
+    limits: { unit: "units", min: 2, max: 4 },
+  },
+  {
+    keywords: ["arroz", "rice", "riso"],
+    limits: { unit: "g", min: 80, max: 180 },
+  },
+  {
+    keywords: ["massa", "macarrão", "pasta", "macaroni", "spaghetti"],
+    limits: { unit: "g", min: 80, max: 180 },
+  },
+  {
+    keywords: ["batata", "potato", "patata"],
+    limits: { unit: "g", min: 150, max: 300 },
+  },
+  {
+    keywords: ["feijão", "lentilha", "bean", "lentil", "fagiolo", "lenticchia", "frijol"],
+    limits: { unit: "g", min: 80, max: 160 },
+  },
+  {
+    keywords: ["aveia", "oat", "avena"],
+    limits: { unit: "g", min: 30, max: 80 },
+  },
+  {
+    keywords: ["iogurte", "yogurt", "yoghurt"],
+    limits: { unit: "g", min: 150, max: 250 },
+  },
+  {
+    keywords: ["fruta", "fruit", "frutto", "fruta", "maçã", "banana", "laranja"],
+    limits: { unit: "units", min: 1, max: 2 },
+  },
+  {
+    keywords: ["azeite", "olive oil", "olio", "aceite"],
+    limits: { unit: "g", min: 5, max: 15 },
+  },
+];
+
+export interface PortionValidationResult {
+  valid: boolean;
+  issues: string[];
+  corrected?: { name: string; quantity: string }[];
+}
+
+function parseQuantityValue(quantity: string): { value: number; unit: string } | null {
+  const match = quantity.match(/(\d+(?:\.\d+)?)\s*(g|ml|units?|un|unidades?|pcs?)?/i);
+  if (!match) return null;
+  return {
+    value: parseFloat(match[1]),
+    unit: (match[2] || "g").toLowerCase(),
+  };
+}
+
+function findPortionRule(foodName: string): { unit: "g" | "units"; min: number; max: number } | null {
+  const lower = foodName.toLowerCase();
+  for (const rule of PORTION_LIMITS) {
+    if (rule.keywords.some((kw) => lower.includes(kw))) {
+      return rule.limits;
+    }
+  }
+  return null;
+}
+
+export interface DietFood {
+  name: string;
+  quantity: string;
+  kcal: number;
+  proteinG?: number;
+  carbsG?: number;
+  fatG?: number;
+  notes?: string;
+}
+
+export interface DietMeal {
+  id: string;
+  name: string;
+  time: string;
+  foods: DietFood[];
+  totalKcal: number;
+  gutoNote: string;
+  alternatives?: string[];
+}
+
+interface FoodEnergyReference {
+  names: string[];
+  kcalPer100g: number;
+  kcalPerUnit?: number;
+}
+
+// Referência determinística de energia para os alimentos liberados nos prompts
+// e no fallback oficial. Valores por 100 g usam a forma pronta para consumo.
+const FOOD_ENERGY_REFERENCES: FoodEnergyReference[] = [
+  { names: ["pasta de amendoim", "peanut butter", "burro di arachidi"], kcalPer100g: 588 },
+  { names: ["azeite de oliva", "azeite", "olive oil", "olio d'oliva", "olio di oliva"], kcalPer100g: 884 },
+  { names: ["amendoas", "almonds", "mandorle", "castanhas"], kcalPer100g: 579 },
+  { names: ["aveia em flocos", "aveia", "oats", "avena", "haferflocken"], kcalPer100g: 389 },
+  { names: ["biscoito de arroz", "biscoitos de arroz", "bolacha de arroz", "bolachas de arroz", "rice cakes", "gallette di riso"], kcalPer100g: 387, kcalPerUnit: 35 },
+  { names: ["tapioca"], kcalPer100g: 330 },
+  { names: ["cupuacu", "cupuaçu"], kcalPer100g: 49 },
+  { names: ["mandioca", "cassava"], kcalPer100g: 125 },
+  { names: ["pao integral", "whole grain bread", "wholemeal bread", "pane integrale", "pain complet", "vollkornbrot"], kcalPer100g: 247, kcalPerUnit: 74 },
+  { names: ["pao", "bread", "pane", "pain"], kcalPer100g: 250, kcalPerUnit: 75 },
+  { names: ["hommus", "hummus"], kcalPer100g: 240 },
+  { names: ["bresaola"], kcalPer100g: 151 },
+  { names: ["frango desfiado", "frango grelhado", "peito de frango", "frango", "chicken breast", "grilled chicken", "chicken", "pollo grigliato", "pollo", "poulet", "hahnchen"], kcalPer100g: 165 },
+  { names: ["carne magra", "carne bovina", "lean beef", "manzo magro"], kcalPer100g: 200 },
+  { names: ["atum em conserva em azeite", "atum em conserva em oleo", "atum em conserva no oleo", "atum em azeite", "atum em oleo", "tuna in oil", "tonno in scatola sott'olio", "tonno sott'olio", "tonno in olio"], kcalPer100g: 198 },
+  { names: ["atum em conserva", "atum", "canned tuna", "tuna", "tonno in scatola", "tonno"], kcalPer100g: 132 },
+  { names: ["peixe branco", "white fish", "pesce bianco", "pesce", "pescado", "poisson"], kcalPer100g: 120 },
+  { names: ["salmao", "salmon", "lachs"], kcalPer100g: 208 },
+  { names: ["bacalhau", "salt cod"], kcalPer100g: 105 },
+  { names: ["ovos mexidos", "ovos", "eggs", "uova", "huevos", "eier", "oeufs"], kcalPer100g: 143, kcalPerUnit: 72 },
+  { names: ["arroz cozido", "arroz", "cooked rice", "rice", "riso cotto", "riso", "riz"], kcalPer100g: 128 },
+  { names: ["macarrao", "massa", "pasta", "spaghetti"], kcalPer100g: 158 },
+  { names: ["batata-doce", "sweet potato", "patata dolce"], kcalPer100g: 86 },
+  { names: ["batata cozida", "batata", "potato", "patata", "papa", "kartoffeln"], kcalPer100g: 87 },
+  { names: ["feijao", "beans", "fagioli", "frijoles"], kcalPer100g: 127 },
+  { names: ["lentilha", "lentils", "lenticchie", "lentejas"], kcalPer100g: 116 },
+  { names: ["grao-de-bico", "chickpeas", "ceci"], kcalPer100g: 164 },
+  { names: ["leguminosas", "legumes secs", "legumineuses"], kcalPer100g: 130 },
+  { names: ["iogurte de soja", "soy yogurt", "yogurt di soia"], kcalPer100g: 60 },
+  { names: ["iogurte grego", "greek yogurt", "yogurt greco", "iogurte", "yogurt", "yogur", "yaourt"], kcalPer100g: 80 },
+  { names: ["cottage cheese", "cottage", "ricotta", "quark", "huttenkase", "fromage blanc"], kcalPer100g: 98 },
+  { names: ["mozzarella"], kcalPer100g: 280 },
+  { names: ["parmigiano", "parmesao", "parmesan"], kcalPer100g: 431 },
+  { names: ["prosciutto", "presunto"], kcalPer100g: 195 },
+  { names: ["jamon serrano"], kcalPer100g: 241 },
+  { names: ["queso fresco"], kcalPer100g: 299 },
+  { names: ["tofu"], kcalPer100g: 120 },
+  { names: ["abacate", "avocado", "aguacate"], kcalPer100g: 160 },
+  { names: ["banana"], kcalPer100g: 89, kcalPerUnit: 105 },
+  { names: ["maca", "apple", "mela"], kcalPer100g: 52, kcalPerUnit: 95 },
+  { names: ["frutas vermelhas", "berries", "frutti di bosco"], kcalPer100g: 57 },
+  { names: ["fruta", "fruit", "frutto"], kcalPer100g: 52, kcalPerUnit: 80 },
+  { names: ["brocolis", "broccoli"], kcalPer100g: 35 },
+  { names: ["espinafre", "spinach", "spinaci"], kcalPer100g: 23 },
+  { names: ["abobrinha", "zucchini", "zucchine"], kcalPer100g: 17 },
+  { names: ["salada", "salad", "insalata"], kcalPer100g: 20 },
+  { names: ["legumes", "vegetables", "verdure", "gemuse"], kcalPer100g: 35 },
+  { names: ["tortilla de maiz", "tortillas de maiz", "corn tortilla", "corn tortillas"], kcalPer100g: 218, kcalPerUnit: 52 },
+  { names: ["natto"], kcalPer100g: 211 },
+  { names: ["sopa de miso", "miso soup"], kcalPer100g: 40 },
+  { names: ["algas", "seaweed"], kcalPer100g: 45 },
+];
+
+function normalizeFoodEnergyName(value: string): string {
+  return value
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+}
+
+function findFoodEnergyReference(foodName: string): FoodEnergyReference | null {
+  const normalized = normalizeFoodEnergyName(foodName);
+  const matches: Array<{ reference: FoodEnergyReference; candidate: string }> = [];
+  for (const reference of FOOD_ENERGY_REFERENCES) {
+    for (const name of reference.names) {
+      const candidate = normalizeFoodEnergyName(name);
+      if (!candidate || !` ${normalized} `.includes(` ${candidate} `)) continue;
+      matches.push({ reference, candidate });
+    }
+  }
+  if (!matches.length) return null;
+  matches.sort((a, b) => b.candidate.length - a.candidate.length);
+  const best = matches[0];
+  const hasIndependentComponent = matches.some((match) =>
+    match.reference !== best.reference &&
+    !` ${best.candidate} `.includes(` ${match.candidate} `)
+  );
+  return hasIndependentComponent ? null : best.reference;
+}
+
+function parseFoodEnergyQuantity(quantity: string): { value: number; kind: "grams" | "units" } | null {
+  const match = quantity.trim().match(/(\d+(?:[.,]\d+)?)\s*([\p{L}]+)?/u);
+  if (!match) return null;
+  let value = Number(match[1].replace(",", "."));
+  if (!Number.isFinite(value) || value <= 0) return null;
+  const unit = normalizeFoodEnergyName(match[2] || "");
+  if (["kg", "quilo", "quilos"].includes(unit)) {
+    value *= 1000;
+    return { value, kind: "grams" };
+  }
+  if (["g", "gr", "grama", "gramas", "ml"].includes(unit)) return { value, kind: "grams" };
+  if (["un", "und", "unidade", "unidades", "unit", "units", "pcs", "pc", "fatia", "fatias", "slice", "slices", "fetta", "fette"].includes(unit)) {
+    return { value, kind: "units" };
+  }
+  return null;
+}
+
+export function estimateDietFoodKcal(food: Pick<DietFood, "name" | "quantity">): number | null {
+  const reference = findFoodEnergyReference(food.name);
+  const quantity = parseFoodEnergyQuantity(food.quantity);
+  if (!reference || !quantity) return null;
+  if (quantity.kind === "units") {
+    return reference.kcalPerUnit ? Math.round(reference.kcalPerUnit * quantity.value) : null;
+  }
+  return Math.round((reference.kcalPer100g * quantity.value) / 100);
+}
+
+export function validateDietFoodEnergy(meals: DietMeal[]): { valid: boolean; issues: string[] } {
+  const issues: string[] = [];
+  for (const meal of meals) {
+    for (const food of meal.foods) {
+      const expected = estimateDietFoodKcal(food);
+      if (expected === null) {
+        issues.push(`${meal.id || meal.name}/${food.name}: energia não calculável para a quantidade "${food.quantity}"`);
+        continue;
+      }
+      const displayed = Math.round(Number(food.kcal) || 0);
+      const tolerance = Math.max(30, Math.round(expected * 0.25));
+      if (displayed <= 0 || Math.abs(displayed - expected) > tolerance) {
+        issues.push(`${meal.id || meal.name}/${food.name}: ${food.quantity} indica ~${expected} kcal, não ${displayed} kcal`);
+      }
+    }
+  }
+  return { valid: issues.length === 0, issues };
+}
+
+export interface DietSubstitutionPendingOperation {
+  operationId: string;
+  status: "pending" | "reconciliation_pending";
+  contextId: string;
+  expectedContextVersion: number;
+  nextContextVersion: number;
+  basePlanRevision: string | null;
+  mealId: string;
+  foodIndex: number;
+  previousFood: DietFood;
+  replacementFood: DietFood;
+  createdAt: string;
+  updatedAt: string;
+  failureReason?: "memory_commit_failed" | "compensation_failed" | "finalization_failed";
+}
+
+export interface DietPlan {
+  userId: string;
+  /** Opaque revision changed on every persisted write for optimistic locking. */
+  revision?: string;
+  /** Hash dos dados nutricionais usados na geração; impede servir plano stale. */
+  profileFingerprint?: string;
+  title?: string;
+  // Idioma em que o conteúdo visível (refeições/alimentos/notas) foi gerado.
+  // Usado para invalidar/regenerar quando o idioma do usuário muda ("idioma é lei").
+  language?: string;
+  generatedAt: string;
+  country: string;
+  countryCode?: string;
+  city?: string;
+  macros: DietMacros;
+  meals: DietMeal[];
+  goal?: string;
+  coachNotes?: string;
+  restrictions?: string;
+  foodRestrictions?: string;
+  manualOverride?: boolean;
+  editedBy?: string;
+  editedAt?: string;
+  editReason?: string;
+  planSource?: "ai_generated" | "admin_override" | "coach_override";
+  source?: "guto_generated" | "coach_manual" | "mixed";
+  lockedByCoach?: boolean;
+  updatedBy?: string;
+  updatedAt?: string;
+  /** Internal two-store reconciliation marker; never rendered as diet content. */
+  pendingSubstitutionOperation?: DietSubstitutionPendingOperation;
+}
+
+function normalizeKey(value: string): string {
+  return value
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z]/g, "");
+}
+
+const COUNTRY_FOOD_HINTS_BY_CODE: Record<string, string> = {
+  BR: "Use foods commonly sold in Brazilian supermarkets and markets: arroz, feijão, frango, carne bovina, ovo, aveia, batata-doce, banana, mandioca, legumes, azeite. Regional Brazilian staples are allowed when the user lives in Brazil.",
+  IT: "Use foods commonly sold in Italian supermarkets and markets: pasta, risotto rice, mozzarella, ricotta, parmigiano, prosciutto, bresaola, eggs, seasonal vegetables, legumes (incl. beans/fagioli), olive oil, tuna in oil, yogurt, bread. Avoid hard-to-find Brazilian staples in Italy: tapioca, açaí, cuscuz nordestino, queijo coalho, farinha de mandioca, cupuaçu.",
+  US: "Use foods commonly sold in US supermarkets: chicken breast, eggs, oats, Greek yogurt, brown rice, whole wheat bread, broccoli, spinach, sweet potato, tuna, cottage cheese, peanut butter.",
+  ES: "Use foods commonly sold in Spanish supermarkets and markets: pollo, huevos, arroz, legumbres, pescado, aceite de oliva, verduras frescas, pan integral, jamón serrano, yogur.",
+  PT: "Use foods commonly sold in Portuguese supermarkets and markets: bacalhau, frango, arroz, leguminosas, azeite, ovos, pão, legumes, frutas da época, iogurte.",
+  DE: "Use foods commonly sold in German supermarkets: Hähnchen, Eier, Haferflocken, Vollkornbrot, Kartoffeln, Quark, Hüttenkäse, Gemüse, Lachs, Linsen.",
+  FR: "Use foods commonly sold in French supermarkets: poulet, œufs, riz, légumes, fromage blanc, yaourt, pain complet, légumineuses, poisson, huile d'olive.",
+  GB: "Use foods commonly sold in UK supermarkets: chicken breast, eggs, oats, Greek yogurt, potatoes, wholemeal bread, beans, tuna, salmon, vegetables.",
+  CA: "Use foods commonly sold in Canadian supermarkets: chicken breast, eggs, oats, Greek yogurt, rice, potatoes, whole grain bread, tuna, salmon, vegetables.",
+  AU: "Use foods commonly sold in Australian supermarkets: chicken breast, eggs, oats, Greek yogurt, rice, potatoes, wholemeal bread, tuna, lean beef, vegetables.",
+  MX: "Use foods commonly sold in Mexican supermarkets and markets: pollo, huevos, arroz, frijoles, tortillas de maíz, aguacate, queso fresco, verduras, atún.",
+  AR: "Use foods commonly sold in Argentine supermarkets: carne magra, pollo, huevos, arroz, lentejas, avena, papa, yogur, verduras, frutas.",
+  JP: "Use foods commonly sold in Japanese supermarkets: rice, eggs, tofu, fish, chicken, natto, miso soup, vegetables, seaweed, yogurt.",
+};
+
+function resolveCountryFoodHint(country: string, countryCode?: string): string {
+  const code = countryCode?.trim().toUpperCase();
+  if (code && COUNTRY_FOOD_HINTS_BY_CODE[code]) return COUNTRY_FOOD_HINTS_BY_CODE[code];
+
+  const countryKey = normalizeKey(country);
+  const legacyCountryToCode: Record<string, string> = {
+    brasil: "BR",
+    brazil: "BR",
+    italia: "IT",
+    italy: "IT",
+    statiunitidamerica: "US",
+    estadosunidos: "US",
+    unitedstates: "US",
+    usa: "US",
+    eua: "US",
+    espanha: "ES",
+    spain: "ES",
+    portugal: "PT",
+    alemanha: "DE",
+    germany: "DE",
+    franca: "FR",
+    france: "FR",
+    reinounido: "GB",
+    unitedkingdom: "GB",
+    canada: "CA",
+    australia: "AU",
+    mexico: "MX",
+    argentina: "AR",
+    japao: "JP",
+    japan: "JP",
+  };
+  const fallbackCode = legacyCountryToCode[countryKey];
+  if (fallbackCode && COUNTRY_FOOD_HINTS_BY_CODE[fallbackCode]) return COUNTRY_FOOD_HINTS_BY_CODE[fallbackCode];
+
+  return `Use foods that are easy to find in normal supermarkets and markets in ${country}. The residence country controls food availability; do not choose foods just because they are common in the app language or the user's native culture.`;
+}
+
+/**
+ * Validates and optionally corrects portions in a list of meals.
+ * Returns issues found and corrected foods.
+ */
+export function validateAndCorrectPortions(meals: DietMeal[]): {
+  correctedMeals: DietMeal[];
+  issues: string[];
+} {
+  const issues: string[] = [];
+  const correctedMeals = meals.map((meal) => ({
+    ...meal,
+    foods: meal.foods.map((food) => {
+      const rule = findPortionRule(food.name);
+      let correctedFood = food;
+      const parsed = parseQuantityValue(food.quantity);
+      if (rule && parsed) {
+        const isUnits = rule.unit === "units";
+        const val = parsed.value;
+        if (val < rule.min) {
+          const corrected = `${rule.min}${isUnits ? " un" : "g"}`;
+          issues.push(`${food.name}: ${food.quantity} → corrigido para ${corrected} (mínimo)`);
+          correctedFood = { ...food, quantity: corrected };
+        } else if (val > rule.max) {
+          const corrected = `${rule.max}${isUnits ? " un" : "g"}`;
+          issues.push(`${food.name}: ${food.quantity} → corrigido para ${corrected} (máximo)`);
+          correctedFood = { ...food, quantity: corrected };
+        }
+      }
+
+      const expectedKcal = estimateDietFoodKcal(correctedFood);
+      return expectedKcal === null ? correctedFood : { ...correctedFood, kcal: expectedKcal };
+    }),
+  }));
+
+  return { correctedMeals, issues };
+}
+
+export function normalizeMealCalories(meals: DietMeal[]): DietMeal[] {
+  return meals.map((meal) => ({
+    ...meal,
+    totalKcal: meal.foods.reduce((sum, food) => sum + Math.round(Number(food.kcal) || 0), 0),
+  }));
+}
+
+export function validateDietCalories(meals: DietMeal[], targetKcal: number): { valid: boolean; dailyTotal: number; issues: string[] } {
+  const issues: string[] = [...validateDietFoodEnergy(meals).issues];
+  meals.forEach((meal) => {
+    const inputTotal = Math.round(Number(meal.totalKcal) || 0);
+    const foodTotal = meal.foods.reduce((sum, food) => sum + Math.round(Number(food.kcal) || 0), 0);
+    if (inputTotal !== foodTotal) {
+      issues.push(`${meal.id || meal.name}: totalKcal (${inputTotal}) diferente da soma dos alimentos (${foodTotal})`);
+    }
+  });
+
+  const normalizedMeals = normalizeMealCalories(meals);
+  const dailyTotal = normalizedMeals.reduce((sum, meal) => sum + meal.totalKcal, 0);
+  const targetDelta = Math.abs(dailyTotal - targetKcal);
+  if (targetDelta > 80) {
+    issues.push(`Total diário (${dailyTotal}) fora da meta (${targetKcal}) por ${targetDelta} kcal`);
+  }
+
+  return { valid: issues.length === 0, dailyTotal, issues };
+}
+
+/**
+ * Reparo determinístico de calorias (Fase 3 — estabilização da dieta).
+ *
+ * O cérebro escolhe os alimentos certos, mas erra a ARITMÉTICA do total diário.
+ * Em vez de bloquear o aluno num loop de "regenerar", escalamos o plano inteiro
+ * proporcionalmente (kcal + macros + porção) para fechar a meta calórica. Mantém
+ * o plano COERENTE — a porção acompanha a kcal, então o aluno vê números reais.
+ *
+ * Retorna `null` apenas quando o desvio é grande demais para ser arredondamento
+ * (fator de escala fora de [0.6, 1.7]), ou seja, estruturalmente inseguro/impossível.
+ * Aí sim a falha é honesta. Não inventa alimento, não esconde erro.
+ */
+export function scaleDietToTarget(meals: DietMeal[], targetKcal: number): DietMeal[] | null {
+  if (!Array.isArray(meals) || meals.length === 0 || targetKcal <= 0) return null;
+
+  const dailyTotal = meals.reduce(
+    (sum, meal) => sum + meal.foods.reduce((acc, food) => acc + Math.round(Number(food.kcal) || 0), 0),
+    0
+  );
+  if (dailyTotal <= 0) return null;
+
+  // Já dentro da margem segura (±80 kcal) → nada a reparar.
+  if (Math.abs(dailyTotal - targetKcal) <= 80) return meals;
+
+  const factor = targetKcal / dailyTotal;
+  // Fator absurdo = não é arredondamento; é plano estruturalmente fora. Falha honesta.
+  if (factor < 0.6 || factor > 1.7) return null;
+
+  const scaleQuantity = (quantity: string): string => {
+    const parsed = parseQuantityValue(quantity);
+    if (!parsed || parsed.value <= 0) return quantity;
+    const isUnit = /^(un|unit|unidade|pcs?)/i.test(parsed.unit);
+    const scaled = parsed.value * factor;
+    if (isUnit) {
+      return `${Math.max(1, Math.round(scaled))} ${parsed.unit}`;
+    }
+    // gramas/ml: arredonda para múltiplo de 5, mínimo 5
+    return `${Math.max(5, Math.round(scaled / 5) * 5)}${parsed.unit}`;
+  };
+
+  return meals.map((meal) => {
+    const foods = meal.foods.map((food) => {
+      const quantity = scaleQuantity(food.quantity);
+      const scaledFood = {
+        ...food,
+        kcal: Math.round((Number(food.kcal) || 0) * factor),
+        proteinG: typeof food.proteinG === "number" ? Math.round(food.proteinG * factor) : food.proteinG,
+        carbsG: typeof food.carbsG === "number" ? Math.round(food.carbsG * factor) : food.carbsG,
+        fatG: typeof food.fatG === "number" ? Math.round(food.fatG * factor) : food.fatG,
+        quantity,
+      };
+      const expectedKcal = estimateDietFoodKcal(scaledFood);
+      return expectedKcal === null ? scaledFood : { ...scaledFood, kcal: expectedKcal };
+    });
+    return { ...meal, foods, totalKcal: foods.reduce((acc, food) => acc + food.kcal, 0) };
+  });
+}
+
+// ─── Gemini prompt builder ─────────────────────────────────────────────────────
+
+export function buildDietPrompt(
+  profile: NutritionProfile,
+  macros: DietMacros,
+  language: string,
+  /**
+   * Reforço de retry (Fase 3J): quando a tentativa anterior foi rejeitada por
+   * localidade ou restrição, regeneramos com instruções mais restritas em vez
+   * de repetir o mesmo prompt. Anexado ao final do prompt base.
+   */
+  reinforcement?: string
+): string {
+  // App language — all text output must be in this language
+  const langLabel =
+    language === "pt-BR"
+      ? "Português do Brasil"
+      : language === "en-US"
+      ? "English (US)"
+      : language === "it-IT"
+      ? "Italiano"
+      : "Español";
+
+  // Goal label in the app language
+  const goalLabels: Record<string, Record<string, string>> = {
+    "pt-BR": {
+      fat_loss: "Perda de gordura",
+      muscle_gain: "Hipertrofia",
+      conditioning: "Condicionamento",
+      mobility_health: "Saúde e mobilidade",
+      consistency: "Consistência",
+    },
+    "en-US": {
+      fat_loss: "Fat loss",
+      muscle_gain: "Muscle gain",
+      conditioning: "Conditioning",
+      mobility_health: "Health and mobility",
+      consistency: "Consistency",
+    },
+    "it-IT": {
+      fat_loss: "Dimagrimento",
+      muscle_gain: "Ipertrofia",
+      conditioning: "Condizionamento",
+      mobility_health: "Salute e mobilità",
+      consistency: "Costanza",
+    },
+  };
+  const goalLabel = goalLabels[language]?.[profile.trainingGoal] ?? profile.trainingGoal;
+
+  const country = profile.country || "Brasil";
+  const countryCode = profile.countryCode?.trim().toUpperCase();
+  const city = profile.city?.trim();
+  const foodRestrictions = profile.foodRestrictions?.trim();
+  const restrictions = foodRestrictions || "none";
+
+  // Estrutura múltiplas restrições como lista explícita para reduzir chance do
+  // modelo ignorar itens no meio de uma string longa separada por vírgula.
+  const restrictionLines =
+    restrictions === "none"
+      ? "none"
+      : restrictions
+          .split(/[,;]+/)
+          .map((r) => r.trim())
+          .filter(Boolean)
+          .map((r) => `- ${r}`)
+          .join("\n");
+
+  const foodHint = resolveCountryFoodHint(country, countryCode);
+
+  return `You are the nutrition engine of GUTO. Generate a weekly meal plan (representative daily plan).
+
+USER:
+- Sex: ${profile.biologicalSex}, Age: ${profile.userAge}, Height: ${profile.heightCm}cm, Weight: ${profile.weightKg}kg
+- Country of residence: ${country}
+- Country code: ${countryCode || "unknown"}
+- City/region: ${city || "unknown"}
+- Goal: ${goalLabel}
+- Food restrictions/allergies: ${restrictions}
+
+MACROS (pre-calculated — use exactly):
+- Target: ${macros.targetKcal} kcal/day (±80 kcal)
+- Protein: ${macros.proteinG}g | Carbs: ${macros.carbsG}g | Fat: ${macros.fatG}g
+
+FOOD SELECTION — CRITICAL:
+${foodHint}
+Use the country code and city/region as structured location context. Do not infer food availability from the app language, user name, accent, slang, or native culture.
+
+FOOD RESTRICTIONS — ABSOLUTE PROHIBITION:
+Each item below must be entirely absent from EVERY meal, including hidden sources and derivatives.
+Zero tolerance: if in doubt whether a food contains a restricted ingredient, exclude it.
+${restrictionLines}
+
+OUTPUT LANGUAGE — CRITICAL:
+Write ALL text (meal names, food names, notes) in ${langLabel}.
+The country determines WHICH foods, not the language. Translate food names into ${langLabel}.
+Examples: [Italy + Portuguese] "macarrão" not "pasta"; "manteiga" not "burro"; "atum em conserva" not "tonno".
+Examples: [USA + Spanish] "pollo" not "chicken"; "avena" not "oats"; "batata dulce" not "sweet potato".
+
+STRUCTURE:
+Return a JSON object with a root key named exactly "meals" (NOT "mealPlan") containing an array of exactly 5 meal objects.
+IDs must be exactly: "cafe", "lanche1", "almoco", "lanche2", "jantar".
+Each meal: id (string), name (string), time (string), foods (array of 2-4 objects with name/quantity/kcal), totalKcal (number), gutoNote (string).
+CALORIE CONSISTENCY — CRITICAL:
+Every foods[].kcal MUST match the food identity and displayed quantity. Each food object MUST contain exactly one food; list oils, sauces and side dishes as separate food objects. Use grams (g), except whole fruit/eggs where units are allowed. Never use an ambiguous serving measure.
+For every meal, totalKcal MUST equal the exact sum of foods[].kcal.
+The sum of all meal totalKcal values MUST be within ±80 kcal of ${macros.targetKcal}.
+gutoNote: max 12 words, direct friend tone, in ${langLabel}.
+Example structure: {"meals": [{"id":"cafe","name":"...","time":"08:00","foods":[{"name":"...","quantity":"...","kcal":0}],"totalKcal":0,"gutoNote":"..."}]}${
+    reinforcement
+      ? `\n\nRETRY REINFORCEMENT — the previous attempt was rejected. Fix exactly this before answering:\n${reinforcement}`
+      : ""
+  }`;
+}
+
+===== FIM: guto-backend/src/nutrition.ts =====
+
+===== ARQUIVO ORIGINAL: guto-backend/src/v3/current-food-state.ts =====
+SHA256 do original: b34c204f205a967956c41d94aa9b438c09909480ce6a09a84e13613aec04f7c0
+Emails omitidos: 0
+
+import { OFFICIAL_FOOD_CATALOG } from "./nutrition/catalog.js";
+import { declarationClauses, FOOD_GROUPS, foodMealScopes, foodTermExcluded, isDirectDeclaration, labelAffirmed, literalTerm, preferenceStance, type FoodMealSlot } from "./declaration-semantics.js";
+import { V3Error } from "./errors.js";
+import type { FactChange } from "./facts.js";
+import type { OfficialSnapshot } from "./types.js";
+
+/** Current assertions, not a growing transcript. Independent safety declarations
+ * survive a dietary preference change. The aggregate revision lives in the
+ * existing fact ledger; each retained facet keeps its declaration provenance. */
+export interface FoodStateEntry {
+  key: string;
+  active: boolean;
+  term: string;
+  declaration: string;
+  mealScopes?: FoodMealSlot[];
+}
+export type CurrentFoodState = FoodStateEntry[];
+const groupTerms: Record<string, string> = {
+  gluten_free: "gluten", lactose_free: "lactose", no_egg: "eggs", no_meat: "meat", no_fish: "fish", soy_free: "soy",
+};
+
+export function foodStateAssertions(message: string, preserveUnknown = true): CurrentFoodState {
+  const entries: CurrentFoodState = [];
+  let assertionCount = 0;
+  const put = (key: string, active: boolean, term: string, declaration: string, mealScopes: FoodMealSlot[] = []) => {
+    assertionCount++;
+    entries.push({ key: mealScopes.length ? `${key}@${mealScopes.join("+")}` : key, active, term, declaration,
+      ...(mealScopes.length ? { mealScopes } : {}) });
+  };
+  for (const clause of declarationClauses(message)) {
+    if (!isDirectDeclaration(clause)) continue;
+    const beforeCount = assertionCount;
+    if (/\b(?:sem restrico|nenhuma restricao|nao tenho restrico|nessuna restrizione|non ho restrizioni|no restrictions)\w*/u.test(clause)) {
+      put("exclusions_reset", false, "", clause);
+    }
+    const vegan = labelAffirmed(clause, /\bvegan[oa]?\b/u);
+    const vegetarian = labelAffirmed(clause, /\bvegetarian[oa]?\b/u);
+    const omnivore = labelAffirmed(clause, /\b(?:onivor[oa]|onnivor[oa]|omnivore)\b/u);
+    if (vegan !== undefined) put("diet_pattern", vegan, "vegan", clause);
+    if (vegetarian !== undefined) put("diet_pattern", vegetarian, "vegetarian", clause);
+    if (omnivore) put("diet_pattern", false, "omnivore", clause);
+    // Safety has separate identity. "I eat eggs" cannot silently revoke an
+    // allergy; an explicit denial/resolution of that allergy can supersede it.
+    const kind = /\b(?:alerg\w*|allerg\w*|intoler\w*|celiac\w*|celiachia)\b/u.test(clause) ? "safety" : "exclusion";
+    const mealScopes = kind === "safety" ? [] : foodMealScopes(clause);
+    for (const [key, term] of FOOD_GROUPS) {
+      const stance = foodTermExcluded(clause, term);
+      if (stance !== undefined) {
+        const preference = kind === "exclusion" && preferenceStance(clause, term) === "prefer" && stance;
+        put(`${preference ? "preference" : kind}:group:${key}`, stance, groupTerms[key]!, clause, mealScopes);
+      }
+    }
+    const celiac = labelAffirmed(clause, /\b(?:celiac[oa]?|celiachia|celiac disease)\b/u);
+    if (celiac !== undefined) put("safety:group:gluten_free", celiac, "gluten", clause);
+    for (const food of OFFICIAL_FOOD_CATALOG) {
+      for (const name of [food.id, food.canonicalName, ...food.aliases]) {
+        const entity = literalTerm(name);
+        const preference = kind === "exclusion" ? preferenceStance(clause, entity) : undefined;
+        const stance = foodTermExcluded(clause, entity);
+        if (preference === "dislike" || preference === "like" || (preference === "prefer" && stance === true)) {
+          put(`preference:food:${food.id}`, preference !== "like", food.canonicalName, clause, mealScopes);
+        } else if (stance !== undefined) {
+          put(`${kind}:food:${food.id}`, stance, food.canonicalName, clause, mealScopes);
+        }
+      }
+    }
+    // An explicit denial of allergies is not an unknown allergy. This
+    // assertion must not erase a different, confirmed food constraint.
+    const explicitNoAllergies = /\b(?:nao tenho (?:nenhuma? )?alerg\w*|sem alerg\w*|non ho allerg\w*|nessuna allerg\w*|no allerg\w*|i have no allerg\w*)\b/u.test(clause);
+    // Preserve unsupported restrictions as opaque evidence. A partial parser
+    // must never turn unrecognized safety text into "no restrictions".
+    if (preserveUnknown && assertionCount === beforeCount && !explicitNoAllergies && /\b(?:alerg\w*|allerg\w*|intolerancia|intolleranza|nao como|nao consumo|non mangio|non consumo|do not eat|nao gosto de|nao curto|non mi piace|dislike)\b/u.test(clause)) {
+      put(`opaque:${clause}`, true, clause, clause);
+    }
+  }
+  return entries;
+}
+
+/** Older saved facets retained the source sentence but lost its meal scope. */
+function restoreScopedProvenance(previous: CurrentFoodState): CurrentFoodState {
+  return previous.map(entry => {
+    if (entry.mealScopes?.length || !/^(?:exclusion|preference):/u.test(entry.key)
+      || !foodMealScopes(entry.declaration).length) return entry;
+    const identity = entry.key.replace(/^(?:exclusion|preference):/u, "").split("@")[0];
+    const parsed = foodStateAssertions(entry.declaration, false).find(candidate =>
+      candidate.mealScopes?.length && candidate.term === entry.term
+      && candidate.key.replace(/^(?:exclusion|preference):/u, "").split("@")[0] === identity);
+    return parsed ? { ...entry, key: parsed.key, mealScopes: parsed.mealScopes } : entry;
+  });
+}
+
+export function evolveFoodState(previous: CurrentFoodState, declaration: string, preserveUnknown = true): CurrentFoodState {
+  const state = new Map(restoreScopedProvenance(previous).map(entry => [entry.key, entry]));
+  for (const entry of foodStateAssertions(declaration, preserveUnknown)) {
+    if (entry.key === "exclusions_reset") {
+      for (const [key, previous] of state) if (key.startsWith("exclusion:") || key.startsWith("preference:") || key === "diet_pattern") state.set(key, { ...previous, active: false, declaration: entry.declaration });
+      continue;
+    }
+    // Negating one label does not invent another or erase a different mode.
+    if (entry.key === "diet_pattern" && !entry.active && entry.term !== "omnivore" && state.get(entry.key)?.term !== entry.term) continue;
+    if (entry.key.startsWith("preference:") || entry.key.startsWith("exclusion:")) {
+      for (const [key, previous] of state) {
+        if (key !== entry.key && (key.startsWith("preference:") || key.startsWith("exclusion:"))
+          && previous.term === entry.term && JSON.stringify(previous.mealScopes || []) === JSON.stringify(entry.mealScopes || [])) {
+          state.set(key, { ...previous, active: false });
+        }
+      }
+    }
+    state.set(entry.key, entry);
+  }
+  return [...state.values()].sort((a, b) => a.key.localeCompare(b.key));
+}
+
+export function renderFoodState(state: CurrentFoodState): string {
+  return restoreScopedProvenance(state).filter(entry => entry.active).map(entry => entry.key === "diet_pattern"
+    ? entry.term
+    : entry.key.startsWith("opaque:") ? entry.declaration
+    : `${entry.key.startsWith("safety:") ? "allergy" : entry.key.startsWith("preference:") ? "prefer avoid" : "avoid"} ${entry.term}${entry.mealScopes?.length ? ` at ${entry.mealScopes.join(" and ")}` : ""}`).join(". ") || "No restrictions.";
+}
+
+/** Unknown direct food exclusions remain drafts until the user clarifies them. */
+export function foodDeclarationNeedsClarification(value: string): boolean {
+  return foodStateAssertions(value).some(entry => entry.key.startsWith("opaque:") && entry.active);
+}
+
+export function isFoodFact(type: string): boolean {
+  return ["FOOD_RESTRICTION", "FOOD_CONSTRAINT", "FOOD_EXCLUSION"].includes(type.toUpperCase());
+}
+
+/** All consumers use only food facts, never arbitrary conversation values. */
+export function currentFoodDeclaration(snapshot: Pick<OfficialSnapshot, "confirmedContext" | "currentFacts">): string {
+  const aggregate = snapshot.currentFacts?.find(fact => isFoodFact(fact.factType) && Array.isArray(fact.value.foodState));
+  if (aggregate) return renderFoodState(aggregate.value.foodState as CurrentFoodState);
+  // Compatibility for an existing context before its first stateful revision.
+  let state = evolveFoodState([], snapshot.confirmedContext?.foodDeclaration || "", true);
+  for (const fact of snapshot.currentFacts || []) if (isFoodFact(fact.factType)) {
+    state = evolveFoodState(state, String(fact.value.declaration || fact.canonicalValue), true);
+  }
+  return renderFoodState(state);
+}
+
+export function foodStateChange(previous: CurrentFoodState, change: FactChange): FactChange {
+  const declaration = String(change.value.declaration || change.canonicalValue);
+  if (!foodStateAssertions(declaration).length || foodDeclarationNeedsClarification(declaration))
+    throw new V3Error("V3_FOOD_DECLARATION_CLARIFICATION_REQUIRED", "Não reconheci o alimento. Pode reescrever a frase completa, sem que eu adivinhe?", 409);
+  const foodState = evolveFoodState(previous, declaration);
+  return { ...change, factType: "FOOD_CONSTRAINT", canonicalValue: renderFoodState(foodState), value: {
+    declaration: renderFoodState(foodState), sourceDeclaration: declaration, foodState,
+    assertionState: foodState.some(entry => entry.active) ? "PRESENT" : "ABSENT",
+  } };
+}
+
+===== FIM: guto-backend/src/v3/current-food-state.ts =====
+
+===== ARQUIVO ORIGINAL: guto-backend/src/v3/food-declaration-policy.ts =====
+SHA256 do original: e63b4b18b48041beae60e95dda189b13e2ab8933e138af5f0b7dec99e8f5d8ba
+Emails omitidos: 0
+
+import { getFoodById } from "../food-catalog.js";
+import { interpretFoodDeclaration, namedFoodExcluded } from "./declaration-semantics.js";
+
+/** Both catalog adapters consume the same interpreted restriction state. */
+export function conflictsWithFoodDeclaration(foodId: string, declaration: string): boolean {
+  const food = getFoodById(foodId);
+  if (!food) return true;
+  const { restrictions } = interpretFoodDeclaration(declaration);
+  if (restrictions.has("soy_free") && food.allergens?.includes("soy")) return true;
+  if (restrictions.has("no_meat") && ["chicken_breast", "bresaola"].includes(food.id)) return true;
+  if (restrictions.has("no_fish") && ["tuna_canned", "white_fish"].includes(food.id)) return true;
+  if (restrictions.has("no_egg") && food.allergens?.includes("egg")) return true;
+  if (restrictions.has("gluten_free") && food.allergens?.includes("gluten")) return true;
+  if (restrictions.has("lactose_free") && (food.category === "dairy" || food.allergens?.includes("milk"))) return true;
+  return namedFoodExcluded(declaration, [food.id.replaceAll("_", " "), ...Object.values(food.names),
+    ...Object.values(food.aliases || {}).flat()].filter((name): name is string => Boolean(name)));
+}
+
+===== FIM: guto-backend/src/v3/food-declaration-policy.ts =====
+
+===== ARQUIVO ORIGINAL: guto-backend/src/v3/nutrition-engine.ts =====
+SHA256 do original: faad1854f93ac2f4cd98c0ec1bcbf744666e94e03772d88a2e8c3693b7d517e7
+Emails omitidos: 0
+
+import { V3Error } from "./errors.js";
+import type { FoodReplacement } from "./repository.js";
+import type { CandidateOption, DietItem, DietPlan } from "./types.js";
+
+export interface NutritionValidation {
+  valid: boolean;
+  method: "item_sum_and_4_4_9_v1";
+  totals: {
+    calories: number;
+    proteinGrams: number;
+    carbsGrams: number;
+    fatGrams: number;
+    macroCalories: number;
+  };
+  diagnostics: string[];
+}
+
+export interface NutritionTolerance {
+  mealToPlanKcal: number;
+  macroToPlanKcal: number;
+}
+
+const DEFAULT_TOLERANCE: NutritionTolerance = {
+  mealToPlanKcal: Number(process.env.GUTO_V3_NUTRITION_SUM_TOLERANCE_KCAL || 2),
+  macroToPlanKcal: Number(process.env.GUTO_V3_NUTRITION_MACRO_TOLERANCE_KCAL || 20),
+};
+
+function round(value: number, decimals = 2): number {
+  const factor = 10 ** decimals;
+  return Math.round((value + Number.EPSILON) * factor) / factor;
+}
+
+function sum(items: number[]): number { return round(items.reduce((total, value) => total + value, 0)); }
+
+export function calculateNutritionPlan(plan: DietPlan): NutritionValidation["totals"] {
+  const items = plan.meals.flatMap((meal) => meal.items);
+  const proteinGrams = sum(items.map((item) => item.proteinGrams));
+  const carbsGrams = sum(items.map((item) => item.carbsGrams));
+  const fatGrams = sum(items.map((item) => item.fatGrams));
+  return {
+    calories: sum(items.map((item) => item.calories)),
+    proteinGrams,
+    carbsGrams,
+    fatGrams,
+    macroCalories: round(proteinGrams * 4 + carbsGrams * 4 + fatGrams * 9),
+  };
+}
+
+export function validateNutritionPlan(
+  plan: DietPlan,
+  tolerance: NutritionTolerance = DEFAULT_TOLERANCE,
+): NutritionValidation {
+  const diagnostics: string[] = [];
+  const totals = calculateNutritionPlan(plan);
+  for (const meal of plan.meals) {
+    const itemCalories = sum(meal.items.map((item) => item.calories));
+    if (Math.abs(itemCalories - meal.calories) > tolerance.mealToPlanKcal) {
+      diagnostics.push(`MEAL_TOTAL_MISMATCH:${meal.id}:${meal.calories}:${itemCalories}`);
+    }
+  }
+  const mealCalories = sum(plan.meals.map((meal) => meal.calories));
+  if (Math.abs(mealCalories - plan.totalCalories) > tolerance.mealToPlanKcal) {
+    diagnostics.push(`PLAN_MEAL_TOTAL_MISMATCH:${plan.totalCalories}:${mealCalories}`);
+  }
+  if (Math.abs(totals.calories - plan.totalCalories) > tolerance.mealToPlanKcal) {
+    diagnostics.push(`PLAN_ITEM_TOTAL_MISMATCH:${plan.totalCalories}:${totals.calories}`);
+  }
+  if (Math.abs(totals.proteinGrams - plan.proteinGrams) > 0.5) diagnostics.push("PLAN_PROTEIN_MISMATCH");
+  if (Math.abs(totals.carbsGrams - plan.carbsGrams) > 0.5) diagnostics.push("PLAN_CARBS_MISMATCH");
+  if (Math.abs(totals.fatGrams - plan.fatGrams) > 0.5) diagnostics.push("PLAN_FAT_MISMATCH");
+  if (Math.abs(totals.macroCalories - plan.totalCalories) > tolerance.macroToPlanKcal) {
+    diagnostics.push(`MACRO_ENERGY_MISMATCH:${plan.totalCalories}:${totals.macroCalories}`);
+  }
+  return { valid: diagnostics.length === 0, method: "item_sum_and_4_4_9_v1", totals, diagnostics };
+}
+
+function candidateNutrient(candidate: CandidateOption, key: string): number {
+  const value = Number(candidate.metadata[key]);
+  if (!Number.isFinite(value) || value < 0) {
+    throw new V3Error("V3_FOOD_NUTRITION_DATA_MISSING", `Dados nutricionais ausentes para ${candidate.id}.`, 409, { key });
+  }
+  return value;
+}
+
+export function calculateFoodReplacement(target: DietItem, candidate: CandidateOption): FoodReplacement {
+  if (candidate.kind !== "food") throw new V3Error("V3_INVALID_FOOD_CANDIDATE", "Candidato não é alimento.", 409);
+  const kcalPer100 = candidateNutrient(candidate, "caloriesPer100g");
+  if (kcalPer100 <= 0) throw new V3Error("V3_INVALID_FOOD_ENERGY", "Energia do alimento candidato é inválida.", 409);
+  const quantityGrams = round((target.calories / kcalPer100) * 100, 1);
+  if (quantityGrams < 5 || quantityGrams > 1_000) {
+    throw new V3Error("V3_FOOD_REPLACEMENT_QUANTITY_UNSAFE", "A quantidade calculada não é operacionalmente válida.", 409);
+  }
+  const factor = quantityGrams / 100;
+  const proteinGrams = round(candidateNutrient(candidate, "proteinPer100g") * factor);
+  const carbsGrams = round(candidateNutrient(candidate, "carbsPer100g") * factor);
+  const fatGrams = round(candidateNutrient(candidate, "fatPer100g") * factor);
+  return {
+    candidate,
+    quantityGrams,
+    calories: round(proteinGrams * 4 + carbsGrams * 4 + fatGrams * 9),
+    proteinGrams,
+    carbsGrams,
+    fatGrams,
+  };
+}
+
+export function applyFoodReplacement(plan: DietPlan, itemId: string, replacement: FoodReplacement): DietPlan {
+  let found = false;
+  const meals = plan.meals.map((meal) => {
+    const items = meal.items.map((item) => {
+      if (item.id !== itemId) return { ...item };
+      found = true;
+      return {
+        ...item,
+        foodId: replacement.candidate.id,
+        name: replacement.candidate.label,
+        quantityGrams: replacement.quantityGrams,
+        calories: replacement.calories,
+        proteinGrams: replacement.proteinGrams,
+        carbsGrams: replacement.carbsGrams,
+        fatGrams: replacement.fatGrams,
+      };
+    });
+    return { ...meal, items, calories: sum(items.map((item) => item.calories)) };
+  });
+  if (!found) throw new V3Error("V3_DIET_ITEM_NOT_FOUND", "Alimento oficial não encontrado.", 409);
+  const draft: DietPlan = { ...plan, meals };
+  const totals = calculateNutritionPlan(draft);
+  return {
+    ...draft,
+    totalCalories: totals.calories,
+    proteinGrams: totals.proteinGrams,
+    carbsGrams: totals.carbsGrams,
+    fatGrams: totals.fatGrams,
+  };
+}
+
+export function assertNutritionPlanValid(plan: DietPlan, tolerance: NutritionTolerance = DEFAULT_TOLERANCE): void {
+  const validation = validateNutritionPlan(plan, tolerance);
+  if (!validation.valid) {
+    throw new V3Error("V3_NUTRITION_INVARIANT_FAILED", "A dieta não passou pela validação determinística.", 409, {
+      method: validation.method,
+      diagnostics: validation.diagnostics,
+    });
+  }
+}
+
+===== FIM: guto-backend/src/v3/nutrition-engine.ts =====
+
+===== ARQUIVO ORIGINAL: guto-backend/src/v3/nutrition-optimizer/spike/index.ts =====
+SHA256 do original: b4d5c8d3b92aef704b87b90d8fac6261c2b1451dc3ccb9cb242c30c5632ab6c1
+Emails omitidos: 0
+
+import { solveNutritionOptimization } from "../../nutrition/optimization-model.js";
+
+export type {
+  FoodRole,
+  NutritionRange,
+  NutritionTarget,
+  FoodCatalogItem,
+  OptimizationResult,
+  OptimizationMode,
+} from "../../nutrition/optimization-model.js";
+export { buildNutritionOptimizationProblem, calculateNutritionTotals } from "../../nutrition/optimization-model.js";
+
+export interface OptimizationRequest {
+  target: NutritionTarget;
+  foods: FoodCatalogItem[];
+  excludedFoodIds?: string[];
+  previousPlan?: OptimizationResult;
+  roleRequirements?: Partial<Record<FoodRole, number>>;
+  rolePolicy?: "rigid_filter" | "penalty";
+  rolePenalty?: Partial<Record<FoodRole, number>>;
+  deviationWeights?: Record<string, number>;
+  timeLimitSeconds?: number;
+  roundingGrams?: number;
+  formulation?: "simple_lp" | "weighted_absolute_deviation_lp";
+  targetWeights?: { calories?: number; protein?: number; fat?: number; carbs?: number };
+  typicalPortions?: Record<string, number>;
+  includePortionRegularization?: boolean;
+}
+
+export interface ReoptimizationRequest extends OptimizationRequest {
+  previousPlan: OptimizationResult;
+  excludedFoodIds: string[];
+}
+
+import type { FoodCatalogItem, FoodRole, NutritionTarget, OptimizationResult } from "../../nutrition/optimization-model.js";
+
+/**
+ * TEST_FIXTURE_ONLY: synthetic values; never use as the official food catalog.
+ * Shared mathematical types live in the optimization model; this fixture is
+ * only a nutritional payload.
+ */
+export const TEST_FIXTURE_ONLY_FOODS: FoodCatalogItem[] = [
+  { id: "oats", name: "oats", role: "carb_primary", nutritionPer100g: { calories: 389, proteinGrams: 16.9, carbsGrams: 66.3, fatGrams: 6.9, fiberGrams: 10.6 }, minGrams: 0, maxGrams: 300 },
+  { id: "rice", name: "rice", role: "carb_primary", nutritionPer100g: { calories: 130, proteinGrams: 2.7, carbsGrams: 28.2, fatGrams: 0.3, fiberGrams: 2.3 }, minGrams: 0, maxGrams: 700 },
+  { id: "potato", name: "potato", role: "carb_primary", nutritionPer100g: { calories: 87, proteinGrams: 1.9, carbsGrams: 20, fatGrams: 0.1, fiberGrams: 1.9 }, minGrams: 0, maxGrams: 700 },
+  { id: "chicken", name: "chicken", role: "protein_primary", nutritionPer100g: { calories: 165, proteinGrams: 31, carbsGrams: 0, fatGrams: 3.6 }, minGrams: 0, maxGrams: 500 },
+  { id: "beans", name: "beans", role: "legume", nutritionPer100g: { calories: 127, proteinGrams: 8.9, carbsGrams: 22.9, fatGrams: 0.5, fiberGrams: 7.6 }, minGrams: 0, maxGrams: 500 },
+  { id: "olive_oil", name: "olive oil", role: "fat", nutritionPer100g: { calories: 884, proteinGrams: 0, carbsGrams: 0, fatGrams: 100 }, minGrams: 0, maxGrams: 30 },
+  { id: "banana", name: "banana", role: "fruit", nutritionPer100g: { calories: 89, proteinGrams: 1.1, carbsGrams: 22.8, fatGrams: 0.3, fiberGrams: 2.6 }, minGrams: 0, maxGrams: 300 },
+];
+
+/** @deprecated kept only for backwards compatibility with the spike naming. */
+export async function optimizeNutrition(request: OptimizationRequest): Promise<OptimizationResult> {
+  const foods = request.foods.filter((food) => !(request.excludedFoodIds ?? []).includes(food.id));
+  if (request.rolePolicy === "rigid_filter" && Object.keys(request.roleRequirements ?? {}).some((role) => !foods.some((food) => food.role === role))) {
+    return { status: "INFEASIBLE", foods: [], totals: { calories: 0, proteinGrams: 0, carbsGrams: 0, fatGrams: 0, fiberGrams: 0 }, solverMetadata: { durationMs: 0, formulation: request.previousPlan ? "weighted_absolute_deviation_lp" : "simple_lp", message: "Required role unavailable" } };
+  }
+  return solveNutritionOptimization({
+    mode: request.previousPlan ? "REOPTIMIZE" : "INITIAL",
+    target: request.target,
+    foods: request.foods,
+    excludedFoodIds: request.excludedFoodIds,
+    previousPlan: request.previousPlan,
+    roleRequirements: request.roleRequirements,
+    deviationWeights: request.deviationWeights,
+    targetWeights: request.targetWeights,
+    typicalPortions: request.typicalPortions,
+    includePortionRegularization: request.includePortionRegularization,
+    timeLimitSeconds: request.timeLimitSeconds,
+    roundingGrams: request.roundingGrams,
+  });
+}
+
+export function reoptimizeNutrition(request: ReoptimizationRequest) {
+  return solveNutritionOptimization({
+    mode: "REOPTIMIZE",
+    target: request.target,
+    foods: request.foods,
+    excludedFoodIds: request.excludedFoodIds,
+    previousPlan: request.previousPlan,
+    roleRequirements: request.roleRequirements,
+    deviationWeights: request.deviationWeights,
+    timeLimitSeconds: request.timeLimitSeconds,
+    roundingGrams: request.roundingGrams,
+  });
+}
+===== FIM: guto-backend/src/v3/nutrition-optimizer/spike/index.ts =====
+
+===== ARQUIVO ORIGINAL: guto-backend/src/v3/nutrition/catalog.ts =====
+SHA256 do original: e7425d243b7a0c374fe82893e0ef96a907e2834c9e8b6944e8cdd49321534361
+Emails omitidos: 0
+
+import type { FoodRole } from "../nutrition-optimizer/spike/index.js";
+
+export interface OfficialFoodCatalogItem {
+  id: string;
+  canonicalName: string;
+  aliases: string[];
+  source: "USDA_FOODDATA_CENTRAL";
+  sourceRecordId: string;
+  sourceLicense: "CC0_1.0";
+  catalogVersion: string;
+  nutritionPer100g: { calories: number; protein: number; carbs: number; fat: number; fiber: number };
+  dietaryProperties: {
+    containsGluten: boolean;
+    containsLactose: boolean;
+    containsEgg: boolean;
+    containsMeat: boolean;
+    strictGlutenFreeEligible: boolean;
+    containsSoy?: boolean;
+  };
+  role: FoodRole;
+  state: "raw" | "cooked" | "prepared" | "packaged";
+  minGrams: number;
+  maxGrams: number;
+  mealAffinity: string[];
+  enabled: boolean;
+  dataQuality: "curated_fixture_migration";
+}
+
+export const OFFICIAL_CATALOG_VERSION = "guto_food_catalog_usda_curated_v1";
+
+/** Initial curated generic-food catalog. Values are imported/normalized from USDA FDC references. */
+export const OFFICIAL_FOOD_CATALOG: OfficialFoodCatalogItem[] = [
+  // USDA FDC 172475 (SR Legacy), checked 2026-09-12. Generic firm calcium-set
+  // tofu; soy is an explicit ingredient, never inferred safe from missing data.
+  { id: "tofu", canonicalName: "Firm tofu", aliases: ["tofu", "tofu firme", "tofu compatto", "soja", "soia", "soy"], source: "USDA_FOODDATA_CENTRAL", sourceRecordId: "172475", sourceLicense: "CC0_1.0", catalogVersion: OFFICIAL_CATALOG_VERSION, nutritionPer100g: { calories: 144, protein: 17.27, carbs: 2.78, fat: 8.72, fiber: 2.3 }, dietaryProperties: { containsGluten: false, containsLactose: false, containsEgg: false, containsMeat: false, containsSoy: true, strictGlutenFreeEligible: true }, role: "protein_primary", state: "raw", minGrams: 0, maxGrams: 400, mealAffinity: ["lunch", "dinner"], enabled: true, dataQuality: "curated_fixture_migration" },
+  { id: "oats", canonicalName: "Oats", aliases: ["aveia", "avena"], source: "USDA_FOODDATA_CENTRAL", sourceRecordId: "USDA-SR-oats", sourceLicense: "CC0_1.0", catalogVersion: OFFICIAL_CATALOG_VERSION, nutritionPer100g: { calories: 389, protein: 16.9, carbs: 66.3, fat: 6.9, fiber: 10.6 }, dietaryProperties: { containsGluten: false, containsLactose: false, containsEgg: false, containsMeat: false, strictGlutenFreeEligible: false }, role: "carb_primary", state: "raw", minGrams: 20, maxGrams: 120, mealAffinity: ["breakfast", "snack"], enabled: true, dataQuality: "curated_fixture_migration" },
+  { id: "rice", canonicalName: "Rice", aliases: ["arroz", "riso"], source: "USDA_FOODDATA_CENTRAL", sourceRecordId: "USDA-SR-rice-cooked", sourceLicense: "CC0_1.0", catalogVersion: OFFICIAL_CATALOG_VERSION, nutritionPer100g: { calories: 130, protein: 2.7, carbs: 28.2, fat: 0.3, fiber: 2.3 }, dietaryProperties: { containsGluten: false, containsLactose: false, containsEgg: false, containsMeat: false, strictGlutenFreeEligible: true }, role: "carb_primary", state: "cooked", minGrams: 50, maxGrams: 400, mealAffinity: ["lunch", "dinner"], enabled: true, dataQuality: "curated_fixture_migration" },
+  { id: "potato", canonicalName: "Potato", aliases: ["batata", "patata"], source: "USDA_FOODDATA_CENTRAL", sourceRecordId: "USDA-SR-potato", sourceLicense: "CC0_1.0", catalogVersion: OFFICIAL_CATALOG_VERSION, nutritionPer100g: { calories: 87, protein: 1.9, carbs: 20, fat: 0.1, fiber: 1.9 }, dietaryProperties: { containsGluten: false, containsLactose: false, containsEgg: false, containsMeat: false, strictGlutenFreeEligible: true }, role: "carb_primary", state: "cooked", minGrams: 80, maxGrams: 400, mealAffinity: ["lunch", "dinner"], enabled: true, dataQuality: "curated_fixture_migration" },
+  { id: "pasta", canonicalName: "Pasta", aliases: ["massa", "macarrão", "pasta"], source: "USDA_FOODDATA_CENTRAL", sourceRecordId: "USDA-SR-pasta-cooked", sourceLicense: "CC0_1.0", catalogVersion: OFFICIAL_CATALOG_VERSION, nutritionPer100g: { calories: 158, protein: 5.8, carbs: 30.9, fat: 0.9, fiber: 1.8 }, dietaryProperties: { containsGluten: true, containsLactose: false, containsEgg: false, containsMeat: false, strictGlutenFreeEligible: false }, role: "carb_primary", state: "cooked", minGrams: 50, maxGrams: 350, mealAffinity: ["lunch", "dinner"], enabled: true, dataQuality: "curated_fixture_migration" },
+  { id: "wholegrain_bread", canonicalName: "Whole grain bread", aliases: ["pão integral", "pane integrale"], source: "USDA_FOODDATA_CENTRAL", sourceRecordId: "USDA-SR-bread-wholegrain", sourceLicense: "CC0_1.0", catalogVersion: OFFICIAL_CATALOG_VERSION, nutritionPer100g: { calories: 247, protein: 13, carbs: 41, fat: 4.2, fiber: 6 }, dietaryProperties: { containsGluten: true, containsLactose: false, containsEgg: false, containsMeat: false, strictGlutenFreeEligible: false }, role: "carb_primary", state: "prepared", minGrams: 30, maxGrams: 160, mealAffinity: ["breakfast", "snack"], enabled: true, dataQuality: "curated_fixture_migration" },
+  { id: "chicken", canonicalName: "Chicken breast", aliases: ["frango", "pollo"], source: "USDA_FOODDATA_CENTRAL", sourceRecordId: "USDA-SR-chicken-breast", sourceLicense: "CC0_1.0", catalogVersion: OFFICIAL_CATALOG_VERSION, nutritionPer100g: { calories: 165, protein: 31, carbs: 0, fat: 3.6, fiber: 0 }, dietaryProperties: { containsGluten: false, containsLactose: false, containsEgg: false, containsMeat: true, strictGlutenFreeEligible: true }, role: "protein_primary", state: "prepared", minGrams: 80, maxGrams: 280, mealAffinity: ["lunch", "dinner"], enabled: true, dataQuality: "curated_fixture_migration" },
+  { id: "eggs", canonicalName: "Eggs", aliases: ["ovo", "ovos", "uova"], source: "USDA_FOODDATA_CENTRAL", sourceRecordId: "USDA-SR-eggs", sourceLicense: "CC0_1.0", catalogVersion: OFFICIAL_CATALOG_VERSION, nutritionPer100g: { calories: 143, protein: 12.6, carbs: 0.7, fat: 9.5, fiber: 0 }, dietaryProperties: { containsGluten: false, containsLactose: false, containsEgg: true, containsMeat: false, strictGlutenFreeEligible: true }, role: "protein_primary", state: "prepared", minGrams: 50, maxGrams: 250, mealAffinity: ["breakfast", "dinner"], enabled: true, dataQuality: "curated_fixture_migration" },
+  { id: "tuna", canonicalName: "Canned tuna", aliases: ["atum", "tonno"], source: "USDA_FOODDATA_CENTRAL", sourceRecordId: "USDA-SR-tuna-canned", sourceLicense: "CC0_1.0", catalogVersion: OFFICIAL_CATALOG_VERSION, nutritionPer100g: { calories: 116, protein: 26, carbs: 0, fat: 1, fiber: 0 }, dietaryProperties: { containsGluten: false, containsLactose: false, containsEgg: false, containsMeat: false, strictGlutenFreeEligible: true }, role: "protein_primary", state: "packaged", minGrams: 60, maxGrams: 220, mealAffinity: ["lunch", "dinner"], enabled: true, dataQuality: "curated_fixture_migration" },
+  { id: "beans", canonicalName: "Beans", aliases: ["feijão", "fagioli"], source: "USDA_FOODDATA_CENTRAL", sourceRecordId: "USDA-SR-beans-cooked", sourceLicense: "CC0_1.0", catalogVersion: OFFICIAL_CATALOG_VERSION, nutritionPer100g: { calories: 127, protein: 8.9, carbs: 22.9, fat: 0.5, fiber: 7.6 }, dietaryProperties: { containsGluten: false, containsLactose: false, containsEgg: false, containsMeat: false, strictGlutenFreeEligible: true }, role: "legume", state: "cooked", minGrams: 50, maxGrams: 250, mealAffinity: ["lunch", "dinner"], enabled: true, dataQuality: "curated_fixture_migration" },
+  { id: "lentils", canonicalName: "Lentils", aliases: ["lentilha", "lenticchie"], source: "USDA_FOODDATA_CENTRAL", sourceRecordId: "USDA-SR-lentils-cooked", sourceLicense: "CC0_1.0", catalogVersion: OFFICIAL_CATALOG_VERSION, nutritionPer100g: { calories: 116, protein: 9, carbs: 20, fat: 0.4, fiber: 7.9 }, dietaryProperties: { containsGluten: false, containsLactose: false, containsEgg: false, containsMeat: false, strictGlutenFreeEligible: true }, role: "legume", state: "cooked", minGrams: 50, maxGrams: 250, mealAffinity: ["lunch", "dinner"], enabled: true, dataQuality: "curated_fixture_migration" },
+  { id: "yogurt", canonicalName: "Greek yogurt", aliases: ["iogurte", "yogurt greco"], source: "USDA_FOODDATA_CENTRAL", sourceRecordId: "USDA-SR-yogurt-greek", sourceLicense: "CC0_1.0", catalogVersion: OFFICIAL_CATALOG_VERSION, nutritionPer100g: { calories: 97, protein: 9, carbs: 3.9, fat: 5, fiber: 0 }, dietaryProperties: { containsGluten: false, containsLactose: true, containsEgg: false, containsMeat: false, strictGlutenFreeEligible: true }, role: "dairy", state: "prepared", minGrams: 100, maxGrams: 300, mealAffinity: ["breakfast", "snack"], enabled: true, dataQuality: "curated_fixture_migration" },
+  { id: "banana", canonicalName: "Banana", aliases: ["banana"], source: "USDA_FOODDATA_CENTRAL", sourceRecordId: "USDA-SR-banana", sourceLicense: "CC0_1.0", catalogVersion: OFFICIAL_CATALOG_VERSION, nutritionPer100g: { calories: 89, protein: 1.1, carbs: 22.8, fat: 0.3, fiber: 2.6 }, dietaryProperties: { containsGluten: false, containsLactose: false, containsEgg: false, containsMeat: false, strictGlutenFreeEligible: true }, role: "fruit", state: "raw", minGrams: 60, maxGrams: 250, mealAffinity: ["breakfast", "snack"], enabled: true, dataQuality: "curated_fixture_migration" },
+  { id: "apple", canonicalName: "Apple", aliases: ["maçã", "mela"], source: "USDA_FOODDATA_CENTRAL", sourceRecordId: "USDA-SR-apple", sourceLicense: "CC0_1.0", catalogVersion: OFFICIAL_CATALOG_VERSION, nutritionPer100g: { calories: 52, protein: 0.3, carbs: 13.8, fat: 0.2, fiber: 2.4 }, dietaryProperties: { containsGluten: false, containsLactose: false, containsEgg: false, containsMeat: false, strictGlutenFreeEligible: true }, role: "fruit", state: "raw", minGrams: 80, maxGrams: 250, mealAffinity: ["breakfast", "snack"], enabled: true, dataQuality: "curated_fixture_migration" },
+  { id: "orange", canonicalName: "Orange", aliases: ["laranja", "arancia"], source: "USDA_FOODDATA_CENTRAL", sourceRecordId: "USDA-SR-orange", sourceLicense: "CC0_1.0", catalogVersion: OFFICIAL_CATALOG_VERSION, nutritionPer100g: { calories: 47, protein: 0.9, carbs: 11.8, fat: 0.1, fiber: 2.4 }, dietaryProperties: { containsGluten: false, containsLactose: false, containsEgg: false, containsMeat: false, strictGlutenFreeEligible: true }, role: "fruit", state: "raw", minGrams: 80, maxGrams: 300, mealAffinity: ["breakfast", "snack"], enabled: true, dataQuality: "curated_fixture_migration" },
+  { id: "olive_oil", canonicalName: "Olive oil", aliases: ["azeite", "olio d'oliva"], source: "USDA_FOODDATA_CENTRAL", sourceRecordId: "USDA-SR-olive-oil", sourceLicense: "CC0_1.0", catalogVersion: OFFICIAL_CATALOG_VERSION, nutritionPer100g: { calories: 884, protein: 0, carbs: 0, fat: 100, fiber: 0 }, dietaryProperties: { containsGluten: false, containsLactose: false, containsEgg: false, containsMeat: false, strictGlutenFreeEligible: true }, role: "fat", state: "prepared", minGrams: 5, maxGrams: 30, mealAffinity: ["lunch", "dinner"], enabled: true, dataQuality: "curated_fixture_migration" },
+];
+
+export function selectCandidateFoods(excludedIds: readonly string[] = [], limit = 50): OfficialFoodCatalogItem[] {
+  const excluded = new Set(excludedIds);
+  return OFFICIAL_FOOD_CATALOG.filter((food) => food.enabled && !excluded.has(food.id)).slice(0, Math.min(limit, 50));
+}
+
+export function officialFoodName(foodId: string, language: string): string {
+  const values: Record<string, Record<string, string>> = {
+    tofu: { "pt-BR": "Tofu firme", "it-IT": "Tofu compatto", "en-US": "Firm tofu" },
+    oats: { "pt-BR": "Aveia", "it-IT": "Avena", "en-US": "Oats" },
+    rice: { "pt-BR": "Arroz", "it-IT": "Riso", "en-US": "Rice" },
+    potato: { "pt-BR": "Batata", "it-IT": "Patata", "en-US": "Potato" },
+    pasta: { "pt-BR": "Massa", "it-IT": "Pasta", "en-US": "Pasta" },
+    wholegrain_bread: { "pt-BR": "Pão integral", "it-IT": "Pane integrale", "en-US": "Whole grain bread" },
+    chicken: { "pt-BR": "Frango", "it-IT": "Pollo", "en-US": "Chicken" },
+    eggs: { "pt-BR": "Ovos", "it-IT": "Uova", "en-US": "Eggs" },
+    tuna: { "pt-BR": "Atum", "it-IT": "Tonno", "en-US": "Tuna" },
+    beans: { "pt-BR": "Feijão", "it-IT": "Fagioli", "en-US": "Beans" },
+    lentils: { "pt-BR": "Lentilhas", "it-IT": "Lenticchie", "en-US": "Lentils" },
+    yogurt: { "pt-BR": "Iogurte grego", "it-IT": "Yogurt greco", "en-US": "Greek yogurt" },
+    banana: { "pt-BR": "Banana", "it-IT": "Banana", "en-US": "Banana" },
+    apple: { "pt-BR": "Maçã", "it-IT": "Mela", "en-US": "Apple" },
+    orange: { "pt-BR": "Laranja", "it-IT": "Arancia", "en-US": "Orange" },
+    olive_oil: { "pt-BR": "Azeite", "it-IT": "Olio d'oliva", "en-US": "Olive oil" },
+  };
+  return values[foodId]?.[language] || foodId;
+}
+
+===== FIM: guto-backend/src/v3/nutrition/catalog.ts =====
+
+===== ARQUIVO ORIGINAL: guto-backend/src/v3/nutrition/meal-planning.ts =====
+SHA256 do original: 82ed7150631c0f0fcd560d7015791ebfb7ff9b864c90133093f75f8673b1b7aa
+Emails omitidos: 0
+
+import type { DietItem, DietMeal, DietPlan } from "../types.js";
+import { V3Error } from "../errors.js";
+import type { FoodMealSlot } from "../declaration-semantics.js";
+import { selectCandidateFoods } from "./catalog.js";
+import { filterFoodsByDeclaration } from "./restrictions.js";
+
+const SLOT_KEYS = ["breakfast", "lunch", "snack", "dinner"] as const;
+const SLOT_WEIGHTS = [0.25, 0.35, 0.15, 0.25] as const;
+const SLOT_NAMES = {
+  "pt-BR": ["Café da manhã", "Almoço", "Lanche", "Jantar"],
+  "it-IT": ["Colazione", "Pranzo", "Spuntino", "Cena"],
+  "en-US": ["Breakfast", "Lunch", "Snack", "Dinner"],
+} as const;
+
+/** Presentation labels share the canonical meal-slot mapping. */
+export function nameForMealSlot(slot: FoodMealSlot, language: string): string {
+  const position = SLOT_KEYS.indexOf(slot as typeof SLOT_KEYS[number]);
+  if (position < 0) throw new V3Error("V3_DIET_MEAL_INVALID", "Refeição desconhecida.", 409);
+  return SLOT_NAMES[language as keyof typeof SLOT_NAMES]?.[position] ?? SLOT_NAMES["pt-BR"][position]!;
+}
+
+function mealAllows(foodId: string, position: number, declaration: string): boolean {
+  const food = selectCandidateFoods().find(entry => entry.id === foodId);
+  const slot = SLOT_KEYS[position];
+  return Boolean(food && slot && food.mealAffinity.includes(slot)
+    && filterFoodsByDeclaration([food], declaration, slot as FoodMealSlot).length);
+}
+
+function pickSlot(foodId: string, totals: readonly number[], available: readonly number[], declaration: string): number {
+  const allowed = available.filter((position) => mealAllows(foodId, position, declaration));
+  if (!allowed.length) throw new V3Error("V3_FOOD_EXCLUSION_VIOLATION", "Nenhuma refeição permite este alimento declarado.", 409);
+  return allowed.reduce((best, position) =>
+    totals[position]! / SLOT_WEIGHTS[position]! < totals[best]! / SLOT_WEIGHTS[best]! ? position : best
+  );
+}
+
+/** The existing catalog is the only meal-affinity authority. No extra model or diet store. */
+export function groupOfficialDietItems(items: DietItem[], language: string, declaration = ""): DietMeal[] {
+  const totals = [0, 0, 0, 0];
+  const groups = SLOT_KEYS.map((_, position) => ({
+    id: "draft-meal-" + position,
+    name: SLOT_NAMES[language as keyof typeof SLOT_NAMES]?.[position] ?? SLOT_NAMES["pt-BR"][position],
+    position, calories: 0, items: [] as DietItem[],
+  }));
+  for (const item of items) {
+    const slot = pickSlot(item.foodId, totals, [0, 1, 2, 3], declaration);
+    const group = groups[slot]!;
+    group.items.push({ ...item, position: group.items.length });
+    totals[slot]! += item.calories;
+  }
+  return groups.filter((group) => group.items.length > 0).map((group) => ({
+    ...group, calories: Number(group.items.reduce((sum, item) => sum + item.calories, 0).toFixed(2)),
+  }));
+}
+
+/** Offer only replacements with a valid destination and catalog headroom.
+ * Eligibility/restrictions remain the responsibility of the official caller.
+ * This is a bounded catalog invariant, not another nutrition optimizer.
+ */
+export function isMealCompatibleReplacement(plan: DietPlan, sourceItemId: string, candidateFoodId: string): boolean {
+  const source = plan.meals.find((meal) => meal.items.some((item) => item.id === sourceItemId));
+  const original = source?.items.find((item) => item.id === sourceItemId);
+  const candidate = selectCandidateFoods().find((food) => food.id === candidateFoodId);
+  const current = selectCandidateFoods().find((food) => food.id === original?.foodId);
+  if (!source || !original || !candidate || !current || candidate.id === current.id || candidate.role !== current.role) return false;
+  if (plan.meals.length > 1 && !candidate.mealAffinity.includes(SLOT_KEYS[source.position] ?? "")) return false;
+  const alreadyUsed = plan.meals.flatMap((meal) => meal.items)
+    .filter((item) => item.foodId === candidate.id);
+  const sameMeal = alreadyUsed.some((item) => source.items.some((sourceItem) => sourceItem.id === item.id));
+  const neededGrams = alreadyUsed.length * candidate.minGrams + (sameMeal ? 0 : Math.max(50, candidate.minGrams));
+  return neededGrams <= candidate.maxGrams + 0.01;
+}
+
+/** Keep historic one-meal plans unchanged until officially regenerated.
+ * For newer plans, preserve unchanged food's actual meal and UUID, assigning
+ * new foods only to an existing meal allowed by the catalog.
+ */
+export function regroupFoodSwap(plan: DietPlan, items: DietItem[], sourceItemId: string, replacementFoodId?: string, declaration = ""): DietMeal[] {
+  const groups = plan.meals.map((meal) => ({ ...meal, items: [] as DietItem[], calories: 0 }));
+  if (!groups.length) throw new Error("GATE10_DIET_WITHOUT_MEAL");
+  const old = plan.meals.flatMap((meal) => meal.items.map((item) => ({ item, meal })));
+  const source = old.find(({ item }) => item.id === sourceItemId)?.meal;
+  const totalByPosition = [0, 0, 0, 0];
+  const available = groups.map((group) => group.position);
+  const allowedInLegacySingleMeal = (foodId: string): boolean => {
+    const food = selectCandidateFoods().find(entry => entry.id === foodId);
+    // Historic single-meal plans have no trustworthy meal slot. Keep their
+    // prior affinity behavior while declining a food banned at any named meal.
+    return Boolean(food && filterFoodsByDeclaration([food], declaration).length
+      && SLOT_KEYS.every(slot => filterFoodsByDeclaration([food], declaration, slot).length));
+  };
+  const allowedHere = (foodId: string, position: number): boolean => groups.length === 1
+    ? allowedInLegacySingleMeal(foodId) : mealAllows(foodId, position, declaration);
+  for (const item of items) {
+    const original = old.find((row) => row.item.id === item.id);
+    const destination = original?.meal
+      ?? (source && allowedHere(item.foodId, source.position)
+          ? source : groups.find((group) => group.position === pickSlot(item.foodId, totalByPosition, available, declaration)));
+    const group = groups.find((meal) => meal.id === destination?.id);
+    if (!group) throw new Error("GATE10_REOPTIMIZED_ITEM_UNASSIGNABLE:" + item.foodId);
+    if (!allowedHere(item.foodId, group.position))
+      throw new V3Error("V3_FOOD_EXCLUSION_VIOLATION", "A troca colocaria um alimento numa refeição excluída.", 409);
+    group.items.push({ ...item, position: group.items.length });
+    if (group.position >= 0 && group.position < totalByPosition.length)
+      totalByPosition[group.position]! += item.calories;
+  }
+  if (replacementFoodId && (!source || !groups.find((group) => group.id === source.id)?.items
+      .some((item) => item.foodId === replacementFoodId))) {
+    throw new Error("GATE10_SWAP_REPLACEMENT_NOT_IN_SOURCE_MEAL:" + replacementFoodId);
+  }
+  return groups.map((group) => ({
+    ...group, calories: Number(group.items.reduce((sum, item) => sum + item.calories, 0).toFixed(2)),
+  }));
+}
+
+===== FIM: guto-backend/src/v3/nutrition/meal-planning.ts =====
+
+===== ARQUIVO ORIGINAL: guto-backend/src/v3/nutrition/official-engine.ts =====
+SHA256 do original: 355f133c4b393b7fe05c94f09469d2d1aae011525ce8fa12bf9a95bd9015e52e
+Emails omitidos: 0
+
+import { currentFoodDeclaration } from "../current-food-state.js";
+import { V3Error } from "../errors.js";
+import type { DietPlanDraft } from "../repository.js";
+import type { DietItem } from "../types.js";
+import type { OfficialSnapshot } from "../types.js";
+import { selectCandidateFoods, officialFoodName } from "./catalog.js";
+import { filterFoodsForAnyMeal } from "./restrictions.js";
+import { calculateNutritionTarget } from "./target-policy.js";
+import { generateOfficialNutrition, nutritionTargetFromProfile } from "./optimizer.js";
+import { validateOfficialNutrition } from "./validator.js";
+import { groupOfficialDietItems } from "./meal-planning.js";
+
+function locale(value: string): "pt-BR" | "en-US" | "it-IT" {
+  return value === "it-IT" || value === "en-US" ? value : "pt-BR";
+}
+
+
+export function officialDietItem(foodId: string, grams: number, position: number, language: ReturnType<typeof locale>): DietItem {
+  const food = selectCandidateFoods().find((candidate) => candidate.id === foodId);
+  if (!food || !Number.isFinite(grams) || grams <= 0) throw new V3Error("NUTRITION_VALIDATION_FAILED", `Item inválido no plano oficial: ${foodId}.`, 409);
+  const factor = grams / 100;
+  if ([food.nutritionPer100g.protein, food.nutritionPer100g.carbs, food.nutritionPer100g.fat]
+    .some(value => !Number.isFinite(value) || value < 0 || !Number.isFinite(value * factor * 9))) {
+    throw new V3Error("V3_FOOD_NUTRITION_DATA_MISSING", `Dados nutricionais inválidos: ${foodId}.`, 409);
+  }
+  const proteinGrams = Number((food.nutritionPer100g.protein * factor).toFixed(2));
+  const carbsGrams = Number((food.nutritionPer100g.carbs * factor).toFixed(2));
+  const fatGrams = Number((food.nutritionPer100g.fat * factor).toFixed(2));
+  return {
+    id: `draft-${foodId}-${position}`,
+    foodId,
+    name: officialFoodName(foodId, language),
+    quantityGrams: grams,
+    calories: Number((proteinGrams * 4 + carbsGrams * 4 + fatGrams * 9).toFixed(2)),
+    proteinGrams,
+    carbsGrams,
+    fatGrams,
+    position,
+  };
+}
+
+export async function generateOfficialDietDraft(snapshot: OfficialSnapshot): Promise<DietPlanDraft> {
+  if (!snapshot.confirmedContext) throw new V3Error("V3_CONFIRMED_CONTEXT_REQUIRED", "Contexto confirmado necessário para gerar dieta.", 409);
+  const target = calculateNutritionTarget(snapshot.profile, snapshot.goal);
+  const declaration = currentFoodDeclaration(snapshot);
+  const eligible = filterFoodsForAnyMeal(selectCandidateFoods(), declaration);
+  if (!eligible.length) throw new V3Error("NUTRITION_PLAN_INFEASIBLE", "Nenhum alimento elegível para a dieta.", 409);
+  const eligibleIds = new Set(eligible.map((food) => food.id));
+  const solverTarget = nutritionTargetFromProfile(target);
+  const result = await generateOfficialNutrition(solverTarget, selectCandidateFoods().filter((food) => !eligibleIds.has(food.id)).map((food) => food.id));
+  validateOfficialNutrition(result, solverTarget);
+  const language = locale(snapshot.profile.language);
+  const solverItems = result.foods.map((food, position) => officialDietItem(food.foodId, food.grams, position, language));
+  if (!solverItems.length) throw new V3Error("NUTRITION_PLAN_INFEASIBLE", "O solver não produziu itens para a dieta.", 409);
+  const meals = groupOfficialDietItems(solverItems, language, declaration);
+  const totals = {
+    totalCalories: Number(solverItems.reduce((sum, current) => sum + current.calories, 0).toFixed(2)),
+    proteinGrams: Number(solverItems.reduce((sum, current) => sum + current.proteinGrams, 0).toFixed(2)),
+    carbsGrams: Number(solverItems.reduce((sum, current) => sum + current.carbsGrams, 0).toFixed(2)),
+    fatGrams: Number(solverItems.reduce((sum, current) => sum + current.fatGrams, 0).toFixed(2)),
+  };
+  return {
+    ...totals,
+    calculationMethod: target.calculationMethod,
+    generatedFrom: {
+      ...target,
+      country: snapshot.profile.country ?? null,
+      city: snapshot.profile.city ?? null,
+      language: snapshot.profile.language,
+      catalogVersion: "guto_food_catalog_usda_curated_v1",
+      candidateCount: eligible.length,
+      solverStatus: result.status,
+      solverTimeMs: result.solverMetadata.durationMs,
+      method: "highs_official_lp_v2",
+      confirmedContextId: snapshot.confirmedContext.id,
+      confirmedContextVersion: snapshot.confirmedContext.version,
+    },
+    meals,
+  };
+}
+
+===== FIM: guto-backend/src/v3/nutrition/official-engine.ts =====
+
+===== ARQUIVO ORIGINAL: guto-backend/src/v3/nutrition/optimization-model.ts =====
+SHA256 do original: b907e30cf275585440973a708672711ed18bae93fd7161e58ce1926b8a3cf784
+Emails omitidos: 0
+
+import loadHighs from "highs";
+
+/**
+ * Single shared LP formulation for GUTO nutrition.
+ *
+ * This is the ONE source of the optimization mathematics. Both the spike tests
+ * and the official optimizer call this builder; no second math formulation may
+ * live elsewhere.
+ *
+ * Modes:
+ *  - INITIAL:      hard nutrient envelope + weighted normalized target deviation
+ *                  objective (optionally a linear absolute portion term).
+ *  - REOPTIMIZE:   hard nutrient envelope + per-food weighted deviation from the
+ *                  previous plan. Unavailable foods are hard-zeroed; everything
+ *                  else is free to move.
+ */
+
+export type FoodRole = "carb_primary" | "protein_primary" | "mixed" | "fruit" | "fat" | "vegetable" | "dairy" | "legume";
+
+export interface NutritionRange {
+  min: number;
+  target?: number;
+  max: number;
+}
+
+export interface NutritionTarget {
+  calories: NutritionRange;
+  proteinGrams: NutritionRange;
+  fatGrams: NutritionRange;
+  carbsGrams: NutritionRange;
+  fiberGrams?: { min: number; target?: number; max?: number };
+}
+
+export interface FoodCatalogItem {
+  id: string;
+  name: string;
+  nutritionPer100g: {
+    calories: number;
+    proteinGrams: number;
+    carbsGrams: number;
+    fatGrams: number;
+    fiberGrams?: number;
+  };
+  role: FoodRole;
+  minGrams: number;
+  maxGrams: number;
+  mealAffinity?: string[];
+}
+
+export interface OptimizationResult {
+  status: "OPTIMAL" | "FEASIBLE" | "INFEASIBLE" | "TIME_LIMIT" | "ERROR";
+  foods: Array<{ foodId: string; grams: number }>;
+  totals: {
+    calories: number;
+    proteinGrams: number;
+    carbsGrams: number;
+    fatGrams: number;
+    fiberGrams?: number;
+  };
+  solverMetadata: {
+    durationMs: number;
+    objectiveValue?: number;
+    message?: string;
+    formulation?: "simple_lp" | "weighted_absolute_deviation_lp";
+  };
+}
+
+export type OptimizationMode = "INITIAL" | "REOPTIMIZE";
+
+export interface BuildNutritionOptimizationProblemInput {
+  mode: OptimizationMode;
+  /** Eligible (already restriction-filtered) foods. */
+  foods: FoodCatalogItem[];
+  target: NutritionTarget;
+  roleRequirements?: Partial<Record<FoodRole, number>>;
+  previousPlan?: OptimizationResult;
+  /** Food ids that must end at 0 grams. */
+  unavailableFoodIds?: string[];
+  /** REOPTIMIZE only: per-food weight for moving away from the previous plan. */
+  deviationWeights?: Record<string, number>;
+  /** INITIAL only: relative weight of each nutrient target (default 1 each). */
+  targetWeights?: { calories?: number; protein?: number; fat?: number; carbs?: number };
+  /** INITIAL only: optional portion regularization (absolute linear term). */
+  typicalPortions?: Record<string, number>;
+  includePortionRegularization?: boolean;
+}
+
+export interface OptimizationSolverInput {
+  mode: OptimizationMode;
+  foods: FoodCatalogItem[];
+  target: NutritionTarget;
+  roleRequirements?: Partial<Record<FoodRole, number>>;
+  excludedFoodIds?: readonly string[];
+  previousPlan?: OptimizationResult;
+  deviationWeights?: Record<string, number>;
+  targetWeights?: { calories?: number; protein?: number; fat?: number; carbs?: number };
+  typicalPortions?: Record<string, number>;
+  includePortionRegularization?: boolean;
+  timeLimitSeconds?: number;
+  roundingGrams?: number;
+}
+
+type Nutrient = "calories" | "proteinGrams" | "fatGrams" | "carbsGrams" | "fiberGrams";
+
+const nutrientValue = (food: FoodCatalogItem, nutrient: Nutrient): number => food.nutritionPer100g[nutrient] ?? 0;
+
+/** Format a numeric coefficient keeping LP text readable yet lossless for HiGHS. */
+const fmt = (value: number): string => {
+  if (!Number.isFinite(value)) return "0";
+  const rounded = Number(value.toFixed(12));
+  return rounded === 0 ? "0" : String(rounded);
+};
+
+function calculateTotals(foods: FoodCatalogItem[], amounts: Map<string, number>) {
+  const totals = { calories: 0, proteinGrams: 0, carbsGrams: 0, fatGrams: 0, fiberGrams: 0 };
+  for (const food of foods) {
+    const factor = (amounts.get(food.id) ?? 0) / 100;
+    totals.calories += nutrientValue(food, "calories") * factor;
+    totals.proteinGrams += nutrientValue(food, "proteinGrams") * factor;
+    totals.carbsGrams += nutrientValue(food, "carbsGrams") * factor;
+    totals.fatGrams += nutrientValue(food, "fatGrams") * factor;
+    totals.fiberGrams += nutrientValue(food, "fiberGrams") * factor;
+  }
+  return totals;
+}
+
+const round2 = (value: number): number => Number(value.toFixed(2));
+
+export function calculateNutritionTotals(foods: FoodCatalogItem[], amounts: Map<string, number>) {
+  const totals = calculateTotals(foods, amounts);
+  return {
+    calories: round2(totals.calories),
+    proteinGrams: round2(totals.proteinGrams),
+    carbsGrams: round2(totals.carbsGrams),
+    fatGrams: round2(totals.fatGrams),
+    fiberGrams: round2(totals.fiberGrams),
+  };
+}
+
+function withinTarget(target: NutritionTarget, totals: ReturnType<typeof calculateTotals>): boolean {
+  const ranges: Array<[number, NutritionRange]> = [
+    [totals.calories, target.calories],
+    [totals.proteinGrams, target.proteinGrams],
+    [totals.fatGrams, target.fatGrams],
+    [totals.carbsGrams, target.carbsGrams],
+  ];
+  if (ranges.some(([value, range]) => value < range.min - 0.01 || value > range.max + 0.01)) return false;
+  if (!target.fiberGrams) return true;
+  return totals.fiberGrams >= target.fiberGrams.min - 0.01 && (target.fiberGrams.max === undefined || totals.fiberGrams <= target.fiberGrams.max + 0.01);
+}
+
+/**
+ * Build the LP model as HiGHS LP-format text. Single shared mathematical
+ * formulation for BOTH modes.
+ */
+export function buildNutritionOptimizationProblem(input: BuildNutritionOptimizationProblemInput): string {
+  const { mode, foods } = input;
+  const previous = new Map((input.previousPlan?.foods ?? []).map((food) => [food.foodId, food.grams]));
+  const unavailable = new Set(input.unavailableFoodIds ?? []);
+  const activeFoods = foods.filter((food) => !unavailable.has(food.id));
+  const inactiveFoods = foods.filter((food) => unavailable.has(food.id));
+
+  const expression = (nutrients: Nutrient[], pool = activeFoods) =>
+    nutrients
+      .map((nutrient) =>
+        pool
+          .map((food) => `${fmt(nutrientValue(food, nutrient) / 100)} ${food.id}`)
+          .join(" + ")
+      )
+      .join(" + ") || "0";
+
+  const lines: string[] = ["Minimize", " objective:"];
+  const objective: string[] = [];
+
+  if (mode === "INITIAL") {
+    const w = {
+      calories: input.targetWeights?.calories ?? 1,
+      protein: input.targetWeights?.protein ?? 1,
+      fat: input.targetWeights?.fat ?? 1,
+      carbs: input.targetWeights?.carbs ?? 1,
+    };
+    const ref = {
+      calories: input.target.calories.target ?? input.target.calories.min,
+      protein: input.target.proteinGrams.target ?? input.target.proteinGrams.min,
+      fat: input.target.fatGrams.target ?? input.target.fatGrams.min,
+      carbs: input.target.carbsGrams.target ?? input.target.carbsGrams.min,
+    };
+    const push = (name: string, weight: number, target: number) => {
+      objective.push(`${fmt(weight / (target === 0 ? 1 : target))} ${name}_deviation`);
+    };
+    push("calorie", w.calories, ref.calories);
+    push("protein", w.protein, ref.protein);
+    push("fat", w.fat, ref.fat);
+    push("carbs", w.carbs, ref.carbs);
+    objective.push("0.000001 total_grams");
+    lines.push("  " + (objective.length ? objective.join(" + ") : "0"));
+
+    if (input.includePortionRegularization && input.typicalPortions) {
+      const portionObjective = activeFoods
+        .filter((food) => (input.typicalPortions?.[food.id] ?? 0) > 0)
+        .map((food) => `${fmt(1)} p_${food.id}`);
+      if (portionObjective.length) lines.push("  + " + portionObjective.join(" + "));
+    }
+  } else {
+    // REOPTIMIZE: weighted per-food deviation from previous plan.
+    objective.push(...activeFoods.map((food) => `${fmt(input.deviationWeights?.[food.id] ?? 1)} d_${food.id}`));
+    lines.push("  " + (objective.length ? objective.join(" + ") : "0"));
+  }
+
+  lines.push("Subject To");
+
+  const range = (name: string, expression: string, bounds: { min: number; max?: number }) => {
+    lines.push(`  ${name}_min: ${expression} >= ${fmt(bounds.min)}`);
+    if (bounds.max !== undefined) lines.push(`  ${name}_max: ${expression} <= ${fmt(bounds.max)}`);
+  };
+  const cExpr = expression(["calories"]);
+  const pExpr = expression(["proteinGrams"]);
+  const fExpr = expression(["fatGrams"]);
+  const cbExpr = expression(["carbsGrams"]);
+  const fiberExpr = expression(["fiberGrams"]);
+
+  range("calories", cExpr, input.target.calories);
+  range("protein", pExpr, input.target.proteinGrams);
+  range("fat", fExpr, input.target.fatGrams);
+  range("carbs", cbExpr, input.target.carbsGrams);
+  if (input.target.fiberGrams) range("fiber", fiberExpr, input.target.fiberGrams);
+
+  if (mode === "INITIAL") lines.push(`  total_grams_def: ${activeFoods.map((food) => food.id).join(" + ") || "0"} - total_grams = 0`);
+
+  if (mode === "INITIAL") {
+    const targetCal = input.target.calories.target ?? input.target.calories.min;
+    const targetProt = input.target.proteinGrams.target ?? input.target.proteinGrams.min;
+    const targetFat = input.target.fatGrams.target ?? input.target.fatGrams.min;
+    const targetCarb = input.target.carbsGrams.target ?? input.target.carbsGrams.min;
+    const deviation = (name: string, expr: string, target: number) => {
+      lines.push(`  ${name}_dev_above: ${expr} - ${name}_deviation <= ${fmt(target)}`);
+      lines.push(`  ${name}_dev_below: ${expr} + ${name}_deviation >= ${fmt(target)}`);
+    };
+    deviation("calorie", cExpr, targetCal);
+    deviation("protein", pExpr, targetProt);
+    deviation("fat", fExpr, targetFat);
+    deviation("carbs", cbExpr, targetCarb);
+
+    if (input.includePortionRegularization && input.typicalPortions) {
+      for (const food of activeFoods) {
+        const typical = input.typicalPortions[food.id] ?? 0;
+        if (typical > 0) {
+          lines.push(`  port_above_${food.id}: ${food.id} - p_${food.id} <= ${fmt(typical)}`);
+          lines.push(`  port_below_${food.id}: ${food.id} + p_${food.id} >= ${fmt(typical)}`);
+        }
+      }
+    }
+  } else {
+    for (const food of activeFoods) {
+      const previousGrams = previous.get(food.id) ?? 0;
+      lines.push(`  dev_pos_${food.id}: ${food.id} - d_${food.id} <= ${fmt(previousGrams)}`);
+      lines.push(`  dev_neg_${food.id}: d_${food.id} + ${food.id} >= ${fmt(previousGrams)}`);
+    }
+  }
+
+  for (const [role, minimum] of Object.entries(input.roleRequirements ?? {})) {
+    const roleFoods = activeFoods.filter((food) => food.role === role);
+    lines.push(`  role_${role}: ${roleFoods.length ? roleFoods.map((food) => food.id).join(" + ") : "0"} >= ${fmt(minimum)}`);
+  }
+
+  lines.push("Bounds");
+  for (const food of activeFoods) lines.push(`  ${fmt(food.minGrams)} <= ${food.id} <= ${fmt(food.maxGrams)}`);
+  for (const food of inactiveFoods) lines.push(`  0 <= ${food.id} <= 0`);
+
+  if (mode === "INITIAL") {
+    lines.push("  0 <= calorie_deviation", "  0 <= protein_deviation", "  0 <= fat_deviation", "  0 <= carbs_deviation", "  0 <= total_grams");
+    if (input.includePortionRegularization && input.typicalPortions) {
+      for (const food of activeFoods) if ((input.typicalPortions[food.id] ?? 0) > 0) lines.push(`  0 <= p_${food.id}`);
+    }
+  } else {
+    for (const food of activeFoods) lines.push(`  0 <= d_${food.id}`);
+  }
+  lines.push("End");
+
+  return lines.join("\n");
+}
+
+/**
+ * Greedy bounded repair of a rounded solution. Starting from `amounts` (already
+ * rounded to `step`), repeatedly nudge one food by +/- one step to close the
+ * most-violated envelope bound, until the plan fits the target or no move helps.
+ * Ensures the reported plan (integer gram multiples) never silently violates the
+ * hard constraints that the continuous LP guaranteed.
+ */
+function repairRounded(
+  foods: FoodCatalogItem[],
+  amounts: Map<string, number>,
+  target: NutritionTarget,
+  unavailableFoodIds: readonly string[],
+  step: number
+): Map<string, number> | null {
+  const active = foods.filter((food) => !unavailableFoodIds.includes(food.id));
+  const current = new Map(amounts);
+  for (const id of unavailableFoodIds) current.set(id, 0);
+  type RepairBound = { min: number; max?: number };
+  const bounds: Array<[RepairBound, (t: ReturnType<typeof calculateTotals>) => number]> = [
+    [target.calories, (t) => t.calories],
+    [target.proteinGrams, (t) => t.proteinGrams],
+    [target.fatGrams, (t) => t.fatGrams],
+    [target.carbsGrams, (t) => t.carbsGrams],
+  ];
+  if (target.fiberGrams) bounds.push([target.fiberGrams, (t) => t.fiberGrams]);
+
+  const violationOf = (totals: ReturnType<typeof calculateTotals>): number => {
+    let violation = 0;
+    for (const [range, value] of bounds) {
+      if (value(totals) < range.min - 0.01) violation += range.min - value(totals);
+      if (range.max !== undefined && value(totals) > range.max + 0.01) violation += value(totals) - range.max;
+    }
+    return violation;
+  };
+
+  if (violationOf(calculateTotals(active, current)) === 0) return current;
+  // Cap iterations to bound runtime; a local climb reaches a feasible lattice
+  // point fast for the small catalogs we solve.
+  const iterations = active.length * 20 + 40;
+  for (let it = 0; it < iterations; it++) {
+    const totals = calculateTotals(active, current);
+    const baseViolation = violationOf(totals);
+    if (baseViolation === 0) return current;
+
+    let best: Map<string, number> | null = null;
+    let bestViolation = baseViolation;
+    // Choose the direction of the most-violated bound.
+    let wantMoreGrams = false;
+    for (const [range, value] of bounds) {
+      if (value(totals) < range.min - 0.01) { wantMoreGrams = true; break; }
+    }
+    for (const food of active) {
+      const cur = current.get(food.id) ?? 0;
+      if (food.minGrams >= food.maxGrams) continue;
+      const candidates: number[] = [];
+      if (wantMoreGrams && cur + step <= food.maxGrams) candidates.push(cur + step);
+      if (!wantMoreGrams && cur - step >= food.minGrams) candidates.push(cur - step);
+      for (const candidate of candidates) {
+        const trial = new Map(current);
+        trial.set(food.id, candidate);
+        const v = violationOf(calculateTotals(active, trial));
+        if (v < bestViolation) { bestViolation = v; best = trial; }
+      }
+    }
+    if (!best || bestViolation >= baseViolation) break;
+    current.clear();
+    for (const [key, value] of best) current.set(key, value);
+  }
+  return violationOf(calculateTotals(active, current)) === 0 ? current : null;
+}
+
+function statusOf(status: string): OptimizationResult["status"] {
+  if (status === "Infeasible" || status === "Primal infeasible or unbounded") return "INFEASIBLE";
+  if (status === "Time limit reached" || status === "Iteration limit reached") return "TIME_LIMIT";
+  return status === "Optimal" ? "OPTIMAL" : "ERROR";
+}
+
+function empty(status: OptimizationResult["status"], started: number, message: string, formulation: OptimizationResult["solverMetadata"]["formulation"]): OptimizationResult {
+  return {
+    status,
+    foods: [],
+    totals: { calories: 0, proteinGrams: 0, carbsGrams: 0, fatGrams: 0, fiberGrams: 0 },
+    solverMetadata: { durationMs: round2(performance.now() - started), message, formulation },
+  };
+}
+
+/**
+ * Solve the shared LP. Used by the spike, the official optimizer and any
+ * reoptimization path — one math, one solver.
+ */
+export async function solveNutritionOptimization(input: OptimizationSolverInput): Promise<OptimizationResult> {
+  const started = performance.now();
+  const excluded = new Set(input.excludedFoodIds ?? []);
+  const eligibleFoods = input.foods.filter((food) => !excluded.has(food.id));
+  const unavailableFoodIds: string[] = [...(input.excludedFoodIds ?? [])];
+  const formulation: OptimizationResult["solverMetadata"]["formulation"] = input.mode === "INITIAL" ? "simple_lp" : "weighted_absolute_deviation_lp";
+
+  if (!eligibleFoods.length) return empty("INFEASIBLE", started, "No eligible foods", formulation);
+
+  try {
+    const highs = await loadHighs();
+    const lp = buildNutritionOptimizationProblem({
+      mode: input.mode,
+      foods: eligibleFoods,
+      target: input.target,
+      roleRequirements: input.roleRequirements,
+      previousPlan: input.previousPlan,
+      unavailableFoodIds,
+      deviationWeights: input.deviationWeights,
+      targetWeights: input.targetWeights,
+      typicalPortions: input.typicalPortions,
+      includePortionRegularization: input.includePortionRegularization,
+    });
+    const solved = highs.solve(lp, { output_flag: false, time_limit: input.timeLimitSeconds ?? 5 });
+    const status = statusOf(solved.Status);
+    if (status !== "OPTIMAL") return empty(status, started, solved.Status, formulation);
+
+    const raw = new Map(
+      eligibleFoods.map((food) => {
+        const column = solved.Columns[food.id];
+        return [food.id, column && "Primal" in column ? column.Primal : 0];
+      })
+    );
+
+    for (const step of [input.roundingGrams ?? 5, 1, 10]) {
+      const rounded = new Map(
+        eligibleFoods.map((food) => [
+          food.id,
+          Math.min(food.maxGrams, Math.max(food.minGrams, Math.round((raw.get(food.id) ?? 0) / step) * step)),
+        ])
+      );
+      for (const id of unavailableFoodIds) rounded.set(id, 0);
+      const repaired = repairRounded(eligibleFoods, rounded, input.target, unavailableFoodIds, step);
+      if (repaired) {
+        return {
+          status: "OPTIMAL",
+          foods: eligibleFoods.map((food) => ({ foodId: food.id, grams: repaired.get(food.id) ?? 0 })).filter((food) => food.grams > 0),
+          totals: calculateNutritionTotals(eligibleFoods, repaired),
+          solverMetadata: { durationMs: round2(performance.now() - started), objectiveValue: solved.ObjectiveValue, formulation },
+        };
+      }
+    }
+    return empty("ERROR", started, "Rounded solution violates constraints after bounded repair", formulation);
+  } catch (error) {
+    return empty("ERROR", started, error instanceof Error ? error.message : String(error), formulation);
+  }
+}
+
+
+===== FIM: guto-backend/src/v3/nutrition/optimization-model.ts =====
+
+===== ARQUIVO ORIGINAL: guto-backend/src/v3/nutrition/optimizer.ts =====
+SHA256 do original: ee5344a1b0709b3016946a4a85f74a17e000bb146605724feeef94ccc2bc36fd
+Emails omitidos: 0
+
+import { V3Error } from "../errors.js";
+import { solveNutritionOptimization, type FoodCatalogItem, type OptimizationResult, type NutritionTarget } from "./optimization-model.js";
+import { selectCandidateFoods, type OfficialFoodCatalogItem } from "./catalog.js";
+
+export type { NutritionTarget, OptimizationResult };
+export { buildNutritionOptimizationProblem } from "./optimization-model.js";
+
+function toSolverFood(food: OfficialFoodCatalogItem): FoodCatalogItem {
+  return { id: food.id, name: food.canonicalName, role: food.role, minGrams: food.minGrams, maxGrams: food.maxGrams, mealAffinity: food.mealAffinity, nutritionPer100g: { calories: food.nutritionPer100g.calories, proteinGrams: food.nutritionPer100g.protein, carbsGrams: food.nutritionPer100g.carbs, fatGrams: food.nutritionPer100g.fat, fiberGrams: food.nutritionPer100g.fiber } };
+}
+
+export function nutritionTargetFromProfile(target: ReturnType<typeof import("./target-policy.js").calculateNutritionTarget>): NutritionTarget {
+  return { calories: { min: Math.round(target.targetCalories * 0.90), target: target.targetCalories, max: Math.round(target.targetCalories * 1.10) }, proteinGrams: { min: target.protein.min, target: target.protein.target, max: target.protein.max }, fatGrams: { min: target.fat.min, target: target.fat.target, max: target.fat.max }, carbsGrams: { min: 0, target: target.carbs.target, max: Math.round(target.carbs.max * 1.05) }, fiberGrams: { min: 0 } };
+}
+
+export async function generateOfficialNutrition(target: NutritionTarget, excludedIds: readonly string[] = []): Promise<OptimizationResult> {
+  const foods = selectCandidateFoods(excludedIds).map(toSolverFood);
+  const result = await solveNutritionOptimization({ mode: "INITIAL", target, foods, excludedFoodIds: excludedIds, roundingGrams: 5 });
+  if (result.status === "INFEASIBLE") throw new V3Error("NUTRITION_PLAN_INFEASIBLE", "Não foi possível montar uma dieta compatível com as metas.", 409, result.solverMetadata);
+  if (result.status === "TIME_LIMIT") throw new V3Error("NUTRITION_SOLVER_TIME_LIMIT", "A otimização nutricional excedeu o tempo seguro.", 503, result.solverMetadata);
+  if (result.status !== "OPTIMAL") throw new V3Error("NUTRITION_SOLVER_ERROR", "A otimização nutricional falhou com segurança.", 503, result.solverMetadata);
+  return result;
+}
+
+export async function reoptimizeOfficialNutrition(previous: OptimizationResult, target: NutritionTarget, excludedIds: readonly string[] = [], requiredFoodId?: string, requiredTotalGrams = 50): Promise<OptimizationResult> {
+  const foods = selectCandidateFoods(excludedIds).map(toSolverFood);
+  if (requiredFoodId) {
+    const required = foods.find(food => food.id === requiredFoodId);
+    if (!required) throw new V3Error("V3_FOOD_EXCLUSION_VIOLATION", "Alimento selecionado indisponível para esta dieta.", 409);
+    required.minGrams = Math.max(required.minGrams, requiredTotalGrams);
+    if (required.minGrams > required.maxGrams) throw new V3Error("NUTRITION_PLAN_INFEASIBLE", "Quantidade para substituir a refeição ultrapassa o limite do catálogo.", 409);
+  }
+  const result = await solveNutritionOptimization({ mode: "REOPTIMIZE", previousPlan: previous, target, foods, excludedFoodIds: [...excludedIds], roundingGrams: 5 });
+  if (result.status === "INFEASIBLE") throw new V3Error("NUTRITION_PLAN_INFEASIBLE", "Não foi possível substituir o alimento sem quebrar as metas.", 409, result.solverMetadata);
+  if (result.status === "TIME_LIMIT") throw new V3Error("NUTRITION_SOLVER_TIME_LIMIT", "A substituição nutricional excedeu o tempo seguro.", 503, result.solverMetadata);
+  if (result.status !== "OPTIMAL") throw new V3Error("NUTRITION_SOLVER_ERROR", "A substituição nutricional falhou com segurança.", 503, result.solverMetadata);
+  return result;
+}
+
+===== FIM: guto-backend/src/v3/nutrition/optimizer.ts =====
+
+===== ARQUIVO ORIGINAL: guto-backend/src/v3/nutrition/reference.ts =====
+SHA256 do original: e013b7966ae8ddbc323f97c9845f86d862e74e5018b9e59f3deb90691128795c
+Emails omitidos: 0
+
+import {z} from 'zod';
+import {officialFoodName,selectCandidateFoods,OFFICIAL_CATALOG_VERSION} from './catalog.js';
+import {officialDietItem} from './official-engine.js';
+import {calculateNutritionPlan} from '../nutrition-engine.js';
+import type {DietItem,DietPlan} from '../types.js';
+
+// General composition reference only. No student/health context, prescription,
+// optimizer target or persistence authority is accepted by this interface.
+export const NutritionReferenceSchema=z.object({
+  language:z.enum(['pt-BR','it-IT','en-US']),
+  meals:z.array(z.object({items:z.array(z.object({
+    foodId:z.string().min(1).max(80),quantityGrams:z.number().finite().min(0.1).max(1000),
+  }).strict()).min(1).max(10)}).strict()).min(1).max(6),
+}).strict();
+
+export function nutritionReferenceCatalog(){
+  return {referenceOnly:true,persisted:false,catalogVersion:OFFICIAL_CATALOG_VERSION,
+    foods:selectCandidateFoods().map(({id,canonicalName,state,source,sourceRecordId,sourceLicense,catalogVersion,dataQuality,minGrams,maxGrams,mealAffinity})=>
+      ({id,canonicalName,state,source,sourceRecordId,sourceLicense,catalogVersion,dataQuality,minGrams,maxGrams,mealAffinity,
+        displayNames:{
+          'pt-BR':officialFoodName(id,'pt-BR'),
+          'it-IT':officialFoodName(id,'it-IT'),
+          'en-US':officialFoodName(id,'en-US'),
+        }}))};
+}
+function referenceTotals(items:DietItem[]){
+  // Transient input to the existing calculator, never a persisted plan/ID.
+  const reference:DietPlan={id:'reference-only',version:1,status:'draft',
+    totalCalories:0,proteinGrams:0,carbsGrams:0,fatGrams:0,
+    meals:[{id:'reference-only',name:'Reference',position:0,calories:0,items}]};
+  return calculateNutritionPlan(reference);
+}
+export function calculateNutritionReference(value:unknown){
+  const input=NutritionReferenceSchema.parse(value);
+  const meals=input.meals.map((meal,mealIndex)=>{
+    const items=meal.items.map((v,i)=>{
+      const item=officialDietItem(v.foodId,v.quantityGrams,mealIndex*10+i,input.language);
+      const food=selectCandidateFoods().find(f=>f.id===v.foodId)!;
+      return {...item,state:food.state,source:food.source,sourceRecordId:food.sourceRecordId,
+        sourceLicense:food.sourceLicense,catalogVersion:food.catalogVersion,dataQuality:food.dataQuality};
+    });
+    const totals=referenceTotals(items);
+    return {position:mealIndex,items,totals};
+  });
+  return {referenceOnly:true,persisted:false,calculationMethod:'item_sum_and_4_4_9_v1',
+    catalogVersion:OFFICIAL_CATALOG_VERSION,meals,
+    totals:referenceTotals(meals.flatMap(meal=>meal.items))};
+}
+
+===== FIM: guto-backend/src/v3/nutrition/reference.ts =====
+
+===== ARQUIVO ORIGINAL: guto-backend/src/v3/nutrition/restrictions.ts =====
+SHA256 do original: e2b4f752946751d193181a28bd45c17bf1c54bf98dd59bd6e8128ba6eb428438
+Emails omitidos: 0
+
+import type { OfficialFoodCatalogItem } from "./catalog.js";
+
+import { declarationClauses, foodMealScopes, interpretFoodDeclaration, namedFoodExcluded, type FoodMealSlot, type FoodRestriction } from "../declaration-semantics.js";
+
+export type DietaryRestriction = FoodRestriction;
+const FISH_FOOD_IDS = new Set(["tuna"]);
+
+function applicableDeclaration(declaration: string, meal?: FoodMealSlot): string {
+  return declarationClauses(declaration).filter(clause => {
+    // A declared allergy or intolerance applies to every meal even if the
+    // user happened to mention one meal in the same sentence.
+    if (/\b(?:alerg\w*|allerg\w*|intoler\w*|celiac\w*)\b/u.test(clause)) return true;
+    const scopes = foodMealScopes(clause);
+    return !scopes.length || (meal !== undefined && scopes.includes(meal));
+  }).join(". ");
+}
+
+export function normalizeDietaryRestrictions(declaration: string, meal?: FoodMealSlot): Set<DietaryRestriction> {
+  return interpretFoodDeclaration(applicableDeclaration(declaration, meal)).restrictions;
+}
+
+export function isFoodEligibleForRestrictions(food: OfficialFoodCatalogItem, restrictions: ReadonlySet<DietaryRestriction>): boolean {
+  if (restrictions.has("soy_free") && food.dietaryProperties.containsSoy) return false;
+  if (restrictions.has("gluten_free") && !food.dietaryProperties.strictGlutenFreeEligible) return false;
+  if (restrictions.has("lactose_free") && food.dietaryProperties.containsLactose) return false;
+  if (restrictions.has("no_egg") && food.dietaryProperties.containsEgg) return false;
+  if (restrictions.has("no_meat") && food.dietaryProperties.containsMeat) return false;
+  if (restrictions.has("no_fish") && FISH_FOOD_IDS.has(food.id)) return false;
+  return true;
+}
+
+export function filterFoodsByRestrictions(foods: readonly OfficialFoodCatalogItem[], declaration: string, meal?: FoodMealSlot): OfficialFoodCatalogItem[] {
+  return foods.filter((food) => isFoodEligibleForRestrictions(food, normalizeDietaryRestrictions(declaration, meal)));
+}
+
+/**
+ * Named-food exclusion over the official catalog. A declaration that literally
+ * names a food (e.g. "não como batata") must remove it, even when no macro
+ * restriction is implied, so FOOD_EXCLUSION facts keep their authority.
+ * ID, canonical name and aliases are normalized and matched against the
+ * declaration. Only declarations with an explicit exclusion/avoidance signal
+ * trigger the named check (a bare mention never does).
+ */
+export function declarationExcludesFood(food: OfficialFoodCatalogItem, declaration: string, meal?: FoodMealSlot): boolean {
+  return namedFoodExcluded(applicableDeclaration(declaration, meal), [food.id, food.canonicalName,
+    ...Object.values(food.aliases).filter((value): value is string => Boolean(value))]);
+}
+
+export function filterFoodsByDeclaration(foods: readonly OfficialFoodCatalogItem[], declaration: string, meal?: FoodMealSlot): OfficialFoodCatalogItem[] {
+  const restricted = filterFoodsByRestrictions(foods, declaration, meal);
+  return restricted.filter((food) => !declarationExcludesFood(food, declaration, meal));
+}
+
+/** Daily optimizer pool: keep a food only when at least one actual meal can use it. */
+export function filterFoodsForAnyMeal(foods: readonly OfficialFoodCatalogItem[], declaration: string): OfficialFoodCatalogItem[] {
+  return foods.filter(food => food.mealAffinity.some(meal =>
+    filterFoodsByDeclaration([food], declaration, meal as FoodMealSlot).length > 0));
+}
+
+===== FIM: guto-backend/src/v3/nutrition/restrictions.ts =====
+
+===== ARQUIVO ORIGINAL: guto-backend/src/v3/nutrition/target-policy.ts =====
+SHA256 do original: 95e97f33df3521639c6a8e30a6f2e0badce88eb828aef90d2c1648461967cad1
+Emails omitidos: 0
+
+import type { NutritionGoal } from "../../nutrition.js";
+import type { OfficialProfile, OfficialGoal } from "../types.js";
+
+export const NUTRITION_POLICY_VERSION = "guto_nutrition_policy_v2";
+
+export interface NutritionTarget {
+  bmr: number;
+  activityFactor: number;
+  tdee: number;
+  goalAdjustmentCalories: number;
+  targetCalories: number;
+  protein: { min: number; target: number; max: number; gramsPerKg: number };
+  fat: { min: number; target: number; max: number; gramsPerKg: number };
+  carbs: { min: number; target: number; max: number };
+  fiber: { min: number; target: number };
+  calculationMethod: "mifflin_st_jeor_frequency_policy_v2";
+  policyVersion: string;
+}
+
+const ACTIVITY_BY_FREQUENCY: Record<number, number> = { 0: 1.20, 1: 1.35, 2: 1.35, 3: 1.45, 4: 1.55, 5: 1.60, 6: 1.65, 7: 1.70 };
+
+/** The existing target policy's energy floor, also applied to human-authored
+ * plans. This is a bounded baseline, NOT a clinical suitability guarantee. */
+export function minimumPolicyCalories(profile: OfficialProfile): number {
+  return profile.biologicalSex.toLowerCase() === "female" ? 1200 : 1500;
+}
+
+/** Targets, not food totals. Check against the EXISTING policy's macro ranges.
+ * A small energy tolerance covers gram rounding; it is not a clinical margin.
+ * Client input never overrides the food-based V3 nutrition calculator. */
+export interface ProfessionalMacroTargets {
+  proteinGrams:number;
+  carbsGrams:number;
+  fatGrams:number;
+}
+export function assessProfessionalMacroTargets(target:NutritionTarget,calories:number,value:unknown):
+  {ok:true;macros:ProfessionalMacroTargets}|{ok:false;code:"V3_DIET_MACRO_TARGET_OUT_OF_POLICY"|"V3_DIET_MACRO_ENERGY_MISMATCH"} {
+  const invalid={ok:false as const,code:"V3_DIET_MACRO_TARGET_OUT_OF_POLICY" as const};
+  if (!value || typeof value!=="object" || Array.isArray(value)) return invalid;
+  const v=value as Record<string,unknown>;
+  if (Object.keys(v).length!==3 || !["proteinGrams","carbsGrams","fatGrams"].every(k=>Object.hasOwn(v,k))) return invalid;
+  const p=v.proteinGrams,c=v.carbsGrams,f=v.fatGrams;
+  if (![p,c,f].every(n=>typeof n==="number" && Number.isSafeInteger(n)) ||
+    typeof p!=="number"||typeof c!=="number"||typeof f!=="number") return invalid;
+  if (p<target.protein.min||p>target.protein.max ||
+      c<target.carbs.min||c>target.carbs.max ||
+      f<target.fat.min||f>target.fat.max) return invalid;
+  // Four/four/nine is the SAME energy convention already used by the V3 engine.
+  const kcal=p*4+c*4+f*9;
+  if (Math.abs(kcal-calories)>8) return {ok:false,code:"V3_DIET_MACRO_ENERGY_MISMATCH"};
+  return {ok:true,macros:{proteinGrams:p,carbsGrams:c,fatGrams:f}};
+}
+
+function bmr(profile: OfficialProfile): number {
+  const base = 10 * profile.weightKg + 6.25 * profile.heightCm - 5 * profile.age;
+  return Math.round(base + (profile.biologicalSex.toLowerCase() === "female" ? -161 : 5));
+}
+
+function factor(frequency: number | null): number {
+  const safe = Math.max(0, Math.min(7, Math.round(frequency ?? 0)));
+  return ACTIVITY_BY_FREQUENCY[safe] ?? 1.20;
+}
+
+function goalCode(goal: OfficialGoal): NutritionGoal | "hypertrophy" {
+  return goal.code === "hypertrophy" || goal.code === "muscle_gain" ? "muscle_gain" : goal.code as NutritionGoal;
+}
+
+export function calculateNutritionTarget(profile: OfficialProfile, goal: OfficialGoal): NutritionTarget {
+  const basal = bmr(profile);
+  const activityFactor = factor(profile.weeklyFrequencyDaysPerWeek);
+  const tdee = Math.round(basal * activityFactor);
+  const selectedGoal = goalCode(goal);
+  const adjustmentRate = selectedGoal === "muscle_gain" ? 0.075 : selectedGoal === "fat_loss" ? -0.15 : 0;
+  const goalAdjustmentCalories = Math.round(tdee * adjustmentRate);
+  const targetCalories = Math.max(minimumPolicyCalories(profile), tdee + goalAdjustmentCalories);
+  const proteinTarget = profile.weightKg * (selectedGoal === "muscle_gain" ? 1.8 : selectedGoal === "fat_loss" ? 1.8 : 1.5);
+  const protein = { min: Math.round(profile.weightKg * 1.6), target: Math.round(proteinTarget), max: Math.round(profile.weightKg * 2.2), gramsPerKg: Number((proteinTarget / profile.weightKg).toFixed(2)) };
+  const fatTarget = profile.weightKg * 0.8;
+  const fat = { min: Math.round(profile.weightKg * 0.6), target: Math.round(fatTarget), max: Math.round(profile.weightKg * 1.0), gramsPerKg: 0.8 };
+  const carbTarget = Math.max(0, Math.round((targetCalories - protein.target * 4 - fat.target * 9) / 4));
+  const carbs = { min: Math.max(0, Math.round(carbTarget * 0.8)), target: carbTarget, max: Math.round(carbTarget * 1.2) };
+  const fiberMin = profile.biologicalSex.toLowerCase() === "female" ? 25 : 30;
+  return { bmr: basal, activityFactor, tdee, goalAdjustmentCalories, targetCalories, protein, fat, carbs, fiber: { min: fiberMin, target: fiberMin }, calculationMethod: "mifflin_st_jeor_frequency_policy_v2", policyVersion: NUTRITION_POLICY_VERSION };
+}
+
+===== FIM: guto-backend/src/v3/nutrition/target-policy.ts =====
+
+===== ARQUIVO ORIGINAL: guto-backend/src/v3/nutrition/validator.ts =====
+SHA256 do original: c923398d0b8f65724c969e35903f53885b13edc10eafeb55a81804d91f3f495b
+Emails omitidos: 0
+
+import { V3Error } from "../errors.js";
+import type { OptimizationResult, NutritionTarget } from "./optimizer.js";
+
+export function validateOfficialNutrition(result: OptimizationResult, target: NutritionTarget): void {
+  if (result.status !== "OPTIMAL" && result.status !== "FEASIBLE") throw new V3Error("NUTRITION_VALIDATION_FAILED", "A dieta não possui resultado otimizado válido.", 409, { status: result.status });
+  const checks: Array<[string, number, { min: number; max?: number }]> = [
+    ["calories", result.totals.calories, target.calories],
+    ["protein", result.totals.proteinGrams, target.proteinGrams],
+    ["fat", result.totals.fatGrams, target.fatGrams],
+    ["carbs", result.totals.carbsGrams, target.carbsGrams],
+  ];
+  if (target.fiberGrams) checks.push(["fiber", result.totals.fiberGrams ?? 0, target.fiberGrams]);
+  const violations = checks.filter(([, value, range]) => value < range.min - 0.01 || (range.max !== undefined && value > range.max + 0.01)).map(([name, value, range]) => `${name}:${value} not in ${range.min}-${range.max ?? "∞"}`);
+  if (violations.length) throw new V3Error("NUTRITION_VALIDATION_FAILED", "A dieta não passou pelas metas nutricionais.", 409, { violations });
+}
+
+===== FIM: guto-backend/src/v3/nutrition/validator.ts =====
+
+===== ARQUIVO ORIGINAL: guto-backend/src/v3/professional-diet.ts =====
+SHA256 do original: 4e9005e71dc6ffc61edb16d596af3c9aafedb61da01396f53f1307db2599430a
+Emails omitidos: 0
+
+import {z} from "zod";
+import {V3Error} from "./errors.js";
+import {officialDietItem} from "./nutrition/official-engine.js";
+import {selectCandidateFoods,OFFICIAL_CATALOG_VERSION} from "./nutrition/catalog.js";
+import {filterFoodsByDeclaration} from "./nutrition/restrictions.js";
+import {nameForMealSlot} from "./nutrition/meal-planning.js";
+import {calculateNutritionPlan,validateNutritionPlan} from "./nutrition-engine.js";
+import {foodDeclarationNeedsClarification} from "./current-food-state.js";
+import type {DietPlanDraft} from "./repository.js";
+import type {DietPlan,DietMeal} from "./types.js";
+import type {FoodMealSlot} from "./declaration-semantics.js";
+
+const slot=z.enum(["breakfast","lunch","snack","dinner"]);
+export const ProfessionalDietSchema=z.object({
+ requestId:z.string().uuid(),
+ expectedPlanId:z.string().uuid().nullable(),
+ expectedPlanVersion:z.number().int().positive().nullable(),
+ note:z.string().trim().max(1000),
+ /** Explicit, justified, competent professional recalculation; never modifies calibration. */
+ targetOverride:z.object({calories:z.number().int().positive().max(10000),
+  reason:z.string().trim().min(12).max(500),
+  macros:z.object({proteinGrams:z.number().int().nonnegative(),carbsGrams:z.number().int().nonnegative(),
+    fatGrams:z.number().int().nonnegative()}).strict().optional()}).strict().optional(),
+ meals:z.array(z.object({
+  slot,
+  items:z.array(z.object({foodId:z.string().min(1).max(80),
+   quantityGrams:z.number().finite().min(0.1).max(1000)}).strict()).min(1).max(10),
+ }).strict()).min(1).max(4),
+}).strict().superRefine((value,ctx)=>{
+ if((value.expectedPlanId===null)!==(value.expectedPlanVersion===null))
+  ctx.addIssue({code:"custom",message:"Plan identity and version must be provided together"});
+ if(new Set(value.meals.map(m=>m.slot)).size!==value.meals.length)
+  ctx.addIssue({code:"custom",message:"Duplicate meal slots are not allowed"});
+});
+export type ProfessionalDietInput=z.infer<typeof ProfessionalDietSchema>;
+export interface ProfessionalDietAuthority {
+ language:"pt-BR"|"it-IT"|"en-US";
+ foodDeclaration:string;
+ contextId:string;
+ contextVersion:number;
+ professional:{userId:string;name:string;role:"coach"};
+ requestHash:string;
+}
+/** One V3 nutritional calculator + one approved catalog. The client sends food
+ * IDs and grams only, never its own nutrients, authorship or health authority. */
+export function buildProfessionalDietDraft(input:ProfessionalDietInput,authority:ProfessionalDietAuthority):DietPlanDraft {
+ if(foodDeclarationNeedsClarification(authority.foodDeclaration))
+  throw new V3Error("V3_FOOD_DECLARATION_CLARIFICATION_REQUIRED","A restrição precisa ser esclarecida antes de publicar.",409);
+ const foods=new Map(selectCandidateFoods().map(f=>[f.id,f]));
+ const meals:DietMeal[]=input.meals.map((meal,m)=>{
+  const items=meal.items.map((entry,i)=>{
+   const food=foods.get(entry.foodId);
+   if(!food||entry.quantityGrams<food.minGrams||entry.quantityGrams>food.maxGrams||
+     !food.mealAffinity.includes(meal.slot)||
+     !filterFoodsByDeclaration([food],authority.foodDeclaration,meal.slot as FoodMealSlot).length)
+    throw new V3Error("V3_FOOD_EXCLUSION_VIOLATION","Alimento, quantidade ou refeição não permitidos no contexto oficial.",409);
+   return officialDietItem(entry.foodId,entry.quantityGrams,i,authority.language);
+  });
+  return {id:"draft-meal-"+m,name:nameForMealSlot(meal.slot,authority.language),
+   position:m,calories:Number(items.reduce((sum,item)=>sum+item.calories,0).toFixed(2)),items};
+ });
+ const trial:DietPlan={id:"draft",version:1,status:"draft",
+  totalCalories:0,proteinGrams:0,carbsGrams:0,fatGrams:0,meals};
+ const totals=calculateNutritionPlan(trial);
+ const validated=validateNutritionPlan({...trial,...totals,totalCalories:totals.calories});
+ if(!validated.valid)throw new V3Error("NUTRITION_VALIDATION_FAILED","Totais incompatíveis com o motor oficial.",409,{diagnostics:validated.diagnostics});
+ return {totalCalories:totals.calories,proteinGrams:totals.proteinGrams,carbsGrams:totals.carbsGrams,
+  fatGrams:totals.fatGrams,calculationMethod:"item_sum_and_4_4_9_v1",
+  generatedFrom:{source:"professional_manual",lockedByProfessional:true,prescriptionMode:"professional",
+   catalogVersion:OFFICIAL_CATALOG_VERSION,language:authority.language,
+   confirmedContextId:authority.contextId,confirmedContextVersion:authority.contextVersion,
+   publicationRequestHash:authority.requestHash,
+   professional:{...authority.professional,note:input.note}},
+  meals:meals.map(({id,...meal})=>({...meal,items:meal.items.map(({id,...item})=>item)}))};
+}
+
+===== FIM: guto-backend/src/v3/professional-diet.ts =====
+
+===== ARQUIVO ORIGINAL: guto-backend/src/v3/professional-nutrition-access.ts =====
+SHA256 do original: a0f1e8426e7bfa13648c37665125823bcfa67cc44f6cff70671bd61ebd1a0d4d
+Emails omitidos: 0
+
+import type pg from "pg";
+import {z} from "zod";
+import {V3Error} from "./errors.js";
+import type {V3AuthPrincipal} from "./auth.js";
+
+export const NutritionScopeMutation=z.object({
+ enabled:z.boolean(),
+ verificationReference:z.string().trim().min(8).max(300).optional(),
+}).strict().superRefine((body,ctx)=>{
+ if(body.enabled&&!body.verificationReference)
+  ctx.addIssue({code:"custom",message:"Verified professional qualification reference required"});
+});
+/** Administrator review is an explicit, revocable entitlement, not inferred
+ * from the 'coach' label. SQL validates the live session/tenant again. */
+async function nutritionScopeAction(pool:pg.Pool,principal:V3AuthPrincipal,coachId:string,
+ input:{enabled:boolean|null;verificationReference?:string}){
+ if(!["admin","super_admin"].includes(principal.actor.role))
+  throw new V3Error("V3_PANEL_ROLE_FORBIDDEN","Administração autorizada necessária.",403);
+ const client=await pool.connect();
+ try{
+  await client.query("BEGIN");
+  await client.query("SELECT set_config('app.tenant_id',$1,true),set_config('app.user_id',$2,true)",[principal.actor.tenantId,principal.actor.userId]);
+  await client.query("SET LOCAL ROLE guto_v3_auth");
+  const result=await client.query<{status:"active"|"revoked"|"unverified"}>(
+   "SELECT * FROM guto_v3.manage_nutrition_publication_scope($1,$2,$3,$4,$5,$6,$7,$8)",
+   [principal.actor.tenantId,principal.actor.userId,principal.identityId,principal.sessionId,
+    principal.credentialVersion,coachId,input.enabled,input.verificationReference??null]);
+  if(!result.rows[0])throw new V3Error("V3_NUTRITION_AUTHORIZATION_DENIED",
+   "Não foi possível confirmar autorização nutricional profissional.",403);
+  await client.query("COMMIT");
+  return {coachId,status:result.rows[0].status};
+ }catch(error){await client.query("ROLLBACK").catch(()=>{});throw error}
+ finally{client.release()}
+}
+
+
+export const manageNutritionScope=(pool:pg.Pool,principal:V3AuthPrincipal,coachId:string,body:unknown)=>
+ nutritionScopeAction(pool,principal,coachId,NutritionScopeMutation.parse(body));
+export const readNutritionScope=(pool:pg.Pool,principal:V3AuthPrincipal,coachId:string)=>
+ nutritionScopeAction(pool,principal,coachId,{enabled:null});
+
+===== FIM: guto-backend/src/v3/professional-nutrition-access.ts =====

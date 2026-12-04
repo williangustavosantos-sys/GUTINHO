@@ -1,4 +1,5 @@
-import type { GutoState } from './guto-types';
+import { buildPersonalizedDietPlan, buildPersonalizedWeeklyPlan, buildWorkoutSessionForDate } from './guto-plans';
+import type { AppLanguage, GutoState } from './guto-types';
 
 export function getLocalIsoDate(date: Date = new Date()): string {
   const year = date.getFullYear();
@@ -16,15 +17,172 @@ export function shiftIsoDate(dateIso: string, deltaDays: number): string {
   return `${year}-${month}-${day}`;
 }
 
-export function createInitialGutoState(dateIso: string = getLocalIsoDate()): GutoState {
-  const yesterday = shiftIsoDate(dateIso, -1);
-  const twoDaysAgo = shiftIsoDate(dateIso, -2);
-  const pactoDate = shiftIsoDate(dateIso, -14);
+/**
+ * Estado LIMPO para o nascimento real de uma nova Dupla.
+ * ZERO dados herdados de Lucas ou Rafael: 0 XP, 0 refeições falsas, 0 compromissos falsos, 0 memórias falsas.
+ */
+export function createCleanOnboardingState(params?: {
+  dateIso?: string;
+  userId?: string;
+  language?: AppLanguage;
+  inviteCode?: string;
+  inviteEmail?: string;
+  partnerName?: string;
+  tenantId?: string | null;
+  tenantName?: string;
+  coach?: { id: string; name: string } | null;
+  city?: string;
+  country?: string;
+}): GutoState {
+  const dateIso = params?.dateIso ?? getLocalIsoDate();
+  const language = params?.language ?? 'pt-BR';
+  const userId = params?.userId ?? `dupla-${Date.now().toString(36)}`;
+  const partnerName = params?.partnerName?.trim() ?? '';
+
+  const defaultCalibration = {
+    country:
+      params?.country ??
+      (language === 'it-IT' ? 'Italia' : language === 'en-US' ? 'United States' : 'Brasil'),
+    city:
+      params?.city ??
+      (language === 'it-IT' ? 'Milano' : language === 'en-US' ? 'Austin' : 'São Paulo'),
+    sex: 'masculino' as const,
+    age: 28,
+    weightKg: 75,
+    heightCm: 175,
+    fitnessLevel: 'voltando' as const,
+    dietaryRestrictions: '',
+    eatsEverything: true,
+    limitations: '',
+    trainingLocation:
+      language === 'it-IT'
+        ? 'Palestra completa'
+        : language === 'en-US'
+          ? 'Full gym'
+          : 'Academia completa',
+  };
+
+  const weeklyPlan = buildPersonalizedWeeklyPlan({
+    calibration: defaultCalibration,
+    objective: 'recomposicao',
+    language,
+  });
+  const workout = buildWorkoutSessionForDate(weeklyPlan, dateIso, 'recomposicao');
+  const dietPlan = buildPersonalizedDietPlan({
+    calibration: defaultCalibration,
+    settings: {
+      dailyCalories: 2100,
+      proteinGrams: 145,
+      carbsGrams: 240,
+      fatGrams: 62,
+      language,
+    },
+  });
 
   return {
     version: 2,
     revision: 1,
     activeDate: dateIso,
+    duoCreatedAt: dateIso,
+    activation: {
+      completed: false,
+      currentStep: 1,
+      inviteEmail: params?.inviteEmail ?? '',
+      inviteCode: params?.inviteCode ?? 'GUTO-BETA',
+      healthDataAccepted: false,
+      termsAccepted: false,
+      calibration: defaultCalibration,
+    },
+    pacto: {
+      signedAt: dateIso,
+      statement: 'Presença real, verdade sem desculpas e constância no ritmo da vida real.',
+      active: false,
+    },
+    xpProtection: { active: false },
+    settings: {
+      userName: partnerName || 'Parceiro',
+      objective: 'recomposicao',
+      dailyCalories: 2100,
+      proteinGrams: 145,
+      carbsGrams: 240,
+      fatGrams: 62,
+      waterMl: 2600,
+      preferredWorkoutWindow: '07:30 - 08:30',
+      gymEnvironment: defaultCalibration.trainingLocation,
+      theme: 'light',
+      voiceEnabled: false,
+      language,
+    },
+    workout,
+    weeklyPlan,
+    workoutHistory: [],
+    coachAlerts: [],
+    dietPlan,
+    meals: [],
+    waterByDate: {},
+    commitments: [],
+    memories: [],
+    proposals: [],
+    messages: [],
+    proactive: { handledTriggerKeys: [], queuedPushOutbox: [] },
+    xpTotal: 0,
+    xpByDate: {},
+    xpEventKeys: [],
+    validatedWorkoutDates: [],
+    decisionLog: [],
+    access: {
+      userId,
+      tenantId: params?.tenantId ?? 'org-guto-individual',
+      tenantName: params?.tenantName ?? 'GUTO Individual',
+      linkedProfessionals: params?.coach
+        ? [
+            {
+              id: params.coach.id,
+              role: 'treinador',
+              name: params.coach.name,
+              canAccessDuplaConversation: false,
+            },
+          ]
+        : [],
+    },
+  };
+}
+
+/**
+ * Estado demonstrativo pré-populado (Lucas) usado apenas em `?autostart=1` e testes unitários legados.
+ * Nunca herdado quando uma nova Dupla completa a Calibragem + Pacto!
+ */
+export function createInitialGutoState(dateIso: string = getLocalIsoDate()): GutoState {
+  const yesterday = shiftIsoDate(dateIso, -1);
+  const twoDaysAgo = shiftIsoDate(dateIso, -2);
+  const pactoDate = shiftIsoDate(dateIso, -14);
+
+  const demoCalibration = {
+    country: 'Brasil',
+    city: 'São Paulo',
+    sex: 'masculino' as const,
+    age: 24,
+    weightKg: 82.0,
+    heightCm: 180,
+    fitnessLevel: 'treinando' as const,
+    dietaryRestrictions: 'Sem lactose',
+    eatsEverything: false,
+    limitations: '',
+    trainingLocation: 'Academia completa (barras, halteres, máquinas e cabos)',
+  };
+
+  const weeklyPlan = buildPersonalizedWeeklyPlan({
+    calibration: demoCalibration,
+    objective: 'hipertrofia',
+    language: 'pt-BR',
+    preferredTime: '07:15',
+  });
+
+  return {
+    version: 2,
+    revision: 1,
+    activeDate: dateIso,
+    duoCreatedAt: pactoDate,
     activation: {
       completed: false,
       currentStep: 1,
@@ -32,19 +190,7 @@ export function createInitialGutoState(dateIso: string = getLocalIsoDate()): Gut
       inviteCode: 'GUTO-BETA',
       healthDataAccepted: false,
       termsAccepted: false,
-      calibration: {
-        country: 'Brasil',
-        city: 'São Paulo',
-        sex: 'masculino',
-        age: 24,
-        weightKg: 82.0,
-        heightCm: 180,
-        fitnessLevel: 'treinando',
-        dietaryRestrictions: 'Sem lactose',
-        eatsEverything: false,
-        limitations: '',
-        trainingLocation: 'Academia completa (barras, halteres, máquinas e cabos)',
-      },
+      calibration: demoCalibration,
     },
     pacto: {
       signedAt: pactoDate,
@@ -140,6 +286,23 @@ export function createInitialGutoState(dateIso: string = getLocalIsoDate()): Gut
         },
       ],
     },
+    weeklyPlan,
+    workoutHistory: [
+      {
+        id: 'wh-seed-1',
+        date: twoDaysAgo,
+        title: 'Inferiores A — Pernas & Core',
+        status: 'concluido',
+        durationMin: 50,
+        baseDurationMin: 50,
+        adapted: false,
+        completedSets: 12,
+        totalSets: 12,
+        tonnageKg: 4820,
+        validatedAt: `${twoDaysAgo}T08:10:00.000Z`,
+      },
+    ],
+    coachAlerts: [],
     dietPlan: {
       updatedAt: `${dateIso}T07:00:00.000Z`,
       sourceLabel: 'Plano demonstrativo (baseado em referências médias; sem validação clínica)',
@@ -381,6 +544,7 @@ export function createInitialGutoState(dateIso: string = getLocalIsoDate()): Gut
     ],
     proactive: {
       handledTriggerKeys: [],
+      queuedPushOutbox: [],
     },
     xpTotal: 145,
     xpByDate: {
@@ -389,7 +553,7 @@ export function createInitialGutoState(dateIso: string = getLocalIsoDate()): Gut
       [dateIso]: 25,
     },
     xpEventKeys: [`workout:${twoDaysAgo}`, `meal:${dateIso}:cafe`, `water:${dateIso}`],
-    validatedWorkoutDates: [twoDaysAgo],
+    validatedWorkoutDates: [twoDaysAgo, yesterday],
     decisionLog: [
       {
         toolName: 'pacto_dupla',

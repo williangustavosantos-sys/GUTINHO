@@ -1,6 +1,7 @@
 import { Type, type FunctionDeclaration } from '@google/genai';
 import {
   adaptWorkoutForMinutes,
+  appendCoachAdaptationAlert,
   appendDecisionAudit,
   awardIdempotentXp,
   calculateEvolutionStage,
@@ -9,6 +10,7 @@ import {
   calculateStreakDays,
   calculateWorkoutSummary,
   detectScheduleConflicts,
+  finalizeWorkoutSession,
   formatMinutesToTime,
   generateDeterministicId,
   getActiveMemories,
@@ -27,21 +29,56 @@ import {
   lookupFoodInTable,
   validateNutritionalPortionBounds,
 } from './guto-nutrition-kb';
+import {
+  getActiveOperationalFacts,
+  getFactImpactDomains,
+  OPERATIONAL_FACT_TYPES,
+  upsertOperationalFact,
+} from './guto-memory';
+import {
+  getDayOfWeekIndex,
+  getLocalizedWeekdayNameByIndex,
+} from './guto-plans';
 import { shiftIsoDate } from './guto-seed';
 import type { LocalWeatherSnapshot } from './guto-weather';
 import type {
   AppTab,
   CommitmentCategory,
   CommitmentPriority,
+  DayOfWeekIndex,
   EquipmentType,
   GutoState,
   MealCategory,
   MealEntry,
   MemoryCategory,
   MemoryEntry,
+  OperationalFactType,
   PendingProposal,
   ToolExecutionResult,
 } from './guto-types';
+
+import {
+  filterExercisesBySafety,
+  getCatalogById,
+  getExerciseLocations,
+  getExerciseName,
+  getExerciseRiskTags,
+  suggestExerciseSubstitutes,
+  ValidatedExerciseCatalog,
+  type CatalogLocation,
+} from './guto-exercise-catalog';
+import {
+  evaluateDoubleProgression,
+  type DifficultyCause,
+  type DifficultyLabel,
+  type ExerciseExecutionFeedback,
+  type TechniqueType,
+} from './guto-progression';
+import {
+  calculateNutritionTargetV2,
+  generateFullDayPlanWithHighs,
+  rebalanceRemainingDayWithHighs,
+} from './guto-highs-nutrition';
 
 export type CapabilityPermission = 'read' | 'safe_autonomous' | 'requires_consent';
 export type CapabilityDomain = 'core' | 'training' | 'nutrition' | 'meta' | 'proactive';
@@ -63,6 +100,11 @@ export interface GutoCapability {
     args: Record<string, unknown>,
     runtime?: CapabilityRuntimeContext,
   ) => { nextState: GutoState; result: ToolExecutionResult };
+  executeAsync?: (
+    state: GutoState,
+    args: Record<string, unknown>,
+    runtime?: CapabilityRuntimeContext,
+  ) => Promise<{ nextState: GutoState; result: ToolExecutionResult }>;
 }
 
 function asString(value: unknown): string | null {
@@ -110,59 +152,13 @@ const VALID_MEMORY_CATEGORIES: MemoryCategory[] = [
 ];
 
 /**
- * Guardião determinístico de recusa explícita do usuário no turno atual.
- * Impede que uma ferramenta autônoma ou de alteração de dieta/treino execute
- * quando o usuário explicitamente pediu para NÃO mexer/alterar/salvar.
- */
-export function detectExplicitMutationRefusal(
-  userMessage: string | undefined,
-  toolName: string,
-): string | null {
-  if (!userMessage) return null;
-  const norm = normalizeText(userMessage);
-
-  const blocksWorkout =
-    toolName === 'adapt_today_workout' &&
-    /\b(nao\s+(altera|altere|adapta|adapte|mexe|mexa|muda|mude|troca|troque)\b.*(treino|exercicio|carga|sessao|missao)|nao\s+quero\s+(adaptar|alterar|mudar|trocar)\b|deixa\s+(o\s+treino\s+)?como\s+esta|so\s+(me\s+fala|consulta|sugere|opina|diz)\b(?!.*(adapta|troca|muda)))/.test(
-      norm,
-    );
-
-  if (blocksWorkout) {
-    return 'Recusa explícita detectada: o usuário pediu para não alterar o treino neste turno. Apenas oriente sem modificar a sessão.';
-  }
-
-  const blocksDietWrite =
-    (toolName === 'propose_official_diet_change' || toolName === 'log_daily_intake') &&
-    /\b(nao\s+(salva|salve|altera|altere|muda|mude|registra|registre)\b.*(dieta|plano|refeicao|hoje)|so\s+(me\s+da|da)\s+a\s+sugestao|apenas\s+sugestao)/.test(
-      norm,
-    );
-
-  if (blocksDietWrite) {
-    return 'Recusa explícita detectada: o usuário pediu apenas sugestão sem salvar ou alterar a dieta oficial.';
-  }
-
-  const blocksGenericAutonomous =
-    (toolName === 'adapt_today_workout' ||
-      toolName === 'set_xp_protection' ||
-      toolName === 'propose_official_diet_change') &&
-    /\b(nao\s+mexe\s+em\s+nada|nao\s+altera\s+nada|nao\s+faca\s+nenhuma\s+alteracao|nao\s+muda\s+nada)\b/.test(
-      norm,
-    );
-
-  if (blocksGenericAutonomous) {
-    return 'Recusa explícita detectada: o usuário pediu para não fazer alterações no plano agora.';
-  }
-
-  return null;
-}
-
-/**
  * Registro Único de Capacidades do GUTO (Single Source of Truth).
- * Organizado em domínios para carregamento progressivo (menor custo de tokens por turno)
- * sem jamais perder operação transversal (via auto-montagem + unlock_capabilities).
  *
- * Princípio de autoridade: fatos oficiais (gramas da dieta, cargas atuais, IDs de propostas)
- * vêm sempre do estado do aplicativo — nunca confiados cegamente ao modelo.
+ * Princípios:
+ * - Zero condicionamento frágil por palavras-chave ou regex de recusa: o modelo recebe
+ *   as ferramentas completas do produto e decide livremente conforme o contexto humano.
+ * - Autoridade determinística: fatos oficiais, cálculos de dieta/treino, impacto por domínio
+ *   (FactImpactMap) e confirmações oficiais são garantidos pelo aplicativo.
  */
 export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
   // =========================================================================
@@ -199,14 +195,30 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
       const freeWindows = calculateFreeWindows(state.commitments, targetDate);
       const pendingProposals = state.proposals.filter((p) => p.status === 'pending');
 
+      const activeOperationalFacts = getActiveOperationalFacts(
+        state.operationalFacts,
+        state.activeDate,
+      );
+
       return {
         nextState: state,
         result: {
           ok: true,
           humanLabel: 'Percurso consultado',
-          summary: `${activeMemories.length} memórias, ${upcomingCommitments.length} compromissos futuros, ${pendingProposals.length} propostas pendentes.`,
+          summary: `${activeOperationalFacts.length} fatos operacionais, ${activeMemories.length} memórias relacionais, ${upcomingCommitments.length} compromissos futuros.`,
           data: {
             activeDate: state.activeDate,
+            duoCreatedAt: state.duoCreatedAt ?? state.activeDate,
+            operationalFacts: activeOperationalFacts.map((f) => ({
+              id: f.id,
+              factType: f.factType,
+              canonicalKey: f.canonicalKey,
+              summary: f.summary,
+              scope: f.scope,
+              impactDomains: getFactImpactDomains(f.factType),
+              validFrom: f.validFrom,
+              validTo: f.validTo,
+            })),
             memories: activeMemories.slice(0, 15).map((m) => ({
               id: m.id,
               category: m.category,
@@ -244,6 +256,287 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
               summary: p.summary,
               date: p.payload.date,
             })),
+          },
+        },
+      };
+    },
+  },
+  {
+    name: 'record_operational_fact',
+    domain: 'core',
+    permission: 'safe_autonomous',
+    humanLabel: 'Fato operacional registrado',
+    declaration: {
+      name: 'record_operational_fact',
+      description:
+        'Salva, atualiza ou encerra um FATO OPERACIONAL estruturado da pessoa com impacto automático por domínio (FactImpactMap). Use FOOD_EXCLUSION para alimentos que a pessoa não gosta (ex: tilápia — nunca use PHYSICAL_CONSTRAINT!), FOOD_CONSTRAINT para alergia/intolerância, PHYSICAL_CONSTRAINT apenas para dor/lesão física, BEHAVIORAL_PREFERENCE para preferências permanentes (ex: prefere treinar de manhã), LOCATION para local de treino, GOAL/BODY_WEIGHT/TRAINING_FREQUENCY/EXPERIENCE_LEVEL para mudanças de perfil.',
+      parameters: {
+        type: Type.OBJECT,
+        properties: {
+          factType: {
+            type: Type.STRING,
+            description:
+              'Um de: GOAL, BODY_WEIGHT, TRAINING_FREQUENCY, EXPERIENCE_LEVEL, FOOD_CONSTRAINT, FOOD_EXCLUSION, PHYSICAL_CONSTRAINT, LOCATION, BEHAVIORAL_PREFERENCE.',
+          },
+          canonicalKey: {
+            type: Type.STRING,
+            description: 'Chave curta normalizada (ex: tilapia, ombro_direito, horario_treino, peso_corporal).',
+          },
+          summary: {
+            type: Type.STRING,
+            description: 'Descrição objetiva do fato (ex: "Não gosta de tilápia", "Prefere treinar à noite", "Dor no ombro direito ao empurrar").',
+          },
+          scope: {
+            type: Type.STRING,
+            description: '"profile" (duradouro, padrão) ou "session" (válido apenas hoje).',
+          },
+          supersedesQuery: {
+            type: Type.STRING,
+            description: 'Trecho de fato anterior contradito/substituído (ex: "manhã" ao mudar para "noite").',
+          },
+          resolveOnly: {
+            type: Type.BOOLEAN,
+            description: 'true para encerrar um fato/limitação que já foi resolvido.',
+          },
+        },
+        required: ['factType', 'summary'],
+      },
+    },
+    execute: (state, args) => {
+      const rawType = (asString(args.factType) ?? '').toUpperCase() as OperationalFactType;
+      const summary = asString(args.summary);
+      if (!OPERATIONAL_FACT_TYPES.includes(rawType) || !summary) {
+        return {
+          nextState: state,
+          result: {
+            ok: false,
+            summary: 'Fato operacional inválido',
+            error: `Informe factType válido (${OPERATIONAL_FACT_TYPES.join(', ')}) e summary.`,
+          },
+        };
+      }
+      const canonicalKey = asString(args.canonicalKey) ?? normalizeText(summary).slice(0, 40);
+      const scope = asString(args.scope) === 'session' ? 'session' : 'profile';
+      const supersedesQuery = asString(args.supersedesQuery) ?? undefined;
+      const resolveOnly = Boolean(args.resolveOnly);
+      const nowIso = new Date().toISOString();
+      const newId = generateDeterministicId('fact');
+
+      const upserted = upsertOperationalFact({
+        existingFacts: state.operationalFacts,
+        factType: rawType,
+        canonicalKey,
+        summary,
+        scope,
+        activeDate: state.activeDate,
+        supersedesQuery,
+        resolveOnly,
+        source: 'user_declared',
+        newId,
+        nowIso,
+      });
+
+      let nextState: GutoState = {
+        ...state,
+        operationalFacts: upserted.facts,
+      };
+
+      // Somente PHYSICAL_CONSTRAINT aciona alerta profissional ao Coach e scan biomecânico da sessão!
+      // FOOD_EXCLUSION ("não gosta de tilápia") e BEHAVIORAL_PREFERENCE NUNCA vazam para o Coach de treino.
+      let sessionRisks: ReturnType<typeof scanSessionBiomechanicalRisks> = [];
+      if (rawType === 'PHYSICAL_CONSTRAINT' && !resolveOnly) {
+        nextState = appendCoachAdaptationAlert(nextState, {
+          date: state.activeDate,
+          kind: 'limitation_flagged',
+          originalTitle: state.workout.title,
+          summary: `Restrição física relatada: ${summary}`,
+          appliedChanges: [summary],
+          preservesOriginalPrescription: true,
+        });
+        const allConstraints = getActiveOperationalFacts(nextState.operationalFacts, state.activeDate, {
+          factType: 'PHYSICAL_CONSTRAINT',
+        }).map((f) => f.summary);
+        sessionRisks = scanSessionBiomechanicalRisks(nextState.workout.exercises, allConstraints);
+      }
+
+      const auditSummary = resolveOnly
+        ? `Fato operacional encerrado (${rawType}): ${summary} (${upserted.supersededCount} resolvido(s)).`
+        : upserted.supersededCount > 0
+          ? `Fato operacional atualizado (${rawType}): "${summary}" (${upserted.supersededCount} anterior substituído).`
+          : `Fato operacional salvo (${rawType}): "${summary}".`;
+
+      nextState = appendDecisionAudit(nextState, {
+        toolName: 'record_operational_fact',
+        humanLabel: resolveOnly ? 'Fato encerrado' : 'Fato operacional salvo',
+        summary: auditSummary,
+        ok: true,
+        timestamp: nowIso,
+      });
+
+      return {
+        nextState,
+        result: {
+          ok: true,
+          humanLabel: resolveOnly ? 'Fato encerrado' : 'Fato operacional salvo',
+          summary: auditSummary,
+          data: {
+            factId: upserted.created?.id,
+            factType: rawType,
+            impactDomains: upserted.impactDomains,
+            supersededCount: upserted.supersededCount,
+            coachAlertSent: rawType === 'PHYSICAL_CONSTRAINT' && !resolveOnly,
+            sessionBiomechanicalRisks: sessionRisks,
+          },
+        },
+      };
+    },
+  },
+  {
+    name: 'record_relational_memory',
+    domain: 'core',
+    permission: 'safe_autonomous',
+    humanLabel: 'Memória relacional atualizada',
+    declaration: {
+      name: 'record_relational_memory',
+      description:
+        'Salva, atualiza ou encerra uma MEMÓRIA RELACIONAL da pessoa: rotina recorrente ("quarta trabalho até tarde"), histórias pessoais, acontecimentos em andamento (viagem, semana puxada, visita da família) ou preferências duradouras. Memórias "permanent" nunca expiram arbitrariamente; "ongoing_situation" fica em acompanhamento até ser resolvida; "single_day" vale apenas hoje.',
+      parameters: {
+        type: Type.OBJECT,
+        properties: {
+          category: {
+            type: Type.STRING,
+            description: 'preferencia, rotina, acontecimento, decisao, ambiente ou hipotese.',
+          },
+          content: { type: Type.STRING, description: 'Resumo claro e objetivo.' },
+          permanence: {
+            type: Type.STRING,
+            description: '"permanent" (permanente enquanto representar a pessoa), "ongoing_situation" (em acompanhamento até resolver) ou "single_day" (apenas hoje).',
+          },
+          followUpInDays: {
+            type: Type.NUMBER,
+            description: 'Para ongoing_situation, em quantos dias reavaliar naturalmente (ex: 2 ou 3).',
+          },
+          supersedesQuery: {
+            type: Type.STRING,
+            description: 'Trecho de memória anterior contradita/atualizada a superar ou resolver.',
+          },
+          resolveOnly: {
+            type: Type.BOOLEAN,
+            description: 'true para apenas marcar como resolvida uma situação anterior.',
+          },
+        },
+        required: ['category', 'content'],
+      },
+    },
+    execute: (state, args) => {
+      const content = asString(args.content);
+      if (!content) {
+        return {
+          nextState: state,
+          result: { ok: false, summary: 'Memória vazia', error: 'Descrição obrigatória.' },
+        };
+      }
+      const rawCat = asString(args.category) as MemoryCategory | null;
+      // Guardrail estrutural: nunca misturar 'limitacao' física aqui — se vier, redireciona categoria para 'acontecimento'
+      const category: MemoryCategory =
+        rawCat && VALID_MEMORY_CATEGORIES.includes(rawCat) && rawCat !== 'limitacao'
+          ? rawCat
+          : 'acontecimento';
+
+      const permanence = asString(args.permanence) ?? (category === 'rotina' || category === 'preferencia' ? 'permanent' : 'ongoing_situation');
+      const isPermanent = permanence === 'permanent';
+      const isOngoing = permanence === 'ongoing_situation';
+      const followUpDays = Math.max(1, Math.min(30, Math.round(asNumber(args.followUpInDays) ?? 2)));
+      const supersedesQuery = asString(args.supersedesQuery);
+      const resolveOnly = Boolean(args.resolveOnly);
+      const newId = generateDeterministicId(isPermanent ? 'mem-perm' : 'mem-rel');
+      const nowIso = new Date().toISOString();
+
+      let updatedCount = 0;
+      const updatedMemories = state.memories.map((m) => {
+        if (
+          (m.status === 'active' || m.status === 'needs_followup') &&
+          supersedesQuery &&
+          normalizeText(m.content).includes(normalizeText(supersedesQuery))
+        ) {
+          updatedCount += 1;
+          return resolveOnly
+            ? { ...m, status: 'resolved' as const, resolvedAt: nowIso }
+            : { ...m, status: 'superseded' as const, supersededById: newId };
+        }
+        return m;
+      });
+
+      if (resolveOnly) {
+        if (updatedCount === 0) {
+          return {
+            nextState: state,
+            result: {
+              ok: false,
+              summary: 'Situação não encontrada para encerrar',
+              error: 'Nenhuma memória ativa correspondeu ao filtro informado.',
+            },
+          };
+        }
+        const summary = `${updatedCount} situação(ões) encerrada(s): ${content}.`;
+        return {
+          nextState: appendDecisionAudit(
+            { ...state, memories: updatedMemories },
+            {
+              toolName: 'record_relational_memory',
+              humanLabel: 'Situação encerrada',
+              summary,
+              ok: true,
+              timestamp: nowIso,
+            },
+          ),
+          result: { ok: true, humanLabel: 'Situação encerrada', summary, data: { resolvedCount: updatedCount } },
+        };
+      }
+
+      const entry: MemoryEntry = {
+        id: newId,
+        category,
+        scope: isPermanent ? 'permanent' : 'temporary',
+        status: 'active',
+        content,
+        createdAt: nowIso,
+        // Memórias permanentes e situações em andamento NUNCA expiram arbitrariamente por relógio!
+        expiresAt: isPermanent || isOngoing ? undefined : state.activeDate,
+        followUpAfter: isOngoing ? shiftIsoDate(state.activeDate, followUpDays) : undefined,
+        pinned: isPermanent,
+        source: 'guto',
+      };
+
+      const summary =
+        updatedCount > 0
+          ? `Memória relacional atualizada (${category}, ${permanence}): "${content}" (${updatedCount} anterior substituída).`
+          : `Memória relacional salva (${category}, ${permanence}): "${content}".`;
+
+      const nextState = appendDecisionAudit(
+        { ...state, memories: [entry, ...updatedMemories] },
+        {
+          toolName: 'record_relational_memory',
+          humanLabel: 'Memória salva',
+          summary,
+          ok: true,
+          timestamp: nowIso,
+        },
+      );
+
+      return {
+        nextState,
+        result: {
+          ok: true,
+          humanLabel: 'Memória salva',
+          summary,
+          data: {
+            memoryId: newId,
+            scope: entry.scope,
+            permanence,
+            expiresAt: entry.expiresAt ?? null,
+            followUpAfter: entry.followUpAfter ?? null,
+            supersededCount: updatedCount,
           },
         },
       };
@@ -349,7 +642,7 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
           ? `Contexto atualizado (${category}, ${lifecycleNote}): "${content}" (${updatedCount} anterior superado).`
           : `Contexto anotado (${category}, ${lifecycleNote}): "${content}".`;
 
-      const nextState = appendDecisionAudit(
+      let nextState = appendDecisionAudit(
         { ...state, memories: [entry, ...updatedMemories] },
         {
           toolName: 'record_temporary_context',
@@ -359,6 +652,18 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
           timestamp: nowIso,
         },
       );
+
+      // Somente limitações FÍSICAS são sinalizadas operacionalmente ao Coach (NUNCA eventos pessoais/emocionais)
+      if (category === 'limitacao') {
+        nextState = appendCoachAdaptationAlert(nextState, {
+          date: state.activeDate,
+          kind: 'limitation_flagged',
+          originalTitle: state.workout.title,
+          summary: `Limitação física relatada: ${content}`,
+          appliedChanges: [content],
+          preservesOriginalPrescription: true,
+        });
+      }
 
       // Se uma limitação física foi registrada agora, já devolvemos o impacto biomecânico na sessão inteira!
       const sessionRisks =
@@ -762,6 +1067,7 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
       },
     },
     execute: (state, args) => {
+      const lang = state.settings.language;
       const activeEx =
         state.workout.exercises.find((e) => e.id === state.workout.activeExerciseId) ??
         state.workout.exercises.find((e) => e.sets.some((s) => !s.completed)) ??
@@ -788,15 +1094,43 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
         unavailableList.push(unavailableRaw as EquipmentType);
       }
 
-      const activeLimitations = getActiveMemories(state, {
-        category: 'limitacao',
-        includeNeedsFollowUp: true,
-      }).map((m) => m.content);
+      const activeLimitations = [
+        ...getActiveMemories(state, {
+          category: 'limitacao',
+          includeNeedsFollowUp: true,
+        }).map((m) => m.content),
+        ...getActiveOperationalFacts(state.operationalFacts, state.activeDate)
+          .filter((f) => f.factType === 'PHYSICAL_CONSTRAINT')
+          .map((f) => f.summary),
+      ];
       const extraLim = asString(args.extraLimitation);
       if (extraLim) activeLimitations.push(extraLim);
 
+      // Match against the 89-exercise trilingual catalog across PT/IT/EN names & aliases
+      const normSource = normalizeText(sourceName);
+      const findCatalogByText = (text: string) => {
+        const needle = normalizeText(text);
+        if (!needle) return null;
+        return (
+          ValidatedExerciseCatalog.find((ex) => {
+            const names = [
+              ex.namesByLanguage['pt-BR'],
+              ex.namesByLanguage['it-IT'],
+              ex.namesByLanguage['en-US'],
+              ...(ex.aliasesByLanguage['pt-BR'] ?? []),
+              ...(ex.aliasesByLanguage['it-IT'] ?? []),
+              ...(ex.aliasesByLanguage['en-US'] ?? []),
+            ].map(normalizeText);
+            return names.some((n) => n === needle || n.includes(needle) || needle.includes(n));
+          }) ?? null
+        );
+      };
+
+      const catalogSource = findCatalogByText(sourceName);
+      const kbSourceQuery = catalogSource?.namesByLanguage['pt-BR'] ?? sourceName;
+
       const lookup = findCompatibleExerciseAlternatives({
-        sourceExerciseName: sourceName,
+        sourceExerciseName: kbSourceQuery,
         currentWeightKg,
         objective: state.workout.objective,
         unavailableEquipment: unavailableList,
@@ -808,23 +1142,111 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
         activeLimitations,
       );
 
+      const limitationTextJoined = normalizeText(activeLimitations.join(' '));
+      const userBodyRegion =
+        limitationTextJoined.includes('ombro') || limitationTextJoined.includes('spall') || limitationTextJoined.includes('shoulder')
+          ? 'ombro'
+          : limitationTextJoined.includes('joelho') || limitationTextJoined.includes('ginocchi') || limitationTextJoined.includes('knee')
+            ? 'joelho'
+            : limitationTextJoined.includes('lombar') || limitationTextJoined.includes('schien') || limitationTextJoined.includes('lower back')
+              ? 'lombar'
+              : limitationTextJoined.includes('punho') || limitationTextJoined.includes('pols') || limitationTextJoined.includes('wrist')
+                ? 'punho'
+                : undefined;
+
+      // Localize legacy KB alternatives via trilingual catalog; prefer trilingual catalog substitutes
+      // whenever user language is non-Portuguese so Italian/English never leak Portuguese names.
+      let localizedAlternatives: Array<Record<string, unknown>> = [];
+
+      if (catalogSource) {
+        const safeCatalogSubIds = suggestExerciseSubstitutes(catalogSource.id, {
+          userBodyRegion,
+        }).slice(0, 5);
+        localizedAlternatives = safeCatalogSubIds
+          .map((id) => getCatalogById(id))
+          .filter((sub): sub is NonNullable<typeof sub> => Boolean(sub))
+          .map((sub) => {
+            const kbMatch = lookup.alternatives.find(
+              (a) => normalizeText(a.name) === normalizeText(sub.namesByLanguage['pt-BR']),
+            );
+            return {
+              kbId: sub.id,
+              name: getExerciseName(sub.id, lang),
+              muscleGroup: sub.muscleGroup,
+              movementPattern: sub.movementPattern,
+              equipment: sub.equipment,
+              suggestedWeightKg: kbMatch?.suggestedWeightKg ?? currentWeightKg,
+              riskTags: getExerciseRiskTags(sub),
+              stimulusPreserved: true,
+            };
+          });
+      }
+
+      if (localizedAlternatives.length === 0) {
+        localizedAlternatives = lookup.alternatives
+          .map((alt) => {
+            const catMatch = findCatalogByText(alt.name);
+            if (!catMatch && lang !== 'pt-BR') {
+              return null;
+            }
+            return {
+              ...alt,
+              kbId: catMatch?.id ?? alt.kbId,
+              name: catMatch ? getExerciseName(catMatch.id, lang) : alt.name,
+            };
+          })
+          .filter((item): item is NonNullable<typeof item> => item !== null);
+      }
+
+      // Final fallback from 89-exercise catalog filtered by safety + muscle keywords (e.g. "petto" / "chest")
+      if (localizedAlternatives.length === 0) {
+        const muscleHint =
+          normSource.includes('pett') || normSource.includes('chest') || normSource.includes('peit') || normSource.includes('panca')
+            ? 'peito'
+            : normSource.includes('dors') || normSource.includes('back') || normSource.includes('cost')
+              ? 'costas'
+              : normSource.includes('gamb') || normSource.includes('quad') || normSource.includes('leg') || normSource.includes('squat')
+                ? 'pernas'
+                : normSource.includes('spall') || normSource.includes('should') || normSource.includes('ombr')
+                  ? 'ombro'
+                  : undefined;
+        const poolIds = ValidatedExerciseCatalog.filter((e) => !muscleHint || e.muscleGroup === muscleHint).map((e) => e.id);
+        const safeIds = filterExercisesBySafety(poolIds, { userBodyRegion }).slice(0, 5);
+        localizedAlternatives = safeIds
+          .map((id) => getCatalogById(id))
+          .filter((e): e is NonNullable<typeof e> => Boolean(e))
+          .map((sub) => ({
+            kbId: sub.id,
+            name: getExerciseName(sub.id, lang),
+            muscleGroup: sub.muscleGroup,
+            movementPattern: sub.movementPattern,
+            equipment: sub.equipment,
+            riskTags: getExerciseRiskTags(sub),
+            stimulusPreserved: true,
+          }));
+      }
+
+      const localizedSourceName = catalogSource ? getExerciseName(catalogSource.id, lang) : sourceName;
+
       return {
         nextState: state,
         result: {
-          ok: lookup.alternatives.length > 0,
+          ok: localizedAlternatives.length > 0,
           humanLabel: 'Alternativas verificadas',
           summary:
-            lookup.alternatives.length > 0
-              ? `${lookup.alternatives.length} alternativas para "${sourceName}".`
-              : `Nenhuma alternativa compatível para "${sourceName}".`,
+            localizedAlternatives.length > 0
+              ? `${localizedAlternatives.length} alternativas seguras (${lang}) para "${localizedSourceName}".`
+              : `Nenhuma alternativa compatível para "${localizedSourceName}".`,
           error:
-            lookup.alternatives.length === 0
-              ? 'Nenhuma alternativa segura disponível na base demonstrativa para essas restrições.'
+            localizedAlternatives.length === 0
+              ? 'Nenhuma alternativa segura disponível na base para essas restrições.'
               : undefined,
           data: {
-            sourceExercise: lookup.sourceMatched?.name ?? sourceName,
+            language: lang,
+            sourceExercise: localizedSourceName,
             activeLimitationFlags: lookup.activeLimitationFlags,
-            alternatives: lookup.alternatives,
+            activeLimitations,
+            alternatives: localizedAlternatives,
             sessionBiomechanicalRisks: sessionRisks,
           },
         },
@@ -846,6 +1268,7 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
           replaceExerciseName: { type: Type.STRING, description: 'Exercício atual a trocar.' },
           replacementKbIdOrName: { type: Type.STRING, description: 'kbId ou nome da alternativa.' },
           suggestedWeightKg: { type: Type.NUMBER, description: 'Opcional: ajuste dentro dos limites seguros.' },
+          reason: { type: Type.STRING, description: 'Motivo objetivo da adaptação (ex: só 20 min hoje, equipamento ocupado, desconforto no ombro).' },
         },
       },
     },
@@ -913,9 +1336,14 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
       }
 
       // Adaptação operacional NÃO concede XP (evita XP farming ao repetir adaptações!)
+      const reason = asString(args.reason);
+      const finalWorkout = {
+        ...nextWorkout,
+        adaptationReason: reason ?? changes.join(' e '),
+      };
       const summary = `Sessão de hoje adaptada: ${changes.join(' e ')}.`;
-      const nextState = appendDecisionAudit(
-        { ...state, workout: nextWorkout },
+      let nextState = appendDecisionAudit(
+        { ...state, workout: finalWorkout },
         {
           toolName: 'adapt_today_workout',
           humanLabel: 'Treino adaptado hoje',
@@ -925,10 +1353,18 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
           xpAwarded: 0,
         },
       );
+      nextState = appendCoachAdaptationAlert(nextState, {
+        date: state.activeDate,
+        kind: 'workout_adapted',
+        originalTitle: state.workout.title,
+        summary: reason ? `${summary} Motivo: ${reason}` : summary,
+        appliedChanges: changes,
+        preservesOriginalPrescription: true,
+      });
 
       // Checa o RESTANTE da sessão quanto a riscos biomecânicos (ex: Desenvolvimento com halteres sob dor no ombro!)
       const remainingRisks = scanSessionBiomechanicalRisks(
-        nextWorkout.exercises,
+        finalWorkout.exercises,
         activeLimitations,
       );
 
@@ -940,15 +1376,219 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
           summary,
           xpAwarded: 0,
           data: {
-            durationMin: nextWorkout.durationMin,
-            baseDurationMin: nextWorkout.baseDurationMin,
-            status: nextWorkout.status,
+            durationMin: finalWorkout.durationMin,
+            baseDurationMin: finalWorkout.baseDurationMin,
+            status: finalWorkout.status,
+            prescribedByCoach: finalWorkout.prescribedBy === 'coach',
+            coachAlertLogged: true,
             otherRiskyExercisesInSession: remainingRisks,
-            exercises: nextWorkout.exercises.map((e) => ({
+            exercises: finalWorkout.exercises.map((e) => ({
               name: e.name,
               sets: e.sets.length,
               weightKg: e.sets[0]?.weightKg ?? 0,
             })),
+          },
+        },
+      };
+    },
+  },
+  {
+    name: 'get_weekly_plan',
+    domain: 'training',
+    permission: 'read',
+    humanLabel: 'Plano semanal consultado',
+    declaration: {
+      name: 'get_weekly_plan',
+      description:
+        'Lê o plano semanal oficial de 7 dias (Dom–Sáb), se foi prescrito por Coach, qual é o dia da semana hoje, os próximos dias da semana e o histórico recente de treinos executados/perdidos.',
+      parameters: { type: Type.OBJECT, properties: {} },
+    },
+    execute: (state) => {
+      const todayDow = getDayOfWeekIndex(state.activeDate);
+      const todayName = getLocalizedWeekdayNameByIndex(todayDow, state.settings.language);
+      const remainingDaysThisWeek = state.weeklyPlan.days.filter(
+        (d) => d.dayOfWeek >= todayDow && !d.isRestDay,
+      );
+      const isCoachPlan = state.weeklyPlan.prescribedBy === 'coach';
+
+      const duoCreatedAt = state.duoCreatedAt ?? state.activeDate;
+      const daysTogether = Math.max(
+        1,
+        Math.round(
+          (new Date(`${state.activeDate}T00:00:00Z`).getTime() -
+            new Date(`${duoCreatedAt}T00:00:00Z`).getTime()) /
+            86_400_000,
+        ) + 1,
+      );
+      const completedHistory = state.workoutHistory.filter((h) => h.status === 'concluido');
+
+      return {
+        nextState: state,
+        result: {
+          ok: true,
+          humanLabel: 'Plano semanal consultado',
+          summary: `${state.weeklyPlan.sourceLabel} (${isCoachPlan ? `Coach ${state.weeklyPlan.coachName ?? ''}` : 'base calibrada'}). Hoje é ${todayName} (dia ${daysTogether} da Dupla; ${completedHistory.length} treino(s) concluído(s) no histórico real).`,
+          data: {
+            activeDate: state.activeDate,
+            duoCreatedAt,
+            daysTogether,
+            hasAnyCompletedWorkouts: completedHistory.length > 0,
+            completedWorkoutsCount: completedHistory.length,
+            completedDatesInHistory: completedHistory.map((h) => h.date),
+            todayDayOfWeek: todayDow,
+            todayWeekdayName: todayName,
+            planName: state.weeklyPlan.sourceLabel,
+            prescribedByCoach: isCoachPlan,
+            coachName:
+              state.weeklyPlan.coachName ??
+              state.access.linkedProfessionals.find((p) => p.role === 'treinador')?.name,
+            organizationName: state.access.tenantName,
+            updatedAt: state.weeklyPlan.updatedAt,
+            days: state.weeklyPlan.days.map((d) => ({
+              dayOfWeek: d.dayOfWeek,
+              weekdayName: getLocalizedWeekdayNameByIndex(d.dayOfWeek, state.settings.language),
+              title: d.title,
+              focus: d.focus,
+              durationMin: d.durationMin,
+              isRestDay: d.isRestDay,
+              exerciseCount: d.exercises.length,
+              exercises: d.exercises.map((ex) => ex.name),
+            })),
+            remainingTrainingDaysCount: remainingDaysThisWeek.length,
+            recentHistory: state.workoutHistory.slice(0, 7),
+          },
+        },
+      };
+    },
+  },
+  {
+    name: 'propose_weekly_plan_adjustment',
+    domain: 'training',
+    permission: 'requires_consent',
+    humanLabel: 'Proposta de ajuste semanal',
+    declaration: {
+      name: 'propose_weekly_plan_adjustment',
+      description:
+        'Cria Card de Confirmação para reorganizar dias do plano semanal (ex: mover treino de quarta para quinta, ajustar dia de descanso). Respeita a prescrição do Coach sem sobrescrever sem consentimento.',
+      parameters: {
+        type: Type.OBJECT,
+        properties: {
+          dayOfWeek: {
+            type: Type.NUMBER,
+            description: 'Dia da semana alvo (0=Dom, 1=Seg, 2=Ter, 3=Qua, 4=Qui, 5=Sex, 6=Sáb).',
+          },
+          label: { type: Type.STRING, description: 'Novo título da sessão (ex: Descanso ativo, Treino B).' },
+          focus: { type: Type.STRING, description: 'Foco do dia.' },
+          isRestDay: { type: Type.BOOLEAN, description: 'true para tornar dia de descanso.' },
+          durationMin: { type: Type.NUMBER, description: 'Duração planejada em minutos.' },
+          reason: { type: Type.STRING, description: 'Motivo da reorganização.' },
+        },
+        required: ['dayOfWeek', 'label'],
+      },
+    },
+    execute: (state, args) => {
+      const dowNum = asNumber(args.dayOfWeek);
+      const label = asString(args.label);
+      if (dowNum === null || dowNum < 0 || dowNum > 6 || !label) {
+        return {
+          nextState: state,
+          result: {
+            ok: false,
+            summary: 'Parâmetros inválidos para ajuste semanal',
+            error: 'Informe dayOfWeek (0 a 6) e label da sessão.',
+          },
+        };
+      }
+      const dow = Math.round(dowNum) as DayOfWeekIndex;
+      const weekdayName = getLocalizedWeekdayNameByIndex(dow, state.settings.language);
+      const isRestDay = Boolean(args.isRestDay);
+      const focus = asString(args.focus) ?? (isRestDay ? 'Recuperação' : label);
+      const durationMin = Math.max(0, Math.min(120, Math.round(asNumber(args.durationMin) ?? (isRestDay ? 0 : 45))));
+      const reason = asString(args.reason) ?? 'Reorganização semanal combinada com a Dupla.';
+
+      const existingDay = state.weeklyPlan.days.find((d) => d.dayOfWeek === dow);
+      const nextDays = state.weeklyPlan.days.map((d) =>
+        d.dayOfWeek === dow
+          ? {
+              ...d,
+              title: label,
+              focus,
+              isRestDay,
+              durationMin,
+              exercises: isRestDay ? [] : d.exercises.length > 0 ? d.exercises : state.workout.exercises,
+            }
+          : d,
+      );
+
+      const coachNote =
+        state.weeklyPlan.prescribedBy === 'coach'
+          ? ` (Prescrição original do ${state.weeklyPlan.coachName ?? 'Coach'} será sinalizada no painel.)`
+          : '';
+
+      const nowIso = new Date().toISOString();
+      const proposal: PendingProposal = {
+        id: generateDeterministicId('prop'),
+        type: 'update_weekly_plan',
+        title: `Ajustar ${weekdayName}: ${label}`,
+        summary: `${weekdayName}: "${existingDay?.title ?? 'Sessão'}" -> "${label}" (${isRestDay ? 'Descanso' : `${durationMin} min`}).`,
+        impactDetail: `${reason}${coachNote} Só altera o plano semanal se você confirmar.`,
+        payload: {
+          days: nextDays,
+          reason,
+        },
+        status: 'pending',
+        createdAt: nowIso,
+      };
+
+      return {
+        nextState: { ...state, proposals: [proposal, ...state.proposals] },
+        result: {
+          ok: true,
+          humanLabel: 'Aguardando confirmação',
+          summary: `Card pronto para ajustar ${weekdayName} para "${label}".`,
+          proposalCreated: proposal,
+          data: { proposalId: proposal.id, requiresUserConfirmation: true },
+        },
+      };
+    },
+  },
+  {
+    name: 'complete_today_workout',
+    domain: 'training',
+    permission: 'safe_autonomous',
+    humanLabel: 'Treino concluído',
+    declaration: {
+      name: 'complete_today_workout',
+      description:
+        'Finaliza e valida o treino de hoje quando o usuário confirmar que terminou a sessão, creditando XP idempotente, salvando no histórico e avisando o Coach.',
+      parameters: { type: Type.OBJECT, properties: {} },
+    },
+    execute: (state) => {
+      if (state.workout.status === 'descanso') {
+        return {
+          nextState: state,
+          result: {
+            ok: false,
+            summary: 'Hoje é dia de descanso',
+            error: 'Não há treino ativo planejado para hoje.',
+          },
+        };
+      }
+      const res = finalizeWorkoutSession(state);
+      return {
+        nextState: res.nextState,
+        result: {
+          ok: true,
+          humanLabel: 'Treino validado',
+          summary: res.alreadyValidated
+            ? 'Treino de hoje já estava validado.'
+            : `Treino "${state.workout.title}" concluído e validado (+${res.xpAwarded} XP).`,
+          xpAwarded: res.xpAwarded,
+          data: {
+            alreadyValidated: res.alreadyValidated,
+            xpAwarded: res.xpAwarded,
+            xpTotal: res.nextState.xpTotal,
+            stage: calculateEvolutionStage(res.nextState.xpTotal),
           },
         },
       };
@@ -1376,6 +2016,632 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
       };
     },
   },
+  {
+    name: 'rebalance_remaining_day_nutrition',
+    domain: 'nutrition',
+    permission: 'read',
+    humanLabel: 'Reequilíbrio diário calculado',
+    declaration: {
+      name: 'rebalance_remaining_day_nutrition',
+      description:
+        'Calcula de forma determinística o saldo restante de calorias e macros do dia após uma refeição fora do plano ou restaurante, comparando com os slots que ainda faltam hoje.',
+      parameters: {
+        type: Type.OBJECT,
+        properties: {
+          extraPlannedCalories: {
+            type: Type.NUMBER,
+            description: 'Opcional: calorias estimadas de uma refeição fora do plano ainda não registrada.',
+          },
+          extraPlannedProteinGrams: {
+            type: Type.NUMBER,
+            description: 'Opcional: proteína estimada da refeição fora do plano.',
+          },
+        },
+      },
+    },
+    execute: (state, args) => {
+      const summary = calculateNutritionSummary(state);
+      const extraKcal = Math.max(0, Math.round(asNumber(args.extraPlannedCalories) ?? 0));
+      const extraProt = Math.max(0, Math.round(asNumber(args.extraPlannedProteinGrams) ?? 0));
+
+      const projectedCalories = summary.calories + extraKcal;
+      const projectedProtein = summary.proteinGrams + extraProt;
+      const remainingCalories = state.settings.dailyCalories - projectedCalories;
+      const remainingProtein = Math.max(0, state.settings.proteinGrams - projectedProtein);
+
+      const loggedCategories = new Set(
+        state.meals.filter((m) => m.date === state.activeDate).map((m) => m.category),
+      );
+      const remainingSlots = state.dietPlan.slots.filter((s) => !loggedCategories.has(s.category));
+      const remainingSlotsPlannedKcal = remainingSlots.reduce(
+        (acc, slot) => acc + slot.items.reduce((sAcc, i) => sAcc + i.calories, 0),
+        0,
+      );
+
+      let guidance: string;
+      if (remainingCalories < -150) {
+        guidance = `Saldo excedido em ${Math.abs(remainingCalories)} kcal. Não corte proteína: priorize refeições leves com proteína magra e vegetais nas próximas horas, sem punição extrema.`;
+      } else if (remainingSlots.length > 0 && remainingCalories < remainingSlotsPlannedKcal * 0.75) {
+        const scalePct = Math.max(45, Math.round((remainingCalories / Math.max(1, remainingSlotsPlannedKcal)) * 100));
+        guidance = `Restam ~${Math.max(0, remainingCalories)} kcal e ${remainingProtein}g de proteína para ${remainingSlots.length} refeição(ões). Mantenha a proteína intacta e reduza carboidratos/gorduras para ~${scalePct}% do planejado nos próximos slots.`;
+      } else {
+        guidance = `Dia sob controle: ainda cabem ~${Math.max(0, remainingCalories)} kcal e ${remainingProtein}g de proteína nos próximos ${remainingSlots.length || 1} slot(s).`;
+      }
+
+      return {
+        nextState: state,
+        result: {
+          ok: true,
+          humanLabel: 'Reequilíbrio diário calculado',
+          summary: guidance,
+          data: {
+            dailyGoals: {
+              calories: state.settings.dailyCalories,
+              proteinGrams: state.settings.proteinGrams,
+              carbsGrams: state.settings.carbsGrams,
+              fatGrams: state.settings.fatGrams,
+            },
+            consumedToday: summary,
+            projectedWithExtra: { calories: projectedCalories, proteinGrams: projectedProtein },
+            remainingCalories,
+            remainingProtein,
+            remainingSlots: remainingSlots.map((s) => ({
+              category: s.category,
+              label: s.label,
+              plannedKcal: s.items.reduce((acc, i) => acc + i.calories, 0),
+              plannedProtein: s.items.reduce((acc, i) => acc + i.proteinGrams, 0),
+            })),
+            guidance,
+          },
+        },
+      };
+    },
+    executeAsync: async (state, args) => {
+      const summary = calculateNutritionSummary(state);
+      const extraKcal = Math.max(0, Math.round(asNumber(args.extraPlannedCalories) ?? 0));
+      const extraProt = Math.max(0, Math.round(asNumber(args.extraPlannedProteinGrams) ?? 0));
+      const extraCarbs = Math.max(0, Math.round(asNumber(args.extraPlannedCarbsGrams) ?? 0));
+      const extraFat = Math.max(0, Math.round(asNumber(args.extraPlannedFatGrams) ?? 0));
+
+      const projectedCalories = summary.calories + extraKcal;
+      const projectedProtein = summary.proteinGrams + extraProt;
+      const projectedCarbs = summary.carbsGrams + extraCarbs;
+      const projectedFat = summary.fatGrams + extraFat;
+
+      const remainingCalories = state.settings.dailyCalories - projectedCalories;
+      const remainingProtein = Math.max(0, state.settings.proteinGrams - projectedProtein);
+      const remainingCarbs = Math.max(0, state.settings.carbsGrams - projectedCarbs);
+      const remainingFat = Math.max(0, state.settings.fatGrams - projectedFat);
+
+      const restrictionsAndExclusions = [
+        ...getActiveOperationalFacts(state.operationalFacts, state.activeDate)
+          .filter((f) => f.factType === 'FOOD_CONSTRAINT' || f.factType === 'FOOD_EXCLUSION')
+          .map((f) => f.summary),
+        ...getActiveMemories(state, { category: 'restricao' }).map((m) => m.content),
+        ...(state.activation.calibration.eatsEverything
+          ? []
+          : [state.activation.calibration.dietaryRestrictions || '']),
+      ].filter(Boolean);
+
+      const highs = await rebalanceRemainingDayWithHighs({
+        remainingCalories: Math.max(300, remainingCalories),
+        remainingProtein: Math.max(25, remainingProtein),
+        remainingCarbs: Math.max(25, remainingCarbs),
+        remainingFat: Math.max(8, remainingFat),
+        restrictionsAndExclusions,
+        language: state.settings.language,
+      });
+
+      const loggedCategories = new Set(
+        state.meals.filter((m) => m.date === state.activeDate).map((m) => m.category),
+      );
+      const remainingSlots = state.dietPlan.slots.filter((s) => !loggedCategories.has(s.category));
+
+      const highsSummary = highs.ok
+        ? `Otimização matemática HiGHS (${highs.status}, ${highs.durationMs}ms): ${highs.suggestedItems
+            .map((i) => `${i.grams}g de ${i.name}`)
+            .join(', ')} (Total: ${highs.totals.calories} kcal, ${highs.totals.proteinGrams}g P, ${highs.totals.carbsGrams}g C, ${highs.totals.fatGrams}g G).`
+        : `Saldo restante: ~${Math.max(0, remainingCalories)} kcal e ${remainingProtein}g de proteína.`;
+
+      return {
+        nextState: state,
+        result: {
+          ok: true,
+          humanLabel: 'Reequilíbrio HiGHS calculado',
+          summary: highsSummary,
+          data: {
+            dailyGoals: {
+              calories: state.settings.dailyCalories,
+              proteinGrams: state.settings.proteinGrams,
+              carbsGrams: state.settings.carbsGrams,
+              fatGrams: state.settings.fatGrams,
+            },
+            consumedToday: summary,
+            remainingCalories,
+            remainingProtein,
+            remainingCarbs,
+            remainingFat,
+            appliedRestrictionsAndExclusions: restrictionsAndExclusions,
+            remainingSlots: remainingSlots.map((s) => ({
+              category: s.category,
+              label: s.label,
+              plannedKcal: s.items.reduce((acc, i) => acc + i.calories, 0),
+              plannedProtein: s.items.reduce((acc, i) => acc + i.proteinGrams, 0),
+            })),
+            highsOptimization: highs,
+          },
+        },
+      };
+    },
+  },
+  {
+    name: 'lookup_exercise_catalog',
+    domain: 'training',
+    permission: 'read',
+    humanLabel: 'Catálogo profissional de exercícios',
+    declaration: {
+      name: 'lookup_exercise_catalog',
+      description:
+        'Consulta o catálogo biomecânico oficial de 89 exercícios localizados (pt-BR/it-IT/en-US), filtrando por músculo, local (gym/home_free_weights/home_bodyweight) e segurança articular (evitando regiões com dor).',
+      parameters: {
+        type: Type.OBJECT,
+        properties: {
+          query: {
+            type: Type.STRING,
+            description: 'Nome, apelido ou padrão de movimento buscado (ex: supino, remada, gluteo, squat).',
+          },
+          muscleGroup: {
+            type: Type.STRING,
+            description: 'Grupo muscular opcional: chest, back, shoulders, quads, hamstrings, glutes, calves, biceps, triceps, core.',
+          },
+          location: {
+            type: Type.STRING,
+            description: 'Ambiente opcional: gym, home ou park.',
+          },
+          avoidPainRegion: {
+            type: Type.STRING,
+            description: 'Região articular a proteger (ex: shoulder, knee, lower_back, wrist, elbow, hip, ankle).',
+          },
+          limit: {
+            type: Type.NUMBER,
+            description: 'Máximo de exercícios retornados (padrão 8).',
+          },
+        },
+      },
+    },
+    execute: (state, args) => {
+      const queryNorm = normalizeText(asString(args.query) ?? '');
+      const muscleNorm = normalizeText(asString(args.muscleGroup) ?? '');
+      const locRaw = normalizeText(asString(args.location) ?? '');
+      const location: CatalogLocation | undefined =
+        locRaw === 'gym' || locRaw === 'academia'
+          ? 'gym'
+          : locRaw.includes('home') || locRaw.includes('casa')
+            ? 'home'
+            : locRaw === 'park' || locRaw === 'parque'
+              ? 'park'
+              : undefined;
+      const avoidRegion = asString(args.avoidPainRegion) ?? '';
+      const limit = Math.max(1, Math.min(20, Math.round(asNumber(args.limit) ?? 8)));
+      const lang = state.settings.language;
+
+      const activePainFacts = getActiveOperationalFacts(state.operationalFacts, state.activeDate)
+        .filter((f) => f.factType === 'PHYSICAL_CONSTRAINT')
+        .map((f) => f.summary);
+
+      const safeIds = filterExercisesBySafety(
+        ValidatedExerciseCatalog.map((e) => e.id),
+        {
+          userBodyRegion: [avoidRegion, ...activePainFacts].filter(Boolean).join(' '),
+        },
+      );
+      let candidates = safeIds
+        .map((id) => getCatalogById(id))
+        .filter((ex): ex is NonNullable<typeof ex> => Boolean(ex));
+
+      if (location) {
+        candidates = candidates.filter((ex) => getExerciseLocations(ex).includes(location));
+      }
+
+      if (muscleNorm) {
+        const muscleAliasMap: Record<string, string> = {
+          chest: 'peito',
+          back: 'costas',
+          shoulders: 'ombro',
+          shoulder: 'ombro',
+          arms: 'bracos',
+          biceps: 'bracos',
+          triceps: 'bracos',
+          legs: 'pernas',
+          quads: 'pernas',
+          hamstrings: 'pernas',
+          glutes: 'pernas',
+          core: 'abdomen',
+          abs: 'abdomen',
+        };
+        const mappedGroup = muscleAliasMap[muscleNorm] ?? muscleNorm;
+        candidates = candidates.filter((ex) => {
+          const hay = normalizeText(`${ex.muscleGroup} ${(ex.tags ?? []).join(' ')}`);
+          return hay.includes(mappedGroup) || hay.includes(muscleNorm);
+        });
+      }
+
+      if (queryNorm) {
+        const filtered = candidates.filter((ex) => {
+          const hay = normalizeText(
+            [
+              ex.id,
+              ex.canonicalNamePt,
+              ex.namesByLanguage['pt-BR'],
+              ex.namesByLanguage['it-IT'],
+              ex.namesByLanguage['en-US'],
+              ...ex.aliasesByLanguage['pt-BR'],
+              ...ex.aliasesByLanguage['it-IT'],
+              ...ex.aliasesByLanguage['en-US'],
+              ex.muscleGroup,
+              ex.movementPattern ?? '',
+            ].join(' '),
+          );
+          return hay.includes(queryNorm);
+        });
+        if (filtered.length > 0) candidates = filtered;
+      }
+
+      const items = candidates.slice(0, limit).map((ex) => ({
+        id: ex.id,
+        localizedName: getExerciseName(ex.id, lang),
+        namesByLanguage: ex.namesByLanguage,
+        muscleGroup: ex.muscleGroup,
+        movementPattern: ex.movementPattern,
+        equipment: ex.equipment,
+        locations: getExerciseLocations(ex),
+        riskTags: getExerciseRiskTags(ex),
+        safeSubstitutes: suggestExerciseSubstitutes(ex.id, {
+          location,
+          userBodyRegion: [avoidRegion, ...activePainFacts].filter(Boolean).join(' '),
+        })
+          .slice(0, 3)
+          .map((sid) => getExerciseName(sid, lang)),
+      }));
+
+      return {
+        nextState: state,
+        result: {
+          ok: true,
+          humanLabel: 'Catálogo de 89 exercícios consultado',
+          summary: `Encontrados ${candidates.length} exercícios compatíveis no catálogo oficial de ${ValidatedExerciseCatalog.length} exercícios (mostrando ${items.length}).`,
+          data: {
+            catalogTotal: ValidatedExerciseCatalog.length,
+            matchedTotal: candidates.length,
+            exercises: items,
+          },
+        },
+      };
+    },
+  },
+  {
+    name: 'evaluate_exercise_progression',
+    domain: 'training',
+    permission: 'safe_autonomous',
+    humanLabel: 'Progressão dupla avaliada',
+    declaration: {
+      name: 'evaluate_exercise_progression',
+      description:
+        'Registra a execução real de um exercício (séries, carga, repetições, técnica, dificuldade FACIL/BOA/PESADA/DOR, causa training/user_state e dor) e calcula deterministicamente se deve progredir carga, manter, regredir (regra 3x PESADA de treino) ou travar por dor.',
+      parameters: {
+        type: Type.OBJECT,
+        properties: {
+          exerciseName: {
+            type: Type.STRING,
+            description: 'Nome do exercício executado.',
+          },
+          repRangeLow: {
+            type: Type.NUMBER,
+            description: 'Limite inferior da faixa alvo de repetições (ex: 8).',
+          },
+          repRangeHigh: {
+            type: Type.NUMBER,
+            description: 'Limite superior da faixa alvo de repetições (ex: 12).',
+          },
+          difficulty: {
+            type: Type.STRING,
+            description: 'Sensação da execução: FACIL, BOA, PESADA ou DOR.',
+          },
+          cause: {
+            type: Type.STRING,
+            description: 'Se PESADA, qual a causa provável: training (carga/volume do treino) ou user_state (sono ruim, estresse, cansaço externo).',
+          },
+          pain: {
+            type: Type.BOOLEAN,
+            description: 'true se houve dor articular ou desconforto preocupante.',
+          },
+          painRegion: {
+            type: Type.STRING,
+            description: 'Região da dor se houver (ex: ombro direito, joelho).',
+          },
+          isLowerBody: {
+            type: Type.BOOLEAN,
+            description: 'true se for exercício de membros inferiores.',
+          },
+          sets: {
+            type: Type.ARRAY,
+            description: 'Séries executadas: cada item com loadKg, reps, techniqueType (STRAIGHT_SET|SUPERSET|DROP_SET|REST_PAUSE) e completed.',
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                loadKg: { type: Type.NUMBER },
+                reps: { type: Type.NUMBER },
+                techniqueType: { type: Type.STRING },
+                completed: { type: Type.BOOLEAN },
+              },
+            },
+          },
+        },
+        required: ['exerciseName', 'difficulty', 'sets'],
+      },
+    },
+    execute: (state, args) => {
+      const exerciseName = asString(args.exerciseName);
+      if (!exerciseName) {
+        return {
+          nextState: state,
+          result: { ok: false, summary: 'Exercício não informado', error: 'Informe exerciseName.' },
+        };
+      }
+      const repRangeLow = Math.max(1, Math.round(asNumber(args.repRangeLow) ?? 8));
+      const repRangeHigh = Math.max(repRangeLow, Math.round(asNumber(args.repRangeHigh) ?? 12));
+      const diffRaw = (asString(args.difficulty) ?? 'BOA').toUpperCase();
+      const difficulty: DifficultyLabel =
+        diffRaw === 'FACIL' || diffRaw === 'BOA' || diffRaw === 'PESADA' || diffRaw === 'DOR'
+          ? diffRaw
+          : 'BOA';
+      const causeRaw = asString(args.cause);
+      const cause: DifficultyCause =
+        causeRaw === 'training' || causeRaw === 'user_state' ? causeRaw : null;
+      const pain = Boolean(args.pain) || difficulty === 'DOR';
+      const painRegion = asString(args.painRegion) ?? undefined;
+      const isLowerBody = Boolean(args.isLowerBody);
+
+      const rawSets = Array.isArray(args.sets) ? args.sets : [];
+      const sets = rawSets.map((raw, idx) => {
+        const s = (raw ?? {}) as Record<string, unknown>;
+        const techRaw = (asString(s.techniqueType) ?? 'STRAIGHT_SET').toUpperCase();
+        const techniqueType: TechniqueType =
+          techRaw === 'SUPERSET' || techRaw === 'DROP_SET' || techRaw === 'REST_PAUSE'
+            ? techRaw
+            : 'STRAIGHT_SET';
+        return {
+          setNumber: idx + 1,
+          loadKg: Math.max(0, Number(asNumber(s.loadKg) ?? 0)),
+          reps: Math.max(0, Math.round(asNumber(s.reps) ?? 0)),
+          techniqueType,
+          completed: s.completed === undefined ? true : Boolean(s.completed),
+        };
+      });
+
+      const exerciseId = normalizeText(exerciseName).replace(/[^a-z0-9]+/g, '_');
+      const feedback: ExerciseExecutionFeedback = {
+        date: state.activeDate,
+        exerciseId,
+        exerciseName,
+        repRangeLow,
+        repRangeHigh,
+        sets,
+        difficulty,
+        cause,
+        pain,
+        painRegion,
+      };
+
+      const existingHistory = state.exerciseFeedbackHistory ?? [];
+      const priorForExercise = existingHistory.filter(
+        (h) => h.exerciseId === exerciseId || normalizeText(h.exerciseName) === normalizeText(exerciseName),
+      );
+      const hasDeclaredPain =
+        pain ||
+        getActiveOperationalFacts(state.operationalFacts, state.activeDate).some(
+          (f) =>
+            f.factType === 'PHYSICAL_CONSTRAINT' &&
+            painRegion &&
+            normalizeText(f.summary).includes(normalizeText(painRegion)),
+        );
+
+      const evaluation = evaluateDoubleProgression({
+        latest: feedback,
+        priorHistoryForExercise: priorForExercise,
+        isLowerBody,
+        userDeclaredActivePain: hasDeclaredPain,
+      });
+
+      let nextState: GutoState = {
+        ...state,
+        exerciseFeedbackHistory: [...existingHistory, feedback].slice(-120),
+      };
+
+      if (pain) {
+        nextState = appendCoachAdaptationAlert(nextState, {
+          date: state.activeDate,
+          kind: 'limitation_flagged',
+          originalTitle: exerciseName,
+          summary: `Dor sinalizada durante ${exerciseName}${painRegion ? ` (${painRegion})` : ''}. Progressão travada por segurança.`,
+          appliedChanges: [`PAIN_SAFETY_HOLD em ${exerciseName}`],
+          preservesOriginalPrescription: true,
+        });
+      }
+
+      nextState = appendDecisionAudit(nextState, {
+        toolName: 'evaluate_exercise_progression',
+        humanLabel: 'Progressão dupla avaliada',
+        summary: `${exerciseName}: ${evaluation.decision} (${evaluation.currentWorkingLoadKg}kg -> ${evaluation.recommendedNextLoadKg}kg)`,
+        ok: true,
+        timestamp: new Date().toISOString(),
+      });
+
+      return {
+        nextState,
+        result: {
+          ok: true,
+          humanLabel: `Progressão: ${evaluation.decision}`,
+          summary: evaluation.explanation,
+          data: {
+            exerciseName,
+            ...evaluation,
+            priorSessionsConsidered: priorForExercise.length,
+          },
+        },
+      };
+    },
+  },
+  {
+    name: 'optimize_nutrition_plan',
+    domain: 'nutrition',
+    permission: 'read',
+    humanLabel: 'Otimização matemática HiGHS',
+    declaration: {
+      name: 'optimize_nutrition_plan',
+      description:
+        'Executa o otimizador matemático HiGHS (programação linear em WASM) sobre o catálogo unificado USDA/TACO para (1) reorganizar matematicamente as refeições restantes do dia com porções arredondadas em 5g, ou (2) gerar um dia alimentar completo respeitando TODAS as restrições e exclusões ativas do aluno. ZERO cálculo mental de macros.',
+      parameters: {
+        type: Type.OBJECT,
+        properties: {
+          mode: {
+            type: Type.STRING,
+            description: '"rebalance_remaining_day" (reorganizar o resto do dia) ou "full_day_plan" (gerar plano diário completo).',
+          },
+          extraConsumedCalories: {
+            type: Type.NUMBER,
+            description: 'Opcional: calorias já consumidas numa refeição fora do plano ainda não registrada.',
+          },
+          extraConsumedProtein: {
+            type: Type.NUMBER,
+            description: 'Opcional: proteína (g) dessa refeição fora do plano.',
+          },
+          extraConsumedCarbs: {
+            type: Type.NUMBER,
+            description: 'Opcional: carboidratos (g) dessa refeição fora do plano.',
+          },
+          extraConsumedFat: {
+            type: Type.NUMBER,
+            description: 'Opcional: gordura (g) dessa refeição fora do plano.',
+          },
+          extraExclusions: {
+            type: Type.ARRAY,
+            description: 'Opcional: alimentos adicionais para excluir nesta otimização (ex: ["tilapia", "lactose"]).',
+            items: { type: Type.STRING },
+          },
+        },
+        required: ['mode'],
+      },
+    },
+    execute: (state) => ({
+      nextState: state,
+      result: {
+        ok: false,
+        summary: 'optimize_nutrition_plan requer execução assíncrona (executeGutoCapabilityAsync).',
+        error: 'Use executeGutoCapabilityAsync para invocar o solver HiGHS WASM.',
+      },
+    }),
+    executeAsync: async (state, args) => {
+      const mode = asString(args.mode) === 'full_day_plan' ? 'full_day_plan' : 'rebalance_remaining_day';
+      const extraExclusions = Array.isArray(args.extraExclusions)
+        ? args.extraExclusions.filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+        : [];
+
+      const restrictionsAndExclusions = Array.from(
+        new Set([
+          ...getActiveOperationalFacts(state.operationalFacts, state.activeDate)
+            .filter((f) => f.factType === 'FOOD_CONSTRAINT' || f.factType === 'FOOD_EXCLUSION')
+            .map((f) => f.summary),
+          ...getActiveMemories(state, { category: 'restricao' }).map((m) => m.content),
+          ...(state.activation.calibration.eatsEverything
+            ? []
+            : [state.activation.calibration.dietaryRestrictions || '']),
+          ...extraExclusions,
+        ].filter(Boolean)),
+      );
+
+      if (mode === 'full_day_plan') {
+        const cal = state.activation.calibration;
+        const activeTrainingDays = state.weeklyPlan.days.filter((d) => !d.isRestDay).length || 3;
+        const target = calculateNutritionTargetV2({
+          sex: cal.sex,
+          age: cal.age,
+          weightKg: cal.weightKg,
+          heightCm: cal.heightCm,
+          weeklyFrequency: activeTrainingDays,
+          objective: state.settings.objective,
+        });
+        const solved = await generateFullDayPlanWithHighs({
+          target,
+          restrictionsAndExclusions,
+          language: state.settings.language,
+        });
+
+        return {
+          nextState: state,
+          result: {
+            ok: solved.ok,
+            humanLabel: 'Plano diário HiGHS calculado',
+            summary: solved.ok
+              ? `Plano completo otimizado via HiGHS (${solved.durationMs}ms): ${solved.totals.calories} kcal, ${solved.totals.proteinGrams}g P, ${solved.totals.carbsGrams}g C, ${solved.totals.fatGrams}g G, respeitando ${restrictionsAndExclusions.length} restrição(ões)/exclusão(ões).`
+              : 'Não foi possível encontrar combinação viável com todas as restrições acumuladas.',
+            data: {
+              mode,
+              target,
+              appliedRestrictionsAndExclusions: restrictionsAndExclusions,
+              slots: solved.slots,
+              totals: solved.totals,
+              durationMs: solved.durationMs,
+            },
+          },
+        };
+      }
+
+      const summary = calculateNutritionSummary(state);
+      const extraKcal = Math.max(0, Math.round(asNumber(args.extraConsumedCalories) ?? 0));
+      const extraProt = Math.max(0, Math.round(asNumber(args.extraConsumedProtein) ?? 0));
+      const extraCarbs = Math.max(0, Math.round(asNumber(args.extraConsumedCarbs) ?? 0));
+      const extraFat = Math.max(0, Math.round(asNumber(args.extraConsumedFat) ?? 0));
+
+      const remainingCalories = state.settings.dailyCalories - (summary.calories + extraKcal);
+      const remainingProtein = Math.max(20, state.settings.proteinGrams - (summary.proteinGrams + extraProt));
+      const remainingCarbs = Math.max(20, state.settings.carbsGrams - (summary.carbsGrams + extraCarbs));
+      const remainingFat = Math.max(8, state.settings.fatGrams - (summary.fatGrams + extraFat));
+
+      const solved = await rebalanceRemainingDayWithHighs({
+        remainingCalories: Math.max(300, remainingCalories),
+        remainingProtein,
+        remainingCarbs,
+        remainingFat,
+        restrictionsAndExclusions,
+        language: state.settings.language,
+      });
+
+      return {
+        nextState: state,
+        result: {
+          ok: solved.ok,
+          humanLabel: 'Resto do dia otimizado via HiGHS',
+          summary: solved.ok
+            ? `HiGHS (${solved.status}, ${solved.durationMs}ms) montou o restante do dia: ${solved.suggestedItems
+                .map((i) => `${i.grams}g de ${i.name}`)
+                .join(', ')} (${solved.totals.calories} kcal | ${solved.totals.proteinGrams}g P | ${solved.totals.carbsGrams}g C | ${solved.totals.fatGrams}g G).`
+            : `Não foi possível otimizar via HiGHS: ${solved.message ?? solved.status}.`,
+          data: {
+            mode,
+            remainingBudget: {
+              calories: remainingCalories,
+              proteinGrams: remainingProtein,
+              carbsGrams: remainingCarbs,
+              fatGrams: remainingFat,
+            },
+            appliedRestrictionsAndExclusions: restrictionsAndExclusions,
+            ...solved,
+          },
+        },
+      };
+    },
+  },
 
   // =========================================================================
   // DOMAIN: META (Weather, Trajectory, XP Protection, Permanent Settings/Memory)
@@ -1608,74 +2874,38 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
   },
 ];
 
+// Ferramentas legadas mantidas apenas para retrocompatibilidade direta em executeGutoCapability,
+// não expostas ao modelo Gemini (substituídas por record_operational_fact + record_relational_memory e montagem integral).
+const HIDDEN_LEGACY_TOOLS = new Set(['record_temporary_context', 'unlock_capabilities']);
+
 export const GUTO_FUNCTION_DECLARATIONS: FunctionDeclaration[] = GUTO_CAPABILITIES.filter(
-  (cap) => cap.domain !== 'proactive',
+  (cap) => cap.domain !== 'proactive' && !HIDDEN_LEGACY_TOOLS.has(cap.name),
 ).map((cap) => cap.declaration);
 
 /**
- * Seleção progressiva de domínios (reduz ~40–55% dos tokens de schema por chamada)
- * SEM jamais bloquear pedidos transversais: auto-monta domínios relevantes no round 1
- * e sempre mantém `unlock_capabilities` montada para descoberta autônoma pelo modelo.
+ * Montagem integral de capacidades SEM filtro frágil por palavras-chave.
+ * O modelo recebe todas as ferramentas relevantes do produto desde a primeira rodada
+ * e tem liberdade plena para conectar treino, alimentação, memória, agenda e clima.
  */
 export function inferInitialDomainsForTurn(params: {
-  userMessage: string;
+  userMessage?: string;
   activeTab?: AppTab;
   mode?: 'chat' | 'proactive';
   proactiveTriggerKinds?: string[];
 }): Set<CapabilityDomain> {
-  const domains = new Set<CapabilityDomain>(['core']);
-
+  const domains = new Set<CapabilityDomain>(['core', 'training', 'nutrition', 'meta']);
   if (params.mode === 'proactive') {
     domains.add('proactive');
-    const kinds = params.proactiveTriggerKinds ?? [];
-    if (
-      kinds.includes('injury_vs_workout') ||
-      kinds.includes('upcoming_travel') ||
-      kinds.includes('severe_weather') ||
-      kinds.includes('memory_followup')
-    ) {
-      domains.add('training');
-    }
-    if (kinds.includes('upcoming_travel') || kinds.includes('severe_weather')) {
-      domains.add('meta');
-    }
-    return domains;
   }
-
-  if (params.activeTab === 'missao') domains.add('training');
-  if (params.activeTab === 'dieta') domains.add('nutrition');
-  if (params.activeTab === 'evoluir') domains.add('meta');
-
-  const norm = normalizeText(params.userMessage);
-  if (
-    /\b(trein|exercic|supin|remad|desenvolv|puxad|seri|carg|peso|kg\b|halter|barr|maquin|aparelh|academi|ombr|joelh|lombar|punh|dor\b|doendo|minut|tempo|cansad|fadig|recuper|flexao|agach|peito|costa)/.test(
-      norm,
-    )
-  ) {
-    domains.add('training');
-  }
-  if (
-    /\b(diet|aliment|comi|comer|comid|refeic|almoc|jant|cafe|lanch|arroz|feija|frang|tilap|peix|ovo|polent|batat|avei|pao|whey|macarr|mandioc|carbo|protein|calori|kcal|agua|hidrat|lactos|substitu|troc.*com|patinh|carne|banan|brocol)/.test(
-      norm,
-    )
-  ) {
-    domains.add('nutrition');
-  }
-  if (
-    /\b(clima|tempo\s+la\s+fora|chuv|tempest|vent|calor|frio|xp\b|estagi|evolu|pacto|protec|meta|calibr|mudei\s+de\s+academi|permanent|restric)/.test(
-      norm,
-    )
-  ) {
-    domains.add('meta');
-  }
-
   return domains;
 }
 
 export function getFunctionDeclarationsForDomains(
   domains: Set<CapabilityDomain>,
 ): FunctionDeclaration[] {
-  return GUTO_CAPABILITIES.filter((cap) => domains.has(cap.domain)).map((cap) => cap.declaration);
+  return GUTO_CAPABILITIES.filter(
+    (cap) => domains.has(cap.domain) && !HIDDEN_LEGACY_TOOLS.has(cap.name),
+  ).map((cap) => cap.declaration);
 }
 
 export function executeGutoCapability(
@@ -1696,21 +2926,30 @@ export function executeGutoCapability(
     };
   }
 
-  // Guardião determinístico de recusa explícita do usuário (impede atropelar "não altera/não mexe")
-  if (runtime?.mode !== 'proactive') {
-    const refusalReason = detectExplicitMutationRefusal(runtime?.userMessage, toolName);
-    if (refusalReason) {
-      return {
-        nextState: state,
-        result: {
-          ok: false,
-          humanLabel: 'Alteração bloqueada por recusa do usuário',
-          summary: refusalReason,
-          error: refusalReason,
-        },
-      };
-    }
-  }
-
   return capability.execute(state, rawArgs ?? {}, runtime);
 }
+
+export async function executeGutoCapabilityAsync(
+  state: GutoState,
+  toolName: string,
+  rawArgs: Record<string, unknown>,
+  runtime?: CapabilityRuntimeContext,
+): Promise<{ nextState: GutoState; result: ToolExecutionResult }> {
+  const capability = GUTO_CAPABILITIES.find((c) => c.name === toolName);
+  if (!capability) {
+    return {
+      nextState: state,
+      result: {
+        ok: false,
+        summary: `Capacidade inexistente: ${toolName}`,
+        error: `A capacidade "${toolName}" não existe no registro do GUTO.`,
+      },
+    };
+  }
+
+  if (capability.executeAsync) {
+    return capability.executeAsync(state, rawArgs ?? {}, runtime);
+  }
+  return capability.execute(state, rawArgs ?? {}, runtime);
+}
+

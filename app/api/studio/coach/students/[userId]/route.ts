@@ -1,0 +1,104 @@
+import { NextRequest, NextResponse } from 'next/server';
+import {
+  acknowledgeCoachAlert,
+  getCoachStudentView,
+  updateStudentOfficialWeeklyPlanByCoach,
+} from '@/lib/guto-studio';
+import type { WeeklyPlanDay } from '@/lib/guto-types';
+
+export const runtime = 'nodejs';
+
+function sanitizeUserIdParam(raw: string): string {
+  return raw.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
+}
+
+export async function GET(
+  _req: NextRequest,
+  context: { params: Promise<{ userId: string }> },
+) {
+  try {
+    const { userId } = await context.params;
+    const cleanId = sanitizeUserIdParam(userId);
+    const view = await getCoachStudentView(cleanId);
+    if (!view) {
+      return NextResponse.json({ ok: false, error: 'Aluno não encontrado.' }, { status: 404 });
+    }
+    return NextResponse.json({ ok: true, view });
+  } catch (err) {
+    return NextResponse.json(
+      { ok: false, error: err instanceof Error ? err.message : 'Erro ao consultar visão do Coach.' },
+      { status: 500 },
+    );
+  }
+}
+
+export async function PUT(
+  req: NextRequest,
+  context: { params: Promise<{ userId: string }> },
+) {
+  try {
+    const { userId } = await context.params;
+    const cleanId = sanitizeUserIdParam(userId);
+    const body = (await req.json()) as Record<string, unknown>;
+    const action = typeof body.action === 'string' ? body.action : '';
+
+    // Limite profissional explícito: Coach de treino NÃO prescreve dieta clínica!
+    if (action === 'update_diet' || 'dietPlan' in body) {
+      return NextResponse.json(
+        {
+          ok: false,
+          error:
+            'Separação profissional: o Coach gerencia a prescrição de treino. Prescrição nutricional clínica exige profissional habilitado (nutricionista).',
+        },
+        { status: 403 },
+      );
+    }
+
+    if (action === 'acknowledge_alert') {
+      const alertId = typeof body.alertId === 'string' ? body.alertId : '';
+      if (!alertId) {
+        return NextResponse.json({ ok: false, error: 'alertId obrigatório.' }, { status: 400 });
+      }
+      const view = await acknowledgeCoachAlert(cleanId, alertId);
+      if (!view) {
+        return NextResponse.json({ ok: false, error: 'Aluno não encontrado.' }, { status: 404 });
+      }
+      return NextResponse.json({ ok: true, view });
+    }
+
+    if (action === 'update_weekly_plan') {
+      const coachName = typeof body.coachName === 'string' ? body.coachName : 'Coach';
+      const planName = typeof body.planName === 'string' ? body.planName : 'Plano Oficial do Coach';
+      const note = typeof body.note === 'string' ? body.note : undefined;
+      const rawDays = body.days;
+      if (!Array.isArray(rawDays) || rawDays.length !== 7) {
+        return NextResponse.json(
+          { ok: false, error: 'O plano semanal deve conter exatamente 7 dias (0=Dom a 6=Sáb).' },
+          { status: 400 },
+        );
+      }
+
+      const view = await updateStudentOfficialWeeklyPlanByCoach({
+        userId: cleanId,
+        coachName,
+        planName,
+        days: rawDays as WeeklyPlanDay[],
+        note,
+      });
+      if (!view) {
+        return NextResponse.json({ ok: false, error: 'Aluno não encontrado.' }, { status: 404 });
+      }
+      return NextResponse.json({ ok: true, view });
+    }
+
+    return NextResponse.json(
+      { ok: false, error: 'Ação inválida. Use update_weekly_plan ou acknowledge_alert.' },
+      { status: 400 },
+    );
+  } catch (err) {
+    return NextResponse.json(
+      { ok: false, error: err instanceof Error ? err.message : 'Erro ao atualizar plano do aluno.' },
+      { status: 400 },
+    );
+  }
+}

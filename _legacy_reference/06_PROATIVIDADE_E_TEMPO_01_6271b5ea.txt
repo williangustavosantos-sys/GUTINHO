@@ -1,0 +1,2515 @@
+GUTO ORIGINAL — REFERÊNCIA HISTÓRICA, NÃO EXECUTAR NEM SUBSTITUIR PROJETO ATUAL.
+
+
+===== ARQUIVO ORIGINAL: guto-backend/src/push-dispatch.ts =====
+SHA256 do original: cc08aadc37de17b0a5748d0d03a5d90c741be23b49613a8207d4cad918f8e31b
+Emails omitidos: 0
+
+import type { PushSubscriptionRecord } from "./push-store.js";
+import { shouldSuppressProactivity, type RelationshipLifecycleState } from "./v3/relationship-lifecycle.js";
+
+export type PushSuppressionReason =
+  | "no_memory"
+  | "inactive_access"
+  | "outside_window"
+  | "action_completed"
+  | "context_suppressed"
+  | "relationship_terminal"
+  | "recent_activity"
+  | "duplicate"
+  | "decision_unavailable"
+  | "opted_out";
+
+export interface PushEligibilityMemory {
+  trainedToday?: boolean;
+  completedWorkoutDates?: string[];
+  lastActiveAt?: string;
+}
+
+export interface PushCandidate<TMemory extends PushEligibilityMemory, TContext = unknown> {
+  memory: TMemory | null;
+  activeAccess: boolean;
+  contextSuppressed: boolean;
+  relationshipLifecycleState?: RelationshipLifecycleState | null;
+  context: TContext;
+}
+
+export interface PushPayload {
+  title: string;
+  body: string;
+  tag: string;
+  url: string;
+}
+
+export interface PushDispatchLog {
+  dispatchId: string;
+  subjectRef: string;
+  slot: string | null;
+  phase: "eligibility" | "decision" | "delivery";
+  outcome: "eligible" | "suppressed" | "decided" | "sent" | "invalid_subscription" | "failed";
+  reason?: PushSuppressionReason | "send_error";
+  statusCode?: number;
+}
+
+export interface PushDispatchResult {
+  ok: true;
+  dispatchId: string;
+  total: number;
+  eligible: number;
+  sent: number;
+  skipped: number;
+  failed: number;
+  invalidSubscriptions: number;
+  suppressions: Partial<Record<PushSuppressionReason, number>>;
+}
+
+export interface PushDispatchDependencies<TMemory extends PushEligibilityMemory, TContext = unknown> {
+  dispatchId: string;
+  now: Date;
+  timeZone: string;
+  subscriptions: PushSubscriptionRecord[];
+  loadCandidate: (userId: string) => Promise<PushCandidate<TMemory, TContext>>;
+  /** Recheck the current subscription and canonical eligibility after async decision work. */
+  revalidate?: (subscription: PushSubscriptionRecord, payload: PushPayload) => Promise<{ eligible: true } | { eligible: false; reason: PushSuppressionReason }>;
+  decide: (input: {
+    memory: TMemory;
+    context: TContext;
+    slot: string;
+    now: Date;
+  }) => Promise<PushPayload | null>;
+  send: (subscription: PushSubscriptionRecord, payload: PushPayload) => Promise<void>;
+  recordSuccess: (endpoint: string, slot: string, sentAt: Date) => Promise<void>;
+  recordFailure: (endpoint: string, failedAt: Date) => Promise<void>;
+  deleteSubscription: (endpoint: string) => Promise<boolean>;
+  subjectRef: (userId: string) => string;
+  log: (event: PushDispatchLog) => void;
+}
+
+function timeParts(now: Date, timeZone: string): { day: string; minutes: number } {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(now);
+  const part = (type: Intl.DateTimeFormatPartTypes) =>
+    parts.find((item) => item.type === type)?.value || "";
+  const day = `${part("year")}-${part("month")}-${part("day")}`;
+  return {
+    day,
+    minutes: Number(part("hour")) * 60 + Number(part("minute")),
+  };
+}
+
+export function getApprovedPushSlot(now: Date, timeZone: string): string | null {
+  const { minutes } = timeParts(now, timeZone);
+  if (minutes >= 21 * 60) return "21";
+  if (minutes >= 18 * 60) return "18";
+  if (minutes >= 12 * 60) return "12";
+  return null;
+}
+
+export function evaluatePushEligibility(input: {
+  memory: PushEligibilityMemory | null;
+  activeAccess: boolean;
+  contextSuppressed: boolean;
+  relationshipLifecycleState?: RelationshipLifecycleState | null;
+  subscription: PushSubscriptionRecord;
+  now: Date;
+  timeZone: string;
+}): { eligible: true; slot: string; day: string } | { eligible: false; reason: PushSuppressionReason; slot: string | null; day: string } {
+  const { day } = timeParts(input.now, input.timeZone);
+  const slot = getApprovedPushSlot(input.now, input.timeZone);
+  if (!input.memory) return { eligible: false, reason: "no_memory", slot, day };
+  if (!input.activeAccess) return { eligible: false, reason: "inactive_access", slot, day };
+  if (input.relationshipLifecycleState && shouldSuppressProactivity(input.relationshipLifecycleState)) {
+    return { eligible: false, reason: "relationship_terminal", slot, day };
+  }
+  if (!slot) return { eligible: false, reason: "outside_window", slot, day };
+
+  const completedDates = Array.isArray(input.memory.completedWorkoutDates)
+    ? input.memory.completedWorkoutDates
+    : [];
+  if (input.memory.trainedToday || completedDates.includes(day)) {
+    return { eligible: false, reason: "action_completed", slot, day };
+  }
+  if (input.contextSuppressed) {
+    return { eligible: false, reason: "context_suppressed", slot, day };
+  }
+  if (input.subscription.lastSentAt) {
+    const lastSentDay = timeParts(new Date(input.subscription.lastSentAt), input.timeZone).day;
+    if (lastSentDay === day) {
+      return { eligible: false, reason: "duplicate", slot, day };
+    }
+  }
+  if (input.memory.lastActiveAt) {
+    const activeAt = new Date(input.memory.lastActiveAt).getTime();
+    if (Number.isFinite(activeAt) && input.now.getTime() - activeAt < 120 * 60_000) {
+      return { eligible: false, reason: "recent_activity", slot, day };
+    }
+  }
+  return { eligible: true, slot, day };
+}
+
+function incrementSuppression(
+  suppressions: PushDispatchResult["suppressions"],
+  reason: PushSuppressionReason
+): void {
+  suppressions[reason] = (suppressions[reason] || 0) + 1;
+}
+
+export async function dispatchExternalPush<TMemory extends PushEligibilityMemory, TContext = unknown>(
+  deps: PushDispatchDependencies<TMemory, TContext>
+): Promise<PushDispatchResult> {
+  const deliveredUsers = new Set<string>();
+  const result: PushDispatchResult = {
+    ok: true,
+    dispatchId: deps.dispatchId,
+    total: deps.subscriptions.length,
+    eligible: 0,
+    sent: 0,
+    skipped: 0,
+    failed: 0,
+    invalidSubscriptions: 0,
+    suppressions: {},
+  };
+
+  for (const subscription of deps.subscriptions) {
+    const subjectRef = deps.subjectRef(subscription.userId);
+    try {
+      if (deliveredUsers.has(subscription.userId)) {
+        result.skipped += 1;
+        incrementSuppression(result.suppressions, "duplicate");
+        deps.log({
+          dispatchId: deps.dispatchId,
+          subjectRef,
+          slot: getApprovedPushSlot(deps.now, deps.timeZone),
+          phase: "eligibility",
+          outcome: "suppressed",
+          reason: "duplicate",
+        });
+        continue;
+      }
+      const candidate = await deps.loadCandidate(subscription.userId);
+      const eligibility = evaluatePushEligibility({
+        memory: candidate.memory,
+        activeAccess: candidate.activeAccess,
+        contextSuppressed: candidate.contextSuppressed,
+        relationshipLifecycleState: candidate.relationshipLifecycleState,
+        subscription,
+        now: deps.now,
+        timeZone: deps.timeZone,
+      });
+      if (!eligibility.eligible) {
+        result.skipped += 1;
+        incrementSuppression(result.suppressions, eligibility.reason);
+        deps.log({
+          dispatchId: deps.dispatchId,
+          subjectRef,
+          slot: eligibility.slot,
+          phase: "eligibility",
+          outcome: "suppressed",
+          reason: eligibility.reason,
+        });
+        continue;
+      }
+
+      result.eligible += 1;
+      deps.log({
+        dispatchId: deps.dispatchId,
+        subjectRef,
+        slot: eligibility.slot,
+        phase: "eligibility",
+        outcome: "eligible",
+      });
+      const payload = await deps.decide({
+        memory: candidate.memory!,
+        context: candidate.context,
+        slot: eligibility.slot,
+        now: deps.now,
+      });
+      if (!payload?.body.trim()) {
+        result.skipped += 1;
+        incrementSuppression(result.suppressions, "decision_unavailable");
+        deps.log({
+          dispatchId: deps.dispatchId,
+          subjectRef,
+          slot: eligibility.slot,
+          phase: "decision",
+          outcome: "suppressed",
+          reason: "decision_unavailable",
+        });
+        continue;
+      }
+      deps.log({
+        dispatchId: deps.dispatchId,
+        subjectRef,
+        slot: eligibility.slot,
+        phase: "decision",
+        outcome: "decided",
+      });
+
+      // A user can cancel an event or opt out while the async payload is prepared.
+      // Recheck the canonical source immediately before the external side effect.
+      if (deps.revalidate) {
+        const latest = await deps.revalidate(subscription, payload);
+        if (!latest.eligible) {
+          result.skipped += 1;
+          incrementSuppression(result.suppressions, latest.reason);
+          deps.log({ dispatchId: deps.dispatchId, subjectRef, slot: eligibility.slot,
+            phase: "delivery", outcome: "suppressed", reason: latest.reason });
+          continue;
+        }
+      }
+
+      try {
+        await deps.send(subscription, payload);
+        await deps.recordSuccess(subscription.endpoint, eligibility.slot, deps.now);
+        deliveredUsers.add(subscription.userId);
+        result.sent += 1;
+        deps.log({
+          dispatchId: deps.dispatchId,
+          subjectRef,
+          slot: eligibility.slot,
+          phase: "delivery",
+          outcome: "sent",
+        });
+      } catch (error) {
+        const statusCode = Number((error as { statusCode?: unknown })?.statusCode || 0);
+        if (statusCode === 404 || statusCode === 410) {
+          await deps.deleteSubscription(subscription.endpoint);
+          result.invalidSubscriptions += 1;
+          result.failed += 1;
+          deps.log({
+            dispatchId: deps.dispatchId,
+            subjectRef,
+            slot: eligibility.slot,
+            phase: "delivery",
+            outcome: "invalid_subscription",
+            statusCode,
+          });
+        } else {
+          await deps.recordFailure(subscription.endpoint, deps.now);
+          result.failed += 1;
+          deps.log({
+            dispatchId: deps.dispatchId,
+            subjectRef,
+            slot: eligibility.slot,
+            phase: "delivery",
+            outcome: "failed",
+            reason: "send_error",
+            statusCode: statusCode || undefined,
+          });
+        }
+      }
+    } catch {
+      result.failed += 1;
+      deps.log({
+        dispatchId: deps.dispatchId,
+        subjectRef,
+        slot: getApprovedPushSlot(deps.now, deps.timeZone),
+        phase: "delivery",
+        outcome: "failed",
+        reason: "send_error",
+      });
+    }
+  }
+
+  return result;
+}
+
+===== FIM: guto-backend/src/push-dispatch.ts =====
+
+===== ARQUIVO ORIGINAL: guto-backend/src/push-store.ts =====
+SHA256 do original: 47b8fa8eb5d20e3370b4fbc9f0a878050a5b3b07ae382dbaa0ecba3493277b21
+Emails omitidos: 0
+
+import fs from "fs";
+import path from "path";
+import { fileURLToPath } from "url";
+import { acquireRenewingRedisLease, commitRedisValueIfLeaseOwned, createRedisProviderClient } from "./redis-provider.js";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const PUSH_STORE_PATH = process.env.PUSH_STORE_FILE
+  ? process.env.PUSH_STORE_FILE
+  : path.join(__dirname, "../tmp/push-subscriptions.json");
+const REDIS_KEY = "guto:push-subscriptions:v1";
+const REDIS_LOCK_KEY = "guto:push-subscriptions:write-lock:v1";
+const REDIS_LOCK_TTL_MS = 15_000;
+const REDIS_LOCK_WAIT_MS = 20_000;
+
+export interface PushSubscriptionRecord {
+  userId: string;
+  endpoint: string;
+  keys: {
+    p256dh: string;
+    auth: string;
+  };
+  /** ISO date — last successful delivery */
+  lastSentAt?: string;
+  /** "12" | "18" | "21" — which approved window was used */
+  lastSentSlot?: string;
+  /** ISO date — last delivery attempt failed */
+  lastFailedAt?: string;
+  failureCount?: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+interface PushStore {
+  subscriptions: PushSubscriptionRecord[];
+}
+
+type RedisClient = {
+  get: (key: string) => Promise<unknown>;
+  set: (key: string, value: unknown, options?: { nx: true; px: number }) => Promise<unknown>;
+  eval: (script: string, keys: string[], args: string[]) => Promise<unknown>;
+};
+
+let redisClient: RedisClient | null = null;
+let redisClientOverrideForTests: RedisClient | null | undefined;
+let localWriteChain: Promise<void> = Promise.resolve();
+
+function getRedisClient(): RedisClient | null {
+  if (redisClientOverrideForTests !== undefined) return redisClientOverrideForTests;
+  if (process.env.GUTO_DISABLE_REDIS_FOR_TESTS === "1") return null;
+  if (redisClient) return redisClient;
+  const client = createRedisProviderClient();
+  if (!client) return null;
+  redisClient = client as RedisClient;
+  return redisClient;
+}
+
+export function setPushStoreRedisClientForTests(client: RedisClient | null | undefined): void {
+  if (process.env.NODE_ENV !== "test" && process.env.GUTO_DISABLE_REDIS_FOR_TESTS !== "1") {
+    throw new Error("Push Redis test override is only available in tests.");
+  }
+  redisClientOverrideForTests = client;
+}
+
+/**
+ * Test-only teardown: closes the lazily-created shared Redis client and
+ * clears the module cache. Open sockets would otherwise hold the node --test
+ * event loop after the suite completes and the runner would never exit.
+ */
+export async function closePushStoreRedisForTests(): Promise<void> {
+  const client = redisClient as (RedisClient & { close?: () => Promise<void> }) | null;
+  redisClient = null;
+  if (client && typeof client.close === "function") {
+    try { await client.close(); } catch { /* already closed */ }
+  }
+}
+
+function normalizeStore(raw: unknown): PushStore {
+  let parsed = raw;
+  if (typeof parsed === "string") {
+    try {
+      parsed = JSON.parse(parsed);
+    } catch {
+      return { subscriptions: [] };
+    }
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return { subscriptions: [] };
+  }
+  const subscriptions = (parsed as { subscriptions?: unknown }).subscriptions;
+  return {
+    subscriptions: Array.isArray(subscriptions)
+      ? subscriptions.filter((item): item is PushSubscriptionRecord =>
+          Boolean(
+            item &&
+            typeof item === "object" &&
+            typeof (item as PushSubscriptionRecord).userId === "string" &&
+            typeof (item as PushSubscriptionRecord).endpoint === "string"
+          )
+        )
+      : [],
+  };
+}
+
+function ensureStoreFile(): void {
+  if (!fs.existsSync(PUSH_STORE_PATH)) {
+    fs.mkdirSync(path.dirname(PUSH_STORE_PATH), { recursive: true });
+    fs.writeFileSync(PUSH_STORE_PATH, JSON.stringify({ subscriptions: [] }, null, 2));
+  }
+}
+
+function readLocalStore(): PushStore {
+  ensureStoreFile();
+  try {
+    return normalizeStore(JSON.parse(fs.readFileSync(PUSH_STORE_PATH, "utf-8")));
+  } catch {
+    return { subscriptions: [] };
+  }
+}
+
+function writeLocalStore(store: PushStore): void {
+  ensureStoreFile();
+  fs.writeFileSync(PUSH_STORE_PATH, JSON.stringify(store, null, 2));
+}
+
+async function acquireRedisLock(redis: RedisClient) {
+  return acquireRenewingRedisLease(redis, REDIS_LOCK_KEY, {
+    ttlMs: REDIS_LOCK_TTL_MS,
+    waitMs: REDIS_LOCK_WAIT_MS,
+  });
+}
+
+async function readStore(): Promise<PushStore> {
+  const redis = getRedisClient();
+  if (!redis) return readLocalStore();
+  const raw = await redis.get(REDIS_KEY);
+  return normalizeStore(raw);
+}
+
+async function mutateStore<T>(mutate: (store: PushStore) => T): Promise<T> {
+  const redis = getRedisClient();
+  if (redis) {
+    const lease = await acquireRedisLock(redis);
+    try {
+      const store = normalizeStore(await redis.get(REDIS_KEY));
+      const result = mutate(store);
+      const committed = await commitRedisValueIfLeaseOwned(
+        redis,
+        REDIS_LOCK_KEY,
+        lease.token,
+        REDIS_KEY,
+        store,
+      );
+      if (!committed) throw new Error("Redis push-store lease was lost before commit.");
+      return result;
+    } finally {
+      await lease.release();
+    }
+  }
+
+  let result!: T;
+  const operation = localWriteChain.then(() => {
+    const store = readLocalStore();
+    result = mutate(store);
+    writeLocalStore(store);
+  });
+  localWriteChain = operation.catch(() => {});
+  await operation;
+  return result;
+}
+
+/**
+ * Endpoint é a chave única. Se o navegador trocar de usuário, a assinatura
+ * passa a pertencer ao login mais recente sem duplicar o mesmo dispositivo.
+ */
+export async function upsertSubscription(
+  record: Omit<PushSubscriptionRecord, "createdAt" | "updatedAt">
+): Promise<PushSubscriptionRecord> {
+  return mutateStore((store) => {
+    const now = new Date().toISOString();
+    const existing = store.subscriptions.find((item) => item.endpoint === record.endpoint);
+    if (existing) {
+      Object.assign(existing, record, { updatedAt: now });
+      return { ...existing, keys: { ...existing.keys } };
+    }
+    const created: PushSubscriptionRecord = {
+      ...record,
+      keys: { ...record.keys },
+      createdAt: now,
+      updatedAt: now,
+    };
+    store.subscriptions.push(created);
+    return { ...created, keys: { ...created.keys } };
+  });
+}
+
+export async function getSubscriptionsByUser(userId: string): Promise<PushSubscriptionRecord[]> {
+  return (await readStore()).subscriptions
+    .filter((item) => item.userId === userId)
+    .map((item) => ({ ...item, keys: { ...item.keys } }));
+}
+
+export async function getAllSubscriptions(): Promise<PushSubscriptionRecord[]> {
+  return (await readStore()).subscriptions.map((item) => ({ ...item, keys: { ...item.keys } }));
+}
+
+export async function deleteSubscriptionByEndpoint(endpoint: string): Promise<boolean> {
+  return mutateStore((store) => {
+    const before = store.subscriptions.length;
+    store.subscriptions = store.subscriptions.filter((item) => item.endpoint !== endpoint);
+    return store.subscriptions.length !== before;
+  });
+}
+
+/**
+ * User-facing unsubscribe. An authenticated user may remove only an endpoint
+ * that currently belongs to that same user. Delivery cleanup keeps using the
+ * endpoint-only variant because it acts on a provider-confirmed invalid token.
+ */
+export async function deleteSubscriptionForUser(
+  userId: string,
+  endpoint: string,
+): Promise<boolean> {
+  return mutateStore((store) => {
+    const before = store.subscriptions.length;
+    store.subscriptions = store.subscriptions.filter(
+      (item) => !(item.userId === userId && item.endpoint === endpoint),
+    );
+    return store.subscriptions.length !== before;
+  });
+}
+
+export async function deleteSubscriptionsByUser(userId: string): Promise<number> {
+  return mutateStore((store) => {
+    const before = store.subscriptions.length;
+    store.subscriptions = store.subscriptions.filter((item) => item.userId !== userId);
+    return before - store.subscriptions.length;
+  });
+}
+
+export async function recordSuccessfulDelivery(
+  endpoint: string,
+  slot: string,
+  sentAt = new Date()
+): Promise<void> {
+  await mutateStore((store) => {
+    const delivered = store.subscriptions.find((item) => item.endpoint === endpoint);
+    if (!delivered) return;
+    const timestamp = sentAt.toISOString();
+    for (const sub of store.subscriptions) {
+      if (sub.userId !== delivered.userId) continue;
+      sub.lastSentAt = timestamp;
+      sub.lastSentSlot = slot;
+      sub.failureCount = 0;
+      sub.lastFailedAt = undefined;
+      sub.updatedAt = timestamp;
+    }
+  });
+}
+
+export async function recordFailedDelivery(endpoint: string, failedAt = new Date()): Promise<void> {
+  await mutateStore((store) => {
+    const sub = store.subscriptions.find((item) => item.endpoint === endpoint);
+    if (!sub) return;
+    sub.lastFailedAt = failedAt.toISOString();
+    sub.failureCount = (sub.failureCount ?? 0) + 1;
+    sub.updatedAt = sub.lastFailedAt;
+  });
+}
+
+export async function writePushStoreRaw(store: PushStore): Promise<void> {
+  await mutateStore((current) => {
+    current.subscriptions = store.subscriptions.map((item) => ({
+      ...item,
+      keys: { ...item.keys },
+    }));
+  });
+}
+
+===== FIM: guto-backend/src/push-store.ts =====
+
+===== ARQUIVO ORIGINAL: guto-backend/src/v3/durable-events.ts =====
+SHA256 do original: f60ce238557b0ce7aeed974d4f1d533538f65ff67c061f6d42777443dbb8c035
+Emails omitidos: 0
+
+import { createHash } from "node:crypto";
+import { Inngest } from "inngest";
+import webpush from "web-push";
+import { config, hasPushVapidConfiguration } from "../config.js";
+import { dispatchExternalPush, evaluatePushEligibility, type PushCandidate, type PushEligibilityMemory, type PushPayload } from "../push-dispatch.js";
+import { deleteSubscriptionByEndpoint, getSubscriptionsByUser, recordFailedDelivery, recordSuccessfulDelivery } from "../push-store.js";
+import { PostgresV3AuthStore } from "./postgres-auth.js";
+import type { ActorContext, OfficialSnapshot } from "./types.js";
+import type { DecisionEnvelope } from "./contracts.js";
+import { createRelationshipMemoryStore, type RelationshipMemoryStore } from "./relationship-memory.js";
+import { PostgresOfficialStateRepository, createV3Pool } from "./postgres.js";
+import { V3ProactivityService } from "./proactivity.js";
+import { buildV3ProactivityWakeBody, evaluateV3ProactivityOpportunity, evaluateV3ProactivityWake, proactivityWakeAt } from "./proactivity-wake.js";
+import type { V3ProactiveEvent, V3ProactivitySnapshot } from "./proactivity-types.js";
+import type { RelationshipLifecycleState } from "./relationship-lifecycle.js";
+import { activePain, type PainSafetyState } from "./pain-safety.js";
+import { deterministicUuid } from "./legacy-identity.js";
+import { V3Error } from "./errors.js";
+import {
+  canonicalTelemetryIdentity,
+  captureBetaTelemetry,
+  captureProgressionTransition,
+  loadBetaTelemetryState,
+} from "./product-telemetry.js";
+
+/** Durable job names shared by every transport. Queue is transport only —
+ * rule, product and truth stay in the canonical PostgreSQL authority. */
+export const DURABLE_JOB_NAMES = {
+  relationshipMemorySync: "guto-v3-relationship-memory-sync",
+  proactivityWake: "guto-v3-proactivity-wake",
+  dailyMissionReconcile: "guto-v3-daily-mission-reconcile",
+} as const;
+
+export type RelationshipMemorySyncPayload = {
+  tenantId: string;
+  userId: string;
+  correlationId: string;
+  /** Server-captured origin. Absence is legacy generation 1, never current. */
+  duoGenerationNumber?: number;
+  consentVersion?: number;
+  facts: NonNullable<DecisionEnvelope["factsToPropose"]>;
+};
+
+export function relationshipMemorySyncKey(data: Pick<RelationshipMemorySyncPayload, "tenantId" | "userId" | "correlationId" | "duoGenerationNumber">): string {
+  const generation = data.duoGenerationNumber === undefined ? 1 : data.duoGenerationNumber;
+  if (!Number.isSafeInteger(generation) || generation < 1) throw new Error("Invalid relationship-memory origin generation");
+  return `guto-v3:relationship-memory:${data.tenantId}:${data.userId}:g${generation}:${data.correlationId}`;
+}
+
+export type ProactivityWakePayload = {
+  tenantId: string;
+  userId: string;
+  externalSubject: string;
+  role: ActorContext["role"];
+  correlationId: string;
+  eventId: string;
+  eventVersion: number;
+  consentVersion?: number;
+  wakeAt: string;
+};
+
+export type GutoV3InngestEvents = {
+  "guto/v3.relationship-memory.sync": { data: RelationshipMemorySyncPayload };
+  "guto/v3.interactions.cleanup.requested": { data: { tenantId: string; userId: string; correlationId: string } };
+  "guto/v3.proactivity.wake": { data: ProactivityWakePayload };
+};
+
+export const gutoV3Inngest = new Inngest({ id: "guto-cerebro-v3", eventKey: process.env.INNGEST_EVENT_KEY });
+
+export interface DurableEventPublisher {
+  readonly provider: "inngest" | "pgboss";
+  enqueueRelationshipMemorySync(input: {
+    actor: Pick<ActorContext, "tenantId" | "userId" | "role">;
+    correlationId: string;
+    duoGenerationNumber?: number;
+    consentVersion?: number;
+    facts: NonNullable<DecisionEnvelope["factsToPropose"]>;
+  }): Promise<void>;
+  enqueueProactivityWake(input: { actor: ActorContext; correlationId: string; event: V3ProactiveEvent; consentVersion?: number }): Promise<void>;
+}
+
+export class InngestDurableEventPublisher implements DurableEventPublisher {
+  readonly provider = "inngest" as const;
+
+  async enqueueRelationshipMemorySync(input: {
+    actor: Pick<ActorContext, "tenantId" | "userId" | "role">;
+    correlationId: string;
+    duoGenerationNumber?: number;
+    consentVersion?: number;
+    facts: NonNullable<DecisionEnvelope["factsToPropose"]>;
+  }): Promise<void> {
+    if (!process.env.INNGEST_EVENT_KEY) return;
+    await gutoV3Inngest.send({
+      id: relationshipMemorySyncKey({ ...input.actor, correlationId: input.correlationId, duoGenerationNumber: input.duoGenerationNumber }),
+      name: "guto/v3.relationship-memory.sync",
+      data: { tenantId: input.actor.tenantId, userId: input.actor.userId, correlationId: input.correlationId, facts: input.facts, duoGenerationNumber: input.duoGenerationNumber ?? 1, consentVersion: input.consentVersion },
+    });
+  }
+
+  async enqueueProactivityWake(input: { actor: ActorContext; correlationId: string; event: V3ProactiveEvent; consentVersion?: number }): Promise<void> {
+    if (!process.env.INNGEST_EVENT_KEY) return;
+    const wakeAt = proactivityWakeAt(input.event);
+    if (!wakeAt) return;
+    await gutoV3Inngest.send({
+      id: `guto-v3:proactivity-wake:${input.actor.tenantId}:${input.actor.userId}:${input.event.id}:v${input.event.version}${input.consentVersion === undefined ? "" : `:consent${input.consentVersion}`}`,
+      name: "guto/v3.proactivity.wake",
+      data: {
+        tenantId: input.actor.tenantId,
+        userId: input.actor.userId,
+        externalSubject: input.actor.externalSubject,
+        role: input.actor.role,
+        correlationId: input.correlationId,
+        eventId: input.event.id,
+        eventVersion: input.event.version,
+        consentVersion: input.consentVersion,
+        wakeAt: wakeAt.toISOString(),
+      },
+    });
+  }
+}
+
+let durableRelationshipMemory: RelationshipMemoryStore | null = null;
+
+function getDurableRelationshipMemory(): RelationshipMemoryStore {
+  durableRelationshipMemory ??= createRelationshipMemoryStore(createV3Pool());
+  return durableRelationshipMemory;
+}
+
+/** Test seam: clears memoized core-handler singletons so a fresh pool picks
+ * up the current environment. Production never calls this. */
+export function resetDurableCoreSingletonsForTests(): void {
+  durableRelationshipMemory = null;
+  wakeAuthority = null;
+  if (typeof globalThis !== "undefined") {
+    (globalThis as { __gutoV3ResetDurableSingletons?: () => void }).__gutoV3ResetDurableSingletons = undefined;
+  }
+}
+
+if (typeof globalThis !== "undefined") {
+  (globalThis as { __gutoV3ResetDurableSingletons?: () => void }).__gutoV3ResetDurableSingletons =
+    () => {
+      durableRelationshipMemory = null;
+      wakeAuthority = null;
+    };
+}
+
+/** Provider-neutral core for behavior (A): relationship-memory sync after a
+ * turn. The PostgreSQL store keeps the idempotency authority; the queue only
+ * transports the request. */
+export async function processRelationshipMemorySync(data: RelationshipMemorySyncPayload): Promise<{ synchronized: number; reason?: "stale_consent" }> {
+  const actor: ActorContext = { tenantId: data.tenantId, userId: data.userId, externalSubject: "durable-event", role: "student" };
+  try {
+    await getDurableRelationshipMemory().submit(actor, data.facts, data.correlationId, data.duoGenerationNumber, data.consentVersion ?? null);
+  } catch (error) {
+    if (error instanceof V3Error && error.code === "V3_PENDING_WORK_CONSENT_STALE") return { synchronized: 0, reason: "stale_consent" };
+    throw error;
+  }
+  return { synchronized: data.facts.length };
+}
+
+let wakeAuthority: { repository: PostgresOfficialStateRepository; auth: PostgresV3AuthStore } | null = null;
+
+function getWakeAuthority() {
+  if (!wakeAuthority) {
+    const pool = createV3Pool();
+    wakeAuthority = { repository: new PostgresOfficialStateRepository(pool), auth: new PostgresV3AuthStore(pool) };
+  }
+  return wakeAuthority;
+}
+
+function getWakeRepository(): PostgresOfficialStateRepository {
+  return getWakeAuthority().repository;
+}
+
+export async function reconcileDailyMissionsForActors(
+  repository: Pick<PostgresOfficialStateRepository, "getOrCreateDailyMission">
+    & Partial<Pick<PostgresOfficialStateRepository, "loadAppState">>,
+  actors: ActorContext[],
+): Promise<{ processed: number; failed: number }> {
+  let processed = 0;
+  let failed = 0;
+  for (const actor of actors) {
+    try {
+      const readTelemetryState = typeof repository.loadAppState === "function"
+        ? () => loadBetaTelemetryState(() => repository.loadAppState!(actor))
+        : async () => null;
+      const before = await readTelemetryState();
+      const mission = await repository.getOrCreateDailyMission(actor);
+      const after = await readTelemetryState();
+      if (before && after) {
+        const occurrenceKey =
+          before.dailyMission?.id ??
+          mission?.id ??
+          after.dailyMission?.id ??
+          `reconcile:${actor.tenantId}:${actor.userId}`;
+        await captureProgressionTransition(before, after, "daily_mission", occurrenceKey);
+      }
+      processed += 1;
+    } catch (error) {
+      failed += 1;
+      console.error(JSON.stringify({
+        event: "guto_v3_daily_mission_reconcile_failed",
+        tenantId: actor.tenantId,
+        userId: actor.userId,
+        error: error instanceof Error ? error.message : String(error),
+      }));
+    }
+  }
+  return { processed, failed };
+}
+
+let wakePushConfigured = false;
+
+function configureWakePush(): boolean {
+  if (!hasPushVapidConfiguration(config)) return false;
+  if (!wakePushConfigured) {
+    webpush.setVapidDetails(config.pushVapidSubject, config.pushVapidPublicKey, config.pushVapidPrivateKey);
+    wakePushConfigured = true;
+  }
+  return true;
+}
+
+/** Canonical delivery receipts (P0.7-a, minimal scope): one PostgreSQL row per
+ * successfully delivered subscription endpoint, written by the canonical
+ * actor-transaction pattern AFTER the external side effect resolves. A replay
+ * of "effect concluded, ack not concluded" reads these receipts first and
+ * suppresses the already-delivered endpoints instead of trusting queue
+ * redelivery. No exactly-once claim is made: a crash in the window between the
+ * provider resolving the send and the receipt insert can still duplicate one
+ * external notification — that residual is documented, not hidden. Failed
+ * sends write no receipt, so legitimate retries keep retrying. */
+export async function loadProactivityDeliveryReceiptEndpoints(input: {
+  actor: ActorContext;
+  eventId: string;
+  eventVersion: number;
+}): Promise<string[]> {
+  return getWakeRepository().loadProactivityDeliveryEndpoints(input);
+}
+
+/** Recheck one actor-owned event for each endpoint immediately before dispatch.
+ * No free text is interpreted here; missing authority suppresses delivery. */
+export async function loadV3ProactivityPushCandidate(input: {
+  actor: ActorContext;
+  subscriptionUserId: string;
+  event: V3ProactiveEvent;
+  now: Date;
+  timeZone: string;
+}, deps: {
+  loadSnapshot(actor: ActorContext, now: Date): Promise<V3ProactivitySnapshot>;
+  loadRelationshipState(actor: ActorContext): Promise<RelationshipLifecycleState | null>;
+  hasActiveAccess(externalSubject: string): Promise<boolean>;
+  loadOfficialSnapshot(actor: ActorContext): Promise<OfficialSnapshot>;
+  loadPainSafety(actor: ActorContext): Promise<PainSafetyState>;
+}): Promise<PushCandidate<PushEligibilityMemory, { body: string }>> {
+  const suppressed = (): PushCandidate<PushEligibilityMemory, { body: string }> => ({
+    memory: null, activeAccess: false, contextSuppressed: true, context: { body: "" },
+  });
+  if (input.subscriptionUserId !== input.actor.externalSubject) return suppressed();
+  const snapshot = await deps.loadSnapshot(input.actor, input.now);
+  const current = snapshot.active.find((entry) => entry.id === input.event.id);
+  if (!current || current.version !== input.event.version ||
+      evaluateV3ProactivityOpportunity(current, input.now, input.timeZone).disposition !== "ACT") return suppressed();
+  const relationshipLifecycleState = await deps.loadRelationshipState(input.actor);
+  if (!(await deps.hasActiveAccess(input.actor.externalSubject))) return suppressed();
+  // An unresolved current safety report takes precedence over a routine
+  // interruption. The next user turn can ask what matters through the one
+  // DecisionModel; the worker must stay silent.
+  const safety = await deps.loadPainSafety(input.actor);
+  if (activePain(safety).some((observation) =>
+    ["unreviewed", "persists", "red_flag"].includes(observation.status))) return suppressed();
+  const official = await deps.loadOfficialSnapshot(input.actor);
+  return {
+    // The event update itself is the actor's last known activity. A just
+    // confirmed/corrected event is not echoed back as an immediate push.
+    memory: { lastActiveAt: current.updatedAt },
+    activeAccess: true,
+    contextSuppressed: false,
+    relationshipLifecycleState,
+    context: { body: buildV3ProactivityWakeBody(current, official.profile.language, input.now, input.timeZone) },
+  };
+}
+
+/** Canonical worker-side push delivery (real web-push + receipts). Exported
+ * so transport surfaces (worker) can type the bounded delivery seam used by
+ * tests/proofs; production never injects anything. */
+export async function deliverV3ProactivityPush(actor: ActorContext, event: V3ProactiveEvent, now: Date, consentVersion?: number | null): Promise<number> {
+  if (!configureWakePush()) return 0;
+  const repository = getWakeRepository();
+  const deliveredEndpoints = await repository.loadProactivityDeliveryEndpoints({
+    actor,
+    eventId: event.id,
+    eventVersion: event.version,
+  });
+  const delivered = new Set(deliveredEndpoints);
+  const subscriptions = (await getSubscriptionsByUser(actor.externalSubject))
+    .filter((subscription) => !delivered.has(subscription.endpoint));
+  if (!subscriptions.length) return 0;
+  const timeZone = config.timeZone;
+  const dispatchId = `v3-proactivity:${event.id}:v${event.version}`;
+  const loadCurrentCandidate = (subscriptionUserId: string) => loadV3ProactivityPushCandidate(
+    { actor, subscriptionUserId, event, now: new Date(), timeZone },
+    {
+      loadSnapshot: (owner, currentTime) => new V3ProactivityService(repository).loadSnapshot(owner, currentTime),
+      loadRelationshipState: async (owner) => (await repository.evaluateRelationshipLifecycle({
+        actor: owner,
+        requestId: deterministicUuid(`guto-v3:proactivity-push:${event.id}:v${event.version}`),
+      })).state,
+      hasActiveAccess: () => getWakeAuthority().auth.hasActiveCredential(actor),
+      loadOfficialSnapshot: (owner) => repository.loadOfficialSnapshot(owner),
+      loadPainSafety: (owner) => repository.loadPainSafety(owner),
+    },
+  );
+  const result = await dispatchExternalPush<PushEligibilityMemory, { body: string }>({
+    dispatchId,
+    now,
+    timeZone,
+    subscriptions,
+    loadCandidate: loadCurrentCandidate,
+    revalidate: async (subscription, payload) => {
+      // The user may have opted out or cancelled after the original eligibility read.
+      const live = (await getSubscriptionsByUser(actor.externalSubject))
+        .find((item) => item.endpoint === subscription.endpoint && item.userId === actor.externalSubject);
+      if (!live) return { eligible: false, reason: "opted_out" };
+      const receipts = await repository.loadProactivityDeliveryEndpoints({
+        actor, eventId: event.id, eventVersion: event.version,
+      });
+      if (receipts.includes(live.endpoint)) return { eligible: false, reason: "duplicate" };
+      const freshNow = new Date();
+      const current = await loadCurrentCandidate(live.userId);
+      const check = evaluatePushEligibility({ ...current, subscription: live, now: freshNow, timeZone });
+      if (!check.eligible) return { eligible: false, reason: check.reason };
+      if (current.context.body !== payload.body) return { eligible: false, reason: "context_suppressed" };
+      return { eligible: true };
+    },
+    decide: async ({ context, slot }): Promise<PushPayload> => ({
+      title: "GUTO",
+      body: context.body,
+      tag: `guto-proactivity-${event.id}-v${event.version}-${slot}`,
+      url: `/?gutoProactivityEventId=${encodeURIComponent(event.id)}&gutoProactivityEventVersion=${event.version}`,
+    }),
+    send: async (subscription, payload) => {
+      if (consentVersion !== undefined) await repository.assertPendingWorkConsent(actor, consentVersion);
+      await webpush.sendNotification(
+        { endpoint: subscription.endpoint, keys: { p256dh: subscription.keys.p256dh, auth: subscription.keys.auth } },
+        JSON.stringify(payload),
+        { TTL: 3600, urgency: "normal" },
+      );
+      await repository.recordProactivityDelivery({
+        actor,
+        eventId: event.id,
+        eventVersion: event.version,
+        endpoint: subscription.endpoint,
+      });
+    },
+    recordSuccess: recordSuccessfulDelivery,
+    recordFailure: recordFailedDelivery,
+    deleteSubscription: deleteSubscriptionByEndpoint,
+    subjectRef: (externalSubject) => createHash("sha256").update(externalSubject).digest("hex").slice(0, 12),
+    log: (entry) => console.log(JSON.stringify({ event: "guto_v3_proactivity_push", ...entry })),
+  });
+  return result.sent;
+}
+
+/** Provider-neutral core for behavior (B): wake delivery with mandatory
+ * revalidation before push. `deliverV3ProactivityPush` is injected so tests
+ * and other transports can prove suppression/delivery without real VAPID. */
+export async function processProactivityWake(
+  data: ProactivityWakePayload,
+  deliverOverride?: typeof deliverV3ProactivityPush,
+): Promise<Awaited<ReturnType<typeof evaluateV3ProactivityWake>>> {
+  const wakeAt = new Date(data.wakeAt);
+  if (Number.isFinite(wakeAt.getTime()) && wakeAt.getTime() > Date.now()) {
+    // Deferral is transport-level in pg-boss (startAfter) and step-based in
+    // Inngest; a job arriving early here still waits out its window.
+    const remainingMs = wakeAt.getTime() - Date.now();
+    await new Promise((resolve) => setTimeout(resolve, Math.min(remainingMs, 5_000)));
+  }
+  const actor: ActorContext = { tenantId: data.tenantId, userId: data.userId, externalSubject: data.externalSubject, role: data.role };
+  const repository = getWakeRepository();
+  const proactivity = new V3ProactivityService(repository);
+  const consentVersion = data.consentVersion ?? null;
+  let outcome: Awaited<ReturnType<typeof evaluateV3ProactivityWake>>;
+  try {
+    await repository.assertPendingWorkConsent(actor, consentVersion);
+    outcome = await evaluateV3ProactivityWake(
+    { actor, eventId: data.eventId, expectedVersion: data.eventVersion },
+    {
+      loadSnapshot: (owner, now) => proactivity.loadSnapshot(owner, now),
+      loadRelationshipState: async (owner) => (await repository.evaluateRelationshipLifecycle({
+        actor: owner,
+        requestId: deterministicUuid(`guto-v3:proactivity-wake:${data.correlationId}:${data.eventId}:v${data.eventVersion}`),
+      })).state,
+      hasActiveAccess: () => getWakeAuthority().auth.hasActiveCredential(actor),
+      deliver: async (owner, event, now) => {
+        await repository.assertPendingWorkConsent(owner, consentVersion);
+        return (deliverOverride ?? deliverV3ProactivityPush)(owner, event, now, consentVersion);
+      },
+    },
+    new Date(),
+    );
+  } catch (error) {
+    if (error instanceof V3Error && error.code === "V3_PENDING_WORK_CONSENT_STALE") {
+      return { status: "suppressed", reason: "stale_consent", eventId: data.eventId, eventVersion: data.eventVersion };
+    }
+    throw error;
+  }
+  if (outcome.status === "delivered") {
+    const state = await loadBetaTelemetryState(() => repository.loadAppState(actor));
+    const duoId = state ? canonicalTelemetryIdentity(state) : null;
+    if (duoId) {
+      await captureBetaTelemetry({
+        duoId,
+        event: "proactivity_delivered",
+        dedupeKey: `${data.eventId}:v${data.eventVersion}`,
+        properties: { source: "durable_push", eventVersion: data.eventVersion },
+      });
+    }
+  }
+  return outcome;
+}
+
+/** Provider-neutral core for behavior (C): daily-mission reconciliation. Actor
+ * list always comes from the canonical PostgreSQL authority, never the queue. */
+export async function processDailyMissionReconcile(): Promise<{ actors: number; processed: number; failed: number }> {
+  const repository = getWakeRepository();
+  const actors = await repository.listDailyMissionSchedulerActors();
+  return {
+    actors: actors.length,
+    ...(await reconcileDailyMissionsForActors(repository, actors)),
+  };
+}
+
+export const syncRelationshipMemory = gutoV3Inngest.createFunction(
+  // Producer event IDs include origin generation. Consumer effects remain
+  // idempotent in PostgreSQL, including old events and transport redelivery.
+  { id: "guto-v3-sync-relationship-memory", retries: 3, idempotency: "event.id", triggers: [{ event: "guto/v3.relationship-memory.sync" }] },
+  async ({ event, step }) => step.run("sync-relationship-memory", async () => {
+    const data = event.data as RelationshipMemorySyncPayload;
+    return processRelationshipMemorySync(data);
+  }),
+);
+
+export const wakeV3Proactivity = gutoV3Inngest.createFunction(
+  {
+    id: "guto-v3-proactivity-wake",
+    retries: 3,
+    idempotency: "event.data.tenantId + ':' + event.data.userId + ':' + event.data.eventId + ':' + event.data.eventVersion + (event.data.consentVersion == null ? '' : ':consent' + event.data.consentVersion)",
+    triggers: [{ event: "guto/v3.proactivity.wake" }],
+  },
+  async ({ event, step }) => {
+    const data = event.data as ProactivityWakePayload;
+    const wakeAt = new Date(data.wakeAt);
+    if (Number.isFinite(wakeAt.getTime()) && wakeAt.getTime() > Date.now()) {
+      await step.sleepUntil("wait-for-proactivity-window", wakeAt);
+    }
+    return step.run("revalidate-and-deliver-proactivity", async () => processProactivityWake(data));
+  },
+);
+
+export const reconcileV3DailyMissions = gutoV3Inngest.createFunction(
+  {
+    id: "guto-v3-daily-mission-cutoff-reconcile",
+    retries: 3,
+    concurrency: 1,
+    // Current IANA UTC offsets are aligned to 15-minute boundaries. Running on
+    // the quarter-hour lets every user's local 04:00 cutoff be reconciled at
+    // the boundary without requiring the app to be open.
+    triggers: [{ cron: "*/15 * * * *" }],
+  },
+  async ({ step }) => step.run("reconcile-daily-missions", async () => processDailyMissionReconcile()),
+);
+
+export const gutoV3InngestFunctions = [syncRelationshipMemory, wakeV3Proactivity, reconcileV3DailyMissions];
+
+===== FIM: guto-backend/src/v3/durable-events.ts =====
+
+===== ARQUIVO ORIGINAL: guto-backend/src/v3/event-consequences.ts =====
+SHA256 do original: 8835963a8e4edc412261714cd0fa25ad98da61b4f403c4e920b36eec32a23a22
+Emails omitidos: 0
+
+import type { PoolClient } from "pg";
+import type { ActorContext } from "./types.js";
+import type { SessionExecutionState } from "./session-execution.js";
+import { V3Error } from "./errors.js";
+
+/** Server-owned subscriptions. Additional consumers share the source event,
+ * never infer validation/merit from another consumer's UI or derived state.
+ * Self-report completion is NOT a validated-presence event for future Arena.
+ */
+export const EVENT_CONSUMERS = [
+  { eventType: "workout.validation_completed", consumer: "workout.completion_memory.v1", blocksDecisions: true },
+] as const;
+
+export interface ConsequenceStatus { status: "ready" | "pending"; pending: number; criticalPending: number; processed: number }
+export type ActorTransaction = <T>(actor: ActorContext, work: (client: PoolClient) => Promise<T>) => Promise<T>;
+
+export async function enqueueConsequences(client: PoolClient, actor: ActorContext, eventId: string, eventType: string): Promise<void> {
+  for (const subscription of EVENT_CONSUMERS.filter(entry => entry.eventType === eventType)) {
+    await client.query(`INSERT INTO guto_v3.event_consequences (source_event_id,tenant_id,user_id,consumer,blocks_decisions)
+      VALUES ($1::uuid,$2,$3,$4,$5) ON CONFLICT (source_event_id,consumer) DO NOTHING`,
+    [eventId, actor.tenantId, actor.userId, subscription.consumer, subscription.blocksDecisions]);
+  }
+}
+
+/** The effect and its acknowledgement commit together. Savepoints retain a
+ * failed obligation without losing successful independent consequences.
+ * Normal actor reads are the backstop; no Redis/provider availability needed.
+ */
+export async function reconcileConsequences(actor: ActorContext, transaction: ActorTransaction,
+  readExecution: (client: PoolClient, actor: ActorContext, sessionId: string) => Promise<SessionExecutionState>): Promise<ConsequenceStatus> {
+  return transaction(actor, async client => {
+    // Includes older committed events and a lost wake-up. Source ownership is
+    // checked both here and by the composite FK/RLS, not supplied by a client.
+    for (const subscription of EVENT_CONSUMERS) {
+      await client.query(`INSERT INTO guto_v3.event_consequences (source_event_id,tenant_id,user_id,consumer,created_at,blocks_decisions)
+        SELECT event_id,tenant_id,user_id,$4,created_at,$5 FROM guto_v3.guto_events
+        WHERE tenant_id=$1 AND user_id=$2 AND event_type=$3
+        ON CONFLICT (source_event_id,consumer) DO NOTHING`,
+      [actor.tenantId, actor.userId, subscription.eventType, subscription.consumer, subscription.blocksDecisions]);
+    }
+    const jobs = await client.query(`SELECT c.source_event_id,c.consumer,e.event_type,e.request_id,e.payload,e.created_at
+      FROM guto_v3.event_consequences c JOIN guto_v3.guto_events e
+        ON e.event_id=c.source_event_id AND e.tenant_id=c.tenant_id AND e.user_id=c.user_id
+      WHERE c.tenant_id=$1 AND c.user_id=$2 AND c.status='pending'
+      ORDER BY c.blocks_decisions DESC,e.sequence_id,c.consumer LIMIT 20 FOR UPDATE OF c SKIP LOCKED`, [actor.tenantId, actor.userId]);
+    let processed = 0;
+    for (const event of jobs.rows) {
+      await client.query("SAVEPOINT consequence_effect");
+      try {
+        if (event.consumer === "workout.completion_memory.v1" && event.event_type === "workout.beta1_session_completed") {
+          // Legacy self-report obligation predates REAL_VALIDATION. It is now a
+          // deliberate no-op so old preview data cannot block future decisions.
+          await client.query(`UPDATE guto_v3.event_consequences SET status='processed',processed_at=now(),attempts=attempts+1,last_error_code='SUPERSEDED_BY_REAL_VALIDATION'
+            WHERE source_event_id=$1 AND consumer=$2`, [event.source_event_id, event.consumer]);
+          await client.query("RELEASE SAVEPOINT consequence_effect");
+          processed += 1;
+          continue;
+        }
+        if (event.consumer !== "workout.completion_memory.v1" || event.event_type !== "workout.validation_completed") {
+          throw new V3Error("V3_CONSEQUENCE_CONSUMER_UNKNOWN", "Consequência ainda não processada.", 503);
+        }
+        const sessionId = event.payload.workoutSessionId;
+        const execution = await readExecution(client, actor, sessionId);
+        if (execution.status !== "completed") throw new V3Error("V3_CONSEQUENCE_SOURCE_INVALID", "Evento sem conclusão confirmada.", 503);
+        const decisions = await client.query(`SELECT d.id,d.exercise_id,d.decision,d.reason_code,d.context_snapshot
+          FROM guto_v3.workout_evolution_decisions d JOIN guto_v3.workout_session_exercises x
+            ON x.id=d.source_session_exercise_id AND x.tenant_id=d.tenant_id AND x.user_id=d.user_id
+          WHERE d.tenant_id=$1 AND d.user_id=$2 AND x.session_id=$3::uuid ORDER BY x.created_at,d.id`,
+        [actor.tenantId, actor.userId, sessionId]);
+        const value = {
+          kind: "historical_workout_execution", evidenceType: "OBSERVED", sourceSessionId: sessionId,
+          sourceEventId: event.source_event_id, occurredAt: new Date(event.created_at).toISOString(),
+          coverage: execution.coverage,
+          // Historical occurrence, never a permanent physical limitation or
+          // a diagnosis/body region inferred from an exercise identifier.
+          executions: execution.exercises.map(({ sessionExerciseId, exerciseId, sets, difficultyLabel, pain, completed }) =>
+            ({ sessionExerciseId, exerciseId, sets, difficultyLabel, painOccurred: pain, completed })),
+          progression: decisions.rows.map(row => ({ decisionId: row.id, exerciseId: row.exercise_id,
+            decision: row.decision, reasonCode: row.reason_code, evidence: row.context_snapshot.progressionEvidence })),
+        };
+        const memory = await client.query(`INSERT INTO guto_v3.user_memories
+          (tenant_id,user_id,category,key,value,status,confidence,source_type,source_request_id,source_event_id,created_at,updated_at,last_confirmed_at)
+          VALUES ($1,$2,'TRAINING_LEARNINGS',$3,$4::jsonb,'ACTIVE','derived','workout_execution',$5,$6::uuid,$7,$7,$7)
+          RETURNING id`, [actor.tenantId, actor.userId, `session_${sessionId}`, JSON.stringify(value), event.request_id, event.source_event_id, event.created_at]);
+        await client.query(`INSERT INTO guto_v3.user_memories_history
+          (id,tenant_id,user_id,category,key,value,status,confidence,source_type,source_request_id,source_event_id,version,created_at,updated_at,last_confirmed_at,supersedes_id)
+          SELECT id,tenant_id,user_id,category,key,value,status,confidence,source_type,source_request_id,source_event_id,version,created_at,updated_at,last_confirmed_at,supersedes_id
+          FROM guto_v3.user_memories WHERE id=$1`, [memory.rows[0].id]);
+        await client.query("UPDATE guto_v3.users SET version=version+1 WHERE tenant_id=$1 AND id=$2", [actor.tenantId, actor.userId]);
+        await client.query(`UPDATE guto_v3.event_consequences SET status='processed',processed_at=now(),attempts=attempts+1,last_error_code=NULL
+          WHERE source_event_id=$1 AND consumer=$2`, [event.source_event_id, event.consumer]);
+        await client.query("RELEASE SAVEPOINT consequence_effect");
+        processed += 1;
+      } catch (error) {
+        await client.query("ROLLBACK TO SAVEPOINT consequence_effect");
+        await client.query(`UPDATE guto_v3.event_consequences SET attempts=attempts+1,last_error_code=$3
+          WHERE source_event_id=$1 AND consumer=$2`,
+        [event.source_event_id, event.consumer, error instanceof V3Error ? error.code : "V3_CONSEQUENCE_PROCESSING_FAILED"]);
+        await client.query("RELEASE SAVEPOINT consequence_effect");
+      }
+    }
+    const remaining = await client.query(`SELECT count(*)::int AS count, count(*) FILTER (WHERE blocks_decisions)::int AS critical FROM guto_v3.event_consequences
+      WHERE tenant_id=$1 AND user_id=$2 AND status='pending'`, [actor.tenantId, actor.userId]);
+    const pending = Number(remaining.rows[0].count);
+    return { status: pending ? "pending" : "ready", pending, criticalPending: Number(remaining.rows[0].critical), processed };
+  });
+}
+
+===== FIM: guto-backend/src/v3/event-consequences.ts =====
+
+===== ARQUIVO ORIGINAL: guto-backend/src/v3/official-day.ts =====
+SHA256 do original: f053b4e204caa96e2fa1de09bef9d8779aeb9439dfdbfc4d91190611f48aaa1b
+Emails omitidos: 0
+
+/** Stable official day identity shared by persistence and service boundaries.
+ * A locale's display format is not an identifier; use explicit calendar parts. */
+export function officialDayKey(now: Date, timeZone = process.env.GUTO_TIME_ZONE || "Europe/Rome"): string {
+  const parts = new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(now);
+  const part = (type: string) => parts.find(value => value.type === type)!.value;
+  return `${part("year")}-${part("month")}-${part("day")}`;
+}
+
+/** Mission/XP day. Before the local 04:00 cutoff, activity still belongs to
+ * the previous operational day. Calendar/proactivity semantics keep using
+ * officialDayKey; only consequence-bearing daily missions use this identity. */
+export function operationalDayKey(
+  now: Date,
+  timeZone = process.env.GUTO_TIME_ZONE || "Europe/Rome",
+  cutoffHour = 4,
+): string {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(now);
+  const value = (type: string) => parts.find((part) => part.type === type)!.value;
+  const year = Number(value("year"));
+  const month = Number(value("month"));
+  const day = Number(value("day"));
+  const hour = Number(value("hour"));
+  const utcDate = Date.UTC(year, month - 1, day - (hour < cutoffHour ? 1 : 0));
+  return new Date(utcDate).toISOString().slice(0, 10);
+}
+
+===== FIM: guto-backend/src/v3/official-day.ts =====
+
+===== ARQUIVO ORIGINAL: guto-backend/src/v3/pgboss-publisher.ts =====
+SHA256 do original: 76afce8779f3974f438454b8e0971a2a67d753b39a40f18783287b172700df1b
+Emails omitidos: 0
+
+/**
+ * P0.7-a — pg-boss durable publisher behind the DurableEventPublisher
+ * frontier. Sends deterministic-key jobs against the SINGLE canonical queue
+ * definition (transport module); business rules stay in the provider-neutral
+ * core handlers (durable-events.ts). No silent fallback: enqueue failures
+ * surface to the caller exactly like the Inngest publisher's.
+ */
+import type { PgBoss } from "pg-boss";
+import type { ActorContext } from "./types.js";
+import type { DecisionEnvelope } from "./contracts.js";
+import type { V3ProactiveEvent } from "./proactivity-types.js";
+import { proactivityWakeAt } from "./proactivity-wake.js";
+import {
+  DURABLE_JOB_NAMES,
+  relationshipMemorySyncKey,
+  type DurableEventPublisher,
+  type ProactivityWakePayload,
+  type RelationshipMemorySyncPayload,
+} from "./durable-events.js";
+import { createPgbossForRuntime, ensureCanonicalQueue, DURABLE_QUEUES } from "./pgboss-transport.js";
+
+let sharedRuntimePgboss: PgBoss | null = null;
+let sharedRuntimePgbossStarted = false;
+
+/** Shared runtime pg-boss instance for the selected provider=pgboss path
+ * (publisher in the API process and/or the dedicated worker process). The
+ * instance is started once before first use — pg-boss refuses SQL before
+ * open() and the publisher may be the first consumer in the process. */
+export async function getStartedRuntimePgboss(): Promise<PgBoss> {
+  sharedRuntimePgboss ??= createPgbossForRuntime();
+  if (!sharedRuntimePgbossStarted) {
+    await sharedRuntimePgboss.start();
+    sharedRuntimePgbossStarted = true;
+  }
+  return sharedRuntimePgboss;
+}
+
+export function getSharedRuntimePgboss(): PgBoss {
+  sharedRuntimePgboss ??= createPgbossForRuntime();
+  return sharedRuntimePgboss;
+}
+
+export async function closeSharedRuntimePgboss(): Promise<void> {
+  if (!sharedRuntimePgboss) return;
+  const boss = sharedRuntimePgboss;
+  sharedRuntimePgboss = null;
+  sharedRuntimePgbossStarted = false;
+  await boss.stop().catch(() => undefined);
+}
+
+export class PgbossDurableEventPublisher implements DurableEventPublisher {
+  readonly provider = "pgboss" as const;
+
+  constructor(private readonly boss?: PgBoss) {}
+
+  private async instance(): Promise<PgBoss> {
+    return this.boss ?? getStartedRuntimePgboss();
+  }
+
+  async enqueueRelationshipMemorySync(input: {
+    actor: Pick<ActorContext, "tenantId" | "userId" | "role">;
+    correlationId: string;
+    duoGenerationNumber?: number;
+    consentVersion?: number;
+    facts: NonNullable<DecisionEnvelope["factsToPropose"]>;
+  }): Promise<void> {
+    const payload: RelationshipMemorySyncPayload = {
+      tenantId: input.actor.tenantId,
+      userId: input.actor.userId,
+      correlationId: input.correlationId,
+      duoGenerationNumber: input.duoGenerationNumber === undefined ? 1 : input.duoGenerationNumber,
+      consentVersion: input.consentVersion,
+      facts: input.facts,
+    };
+    await this.sendJob(DURABLE_JOB_NAMES.relationshipMemorySync, payload, {
+      // Deterministic dedupe key, same composition as the Inngest event id.
+      singletonKey: relationshipMemorySyncKey(payload),
+    });
+  }
+
+  async enqueueProactivityWake(input: { actor: ActorContext; correlationId: string; event: V3ProactiveEvent; consentVersion?: number }): Promise<void> {
+    const wakeAt = proactivityWakeAt(input.event);
+    if (!wakeAt) return;
+    const payload: ProactivityWakePayload = {
+      tenantId: input.actor.tenantId,
+      userId: input.actor.userId,
+      externalSubject: input.actor.externalSubject,
+      role: input.actor.role,
+      correlationId: input.correlationId,
+      eventId: input.event.id,
+      eventVersion: input.event.version,
+      consentVersion: input.consentVersion,
+      wakeAt: wakeAt.toISOString(),
+    };
+    await this.sendJob(DURABLE_JOB_NAMES.proactivityWake, payload, {
+      singletonKey: `guto-v3:proactivity-wake:${input.actor.tenantId}:${input.actor.userId}:${input.event.id}:v${input.event.version}${input.consentVersion === undefined ? "" : `:consent${input.consentVersion}`}`,
+      // Transport-level deferral replaces Inngest step.sleepUntil: the job is
+      // durable from creation and survives process death (proven by tests).
+      startAfter: wakeAt,
+    });
+  }
+
+  /** Proof hook for causal tests (worker-first dedupe): sends on the same
+   * canonical queue via the same publisher transport. Production code never
+   * calls this directly — enqueue* methods compose payloads and keys. */
+  async instanceSendForProof(queue: string, data: RelationshipMemorySyncPayload | ProactivityWakePayload, singletonKey: string): Promise<string | null> {
+    const boss = await this.instance();
+    return boss.send(queue, data, { singletonKey, retryLimit: DURABLE_QUEUES.relationshipMemorySync.retryLimit });
+  }
+
+  private async sendJob(
+    name: string,
+    data: RelationshipMemorySyncPayload | ProactivityWakePayload,
+    options: { singletonKey: string; startAfter?: Date },
+  ): Promise<void> {
+    const boss = await this.instance();
+    const canonical = name === DURABLE_JOB_NAMES.proactivityWake ? DURABLE_QUEUES.proactivityWake : DURABLE_QUEUES.relationshipMemorySync;
+    // stately policy: at most 1 queued AND 1 active job per singletonKey, so a
+    // duplicate enqueue while one is pending resolves null (idempotent skip).
+    // Consumer idempotency remains the canonical effect authority.
+    await ensureCanonicalQueue(boss, name === DURABLE_QUEUES.proactivityWake.queue ? "proactivityWake" : "relationshipMemorySync");
+    await boss.send(canonical.queue, data, {
+      singletonKey: options.singletonKey,
+      retryLimit: canonical.retryLimit,
+      ...(options.startAfter ? { startAfter: options.startAfter } : {}),
+    });
+  }
+}
+
+===== FIM: guto-backend/src/v3/pgboss-publisher.ts =====
+
+===== ARQUIVO ORIGINAL: guto-backend/src/v3/pgboss-transport.ts =====
+SHA256 do original: a42d222c3321af7e15d48ceb96aa502baccc9480687fe51ad4036ecdfd7afe6f
+Emails omitidos: 0
+
+/**
+ * P0.7-a — pg-boss durable-jobs transport (transport only, never authority).
+ *
+ * Fixed pg-boss version is installed/managed by package.json. The runtime role
+ * NEVER receives CREATE/CREATEDB/CREATEROLE/BYPASSRLS: schema installation and
+ * migration follow the admin path (scripts/install-pgboss-schema.ts →
+ * scripts/run-pgboss-install.ts) and the runtime starts with migrate:false,
+ * exactly as required for a restricted DSN operating jobs.
+ *
+ * Publisher/worker/lifecycle are deliberately split: this module only builds
+ * transport instances, exposes provider-neutral health probes and the single
+ * canonical queue definition. It must never import product rule modules.
+ */
+import { PgBoss } from "pg-boss";
+import { privatePreviewTls } from "./private-preview-runtime.js";
+
+/** Must match the exact pinned dependency in package.json (no caret). */
+export const PG_BOSS_PINNED_VERSION = "12.35.0";
+
+/** Dedicated PostgreSQL schema for pg-boss internal storage. Created and
+ * granted by the admin installer, never by the runtime.
+ *
+ * SINGLE SCHEMA POLICY (P0.7-a correction-2): the schema is the FIXED
+ * canonical "pgboss", baked into migrations 0034/0035 (the transport surface,
+ * granted through the admin path) and into the admin installer. There is
+ * deliberately NO environment knob: a configurable schema name would let an
+ * operator produce an install where the code talks to a schema the migrations
+ * never built. Renaming the transport schema is an intentional code+migration
+ * change, never a deployment toggle. */
+export const PG_BOSS_SCHEMA = "pgboss";
+
+export type DurableJobsProviderName = "inngest" | "pgboss";
+
+/** P0.7-b CANONICAL CUTOVER: pg-boss is the default durable transport of the
+ * beta. ABSENCE of GUTO_DURABLE_JOBS_PROVIDER selects pgboss; "inngest" is
+ * only the explicit legacy rollback mode and must still work with its own
+ * keys (rollback helper below). An invalid value still throws — no silent
+ * fallback between providers, ever. */
+export const DURABLE_JOBS_DEFAULT_PROVIDER: DurableJobsProviderName = "pgboss";
+
+export function readDurableJobsProviderFromEnvironment(env: Partial<NodeJS.ProcessEnv> = process.env): DurableJobsProviderName {
+  const raw = (env.GUTO_DURABLE_JOBS_PROVIDER || "").trim().toLowerCase();
+  if (!raw) return DURABLE_JOBS_DEFAULT_PROVIDER;
+  if (raw === "inngest" || raw === "pgboss") return raw;
+  throw new Error(`GUTO_DURABLE_JOBS_PROVIDER inválido: "${raw}". Use exatamente "inngest" ou "pgboss" (sem fallback silencioso).`);
+}
+
+/** Explicit legacy-rollback contract (P0.7-b): selecting Inngest is only a
+ * valid runtime configuration when the provider's OWN keys are present. The
+ * cutover default (pgboss) never reads or requires these. Without the keys
+ * this throws — the rollback is explicit or it does not happen. */
+export function assertInngestRollbackConfigured(env: Partial<NodeJS.ProcessEnv> = process.env): void {
+  const provider = readDurableJobsProviderFromEnvironment(env);
+  if (provider !== "inngest") return;
+  if (!env.INNGEST_EVENT_KEY || !env.INNGEST_SIGNING_KEY) {
+    throw new Error(
+      "GUTO_DURABLE_JOBS_PROVIDER=inngest é rollback explícito e exige INNGEST_EVENT_KEY e INNGEST_SIGNING_KEY próprias. " +
+      "Sem as keys do provider legado o rollback não existe: remova a variável para voltar ao default pg-boss.",
+    );
+  }
+}
+
+/** Shared queue/worker options. retries=3 preserves the Inngest parity. */
+export const DURABLE_JOB_RETRIES = 3;
+
+export interface PgbossRuntimeOptions {
+  connectionString?: string;
+  /** Test escape hatch only (bounded pool). Never set in production. */
+  max?: number;
+  /** Worker processes keep supervise+schedule ON so cron jobs are evaluated;
+   * publisher-only API processes keep them OFF (default). */
+  supervise?: boolean;
+}
+
+/** SINGLE canonical queue definition shared by publisher AND worker. In
+ * pg-boss 12.35.0 createQueue() never updates an existing policy (ON CONFLICT
+ * DO NOTHING), so whoever starts first freezes it — one definition is the only
+ * way both orders (worker-first / publisher-first) produce identical
+ * behavior. Job-name constants stay in durable-events (product naming);
+ * transport owns transport configuration. */
+export const DURABLE_QUEUES: Readonly<Record<"relationshipMemorySync" | "proactivityWake" | "dailyMission" | "arenaTeamReconcile", {
+  queue: string;
+  policy: "stately" | "singleton";
+  retryLimit: number;
+  retryDelay: number;
+}>> = Object.freeze({
+  relationshipMemorySync: { queue: "guto-v3-relationship-memory-sync", policy: "stately", retryLimit: DURABLE_JOB_RETRIES, retryDelay: 30 },
+  proactivityWake: { queue: "guto-v3-proactivity-wake", policy: "stately", retryLimit: DURABLE_JOB_RETRIES, retryDelay: 30 },
+  dailyMission: { queue: "guto-v3-daily-mission-reconcile-queue", policy: "singleton", retryLimit: DURABLE_JOB_RETRIES, retryDelay: 60 },
+  arenaTeamReconcile: { queue: "guto-v3-arena-team-reconcile-queue", policy: "singleton", retryLimit: DURABLE_JOB_RETRIES, retryDelay: 60 },
+});
+
+/** Create-if-missing with the CANONICAL policy. Safe to call from both the
+ * publisher and the worker in any order: when the queue already exists the
+ * canonical definition is verified against the stored row instead of trusted. */
+export async function ensureCanonicalQueue(boss: PgBoss, name: keyof typeof DURABLE_QUEUES): Promise<void> {
+  const canonical = DURABLE_QUEUES[name];
+  await boss.createQueue(canonical.queue, {
+    policy: canonical.policy,
+    retryLimit: canonical.retryLimit,
+    retryDelay: canonical.retryDelay,
+  }).catch((error: unknown) => {
+    // Concurrent creation races are safe: the canonical definition wins.
+    if (!(error instanceof Error && /already exists/i.test(error.message))) throw error;
+  });
+  const stored = await boss.getQueue(canonical.queue);
+  if (!stored || stored.policy !== canonical.policy ||
+      stored.retryLimit !== canonical.retryLimit || stored.retryDelay !== canonical.retryDelay) {
+    throw new Error(
+      `pg-boss queue ${canonical.queue} drifted from the canonical policy/retry contract ` +
+      `(stored=${stored?.policy ?? "missing"}, retries=${stored?.retryLimit ?? "missing"}, delay=${stored?.retryDelay ?? "missing"}; ` +
+      `expected=${canonical.policy}, retries=${canonical.retryLimit}, delay=${canonical.retryDelay}). ` +
+      "Fix the queue via the admin path; refusing to run with a mismatched transport contract.",
+    );
+  }
+}
+
+function readConnectionString(): string {
+  const connectionString = process.env.DATABASE_URL || "";
+  if (!connectionString.trim()) {
+    throw new Error("pg-boss publisher requires DATABASE_URL (the restricted runtime DSN).");
+  }
+  // Mirror the canonical V3 pool SSL policy: local/plain DSNs stay cleartext,
+  // managed providers keep SSL. Prevents "plain postgres:// + forced SSL"
+  // connection drift between the queue transport and the canonical pool.
+  const sslDisabled = /localhost|127\.0\.0\.1/.test(connectionString)
+    || process.env.GUTO_V3_PG_SSL === "disable";
+  return sslDisabled
+    ? `${connectionString}${connectionString.includes("?") ? "&" : "?"}sslmode=disable`
+    : connectionString;
+}
+
+/** Builds the runtime-side pg-boss instance. Migration and schema creation are
+ * ALWAYS disabled here: the schema must already exist through the admin path.
+ * SINGLE SCHEMA POLICY (correction-3 hardening): the schema is the fixed
+ * canonical PG_BOSS_SCHEMA with NO per-call override — every instance in the
+ * process talks to the exact schema migrations 0034/0035 build. */
+export function createPgbossForRuntime(options: PgbossRuntimeOptions = {}): PgBoss {
+  const connectionString = options.connectionString ?? readConnectionString();
+  const ssl = privatePreviewTls(connectionString);
+  return new PgBoss({
+    connectionString,
+    ...(ssl ? { ssl } : {}),
+    schema: PG_BOSS_SCHEMA,
+    migrate: false,
+    createSchema: false,
+    supervise: options.supervise ?? false,
+    schedule: options.supervise ?? false,
+    ...(ssl ? { max: Math.min(options.max ?? 2, 2) } : options.max ? { max: options.max } : {}),
+  });
+}
+
+export interface DurableJobsHealth {
+  ok: boolean;
+  provider: DurableJobsProviderName;
+  configured: boolean;
+  /** Schema reachable and operational for the restricted runtime role. */
+  operational: boolean;
+  /** Dedicated worker process provably alive at this instant. */
+  workerOperational?: boolean;
+  schema?: string;
+  reason?: string;
+  /** Raw transport probe error, surfaced for observability. */
+  transportReason?: string;
+}
+
+/** Worker liveness (P0.7-a Blocker 5, correction-3 semantics): every worker
+ * replica heartbeats the SAME canonical row every
+ * GUTO_DURABLE_JOBS_WORKER_HEARTBEAT_SECONDS (default 15) — liveness means
+ * "AT LEAST ONE worker recently alive", so N replicas share one row and no
+ * worker ever deletes it: stop() only halts the timer and lets the heartbeat
+ * expire by TTL, which keeps a surviving replica's liveness intact the moment
+ * one instance goes down (deleting the shared row would falsely mark the
+ * fleet DOWN until the next heartbeat). Any pg-boss-connected reader decides
+ * with the SAME transport rule pg-boss itself uses (now - on > seconds →
+ * stale). The row lives INSIDE the pg-boss transport schema
+ * (pgboss.worker_liveness, migration 0034) — the one schema the restricted
+ * runtime already operates — so the heartbeat needs no USAGE on the product
+ * schema guto_v3. Transport liveness signal only — never a second product
+ * authority. */
+export const WORKER_LIVENESS_ID = "guto-v3-durable-worker";
+export const WORKER_LIVENESS_TABLE = `${PG_BOSS_SCHEMA}.worker_liveness`;
+const DEFAULT_WORKER_HEARTBEAT_SECONDS = 15;
+
+export function workerHeartbeatSeconds(): number {
+  const raw = Number(process.env.GUTO_DURABLE_JOBS_WORKER_HEARTBEAT_SECONDS || DEFAULT_WORKER_HEARTBEAT_SECONDS);
+  return Number.isFinite(raw) && raw >= 5 && raw <= 300 ? Math.floor(raw) : DEFAULT_WORKER_HEARTBEAT_SECONDS;
+}
+
+export async function readWorkerLiveness(reader: (query: { text: string; values?: unknown[] }) => Promise<{ rows: Array<{ alive?: boolean }> }>): Promise<boolean> {
+  const seconds = workerHeartbeatSeconds();
+  const result = await reader({
+    text: `SELECT (heartbeat_at > now() - ($1 || ' seconds')::interval) AS alive
+             FROM ${WORKER_LIVENESS_TABLE}
+            WHERE worker_id = $2
+              AND role = 'worker'`,
+    values: [String(seconds), WORKER_LIVENESS_ID],
+  });
+  return result.rows[0]?.alive === true;
+}
+
+export interface WorkerLivenessHandle {
+  stop: () => Promise<void>;
+}
+
+/** Starts the worker-side heartbeat timer. Ownership lives with the worker
+ * process; the API/health side only READS. */
+export function startWorkerLivenessHeartbeat(executor: (query: { text: string; values?: unknown[] }) => Promise<{ rows: unknown[] }>): WorkerLivenessHandle {
+  const seconds = workerHeartbeatSeconds();
+  const upsert = () => executor({
+    text: `INSERT INTO ${WORKER_LIVENESS_TABLE} (worker_id, role, heartbeat_at)
+           VALUES ($1, 'worker', now())
+           ON CONFLICT (worker_id) DO UPDATE SET heartbeat_at = now()`,
+    values: [WORKER_LIVENESS_ID],
+  });
+  const reportFailure = (error: unknown) => {
+    console.warn(JSON.stringify({
+      event: "guto_v3_worker_liveness_heartbeat_failed",
+      error: error instanceof Error ? error.message : String(error),
+    }));
+  };
+  const timer = setInterval(() => {
+    upsert().catch(reportFailure);
+  }, Math.min(seconds, 5) * 1000);
+  timer.unref?.();
+  void upsert().catch(reportFailure);
+  return {
+    // Correction-3 (Blocker B): NEVER delete the shared liveness row. With N
+    // replicas heartbeating the same row, deleting it on one graceful stop
+    // would falsely mark the whole fleet DOWN while the others keep running.
+    // Stop only halts this replica's timer; the row expires naturally by the
+    // heartbeat TTL once the LAST replica stops.
+    stop: async () => {
+      clearInterval(timer);
+    },
+  };
+}
+
+/** Readiness probe for the pg-boss transport. Proves the schema exists and is
+ * reachable by the restricted runtime role, then reads worker liveness from
+ * the same canonical PostgreSQL. */
+export async function probePgbossHealth(instance?: PgBoss, livenessReader?: (query: { text: string; values?: unknown[] }) => Promise<{ rows: Array<{ alive?: boolean }> }>): Promise<DurableJobsHealth> {
+  const provider = "pgboss" as const;
+  if (!process.env.DATABASE_URL) {
+    return { ok: false, provider, configured: false, operational: false, workerOperational: false, reason: "missing_database_url" };
+  }
+  let owned: PgBoss | null = null;
+  let boss = instance;
+  if (!boss) {
+    try {
+      boss = owned = createPgbossForRuntime();
+      // start() with migrate:false proves the schema is operational WITHOUT
+      // any DDL: installation state must already exist via the admin path.
+      await boss.start();
+    } catch (error) {
+      if (owned) await owned.stop().catch(() => undefined);
+      return { ok: false, provider, configured: true, operational: false, workerOperational: false, schema: PG_BOSS_SCHEMA, reason: error instanceof Error ? error.message : "start_failed" };
+    }
+  }
+  try {
+    await boss.getQueue("guto-v3-health-probe");
+    let workerOperational: boolean;
+    let transportReason: string | undefined;
+    if (livenessReader) {
+      try {
+        workerOperational = await readWorkerLiveness(livenessReader);
+      } catch (error) {
+        // Missing table (admin install not run yet) is a worker-side gap, not
+        // a transport failure: degrade explicitly, keep transport status true.
+        workerOperational = false;
+        transportReason = error instanceof Error ? error.message : "liveness_unavailable";
+      }
+    } else {
+      workerOperational = false;
+      transportReason = "worker_liveness_reader_unavailable";
+    }
+    return {
+      ok: workerOperational,
+      provider,
+      configured: true,
+      operational: true,
+      workerOperational,
+      schema: PG_BOSS_SCHEMA,
+      ...(transportReason ? { transportReason } : {}),
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      provider,
+      configured: true,
+      operational: false,
+      workerOperational: false,
+      schema: PG_BOSS_SCHEMA,
+      reason: error instanceof Error ? error.message : "unavailable",
+    };
+  } finally {
+    if (owned) await owned.stop().catch(() => undefined);
+  }
+}
+
+===== FIM: guto-backend/src/v3/pgboss-transport.ts =====
+
+===== ARQUIVO ORIGINAL: guto-backend/src/v3/pgboss-worker.ts =====
+SHA256 do original: 9e7d7ec23838c19de870ca6f63d7a5e80932b085fae5cc9f371a8f4f439286f5
+Emails omitidos: 0
+
+/**
+ * P0.7-a — dedicated durable-jobs worker for persistent runtimes
+ * (Docker/Compose/Coolify). This entrypoint is the ONLY place where the
+ * pg-boss worker lifecycle is bound to core handlers. The HTTP server never
+ * becomes a hidden jobs authority: when GUTO_DURABLE_JOBS_PROVIDER=pgboss the
+ * operator runs this process alongside the API.
+ *
+ * Behaviors (A/B/C parity):
+ *  A) guto-v3-relationship-memory-sync — sync pós-turno (idempotente).
+ *  B) guto-v3-proactivity-wake — revalidação obrigatória + delivery.
+ *  C) guto-v3-daily-mission-reconcile — cron de 15 em 15 minutos, singleton
+ *     entre workers; atores sempre vindos da autoridade PostgreSQL.
+ */
+import "dotenv/config";
+import { reconcileArenaTeamsFromDurableRedis } from "./arena-reconciliation.js";
+import type { PgBoss } from "pg-boss";
+import {
+  DURABLE_JOB_NAMES,
+  deliverV3ProactivityPush,
+  processDailyMissionReconcile,
+  processProactivityWake,
+  processRelationshipMemorySync,
+  type ProactivityWakePayload,
+  type RelationshipMemorySyncPayload,
+} from "./durable-events.js";
+import {
+  createPgbossForRuntime,
+  DURABLE_QUEUES,
+  ensureCanonicalQueue,
+  readDurableJobsProviderFromEnvironment,
+  startWorkerLivenessHeartbeat,
+} from "./pgboss-transport.js";
+
+const DAILY_MISSION_CRON = process.env.GUTO_DURABLE_JOBS_DAILY_MISSION_CRON || "*/15 * * * *";
+// Recovery from Redis-committed / PG-unavailable updates: a singleton transport
+// wake, not a second team-state authority. Starts again after process restart.
+const ARENA_TEAM_RECONCILE_CRON = "* * * * *";
+
+async function ensureQueues(boss: PgBoss): Promise<void> {
+  // ONE canonical definition (transport module) — publisher and worker in any
+  // start order converge on the same policy; drift throws.
+  await ensureCanonicalQueue(boss, "relationshipMemorySync");
+  await ensureCanonicalQueue(boss, "proactivityWake");
+  await ensureCanonicalQueue(boss, "dailyMission");
+  await ensureCanonicalQueue(boss, "arenaTeamReconcile");
+}
+
+async function ensureDailyMissionSchedule(boss: PgBoss): Promise<void> {
+  await boss.schedule(DURABLE_QUEUES.dailyMission.queue, DAILY_MISSION_CRON, null);
+  await boss.schedule(DURABLE_QUEUES.arenaTeamReconcile.queue, ARENA_TEAM_RECONCILE_CRON, null);
+}
+
+/** Testable worker bootstrap: starts a fully independent PgBoss instance with
+ * supervision ON, binds canonical queues to provider-neutral core handlers,
+ * keeps the worker-liveness heartbeat and returns a handle to stop it. */
+export async function startDurableWorker(options: {
+  connectionString?: string;
+  max?: number;
+  /** Test seam replaces the entire delivery boundary, including its push
+   * dispatch/receipt path. Core wake eligibility stays real; overriding this
+   * does not prove the default delivery revalidation or external transport.
+   * Production never passes it. */
+  deliverOverride?: typeof deliverV3ProactivityPush;
+} = {}): Promise<{ stop: () => Promise<void>; boss: PgBoss }> {
+  // P0.7-b CANONICAL CUTOVER: the worker serves the DEFAULT pgboss mode —
+  // which now includes the ABSENT variable (absence IS pgboss). An explicit
+  // inngest value is an API-side legacy rollback with no worker role here;
+  // an invalid value throws through the canonical parser.
+  const provider = readDurableJobsProviderFromEnvironment();
+  if (provider !== "pgboss") {
+    throw new Error(`The durable-jobs worker serves the canonical default provider pgboss (current: ${provider}). Inngest is an explicit API rollback without a worker role.`);
+  }
+  // The worker keeps pg-boss supervision ON: cron schedules are evaluated by
+  // supervised instances, so the daily-mission reconcile fires without the
+  // API process ever becoming a jobs authority.
+  const boss = createPgbossForRuntime({ supervise: true, ...(options.max ? { max: options.max } : {}), ...(options.connectionString ? { connectionString: options.connectionString } : {}) });
+  await boss.start();
+  await ensureQueues(boss);
+  await ensureDailyMissionSchedule(boss);
+
+  await boss.work(DURABLE_QUEUES.relationshipMemorySync.queue, { batchSize: 1 }, async (jobs) => {
+    for (const job of jobs) {
+      const payload = job.data as RelationshipMemorySyncPayload;
+      const outcome = await processRelationshipMemorySync(payload);
+      console.log(JSON.stringify({
+        event: "guto_v3_durable_job_completed",
+        job: DURABLE_QUEUES.relationshipMemorySync.queue,
+        tenantId: payload.tenantId,
+        userId: payload.userId,
+        correlationId: payload.correlationId,
+        ...outcome,
+      }));
+      // batchSize is 1, so pg-boss persists this return value as the job's
+      // canonical `output` (auditable proof of the run's outcome).
+      return outcome;
+    }
+  });
+
+  await boss.work(DURABLE_QUEUES.proactivityWake.queue, { batchSize: 1 }, async (jobs) => {
+    for (const job of jobs) {
+      const payload = job.data as ProactivityWakePayload;
+      const outcome = await processProactivityWake(payload, options.deliverOverride);
+      console.log(JSON.stringify({
+        event: "guto_v3_durable_job_completed",
+        job: DURABLE_QUEUES.proactivityWake.queue,
+        tenantId: payload.tenantId,
+        userId: payload.userId,
+        correlationId: payload.correlationId,
+        outcome,
+      }));
+      // Persisted as the job's `output` (batchSize 1).
+      return outcome;
+    }
+  });
+
+  await boss.work(DURABLE_QUEUES.dailyMission.queue, { batchSize: 1 }, async (jobs) => {
+    for (const _job of jobs) {
+      const outcome = await processDailyMissionReconcile();
+      console.log(JSON.stringify({
+        event: "guto_v3_durable_job_completed",
+        job: DURABLE_QUEUES.dailyMission.queue,
+        ...outcome,
+      }));
+      // Persisted as the job's `output` (batchSize 1).
+      return outcome;
+    }
+  });
+
+  await boss.work(DURABLE_QUEUES.arenaTeamReconcile.queue, { batchSize: 1 }, async (_jobs) => {
+    // Failure throws into pg-boss retries. Never mark an incomplete Redis→PG
+    // reconciliation as successful, nor mint a new team revision on a read.
+    const result = await reconcileArenaTeamsFromDurableRedis();
+    console.log(JSON.stringify({ event: "guto_v3_arena_team_reconcile", ...result }));
+    return result;
+  });
+
+  // The first recovery attempt is enqueued on every worker start, rather
+  // than waiting for the next clock minute after a crash/restart. The singleton
+  // queue coalesces concurrent worker startups; PG source fences are idempotent.
+  await boss.send(DURABLE_QUEUES.arenaTeamReconcile.queue, null);
+  // A SIGKILL can leave an in-flight singleton job leased to a dead
+  // worker. Queue delivery alone may then wait for the lease/retry delay.
+  // Reconcile once from the SAME canonical Redis source at worker startup,
+  // before advertising worker readiness. The source_revision fence makes
+  // simultaneous worker startups safe and preserves PostgreSQL as projection.
+  // If Redis or PG is unavailable, retain the durable queued retry and log
+  // explicitly; never invent success or fall back to a legacy file/cache.
+  try {
+    const recovery = await reconcileArenaTeamsFromDurableRedis();
+    console.log(JSON.stringify({ event: "guto_v3_arena_team_startup_reconcile", ...recovery }));
+  } catch (error) {
+    console.error(JSON.stringify({
+      event: "guto_v3_arena_team_startup_reconcile_failed",
+      error: error instanceof Error ? error.message : String(error),
+    }));
+  }
+
+  // Worker heartbeat writes through pg-boss's own public db adapter — same
+  // restricted connection, same privileges, no extra DSN.
+  const bossDb = boss.getDb();
+  const liveness = startWorkerLivenessHeartbeat(async (query) =>
+    bossDb.executeSql(query.text, query.values as never[]));
+
+  let stopped = false;
+  const stop = async () => {
+    // P0.7-b lifecycle cleanup: idempotent — only the FIRST stop drains this
+    // instance; later calls are no-ops (repeated start/stop cycles and
+    // double-delivered signals never re-enter the shutdown path).
+    if (stopped) return;
+    stopped = true;
+    console.log(JSON.stringify({ event: "guto_v3_durable_worker_stopping" }));
+    try {
+      for (const queue of [
+        DURABLE_QUEUES.relationshipMemorySync.queue,
+        DURABLE_QUEUES.proactivityWake.queue,
+        DURABLE_QUEUES.dailyMission.queue,
+        DURABLE_QUEUES.arenaTeamReconcile.queue,
+      ]) await boss.offWork(queue).catch(() => undefined);
+      await liveness.stop();
+      await boss.stop();
+    } catch (error) {
+      console.warn(JSON.stringify({
+        event: "guto_v3_durable_worker_stop_error",
+        error: error instanceof Error ? error.message : String(error),
+      }));
+    } finally {
+      // P0.7-b lifecycle cleanup: THIS instance removes ONLY the signal
+      // listeners IT registered (tracked pair below) — a fresh worker in the
+      // same process starts with a clean listener set, so repeated
+      // start/stop cycles stay flat (no growth, no MaxListenersWarning).
+      // Listeners stay registered UNTIL stop completes so a repeated signal
+      // during shutdown re-enters the idempotent no-op instead of falling
+      // back to the abrupt process default mid-drain.
+      for (const [signal, handler] of signalHandlers) process.removeListener(signal, handler);
+    }
+  };
+  // Tracked per-instance signal listeners (P0.7-b): each startDurableWorker
+  // registers its own pair and stop() removes exactly that pair.
+  const signalHandlers: Array<[NodeJS.Signals, () => void]> = [
+    ["SIGINT", () => void stop()],
+    ["SIGTERM", () => void stop()],
+  ];
+  for (const [signal, handler] of signalHandlers) process.on(signal, handler);
+  console.log(JSON.stringify({ event: "guto_v3_durable_worker_started", provider: "pgboss", dailyMissionCron: DAILY_MISSION_CRON }));
+  return { stop, boss };
+}
+
+async function main(): Promise<void> {
+  if (process.env.GUTO_DURABLE_JOBS_WORKER_ENTRYPOINT !== "true") return;
+  if (!process.env.DATABASE_URL) throw new Error("The durable-jobs worker requires DATABASE_URL.");
+  await startDurableWorker();
+}
+
+main().catch((error) => {
+  console.error(JSON.stringify({
+    event: "guto_v3_durable_worker_failed",
+    error: error instanceof Error ? error.message : String(error),
+  }));
+  process.exit(1);
+});
+
+===== FIM: guto-backend/src/v3/pgboss-worker.ts =====
+
+===== ARQUIVO ORIGINAL: guto-backend/src/v3/proactivity-date-resolver.ts =====
+SHA256 do original: dd6bf85ff5c6555892574ca871ef1eca5ccc988106d51e2bfb697cd89bfa4bc4
+Emails omitidos: 0
+
+const DAY_MS = 24 * 60 * 60 * 1000
+
+export interface ProactiveDateResolution {
+  dateParsed: string
+  dateText: string
+}
+
+const WEEKDAYS: Array<{ day: number; tokens: string[]; label: string }> = [
+  { day: 0, tokens: ['domingo', 'sunday', 'domenica'], label: 'domingo' },
+  { day: 1, tokens: ['segunda feira', 'segunda', 'monday', 'lunedi'], label: 'segunda-feira' },
+  { day: 2, tokens: ['terca feira', 'terca', 'tuesday', 'martedi'], label: 'terça-feira' },
+  { day: 3, tokens: ['quarta feira', 'quarta', 'wednesday', 'mercoledi'], label: 'quarta-feira' },
+  { day: 4, tokens: ['quinta feira', 'quinta', 'thursday', 'giovedi'], label: 'quinta-feira' },
+  { day: 5, tokens: ['sexta feira', 'sexta', 'friday', 'venerdi'], label: 'sexta-feira' },
+  { day: 6, tokens: ['sabado', 'saturday', 'sabato'], label: 'sábado' },
+]
+
+// Calendar grounding for an explicit day/month/year supplied in the model's
+// dateText. This parses a date, not the intent of the surrounding message.
+const NAMED_MONTHS: Record<string, number> = {
+  jan: 1, january: 1, janeiro: 1, gennaio: 1,
+  feb: 2, february: 2, fevereiro: 2, febbraio: 2,
+  mar: 3, march: 3, marco: 3, marzo: 3,
+  apr: 4, april: 4, abril: 4, aprile: 4,
+  may: 5, maio: 5, maggio: 5,
+  jun: 6, june: 6, junho: 6, giugno: 6,
+  jul: 7, july: 7, julho: 7, luglio: 7,
+  aug: 8, august: 8, agosto: 8,
+  sep: 9, sept: 9, september: 9, setembro: 9, settembre: 9,
+  oct: 10, october: 10, outubro: 10, ottobre: 10,
+  nov: 11, november: 11, novembro: 11, novembre: 11,
+  dec: 12, december: 12, dezembro: 12, dicembre: 12,
+}
+
+function normalize(value: string): string {
+  return value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^\p{L}\p{N}\s/-]+/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase()
+}
+
+function parseDateKey(value: string): Date | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return null
+  const parsed = new Date(`${value}T12:00:00.000Z`)
+  return Number.isNaN(parsed.getTime()) ? null : parsed
+}
+
+function toDateKey(value: Date): string {
+  return value.toISOString().slice(0, 10)
+}
+
+export function addDaysToDateKey(value: string, amount: number): string {
+  const parsed = parseDateKey(value)
+  if (!parsed) return value
+  return toDateKey(new Date(parsed.getTime() + amount * DAY_MS))
+}
+
+function numberWord(value: string): number | null {
+  const words: Record<string, number> = {
+    uma: 1,
+    um: 1,
+    duas: 2,
+    dois: 2,
+    tres: 3,
+    tre: 3,
+    three: 3,
+    quattro: 4,
+    quatro: 4,
+    four: 4,
+  }
+  const normalized = normalize(value)
+  return /^\d+$/.test(normalized) ? Number(normalized) : words[normalized] ?? null
+}
+
+export function resolveProactiveDate(
+  rawText: string,
+  todayKey: string
+): ProactiveDateResolution | null {
+  const today = parseDateKey(todayKey)
+  if (!today) return null
+  const text = normalize(rawText)
+  if (!text) return null
+
+  const iso = text.match(/\b(\d{4}-\d{2}-\d{2})\b/)
+  if (iso?.[1] && parseDateKey(iso[1])) {
+    return { dateParsed: iso[1], dateText: iso[1] }
+  }
+
+  const explicit = text.match(/\b(\d{1,2})[/-](\d{1,2})(?:[/-](\d{2,4}))?\b/)
+  if (explicit) {
+    const day = Number(explicit[1])
+    const month = Number(explicit[2])
+    const currentYear = today.getUTCFullYear()
+    const rawYear = explicit[3]
+    const year = rawYear ? (rawYear.length === 2 ? 2000 + Number(rawYear) : Number(rawYear)) : currentYear
+    let parsed = new Date(Date.UTC(year, month - 1, day, 12))
+    if (!rawYear && parsed.getTime() < today.getTime()) {
+      parsed = new Date(Date.UTC(year + 1, month - 1, day, 12))
+    }
+    if (parsed.getUTCDate() === day && parsed.getUTCMonth() === month - 1) {
+      return { dateParsed: toDateKey(parsed), dateText: explicit[0] }
+    }
+  }
+
+  const named = text.match(/\b(\d{1,2})\s+(?:de\s+|di\s+|of\s+)?([a-z]+)\s+(?:de\s+)?(\d{4})\b/)
+  if (named) {
+    const day = Number(named[1])
+    const month = NAMED_MONTHS[named[2]!]
+    const year = Number(named[3])
+    if (month) {
+      const parsed = new Date(Date.UTC(year, month - 1, day, 12))
+      const statedWeekday = WEEKDAYS.find(item => item.tokens.some(token => text.includes(token)))
+      if (parsed.getUTCFullYear() === year && parsed.getUTCMonth() === month - 1 &&
+          parsed.getUTCDate() === day && (!statedWeekday || parsed.getUTCDay() === statedWeekday.day)) {
+        return { dateParsed: toDateKey(parsed), dateText: named[0] }
+      }
+      // An explicit but impossible or contradictory date must not fall back to
+      // the next occurrence of a weekday and create a wrong future card.
+      return null
+    }
+  }
+
+  const mentionedWeekday = WEEKDAYS.find((item) => item.tokens.some((token) => text.includes(token)))
+  const nextWeekMatch = text.match(/\b(semana que vem|proxima semana|next week|settimana prossima|prossima settimana)\b/)
+  if (mentionedWeekday && nextWeekMatch) {
+    const currentDay = today.getUTCDay()
+    const daysUntilNextMonday = (8 - currentDay) % 7 || 7
+    const weekdayOffsetFromMonday = (mentionedWeekday.day + 6) % 7
+    return {
+      dateParsed: addDaysToDateKey(todayKey, daysUntilNextMonday + weekdayOffsetFromMonday),
+      dateText: mentionedWeekday.label,
+    }
+  }
+
+  const relative: Array<{ pattern: RegExp; days: number; fallback: string }> = [
+    { pattern: /\b(hoje|today|oggi)\b/, days: 0, fallback: 'hoje' },
+    { pattern: /\b(amanha|tomorrow|domani)\b/, days: 1, fallback: 'amanhã' },
+    // "Next week" is a calendar window, not a date. A weekday + next week
+    // is resolved above; without a weekday, keep dateParsed null rather than
+    // fabricate the current weekday seven days later.
+  ]
+  for (const item of relative) {
+    const match = text.match(item.pattern)
+    if (match) {
+      return {
+        dateParsed: addDaysToDateKey(todayKey, item.days),
+        dateText: match[0] || item.fallback,
+      }
+    }
+  }
+
+  const weeks = text.match(/\b(?:daqui|in|tra)\s+(\d+|uma|um|duas|dois|tres|three|tre|quatro|four|quattro)\s+(?:semanas?|weeks?|settimane?)\b/)
+  if (weeks?.[1]) {
+    const amount = numberWord(weeks[1])
+    if (amount && amount <= 8) {
+      return { dateParsed: addDaysToDateKey(todayKey, amount * 7), dateText: weeks[0] }
+    }
+  }
+
+  const days = text.match(/\b(?:daqui|in|tra)\s+(\d+|uma|um|duas|dois|tres|three|tre|quatro|four|quattro)\s+(?:dias?|days?|giorni?)\b/)
+  if (days?.[1]) {
+    const amount = numberWord(days[1])
+    if (amount && amount <= 30) {
+      return { dateParsed: addDaysToDateKey(todayKey, amount), dateText: days[0] }
+    }
+  }
+
+  const weekday = mentionedWeekday
+  if (!weekday) return null
+  const currentDay = today.getUTCDay()
+  const delta = (weekday.day - currentDay + 7) % 7
+  return {
+    dateParsed: addDaysToDateKey(todayKey, delta === 0 ? 7 : delta),
+    dateText: weekday.label,
+  }
+}
+
+===== FIM: guto-backend/src/v3/proactivity-date-resolver.ts =====
+
+===== ARQUIVO ORIGINAL: guto-backend/src/v3/proactivity-protection.ts =====
+SHA256 do original: 26f11138d079b760300110154f8d6adc50c7829c6b8d43b65bfd97367fe3e769
+Emails omitidos: 0
+
+import type { V3ProactiveEvent } from "./proactivity-types.js";
+
+function addDays(dayKey: string, days: number): string {
+  const [year, month, day] = dayKey.split("-").map(Number) as [number, number, number];
+  const value = new Date(Date.UTC(year, month - 1, day, 12));
+  value.setUTCDate(value.getUTCDate() + days);
+  return value.toISOString().slice(0, 10);
+}
+
+function durationDays(event: V3ProactiveEvent): number {
+  const text = [event.rawText, event.dateText, event.understood].filter(Boolean).join(" ")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase();
+  const match = text.match(/\b(?:por|for|per)\s+(\d+|um|uma|dois|duas|tres|quatro|five|four|three|two|one|cinque|quattro|tre|due|uno|una)\s+(?:dias?|days?|giorni?)\b/);
+  if (!match) return 1;
+  const words: Record<string, number> = {
+    um: 1, uma: 1, one: 1, uno: 1, una: 1,
+    dois: 2, duas: 2, two: 2, due: 2,
+    tres: 3, three: 3, tre: 3,
+    quatro: 4, four: 4, quattro: 4,
+    five: 5, cinque: 5,
+  };
+  const parsed = /^\d+$/.test(match[1]!) ? Number(match[1]) : words[match[1]!] ?? 1;
+  return Math.max(1, Math.min(14, parsed));
+}
+
+export function proactiveEventProtectsOperationalDay(event: V3ProactiveEvent, dayKey: string): boolean {
+  if (!["ACTIVE", "PENDING_VALIDATION"].includes(event.status) || event.trainingAvailability !== "CANNOT_TRAIN" || !event.dateParsed) return false;
+  const days = durationDays(event);
+  for (let offset = 0; offset < days; offset += 1) {
+    if (addDays(event.dateParsed, offset) === dayKey) return true;
+  }
+  return false;
+}
+
+export function hasProtectedOperationalDay(events: Iterable<V3ProactiveEvent>, dayKey: string): boolean {
+  for (const event of events) {
+    if (proactiveEventProtectsOperationalDay(event, dayKey)) return true;
+  }
+  return false;
+}
+
+===== FIM: guto-backend/src/v3/proactivity-protection.ts =====
+
+===== ARQUIVO ORIGINAL: guto-backend/src/v3/proactivity-types.ts =====
+SHA256 do original: de4b8781f98e73a1cdd466ed026133fed5f8d56a39e5c42b59f97ac167578aab
+Emails omitidos: 0
+
+export type V3ProactiveEventType = "trip" | "commitment" | "schedule" | "health" | "other";
+export type V3ProactiveEventStatus = "PENDING_CONFIRMATION" | "ACTIVE" | "PENDING_VALIDATION" | "RESOLVED" | "CANCELLED" | "EXPIRED";
+export type V3TrainingAvailability = "UNKNOWN" | "CAN_TRAIN" | "CANNOT_TRAIN";
+
+export interface V3ProactiveEvent {
+  id: string;
+  type: V3ProactiveEventType;
+  status: V3ProactiveEventStatus;
+  eventKey: string;
+  rawText: string;
+  understood: string;
+  dateText: string | null;
+  dateParsed: string | null;
+  location: string | null;
+  trainingAvailability?: V3TrainingAvailability;
+  sourceRequestId: string;
+  version: number;
+  expiresAt: string | null;
+  confirmedAt: string | null;
+  validatedAt: string | null;
+  resolvedAt: string | null;
+  cancelledAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface V3ProactivitySnapshot {
+  dayKey: string;
+  pendingConfirmation: V3ProactiveEvent[];
+  active: V3ProactiveEvent[];
+  pendingValidation: V3ProactiveEvent[];
+  /** Bounded actor-owned outcomes for the next decision; never live obligations. */
+  recentEventOutcomes?: V3ProactiveEvent[];
+  /** Postgres authority only; absent in evaluators without a durable store. */
+  futureTrainingAgreements?: {
+    proposed: V3FutureTrainingAgreement[];
+    confirmed: V3FutureTrainingAgreement[];
+    recentHistory: V3FutureTrainingAgreement[];
+  };
+}
+
+export type V3FutureTrainingAgreementStatus = "PROPOSED" | "CONFIRMED" | "DECLINED" | "SUPERSEDED" | "CANCELLED" | "CLOSED";
+
+export interface V3FutureTrainingAgreement {
+  id: string;
+  proactiveEventId: string;
+  parentEventVersion: number;
+  version: number;
+  status: V3FutureTrainingAgreementStatus;
+  scheduledFor: string;
+  /** Local wall-clock time stated or accepted in the card; null means unknown. */
+  scheduledTime: string | null;
+  availableMinutes: number;
+  locationText: string | null;
+  unavailableExerciseIds: string[];
+  sourceEvidence: string;
+  proposalSourceRequestId: string;
+  supersedesAgreementId: string | null;
+  confirmedAt: string | null;
+  declinedAt: string | null;
+  supersededAt: string | null;
+  cancelledAt: string | null;
+  closedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** A proposed duration is GUTO's suggestion until the user confirms the card. */
+export interface V3FutureTrainingProposal {
+  scheduledFor: string;
+  scheduledTime?: string | null;
+  dateSource?: "CONFIRMED_EVENT" | "EXPLICIT_USER_DATE";
+  /** Verbatim span from the current user turn when the workout day differs. */
+  dateEvidence?: string;
+  timeEvidence?: string;
+  availableMinutes: number;
+  locationText?: string | null;
+  unavailableExerciseIds?: string[];
+  sourceEvidence: string;
+}
+
+export type V3FutureTrainingAction = {
+  type: "confirm" | "decline" | "cancel" | "revise";
+  agreementId: string;
+  expectedVersion: number;
+  expectedEventVersion: number;
+  patch?: {
+    scheduledFor?: string;
+    scheduledTime?: string | null;
+    availableMinutes?: number;
+    locationText?: string | null;
+    unavailableExerciseIds?: string[];
+  };
+};
+
+export type V3ProactivityActionType = "confirm" | "cancel" | "correct" | "validate_happened" | "postpone";
+
+export interface V3ProactivityAction {
+  type: V3ProactivityActionType;
+  eventId: string;
+  expectedEventVersion: number;
+  patch?: {
+    dateText?: string;
+    dateParsed?: string;
+    location?: string;
+    trainingAvailability?: V3TrainingAvailability;
+  };
+}
+
+function normalizedKeyPart(value?: string | null): string {
+  return (value || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLocaleLowerCase("pt-BR")
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
+}
+
+export function buildV3ProactiveEventKey(input: Pick<V3ProactiveEvent, "type" | "dateParsed" | "dateText" | "location" | "rawText">): string {
+  const date = input.dateParsed || normalizedKeyPart(input.dateText) || "undated";
+  const location = normalizedKeyPart(input.location);
+  const fallback = normalizedKeyPart(input.rawText).slice(0, 120);
+  return [input.type, date, location || fallback].join("|");
+}
+
+export function addDaysToProactiveDate(dateKey: string, days: number): string {
+  const [year, month, day] = dateKey.split("-").map(Number) as [number, number, number];
+  const value = new Date(Date.UTC(year, month - 1, day));
+  value.setUTCDate(value.getUTCDate() + days);
+  return [value.getUTCFullYear(), String(value.getUTCMonth() + 1).padStart(2, "0"), String(value.getUTCDate()).padStart(2, "0")].join("-");
+}
+
+===== FIM: guto-backend/src/v3/proactivity-types.ts =====
+
+===== ARQUIVO ORIGINAL: guto-backend/src/v3/proactivity-wake.ts =====
+SHA256 do original: 16a86478d3a08390dbf3df64088d58c05e4df9ad63325064b9069da296623037
+Emails omitidos: 0
+
+import { shouldSuppressProactivity, type RelationshipLifecycleState } from "./relationship-lifecycle.js";
+import { addDaysToProactiveDate, type V3ProactiveEvent, type V3ProactivitySnapshot } from "./proactivity-types.js";
+import { officialDayKey } from "./official-day.js";
+import type { ActorContext } from "./types.js";
+
+export type V3ProactivityWakeReason =
+  | "stale_consent"
+  | "stale_or_inactive"
+  | "stale_version"
+  | "unconfirmed_event"
+  | "outside_opportunity"
+  | "relationship_suppressed"
+  | "inactive_access"
+  | "no_delivery";
+
+export type V3ProactivityWakeOutcome =
+  | { status: "delivered"; sent: number; eventId: string; eventVersion: number }
+  | { status: "suppressed"; reason: V3ProactivityWakeReason; eventId: string; eventVersion: number };
+
+export interface V3ProactivityWakeInput {
+  actor: ActorContext;
+  eventId: string;
+  expectedVersion: number;
+}
+
+export interface V3ProactivityWakeDependencies {
+  loadSnapshot(actor: ActorContext, now: Date): Promise<V3ProactivitySnapshot>;
+  loadRelationshipState(actor: ActorContext): Promise<RelationshipLifecycleState | null>;
+  hasActiveAccess(externalSubject: string): Promise<boolean>;
+  deliver(actor: ActorContext, event: V3ProactiveEvent, now: Date): Promise<number>;
+}
+
+export type ProactiveDisposition = "ACT" | "ASK" | "AWAIT" | "ABSTAIN";
+export type ProactiveEvaluation = { disposition: ProactiveDisposition; reasonCode: string };
+
+/** The event and clock are official facts. This helper never interprets text. */
+export function evaluateV3ProactivityOpportunity(
+  event: V3ProactiveEvent,
+  now: Date,
+  timeZone = process.env.GUTO_TIME_ZONE || "Europe/Rome",
+): ProactiveEvaluation {
+  if (event.status !== "ACTIVE" || !event.confirmedAt) return { disposition: "ABSTAIN", reasonCode: "unconfirmed_event" };
+  if (!event.dateParsed) return { disposition: "ASK", reasonCode: "date_unknown" };
+  const day = officialDayKey(now, timeZone);
+  const dayBefore = addDaysToProactiveDate(event.dateParsed, -1);
+  if (day > event.dateParsed) return { disposition: "ABSTAIN", reasonCode: "event_elapsed" };
+  if (day < dayBefore) return { disposition: "AWAIT", reasonCode: "outside_opportunity" };
+  const opportunity = proactivityWakeAt(event, now, timeZone);
+  if (!opportunity || opportunity.getTime() > now.getTime()) {
+    return { disposition: "AWAIT", reasonCode: "outside_opportunity" };
+  }
+  return { disposition: "ACT", reasonCode: "confirmed_event_opportunity" };
+}
+
+function localDateHourToUtc(dateKey: string, hour: number, timeZone: string): Date {
+  const [year, month, day] = dateKey.split("-").map(Number) as [number, number, number];
+  const target = Date.UTC(year, month - 1, day, hour, 0, 0);
+  let guess = target;
+  const formatter = new Intl.DateTimeFormat("en-CA", {
+    timeZone, year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23",
+  });
+  for (let pass = 0; pass < 3; pass += 1) {
+    const parts = formatter.formatToParts(new Date(guess));
+    const part = (type: Intl.DateTimeFormatPartTypes) => Number(parts.find((entry) => entry.type === type)?.value || 0);
+    const represented = Date.UTC(part("year"), part("month") - 1, part("day"), part("hour"), part("minute"), part("second"));
+    const delta = target - represented;
+    if (delta === 0) break;
+    guess += delta;
+  }
+  return new Date(guess);
+}
+
+/**
+ * Canonical event use starts the day before. Reuse the existing 18:00 approved
+ * push window instead of inventing a second notification cadence. Late
+ * confirmations wait for today's 18:00 window when possible; after that they
+ * may run immediately and the shared push policy chooses the valid slot.
+ */
+export function proactivityWakeAt(
+  event: Pick<V3ProactiveEvent, "dateParsed">,
+  now = new Date(),
+  timeZone = process.env.GUTO_TIME_ZONE || "Europe/Rome",
+  wakeHour = Number(process.env.GUTO_PROACTIVITY_WAKE_HOUR || 18),
+): Date | null {
+  if (!event.dateParsed) return null;
+  const boundedHour = Number.isInteger(wakeHour) && wakeHour >= 0 && wakeHour <= 23 ? wakeHour : 18;
+  const dayBefore = addDaysToProactiveDate(event.dateParsed, -1);
+  const scheduled = localDateHourToUtc(dayBefore, boundedHour, timeZone);
+  if (scheduled.getTime() > now.getTime()) return scheduled;
+  const todayWindow = localDateHourToUtc(officialDayKey(now, timeZone), boundedHour, timeZone);
+  if (todayWindow.getTime() > now.getTime()) return todayWindow;
+  return new Date(now);
+}
+
+export function buildV3ProactivityWakeBody(
+  event: Pick<V3ProactiveEvent, "type" | "dateParsed">,
+  language: "pt-BR" | "en-US" | "it-IT",
+  now = new Date(),
+  timeZone = process.env.GUTO_TIME_ZONE || "Europe/Rome",
+): string {
+  const today = officialDayKey(now, timeZone);
+  const sameDay = event.dateParsed === today;
+  if (language === "it-IT") {
+    const when = sameDay ? "Oggi" : "Domani";
+    if (event.type === "trip") return `${when} c’è il viaggio che hai confermato. Se qualcosa è cambiato, aggiornami.`;
+    if (event.type === "commitment") return `${when} c’è l’impegno che hai confermato. Se qualcosa è cambiato, aggiornami.`;
+    if (event.type === "schedule") return `${when} cambia il tuo orario. Se qualcosa è cambiato, aggiornami.`;
+    return `${when} c’è un contesto che hai confermato. Se qualcosa è cambiato, possiamo rivederlo.`;
+  }
+  if (language === "en-US") {
+    const when = sameDay ? "Today" : "Tomorrow";
+    if (event.type === "trip") return `${when} is the trip you confirmed. If anything changed, let me know.`;
+    if (event.type === "commitment") return `${when} is the commitment you confirmed. If anything changed, let me know.`;
+    if (event.type === "schedule") return `${when} your schedule changes. If anything changed, let me know.`;
+    return `${when} is a context you confirmed. If anything changed, we can review it.`;
+  }
+  const when = sameDay ? "Hoje" : "Amanhã";
+  if (event.type === "trip") return `${when} tem a viagem que você confirmou. Se algo mudou, me avise.`;
+  if (event.type === "commitment") return `${when} tem o compromisso que você confirmou. Se algo mudou, me avise.`;
+  if (event.type === "schedule") return `${when} muda teu horário. Se algo mudou, me avise.`;
+  return `${when} tem um contexto que você confirmou. Se algo mudou, podemos revisar.`;
+}
+
+export async function evaluateV3ProactivityWake(
+  input: V3ProactivityWakeInput,
+  deps: V3ProactivityWakeDependencies,
+  now = new Date(),
+): Promise<V3ProactivityWakeOutcome> {
+  const snapshot = await deps.loadSnapshot(input.actor, now);
+  const current = snapshot.active.find((event) => event.id === input.eventId);
+  if (!current) return { status: "suppressed", reason: "stale_or_inactive", eventId: input.eventId, eventVersion: input.expectedVersion };
+  if (current.version !== input.expectedVersion) return { status: "suppressed", reason: "stale_version", eventId: current.id, eventVersion: current.version };
+  const relationship = await deps.loadRelationshipState(input.actor);
+  if (relationship && shouldSuppressProactivity(relationship)) {
+    return { status: "suppressed", reason: "relationship_suppressed", eventId: current.id, eventVersion: current.version };
+  }
+  if (!(await deps.hasActiveAccess(input.actor.externalSubject))) {
+    return { status: "suppressed", reason: "inactive_access", eventId: current.id, eventVersion: current.version };
+  }
+  const evaluation = evaluateV3ProactivityOpportunity(current, now);
+  if (evaluation.disposition !== "ACT") {
+    return { status: "suppressed", reason: evaluation.reasonCode === "unconfirmed_event" ? "unconfirmed_event" : "outside_opportunity", eventId: current.id, eventVersion: current.version };
+  }
+  const sent = await deps.deliver(input.actor, current, now);
+  if (sent < 1) return { status: "suppressed", reason: "no_delivery", eventId: current.id, eventVersion: current.version };
+  return { status: "delivered", sent, eventId: current.id, eventVersion: current.version };
+}
+
+===== FIM: guto-backend/src/v3/proactivity-wake.ts =====
+
+===== ARQUIVO ORIGINAL: guto-backend/src/v3/proactivity.ts =====
+SHA256 do original: 4da2794e7fb4456f2df5ac73cc0d9a9ecb4d69da1b85ff26766b45e6389aca13
+Emails omitidos: 0
+
+import { resolveProactiveDate } from "./proactivity-date-resolver.js";
+import { officialDayKey } from "./official-day.js";
+import type { DecisionEnvelope } from "./contracts.js";
+import { V3Error } from "./errors.js";
+import { isGroundedInUserMessage } from "./semantic-grounding.js";
+import type { OfficialStateRepository, ProactivityStateRepository } from "./repository.js";
+import { buildV3ProactiveEventKey, type V3ProactiveEvent, type V3ProactivitySnapshot } from "./proactivity-types.js";
+import type { ActorContext } from "./types.js";
+
+/**
+ * V3 proactivity lifecycle boundary.
+ *
+ * Companion Chat semantics come only from the single DecisionModel. This
+ * service grounds and persists its structured NEW-event observation as
+ * PENDING_CONFIRMATION; Postgres remains the lifecycle authority.
+ */
+export class V3ProactivityService {
+  constructor(
+    private readonly repository: OfficialStateRepository & ProactivityStateRepository,
+  ) {}
+
+  async captureSemanticObservation(
+    actor: ActorContext,
+    requestId: string,
+    message: string,
+    observation: NonNullable<DecisionEnvelope["proactivityObservation"]>,
+    now = new Date(),
+  ): Promise<V3ProactiveEvent> {
+    if (!isGroundedInUserMessage(message, observation.evidence)) {
+      throw new V3Error(
+        "V3_PROACTIVITY_EVIDENCE_NOT_GROUNDED",
+        "Evidência de proatividade não está ancorada no turno atual.",
+        409,
+      );
+    }
+    if (observation.dateText && !isGroundedInUserMessage(observation.evidence, observation.dateText)) {
+      throw new V3Error(
+        "V3_PROACTIVITY_DATE_NOT_GROUNDED",
+        "A data observada não está ancorada na evidência do turno atual.",
+        409,
+      );
+    }
+    if (observation.location && !isGroundedInUserMessage(observation.evidence, observation.location)) {
+      throw new V3Error(
+        "V3_PROACTIVITY_LOCATION_NOT_GROUNDED",
+        "O local observado não está ancorado na evidência do turno atual.",
+        409,
+      );
+    }
+
+    const dayKey = officialDayKey(now);
+    const resolvedDate = observation.dateText
+      ? resolveProactiveDate(observation.dateText, dayKey)
+      : null;
+    const candidate = {
+      type: observation.type,
+      rawText: observation.evidence,
+      understood: observation.evidence,
+      dateText: observation.dateText || null,
+      dateParsed: resolvedDate?.dateParsed || null,
+      location: observation.location || null,
+      trainingAvailability: observation.trainingAvailability || "UNKNOWN" as const,
+    };
+    return this.repository.captureProactiveEvent({
+      actor,
+      requestId,
+      eventKey: buildV3ProactiveEventKey(candidate),
+      candidate,
+    });
+  }
+
+  loadSnapshot(actor: ActorContext, now = new Date()): Promise<V3ProactivitySnapshot> {
+    return this.repository.loadProactivity(actor, officialDayKey(now));
+  }
+}
+
+===== FIM: guto-backend/src/v3/proactivity.ts =====

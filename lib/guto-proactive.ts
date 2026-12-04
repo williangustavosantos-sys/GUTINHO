@@ -1,9 +1,12 @@
+import { getDayOfWeekIndex, getLocalizedWeekdayName } from './guto-plans';
 import { shiftIsoDate } from './guto-seed';
 import {
   detectScheduleConflicts,
   getActiveMemories,
   getMemoriesNeedingFollowUp,
 } from './guto-engine';
+import { getActiveOperationalFacts } from './guto-memory';
+import { shouldPauseProactivityForBond } from './guto-time-and-bond';
 import { normalizeText, scanSessionBiomechanicalRisks } from './guto-training-kb';
 import type { GutoState } from './guto-types';
 import type { LocalWeatherSnapshot } from './guto-weather';
@@ -16,7 +19,11 @@ export interface ProactiveTriggerSignal {
     | 'severe_weather'
     | 'schedule_conflict'
     | 'injury_vs_workout'
-    | 'memory_followup';
+    | 'memory_followup'
+    | 'missed_workout'
+    | 'multi_day_absence'
+    | 'xp_protection_review'
+    | 'contextual_tough_day';
   headline: string;
   detail: string;
   severity: 'alta' | 'media';
@@ -28,19 +35,67 @@ export interface DeterministicProactiveScan {
   silenceReason: string;
 }
 
+export function isLocalQuietHours(now: Date, timeZone: string): boolean {
+  try {
+    const parts = new Intl.DateTimeFormat('en-GB', {
+      timeZone,
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    }).formatToParts(now);
+    const h = Number(parts.find((p) => p.type === 'hour')?.value ?? '12');
+    const m = Number(parts.find((p) => p.type === 'minute')?.value ?? '0');
+    const mins = h * 60 + m;
+    // Silêncio noturno respeitoso: 22:30 até 07:00 no fuso local da pessoa
+    return mins >= 22 * 60 + 30 || mins < 7 * 60;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Estágio 1 da Proatividade (100% determinístico · 0 chamadas de IA · custo zero).
- * Chaves incluem data+horário do evento para que reagendamentos ou novos dias
- * sejam reavaliados automaticamente, e persistem no estado do servidor entre restarts.
+ * Avalia sinais reais da trajetória — SEM teto arbitrário de contatos por dia
+ * (age sempre que houver acontecimento real inédito, respeitando silêncio noturno,
+ * vínculo dormente e deduplicação do mesmo evento).
  */
 export function scanDeterministicProactiveTriggers(
   state: GutoState,
-  options?: { weather?: LocalWeatherSnapshot | null },
+  options?: {
+    weather?: LocalWeatherSnapshot | null;
+    now?: Date;
+    enforceQuietHours?: boolean;
+  },
 ): DeterministicProactiveScan {
+  // Respeita vínculo dormente (aguarda retorno oficial da pessoa sem insistir)
+  if (
+    state.relationshipLifecycle &&
+    shouldPauseProactivityForBond(state.relationshipLifecycle.state)
+  ) {
+    return {
+      shouldInvokeAi: false,
+      triggers: [],
+      silenceReason:
+        'Vínculo em pausa prolongada (DORMANT_PENDING_VALIDATION): aguardando retorno oficial da pessoa sem spam.',
+    };
+  }
+
+  // Respeita silêncio noturno no fuso local quando em varredura automática de fundo
+  if (
+    options?.enforceQuietHours &&
+    isLocalQuietHours(options.now ?? new Date(), state.timezone ?? 'America/Sao_Paulo')
+  ) {
+    return {
+      shouldInvokeAi: false,
+      triggers: [],
+      silenceReason: `Silêncio noturno respeitado no fuso local (${state.timezone ?? 'America/Sao_Paulo'}).`,
+    };
+  }
+
   const handled = new Set(state.proactive.handledTriggerKeys);
   const triggers: ProactiveTriggerSignal[] = [];
 
-  // 1. Viagens confirmadas nos próximos 2 dias (0 a 48h) — inclui data+hora para reavaliar se reagendada
+  // 1. Viagens confirmadas nos próximos 2 dias (0 a 48h)
   const tomorrow = shiftIsoDate(state.activeDate, 1);
   const inTwoDays = shiftIsoDate(state.activeDate, 2);
   const upcomingTrips = state.commitments.filter(
@@ -48,7 +103,7 @@ export function scanDeterministicProactiveTriggers(
       c.status === 'pendente' &&
       c.date >= state.activeDate &&
       c.date <= inTwoDays &&
-      (c.category === 'viagem' || normalizeText(c.title).includes('viagem')),
+      (c.category === 'viagem' || normalizeText(c.title).includes('viagem') || normalizeText(c.title).includes('viaggio')),
   );
 
   for (const trip of upcomingTrips) {
@@ -70,12 +125,12 @@ export function scanDeterministicProactiveTriggers(
     }
   }
 
-  // 2. Viagens cuja data prevista já passou e ainda estão em aberto (acompanhamento de retorno)
+  // 2. Viagens cuja data prevista já passou e ainda estão em aberto
   const overdueTrips = state.commitments.filter(
     (c) =>
       c.status === 'pendente' &&
       c.date < state.activeDate &&
-      (c.category === 'viagem' || normalizeText(c.title).includes('viagem')),
+      (c.category === 'viagem' || normalizeText(c.title).includes('viagem') || normalizeText(c.title).includes('viaggio')),
   );
 
   for (const trip of overdueTrips) {
@@ -85,18 +140,19 @@ export function scanDeterministicProactiveTriggers(
         key,
         kind: 'trip_return_followup',
         headline: `Retorno de viagem previsto (${trip.title})`,
-        detail: `A viagem "${trip.title}" estava registrada para ${trip.date} e segue aberta no Percurso. Pergunte se já retornaram ou se foi estendida.`,
+        detail: `A viagem "${trip.title}" estava registrada para ${trip.date} e segue aberta no Percurso. Pergunte naturalmente como foi e se já voltaram à rotina.`,
         severity: 'media',
       });
     }
   }
 
-  // 3. Clima severo real na cidade calibrada enquanto a Missão de hoje ainda está pendente
+  // 3. Clima severo real na cidade calibrada enquanto a Missão de hoje está pendente
   const weather = options?.weather;
   if (
     weather?.available &&
     weather.isHazardous &&
     state.workout.status !== 'concluido' &&
+    state.workout.status !== 'descanso' &&
     !state.xpProtection.active
   ) {
     const key = `weather:${state.activeDate}:${weather.city.toLowerCase()}:${weather.weatherCode ?? 'severe'}`;
@@ -111,12 +167,19 @@ export function scanDeterministicProactiveTriggers(
     }
   }
 
-  // 4. Limitação física ativa colidindo com QUALQUER exercício pendente na sessão de hoje
-  const activeLimitations = getActiveMemories(state, { category: 'limitacao' });
-  if (state.workout.status !== 'concluido' && activeLimitations.length > 0) {
+  // 4. Limitação física ativa (memórias OU fatos operacionais PHYSICAL_CONSTRAINT) colidindo com a sessão de hoje
+  const activeLimitationTexts = Array.from(
+    new Set([
+      ...getActiveMemories(state, { category: 'limitacao' }).map((m) => m.content),
+      ...getActiveOperationalFacts(state.operationalFacts, state.activeDate, {
+        factType: 'PHYSICAL_CONSTRAINT',
+      }).map((f) => f.summary),
+    ]),
+  );
+  if (state.workout.status !== 'concluido' && state.workout.status !== 'descanso' && activeLimitationTexts.length > 0) {
     const risks = scanSessionBiomechanicalRisks(
       state.workout.exercises,
-      activeLimitations.map((m) => m.content),
+      activeLimitationTexts,
     );
     if (risks.length > 0) {
       const key = `injury-workout:${state.activeDate}:${risks.map((r) => r.exerciseId).join(',')}`;
@@ -132,7 +195,7 @@ export function scanDeterministicProactiveTriggers(
     }
   }
 
-  // 5. Ciclo de vida da memória: limitações que passaram da janela inicial precisam de follow-up real
+  // 5. Ciclo de vida da memória: limitações que atingiram a data de reavaliação
   const followUpMems = getMemoriesNeedingFollowUp(state);
   for (const mem of followUpMems) {
     const key = `mem-followup:${mem.id}:${state.activeDate}`;
@@ -140,8 +203,8 @@ export function scanDeterministicProactiveTriggers(
       triggers.push({
         key,
         kind: 'memory_followup',
-        headline: `Acompanhamento de limitação: ${mem.content}`,
-        detail: `Limitação registrada em ${mem.createdAt.slice(0, 10)} atingiu data de reavaliação. Pergunte naturalmente se já melhorou antes de encerrar.`,
+        headline: `Reavaliação de limitação: ${mem.content}`,
+        detail: `Limitação registrada em ${mem.createdAt.slice(0, 10)} precisa de checagem real antes de encerrar.`,
         severity: 'media',
       });
     }
@@ -163,12 +226,119 @@ export function scanDeterministicProactiveTriggers(
     }
   }
 
+  // 7. Treino planejado de ontem que não aconteceu (sem proteção de XP ativa)
+  const yesterday = shiftIsoDate(state.activeDate, -1);
+  const createdBeforeToday = !state.duoCreatedAt || state.duoCreatedAt <= yesterday;
+  if (createdBeforeToday && !state.xpProtection.active && state.weeklyPlan?.days?.length) {
+    const yDow = getDayOfWeekIndex(yesterday);
+    const yPlan = state.weeklyPlan.days.find((d) => d.dayOfWeek === yDow);
+    const yWasPlannedTraining = Boolean(yPlan && !yPlan.isRestDay && yPlan.exercises.length > 0);
+    const yValidated = state.validatedWorkoutDates.includes(yesterday);
+    if (yWasPlannedTraining && !yValidated) {
+      const key = `missed-workout:${yesterday}`;
+      if (!handled.has(key)) {
+        triggers.push({
+          key,
+          kind: 'missed_workout',
+          headline: `Treino de ontem (${yPlan?.title}) não rolou`,
+          detail: `Ontem (${yesterday}) tinha "${yPlan?.title}" previsto no plano e não houve conclusão. Cheque com naturalidade (sem bronca genérica) se aconteceu algo ou se precisa ajustar a semana.`,
+          severity: 'media',
+        });
+      }
+    }
+  }
+
+  // 8. Ausência prolongada (3+ dias consecutivos sem atividade alguma e sem proteção de XP)
+  const createdThreeDaysAgo =
+    Boolean(state.duoCreatedAt) && state.duoCreatedAt! <= shiftIsoDate(state.activeDate, -3);
+  if (createdThreeDaysAgo && !state.xpProtection.active) {
+    const last3Dates = [
+      shiftIsoDate(state.activeDate, -1),
+      shiftIsoDate(state.activeDate, -2),
+      shiftIsoDate(state.activeDate, -3),
+    ];
+    const zeroActivity = last3Dates.every(
+      (d) => (state.xpByDate[d] ?? 0) === 0 && !state.validatedWorkoutDates.includes(d),
+    );
+    if (zeroActivity) {
+      const key = `multi-day-absence:${state.activeDate}`;
+      if (!handled.has(key)) {
+        triggers.push({
+          key,
+          kind: 'multi_day_absence',
+          headline: '3 dias seguidos sem sinal na rotina',
+          detail: `Nenhum registro nos dias ${last3Dates.join(', ')}. Chegue como amigo de verdade para saber se está tudo bem — sem cobrar XP nem dar sermão.`,
+          severity: 'alta',
+        });
+      }
+    }
+  }
+
+  // 9. Proteção de XP ativa que já passou da data de revisão ou tem mais de 3 dias sem viagem ativa
+  if (state.xpProtection.active) {
+    const activatedDate = state.xpProtection.activatedAt?.slice(0, 10);
+    const reviewDue =
+      (state.xpProtection.reviewAfterDate && state.xpProtection.reviewAfterDate <= state.activeDate) ||
+      (activatedDate && activatedDate <= shiftIsoDate(state.activeDate, -3) && upcomingTrips.length === 0);
+    if (reviewDue) {
+      const key = `xp-prot-review:${state.activeDate}`;
+      if (!handled.has(key)) {
+        triggers.push({
+          key,
+          kind: 'xp_protection_review',
+          headline: 'Revisão da Proteção de XP ativa',
+          detail: `Proteção ativa desde ${activatedDate ?? 'dias atrás'} (${state.xpProtection.reason ?? 'motivo anterior'}). Pergunte se já dá para voltar ao ritmo normal ou manter protegida.`,
+          severity: 'media',
+        });
+      }
+    }
+  }
+
+  // 10. Contexto de rotina / dia difícil que coincide com o dia da semana ou data atual
+  const todayWeekdayPt = normalizeText(getLocalizedWeekdayName(state.activeDate, 'pt-BR')).split('-')[0];
+  const todayWeekdayIt = normalizeText(getLocalizedWeekdayName(state.activeDate, 'it-IT'));
+  const todayWeekdayEn = normalizeText(getLocalizedWeekdayName(state.activeDate, 'en-US'));
+  const contextualMems = getActiveMemories(state).filter(
+    (m) => m.category === 'rotina' || m.category === 'acontecimento',
+  );
+  for (const mem of contextualMems) {
+    const norm = normalizeText(mem.content);
+    const matchesWeekday =
+      norm.includes(todayWeekdayPt) ||
+      norm.includes(todayWeekdayIt) ||
+      norm.includes(todayWeekdayEn) ||
+      norm.includes(state.activeDate);
+    const isHeavyContext =
+      norm.includes('tarde') ||
+      norm.includes('dificil') ||
+      norm.includes('puxad') ||
+      norm.includes('pesad') ||
+      norm.includes('aperta') ||
+      norm.includes('mae') ||
+      norm.includes('viagem') ||
+      norm.includes('late') ||
+      norm.includes('tardi') ||
+      norm.includes('difficile');
+    if (matchesWeekday && isHeavyContext && state.workout.status !== 'concluido') {
+      const key = `tough-day:${mem.id}:${state.activeDate}`;
+      if (!handled.has(key)) {
+        triggers.push({
+          key,
+          kind: 'contextual_tough_day',
+          headline: `Dia puxado previsto na memória: ${mem.content}`,
+          detail: `Hoje (${getLocalizedWeekdayName(state.activeDate, state.settings.language)}) coincide com o contexto salvo "${mem.content}". Avalie se vale mandar um toque rápido oferecendo adaptar antes de o dia embolar — ou ficar em silêncio.`,
+          severity: 'media',
+        });
+      }
+    }
+  }
+
   if (triggers.length === 0) {
     return {
       shouldInvokeAi: false,
       triggers: [],
       silenceReason:
-        'Nenhum acontecimento próximo, retorno pendente, limitação em reavaliação, alerta climático ou conflito exige contato agora.',
+        'Nenhum acontecimento próximo, treino perdido, ausência prolongada, limitação em reavaliação, alerta climático ou conflito exige contato agora.',
     };
   }
 

@@ -11,6 +11,7 @@ export interface ExerciseKnowledgeRecord {
   objectives: FitnessObjective[];
   jointStress: Array<'ombro' | 'lombar' | 'joelho' | 'punho' | 'cotovelo'>;
   shoulderFriendly: boolean;
+  kneeFriendly: boolean;
   loadRatioVsBarbell: number; // Approximate conversion factor vs primary barbell movement
   defaultRestSeconds: number;
   cue: string;
@@ -19,13 +20,15 @@ export interface ExerciseKnowledgeRecord {
 
 /**
  * Base de conhecimento demonstrativa de biomecânica e equivalência de exercícios.
- * Identificada explicitamente como demonstrativa (não substitui prescrição individual de profissional de Educação Física).
+ * Cobre superiores, inferiores e core + aliases em PT-BR, IT-IT e EN-US.
+ * Identificada explicitamente como demonstrativa — não substitui prescrição clínica individual.
  */
 export const DEMONSTRATIVE_TRAINING_KB: ReadonlyArray<ExerciseKnowledgeRecord> = [
+  // EMPURRAR HORIZONTAL
   {
     id: 'supino-reto-barra',
     name: 'Supino reto com barra',
-    aliases: ['supino', 'supino reto', 'bench press', 'supino barra'],
+    aliases: ['supino', 'supino reto', 'bench press', 'supino barra', 'panca piana', 'panca bilanciere'],
     primaryMuscle: 'Peitoral',
     secondaryMuscles: ['Tríceps', 'Deltoide anterior'],
     movementPattern: 'horizontal_push',
@@ -33,6 +36,7 @@ export const DEMONSTRATIVE_TRAINING_KB: ReadonlyArray<ExerciseKnowledgeRecord> =
     objectives: ['hipertrofia', 'performance', 'recomposicao'],
     jointStress: ['ombro', 'punho'],
     shoulderFriendly: false,
+    kneeFriendly: true,
     loadRatioVsBarbell: 1.0,
     defaultRestSeconds: 120,
     cue: 'Escápulas retraídas e descida controlada até a linha do esterno.',
@@ -41,7 +45,7 @@ export const DEMONSTRATIVE_TRAINING_KB: ReadonlyArray<ExerciseKnowledgeRecord> =
   {
     id: 'supino-halteres-neutro',
     name: 'Supino com halteres (pegada neutra)',
-    aliases: ['supino halter', 'supino com halteres', 'dumbbell press', 'supino neutro'],
+    aliases: ['supino halter', 'supino com halteres', 'dumbbell press', 'supino neutro', 'panca manubri', 'spinte manubri'],
     primaryMuscle: 'Peitoral',
     secondaryMuscles: ['Tríceps', 'Deltoide anterior'],
     movementPattern: 'horizontal_push',
@@ -49,7 +53,8 @@ export const DEMONSTRATIVE_TRAINING_KB: ReadonlyArray<ExerciseKnowledgeRecord> =
     objectives: ['hipertrofia', 'recomposicao', 'definicao', 'performance'],
     jointStress: [],
     shoulderFriendly: true,
-    loadRatioVsBarbell: 0.36, // Peso por halter aproximado em relação à carga total da barra
+    kneeFriendly: true,
+    loadRatioVsBarbell: 0.36,
     defaultRestSeconds: 90,
     cue: 'Cotovelos em 45° e pegada neutra para reduzir impacto anterior no ombro.',
     demonstrativeNote: 'Alternativa demonstrativa segura quando o banco de barra está ocupado ou há desconforto no ombro.',
@@ -57,7 +62,7 @@ export const DEMONSTRATIVE_TRAINING_KB: ReadonlyArray<ExerciseKnowledgeRecord> =
   {
     id: 'supino-maquina-convergente',
     name: 'Supino convergente na máquina',
-    aliases: ['supino maquina', 'chest press', 'peitoral maquina'],
+    aliases: ['supino maquina', 'chest press', 'peitoral maquina', 'chest press macchina'],
     primaryMuscle: 'Peitoral',
     secondaryMuscles: ['Tríceps', 'Deltoide anterior'],
     movementPattern: 'horizontal_push',
@@ -65,6 +70,7 @@ export const DEMONSTRATIVE_TRAINING_KB: ReadonlyArray<ExerciseKnowledgeRecord> =
     objectives: ['hipertrofia', 'recomposicao', 'definicao'],
     jointStress: [],
     shoulderFriendly: true,
+    kneeFriendly: true,
     loadRatioVsBarbell: 0.85,
     defaultRestSeconds: 90,
     cue: 'Ajuste o banco na linha média do peitoral e mantenha amplitude confortável.',
@@ -73,7 +79,7 @@ export const DEMONSTRATIVE_TRAINING_KB: ReadonlyArray<ExerciseKnowledgeRecord> =
   {
     id: 'flexao-inclinada-controle',
     name: 'Flexão controlada no banco (ou solo)',
-    aliases: ['flexao', 'push up', 'flexao de braco'],
+    aliases: ['flexao', 'push up', 'flexao de braco', 'piegamenti', 'flessioni'],
     primaryMuscle: 'Peitoral',
     secondaryMuscles: ['Tríceps', 'Core'],
     movementPattern: 'horizontal_push',
@@ -81,15 +87,16 @@ export const DEMONSTRATIVE_TRAINING_KB: ReadonlyArray<ExerciseKnowledgeRecord> =
     objectives: ['recomposicao', 'definicao', 'performance'],
     jointStress: ['punho'],
     shoulderFriendly: true,
+    kneeFriendly: true,
     loadRatioVsBarbell: 0,
     defaultRestSeconds: 60,
     cue: 'Corpo alinhado, cotovelos em 45° e pausa curta no fundo sem dor.',
-    demonstrativeNote: 'Alternativa demonstrativa sem equipamento, útil em viagem ou academia lotada.',
+    demonstrativeNote: 'Alternativa demonstrativa sem equipamento, útil em casa ou viagem.',
   },
   {
     id: 'crucifixo-cabo-medio',
     name: 'Crossover / Press no cabo (altura média)',
-    aliases: ['crossover', 'cabo peitoral', 'press cabo'],
+    aliases: ['crossover', 'cabo peitoral', 'press cabo', 'croci ai cavi'],
     primaryMuscle: 'Peitoral',
     secondaryMuscles: ['Deltoide anterior', 'Core'],
     movementPattern: 'horizontal_push',
@@ -97,15 +104,18 @@ export const DEMONSTRATIVE_TRAINING_KB: ReadonlyArray<ExerciseKnowledgeRecord> =
     objectives: ['hipertrofia', 'definicao'],
     jointStress: [],
     shoulderFriendly: true,
+    kneeFriendly: true,
     loadRatioVsBarbell: 0.3,
     defaultRestSeconds: 75,
     cue: 'Tensão constante sem hiperextensão posterior do ombro.',
     demonstrativeNote: 'Alternativa demonstrativa com curva de resistência suave para ombros sensíveis.',
   },
+
+  // PUXAR HORIZONTAL
   {
     id: 'remada-curvada-barra',
     name: 'Remada curvada pronada',
-    aliases: ['remada curvada', 'barbell row', 'remada barra'],
+    aliases: ['remada curvada', 'barbell row', 'remada barra', 'rematore bilanciere', 'rematore'],
     primaryMuscle: 'Costas',
     secondaryMuscles: ['Bíceps', 'Lombar'],
     movementPattern: 'horizontal_pull',
@@ -113,6 +123,7 @@ export const DEMONSTRATIVE_TRAINING_KB: ReadonlyArray<ExerciseKnowledgeRecord> =
     objectives: ['hipertrofia', 'performance', 'recomposicao'],
     jointStress: ['lombar'],
     shoulderFriendly: true,
+    kneeFriendly: true,
     loadRatioVsBarbell: 1.0,
     defaultRestSeconds: 90,
     cue: 'Tronco firme sem balanço lombar e retração escapular completa.',
@@ -121,7 +132,7 @@ export const DEMONSTRATIVE_TRAINING_KB: ReadonlyArray<ExerciseKnowledgeRecord> =
   {
     id: 'remada-maquina-peito-apoiado',
     name: 'Remada máquina com peito apoiado',
-    aliases: ['remada maquina', 'remada apoiada', 'chest supported row'],
+    aliases: ['remada maquina', 'remada apoiada', 'chest supported row', 'row machine', 'rematore con appoggio'],
     primaryMuscle: 'Costas',
     secondaryMuscles: ['Bíceps', 'Posterior de ombro'],
     movementPattern: 'horizontal_pull',
@@ -129,6 +140,7 @@ export const DEMONSTRATIVE_TRAINING_KB: ReadonlyArray<ExerciseKnowledgeRecord> =
     objectives: ['hipertrofia', 'recomposicao', 'definicao'],
     jointStress: [],
     shoulderFriendly: true,
+    kneeFriendly: true,
     loadRatioVsBarbell: 0.9,
     defaultRestSeconds: 75,
     cue: 'Peito colado no apoio protegendo lombar e foco total na contração dorsal.',
@@ -137,7 +149,7 @@ export const DEMONSTRATIVE_TRAINING_KB: ReadonlyArray<ExerciseKnowledgeRecord> =
   {
     id: 'remada-unilateral-halter',
     name: 'Remada unilateral com halter (serrote)',
-    aliases: ['remada unilateral', 'serrote', 'remada halter'],
+    aliases: ['remada unilateral', 'serrote', 'remada halter', 'rematore manubrio', 'one arm row'],
     primaryMuscle: 'Costas',
     secondaryMuscles: ['Bíceps', 'Core'],
     movementPattern: 'horizontal_pull',
@@ -145,15 +157,18 @@ export const DEMONSTRATIVE_TRAINING_KB: ReadonlyArray<ExerciseKnowledgeRecord> =
     objectives: ['hipertrofia', 'recomposicao', 'performance'],
     jointStress: [],
     shoulderFriendly: true,
+    kneeFriendly: true,
     loadRatioVsBarbell: 0.45,
     defaultRestSeconds: 75,
     cue: 'Puxe em direção ao quadril mantendo ombro longe da orelha.',
-    demonstrativeNote: 'Alternativa demonstrativa versátil em qualquer academia.',
+    demonstrativeNote: 'Alternativa demonstrativa versátil em qualquer academia ou casa com halteres.',
   },
+
+  // EMPURRAR VERTICAL
   {
     id: 'desenvolvimento-halteres',
     name: 'Desenvolvimento com halteres',
-    aliases: ['desenvolvimento', 'ombro halteres', 'shoulder press'],
+    aliases: ['desenvolvimento', 'ombro halteres', 'shoulder press', 'military press', 'spinte spalle', 'lento avanti'],
     primaryMuscle: 'Ombros',
     secondaryMuscles: ['Tríceps'],
     movementPattern: 'vertical_push',
@@ -161,6 +176,7 @@ export const DEMONSTRATIVE_TRAINING_KB: ReadonlyArray<ExerciseKnowledgeRecord> =
     objectives: ['hipertrofia', 'performance', 'recomposicao'],
     jointStress: ['ombro'],
     shoulderFriendly: false,
+    kneeFriendly: true,
     loadRatioVsBarbell: 1.0,
     defaultRestSeconds: 90,
     cue: 'Plano escapular (30° à frente) evitando arqueamento lombar.',
@@ -169,7 +185,7 @@ export const DEMONSTRATIVE_TRAINING_KB: ReadonlyArray<ExerciseKnowledgeRecord> =
   {
     id: 'elevacao-lateral-cabo',
     name: 'Elevação lateral no plano escapular (leve/cabo)',
-    aliases: ['elevacao lateral', 'lateral raise'],
+    aliases: ['elevacao lateral', 'lateral raise', 'alzate laterali'],
     primaryMuscle: 'Ombros',
     secondaryMuscles: ['Trapézio'],
     movementPattern: 'vertical_push',
@@ -177,15 +193,18 @@ export const DEMONSTRATIVE_TRAINING_KB: ReadonlyArray<ExerciseKnowledgeRecord> =
     objectives: ['hipertrofia', 'definicao', 'recomposicao'],
     jointStress: [],
     shoulderFriendly: true,
+    kneeFriendly: true,
     loadRatioVsBarbell: 0.35,
     defaultRestSeconds: 60,
     cue: 'Eleve até a linha do ombro sem impacto subacromial, carga controlada.',
     demonstrativeNote: 'Alternativa demonstrativa de menor estresse articular quando há desconforto acima da cabeça.',
   },
+
+  // PUXAR VERTICAL
   {
     id: 'puxada-frontal-neutra',
     name: 'Puxada frontal neutra',
-    aliases: ['puxada', 'puxada frontal', 'lat pulldown'],
+    aliases: ['puxada', 'puxada frontal', 'lat pulldown', 'lat machine'],
     primaryMuscle: 'Costas',
     secondaryMuscles: ['Bíceps'],
     movementPattern: 'vertical_pull',
@@ -193,6 +212,7 @@ export const DEMONSTRATIVE_TRAINING_KB: ReadonlyArray<ExerciseKnowledgeRecord> =
     objectives: ['hipertrofia', 'recomposicao', 'definicao'],
     jointStress: [],
     shoulderFriendly: true,
+    kneeFriendly: true,
     loadRatioVsBarbell: 1.0,
     defaultRestSeconds: 75,
     cue: 'Pegada neutra na largura dos ombros puxando cotovelos para baixo.',
@@ -201,7 +221,7 @@ export const DEMONSTRATIVE_TRAINING_KB: ReadonlyArray<ExerciseKnowledgeRecord> =
   {
     id: 'barra-fixa-assistida',
     name: 'Barra fixa assistida (ou graviton)',
-    aliases: ['barra fixa', 'graviton', 'pull up'],
+    aliases: ['barra fixa', 'graviton', 'pull up', 'trazioni'],
     primaryMuscle: 'Costas',
     secondaryMuscles: ['Bíceps', 'Core'],
     movementPattern: 'vertical_pull',
@@ -209,10 +229,170 @@ export const DEMONSTRATIVE_TRAINING_KB: ReadonlyArray<ExerciseKnowledgeRecord> =
     objectives: ['hipertrofia', 'performance'],
     jointStress: [],
     shoulderFriendly: true,
+    kneeFriendly: true,
     loadRatioVsBarbell: 0.9,
     defaultRestSeconds: 90,
     cue: 'Subida controlada iniciando pela depressão escapular.',
     demonstrativeNote: 'Alternativa demonstrativa quando a polia alta está ocupada.',
+  },
+
+  // INFERIORES — DOMINANTE DE JOELHO
+  {
+    id: 'agachamento-livre',
+    name: 'Agachamento livre com barra',
+    aliases: ['agachamento', 'squat', 'back squat', 'agachamento barra', 'squat bilanciere'],
+    primaryMuscle: 'Quadríceps',
+    secondaryMuscles: ['Glúteos', 'Core', 'Lombar'],
+    movementPattern: 'knee_dominant',
+    equipment: 'barra',
+    objectives: ['hipertrofia', 'performance', 'recomposicao'],
+    jointStress: ['lombar', 'joelho'],
+    shoulderFriendly: true,
+    kneeFriendly: false,
+    loadRatioVsBarbell: 1.0,
+    defaultRestSeconds: 120,
+    cue: 'Pés firmes, joelhos alinhados com a ponta dos pés e descida controlada.',
+    demonstrativeNote: 'Referência demonstrativa de empurrar de membros inferiores.',
+  },
+  {
+    id: 'leg-press-45',
+    name: 'Leg Press 45° (amplitude controlada)',
+    aliases: ['leg press', 'pressa', 'leg press 45'],
+    primaryMuscle: 'Quadríceps',
+    secondaryMuscles: ['Glúteos'],
+    movementPattern: 'knee_dominant',
+    equipment: 'maquina',
+    objectives: ['hipertrofia', 'recomposicao', 'definicao'],
+    jointStress: [],
+    shoulderFriendly: true,
+    kneeFriendly: true,
+    loadRatioVsBarbell: 1.4,
+    defaultRestSeconds: 90,
+    cue: 'Lombar totalmente apoiada no encosto; não tire o quadril do banco no fundo.',
+    demonstrativeNote: 'Alternativa guiada que poupa a lombar e permite ajuste confortável de joelho.',
+  },
+  {
+    id: 'agachamento-goblet',
+    name: 'Agachamento Goblet com halter',
+    aliases: ['goblet', 'goblet squat', 'agachamento halter'],
+    primaryMuscle: 'Quadríceps',
+    secondaryMuscles: ['Glúteos', 'Core'],
+    movementPattern: 'knee_dominant',
+    equipment: 'halteres',
+    objectives: ['hipertrofia', 'recomposicao', 'definicao', 'performance'],
+    jointStress: [],
+    shoulderFriendly: true,
+    kneeFriendly: true,
+    loadRatioVsBarbell: 0.35,
+    defaultRestSeconds: 75,
+    cue: 'Halter junto ao peito mantendo tronco ereto e cadência limpa.',
+    demonstrativeNote: 'Excelente opção para casa, retomada ou proteção lombar.',
+  },
+  {
+    id: 'agachamento-peso-corporal',
+    name: 'Agachamento livre controlado (peso corporal)',
+    aliases: ['air squat', 'agachamento livre sem peso', 'squat corpo libero'],
+    primaryMuscle: 'Quadríceps',
+    secondaryMuscles: ['Glúteos', 'Core'],
+    movementPattern: 'knee_dominant',
+    equipment: 'peso_corporal',
+    objectives: ['recomposicao', 'definicao', 'performance'],
+    jointStress: [],
+    shoulderFriendly: true,
+    kneeFriendly: true,
+    loadRatioVsBarbell: 0,
+    defaultRestSeconds: 60,
+    cue: 'Desça com 2 segundos de controle sem deixar joelhos fecharem para dentro.',
+    demonstrativeNote: 'Opção sem equipamento para casa ou viagem.',
+  },
+
+  // INFERIORES — DOBRADIÇA DE QUADRIL
+  {
+    id: 'stiff-halteres',
+    name: 'Stiff / Terra Romeno com halteres',
+    aliases: ['stiff', 'rdl', 'terra romeno', 'stacco rumeno', 'romanian deadlift'],
+    primaryMuscle: 'Posteriores de coxa',
+    secondaryMuscles: ['Glúteos', 'Lombar'],
+    movementPattern: 'hip_hinge',
+    equipment: 'halteres',
+    objectives: ['hipertrofia', 'performance', 'recomposicao'],
+    jointStress: ['lombar'],
+    shoulderFriendly: true,
+    kneeFriendly: true,
+    loadRatioVsBarbell: 0.65,
+    defaultRestSeconds: 90,
+    cue: 'Quadril para trás mantendo coluna neutra e halteres próximos às coxas.',
+    demonstrativeNote: 'Referência demonstrativa de cadeia posterior.',
+  },
+  {
+    id: 'mesa-flexora',
+    name: 'Mesa flexora (ou cadeira flexora)',
+    aliases: ['mesa flexora', 'cadeira flexora', 'leg curl', 'flexora'],
+    primaryMuscle: 'Posteriores de coxa',
+    secondaryMuscles: ['Panturrilhas'],
+    movementPattern: 'hip_hinge',
+    equipment: 'maquina',
+    objectives: ['hipertrofia', 'recomposicao', 'definicao'],
+    jointStress: [],
+    shoulderFriendly: true,
+    kneeFriendly: true,
+    loadRatioVsBarbell: 0.85,
+    defaultRestSeconds: 75,
+    cue: 'Quadril firme no apoio e volta controlada em 2 segundos.',
+    demonstrativeNote: 'Alternativa guiada para posteriores sem sobrecarga lombar.',
+  },
+  {
+    id: 'elevacao-pelvica',
+    name: 'Elevação pélvica (Hip Thrust / Ponte glútea)',
+    aliases: ['elevacao pelvica', 'hip thrust', 'ponte glutea', 'ponte glutei'],
+    primaryMuscle: 'Glúteos',
+    secondaryMuscles: ['Posteriores de coxa', 'Core'],
+    movementPattern: 'hip_hinge',
+    equipment: 'peso_corporal',
+    objectives: ['hipertrofia', 'recomposicao', 'definicao'],
+    jointStress: [],
+    shoulderFriendly: true,
+    kneeFriendly: true,
+    loadRatioVsBarbell: 0,
+    defaultRestSeconds: 60,
+    cue: 'Contraia glúteos no topo sem hiperestender a lombar.',
+    demonstrativeNote: 'Segura para joelhos e lombar; executável em academia ou em casa.',
+  },
+
+  // CORE / ESTABILIDADE
+  {
+    id: 'prancha-isometrica',
+    name: 'Prancha frontal isométrica',
+    aliases: ['prancha', 'plank', 'core', 'abdominal'],
+    primaryMuscle: 'Core',
+    secondaryMuscles: ['Glúteos', 'Ombros'],
+    movementPattern: 'core_stability',
+    equipment: 'peso_corporal',
+    objectives: ['hipertrofia', 'recomposicao', 'definicao', 'performance'],
+    jointStress: [],
+    shoulderFriendly: true,
+    kneeFriendly: true,
+    loadRatioVsBarbell: 0,
+    defaultRestSeconds: 45,
+    cue: 'Costelas encaixadas, glúteos firmes e respiração constante sem afundar o quadril.',
+    demonstrativeNote: 'Estabilidade central segura para praticamente qualquer ambiente.',
+  },
+  {
+    id: 'pallof-press-cabo',
+    name: 'Pallof Press no cabo (anti-rotação)',
+    aliases: ['pallof', 'anti rotacao', 'core cabo'],
+    primaryMuscle: 'Core',
+    secondaryMuscles: ['Oblíquos'],
+    movementPattern: 'core_stability',
+    equipment: 'cabo',
+    objectives: ['recomposicao', 'performance', 'definicao'],
+    jointStress: [],
+    shoulderFriendly: true,
+    kneeFriendly: true,
+    loadRatioVsBarbell: 0.25,
+    defaultRestSeconds: 45,
+    cue: 'Empurre o cabo à frente resistindo à rotação do tronco sem dor lombar.',
+    demonstrativeNote: 'Proteção ativa de tronco para quem tem sensibilidade lombar.',
   },
 ];
 
@@ -259,17 +439,38 @@ export interface ExerciseAlternativeRecommendation {
   demonstrativeDisclaimer: string;
 }
 
-export function extractLimitationFlags(limitationsText: string[]): Array<'ombro' | 'lombar' | 'punho'> {
+export function extractLimitationFlags(
+  limitationsText: string[],
+): Array<'ombro' | 'lombar' | 'punho' | 'joelho'> {
   const limCombined = normalizeText(limitationsText.join(' '));
-  const flags: Array<'ombro' | 'lombar' | 'punho'> = [];
+  const flags: Array<'ombro' | 'lombar' | 'punho' | 'joelho'> = [];
   if (limCombined.includes('ombro') || limCombined.includes('shoulder') || limCombined.includes('spalla')) {
     flags.push('ombro');
   }
-  if (limCombined.includes('lombar') || limCombined.includes('costas baixa') || limCombined.includes('lower back')) {
+  if (
+    limCombined.includes('lombar') ||
+    limCombined.includes('costas baixa') ||
+    limCombined.includes('lower back') ||
+    limCombined.includes('schiena') ||
+    limCombined.includes('lombare')
+  ) {
     flags.push('lombar');
   }
-  if (limCombined.includes('punho') || limCombined.includes('pulso') || limCombined.includes('wrist')) {
+  if (
+    limCombined.includes('punho') ||
+    limCombined.includes('pulso') ||
+    limCombined.includes('wrist') ||
+    limCombined.includes('polso')
+  ) {
     flags.push('punho');
+  }
+  if (
+    limCombined.includes('joelho') ||
+    limCombined.includes('knee') ||
+    limCombined.includes('ginocchio') ||
+    limCombined.includes('ginocchia')
+  ) {
+    flags.push('joelho');
   }
   return flags;
 }
@@ -283,7 +484,7 @@ export interface SessionBiomechanicalRisk {
 
 /**
  * Avalia TODA a sessão pendente frente às limitações ativas (não apenas o exercício ativo),
- * garantindo que ao adaptar Supino por dor no ombro o GUTO já enxergue também Desenvolvimento com halteres.
+ * garantindo que ao adaptar um movimento por dor o GUTO enxergue o restante da sessão.
  */
 export function scanSessionBiomechanicalRisks(
   exercises: Array<{ id: string; kbId?: string; name: string; sets: Array<{ completed: boolean }> }>,
@@ -308,6 +509,9 @@ export function scanSessionBiomechanicalRisks(
     }
     if (flags.includes('punho') && kb.jointStress.includes('punho')) {
       conflicts.push('punho');
+    }
+    if (flags.includes('joelho') && (!kb.kneeFriendly || kb.jointStress.includes('joelho'))) {
+      conflicts.push('joelho');
     }
 
     if (conflicts.length > 0) {
@@ -401,6 +605,7 @@ export function findCompatibleExerciseAlternatives(params: {
   const hasShoulderPain = activeLimitationFlags.includes('ombro');
   const hasLowerBackPain = activeLimitationFlags.includes('lombar');
   const hasWristPain = activeLimitationFlags.includes('punho');
+  const hasKneePain = activeLimitationFlags.includes('joelho');
 
   const candidates = DEMONSTRATIVE_TRAINING_KB.filter((rec) => {
     if (source && rec.id === source.id) return false;
@@ -413,6 +618,7 @@ export function findCompatibleExerciseAlternatives(params: {
     if (hasShoulderPain && !rec.shoulderFriendly) return false;
     if (hasLowerBackPain && rec.jointStress.includes('lombar')) return false;
     if (hasWristPain && rec.jointStress.includes('punho')) return false;
+    if (hasKneePain && (!rec.kneeFriendly || rec.jointStress.includes('joelho'))) return false;
     return true;
   });
 
@@ -422,6 +628,7 @@ export function findCompatibleExerciseAlternatives(params: {
       if (source && rec.movementPattern === source.movementPattern) score += 25;
       if (params.objective && rec.objectives.includes(params.objective)) score += 10;
       if (hasShoulderPain && rec.shoulderFriendly) score += 12;
+      if (hasKneePain && rec.kneeFriendly) score += 12;
       if (rec.equipment === 'halteres' || rec.equipment === 'maquina') score += 5;
 
       let suggestedWeightKg: number | null = null;
@@ -442,6 +649,9 @@ export function findCompatibleExerciseAlternatives(params: {
       reasons.push(`equipamento: ${rec.equipment}`);
       if (hasShoulderPain && rec.shoulderFriendly) {
         reasons.push('menor sobrecarga no ombro');
+      }
+      if (hasKneePain && rec.kneeFriendly) {
+        reasons.push('menor sobrecarga no joelho');
       }
 
       return {

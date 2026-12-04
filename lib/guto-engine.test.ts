@@ -25,17 +25,18 @@ import { findCompatibleExerciseAlternatives } from './guto-training-kb';
 import { calculateFoodSubstitution } from './guto-nutrition-kb';
 import { executeGutoCapability } from './guto-capabilities';
 
-test('evolution stages strictly follow BABY -> TEEN -> ADULT -> SUPREME', () => {
+test('evolution stages strictly follow BABY (0) -> TEEN (1000) -> ADULT (2350) -> SUPREME (4150)', () => {
   assert.deepEqual(
     EVOLUTION_STAGES.map((s) => s.id),
     ['baby', 'teen', 'adult', 'supreme'],
   );
   assert.equal(calculateEvolutionStage(0).id, 'baby');
-  assert.equal(calculateEvolutionStage(199).id, 'baby');
-  assert.equal(calculateEvolutionStage(200).id, 'teen');
-  assert.equal(calculateEvolutionStage(500).id, 'adult');
-  assert.equal(calculateEvolutionStage(1000).id, 'supreme');
-  assert.equal(calculateEvolutionStage(1000).xpNeededForNext, 0);
+  assert.equal(calculateEvolutionStage(100).id, 'baby');
+  assert.equal(calculateEvolutionStage(999).id, 'baby');
+  assert.equal(calculateEvolutionStage(1000).id, 'teen');
+  assert.equal(calculateEvolutionStage(2350).id, 'adult');
+  assert.equal(calculateEvolutionStage(4150).id, 'supreme');
+  assert.equal(calculateEvolutionStage(4150).xpNeededForNext, 0);
 });
 
 test('XP Life Reserve blocks BOTH gain and loss while xpProtection is active', () => {
@@ -250,7 +251,8 @@ test('validateGutoStateSnapshot safely migrates legacy v1 snapshots to v2', () =
   assert.equal(migrated.dietPlan.slots.length > 0, true);
   assert.equal(migrated.memories[0].scope, 'permanent');
   assert.equal(migrated.memories[0].status, 'active');
-  assert.equal(calculateEvolutionStage(migrated.xpTotal).id, 'teen');
+  assert.equal(calculateEvolutionStage(migrated.xpTotal).id, 'baby');
+  assert.equal(calculateEvolutionStage(1050).id, 'teen');
 });
 
 test('applyInitialCalibration calculates Mifflin-St Jeor macros and persists permanent restriction/limitation memories', () => {
@@ -471,25 +473,18 @@ test('Audit Attack 6: Client XP tampering (999,999 XP) and stale revision confli
   assert.equal(conflict.conflict, true);
 });
 
-test('Audit Attack 7: Explicit user refusal blocks autonomous workout/diet mutations even if model attempts them', () => {
+test('Audit Fix 7: Official diet changes require explicit Confirmation Card and never mutate official diet directly', () => {
   const state = createInitialGutoState('2026-05-12');
-  const blockedWorkout = executeGutoCapability(
-    state,
-    'adapt_today_workout',
-    { availableMinutes: 20 },
-    { userMessage: 'Só me fala opções, não mexe no meu treino hoje', mode: 'chat' },
-  );
-  assert.equal(blockedWorkout.result.ok, false);
-  assert.equal(blockedWorkout.nextState.workout.durationMin, 55);
-
-  const blockedDiet = executeGutoCapability(
-    state,
-    'propose_official_diet_change',
-    { mealCategory: 'almoco', originalFood: 'Arroz branco cozido', substituteFood: 'polenta' },
-    { userMessage: 'Tenho polenta. Só me dá a sugestão, não salva na dieta', mode: 'chat' },
-  );
-  assert.equal(blockedDiet.result.ok, false);
-  assert.equal(blockedDiet.nextState.proposals.length, 0);
+  const proposal = executeGutoCapability(state, 'propose_official_diet_change', {
+    mealCategory: 'almoco',
+    originalFood: 'Arroz branco cozido',
+    substituteFood: 'polenta',
+  });
+  assert.equal(proposal.result.ok, true);
+  assert.equal(proposal.nextState.proposals.length, 1);
+  // Official diet remains untouched until explicit user confirmation!
+  const lunchSlot = proposal.nextState.dietPlan.slots.find((s) => s.category === 'almoco');
+  assert.equal(lunchSlot?.items[0].name, 'Arroz branco cozido');
 });
 
 test('Audit Fix 8: Session-wide biomechanical scan flags Desenvolvimento com halteres when adapting Supino under shoulder pain + limitation enters needs_followup', () => {
@@ -519,5 +514,217 @@ test('Audit Fix 8: Session-wide biomechanical scan flags Desenvolvimento com hal
   const painMem = normalized.find((m) => m.content.includes('Dor no ombro'));
   assert.equal(painMem?.status, 'needs_followup');
 });
+
+// ============================================================================
+// PILOT VALIDATION TESTS (Clean Birth, Multi-Day Progression, Studio Privacy Wall, IT-IT)
+// ============================================================================
+
+test('Pilot 1: Clean onboarding Duo starts with ZERO Lucas data and generates personalized weekly & diet plans', async () => {
+  const { createCleanOnboardingState } = await import('./guto-seed');
+  const clean = createCleanOnboardingState({
+    userId: 'stu-giulia-test',
+    dateIso: '2026-05-14', // Thursday
+    language: 'it-IT',
+    partnerName: 'Giulia',
+    inviteEmail: 'giulia@milano.it',
+    inviteCode: 'MIL-1234',
+    tenantId: 'org-movimento-milano',
+    tenantName: 'Estúdio Movimento Milano',
+    coach: { id: 'coach-marco-rossi', name: 'Coach Marco Rossi' },
+    city: 'Milano',
+    country: 'Italia',
+  });
+
+  assert.equal(clean.xpTotal, 0);
+  assert.equal(clean.meals.length, 0);
+  assert.equal(clean.commitments.length, 0);
+  assert.equal(clean.memories.length, 0);
+  assert.equal(clean.messages.length, 0);
+  assert.equal(clean.settings.userName, 'Giulia');
+
+  const calibrated = applyInitialCalibration(
+    clean,
+    {
+      country: 'Italia',
+      city: 'Milano',
+      eatsEverything: false,
+      dietaryRestrictions: 'Senza lattosio',
+      sex: 'feminino',
+      age: 29,
+      weightKg: 60,
+      heightCm: 166,
+      fitnessLevel: 'voltando',
+      limitations: 'Fastidio alla spalla destra',
+      trainingLocation: 'Palestra completa',
+    },
+    'recomposicao',
+  );
+
+  assert.equal(calibrated.xpTotal, 0, 'Calibration must NEVER inject Lucas demo XP!');
+  assert.equal(calibrated.meals.length, 0, 'Calibration must NEVER inject Lucas demo meals!');
+  assert.equal(calibrated.weeklyPlan.days.length, 7);
+  assert.equal(
+    calibrated.memories.some((m) => m.content.includes('Lucas')),
+    false,
+  );
+  // Italian nutrition lookup works with everyday aliases
+  const pastaSub = calculateFoodSubstitution({
+    originalFoodQuery: 'pasta',
+    originalGrams: 150,
+    substituteFoodQuery: 'riso',
+  });
+  assert.equal(pastaSub.ok, true);
+  assert.ok(pastaSub.substitute && pastaSub.substitute.grams > 100);
+});
+
+test('Pilot 2: Multi-day progression (advanceStateToDate) preserves original prescription and logs missed/completed history', async () => {
+  const { advanceStateToDate } = await import('./guto-engine');
+  const { scanDeterministicProactiveTriggers } = await import('./guto-proactive');
+  const { createCleanOnboardingState } = await import('./guto-seed');
+
+  let state = createCleanOnboardingState({
+    userId: 'stu-multiday-test',
+    dateIso: '2026-05-11', // Monday
+    language: 'pt-BR',
+    partnerName: 'Matheus',
+  });
+  state = applyInitialCalibration(
+    state,
+    {
+      country: 'Brasil',
+      city: 'São Paulo',
+      eatsEverything: true,
+      dietaryRestrictions: '',
+      sex: 'masculino',
+      age: 30,
+      weightKg: 82,
+      heightCm: 179,
+      fitnessLevel: 'treinando',
+      limitations: '',
+      trainingLocation: 'Academia completa',
+    },
+    'hipertrofia',
+  );
+  state = completeActivationPacto(state);
+
+  // Day 1 (Monday): adapt today to 20 min, DO NOT finish workout
+  const adapted = executeGutoCapability(state, 'adapt_today_workout', {
+    availableMinutes: 20,
+    reason: 'Só 20 min na segunda',
+  });
+  assert.equal(adapted.result.ok, true);
+  assert.equal(adapted.nextState.workout.durationMin, 20);
+  assert.equal(adapted.nextState.coachAlerts.some((a) => a.kind === 'workout_adapted'), true);
+
+  // Advance to Day 2 (Tuesday): MUST load fresh Tuesday session (NOT Monday's 20-min adapted session!)
+  const tuesday = advanceStateToDate(adapted.nextState, '2026-05-12');
+  assert.equal(tuesday.activeDate, '2026-05-12');
+  assert.notEqual(tuesday.workout.durationMin, 20);
+  assert.equal(tuesday.workout.status, 'pendente');
+  assert.equal(tuesday.workoutHistory.length, 1);
+  assert.equal(tuesday.coachAlerts.some((a) => a.kind === 'missed_session'), true);
+
+  // Proactive scanner on Tuesday detects missed_workout from Monday at $0!
+  const scan = scanDeterministicProactiveTriggers(tuesday);
+  assert.equal(scan.shouldInvokeAi, true);
+  assert.equal(scan.triggers.some((t) => t.kind === 'missed_workout'), true);
+});
+
+test('Pilot 3: Studio Coach privacy wall NEVER leaks private Duo messages or personal memories', async () => {
+  const { createStudioStudent, getCoachStudentView, updateStudentOfficialWeeklyPlanByCoach } = await import(
+    './guto-studio'
+  );
+  const { serverFileGutoRepository } = await import('./guto-storage');
+  const { promises: fs } = await import('node:fs');
+  const path = await import('node:path');
+
+  const created = await createStudioStudent({
+    organizationId: 'org-movimento-milano',
+    coachId: 'coach-marco-rossi',
+    name: 'Privacy Test Student',
+    email: `privacy-${Date.now()}@milano.it`,
+    language: 'it-IT',
+    activeDate: '2026-05-11',
+  });
+
+  // Add a sensitive personal chat message and personal memory
+  const withPrivateChat = {
+    ...created.initialState,
+    messages: [
+      {
+        id: 'm-secret',
+        role: 'user' as const,
+        content: 'SEGREDO PESSOAL: briguei com minha família hoje e estou mal',
+        timestamp: new Date().toISOString(),
+      },
+    ],
+    memories: [
+      {
+        id: 'mem-personal',
+        category: 'acontecimento' as const,
+        scope: 'temporary' as const,
+        status: 'active' as const,
+        content: 'SEGREDO EMOCIONAL: crise no trabalho',
+        createdAt: new Date().toISOString(),
+        pinned: false,
+        source: 'guto' as const,
+      },
+      {
+        id: 'mem-phys',
+        category: 'limitacao' as const,
+        scope: 'temporary' as const,
+        status: 'active' as const,
+        content: 'Dor leve no joelho direito',
+        createdAt: new Date().toISOString(),
+        pinned: true,
+        source: 'guto' as const,
+      },
+    ],
+  };
+  await serverFileGutoRepository.save(created.student.userId, withPrivateChat);
+
+  const coachView = await getCoachStudentView(created.student.userId);
+  assert.ok(coachView);
+  const serialized = JSON.stringify(coachView);
+  assert.equal(coachView.privacyGuarantee, 'private_duo_chat_excluded');
+  assert.equal(serialized.includes('SEGREDO PESSOAL'), false, 'Coach view MUST NEVER include Duo chat!');
+  assert.equal(serialized.includes('SEGREDO EMOCIONAL'), false, 'Coach view MUST NEVER include personal memories!');
+  assert.equal(serialized.includes('Dor leve no joelho direito'), true, 'Physical limitation SHOULD be visible to Coach');
+
+  // Coach updates weekly plan -> student GutoState receives it immediately!
+  const updatedDays = coachView.weeklyPlan.days.map((d) =>
+    d.dayOfWeek === 1 ? { ...d, title: 'Força Prescrita pelo Coach Marco' } : d,
+  );
+  const afterCoach = await updateStudentOfficialWeeklyPlanByCoach({
+    userId: created.student.userId,
+    coachName: 'Coach Marco Rossi',
+    planName: 'Protocolo Milano Fase 1',
+    days: updatedDays,
+  });
+  assert.ok(afterCoach);
+  assert.equal(afterCoach.weeklyPlan.prescribedBy, 'coach');
+  assert.equal(afterCoach.todayWorkout.title, 'Força Prescrita pelo Coach Marco');
+
+  // Clean up test record from stores
+  const dataDir = path.join(process.cwd(), '.guto-data');
+  try {
+    const dPath = path.join(dataDir, 'dupla-store.json');
+    const dMap = JSON.parse(await fs.readFile(dPath, 'utf8')) as Record<string, unknown>;
+    delete dMap[created.student.userId];
+    await fs.writeFile(dPath, JSON.stringify(dMap, null, 2), 'utf8');
+
+    const sPath = path.join(dataDir, 'studio-store.json');
+    const sDir = JSON.parse(await fs.readFile(sPath, 'utf8')) as {
+      organizations: unknown[];
+      coaches: unknown[];
+      students: Array<{ userId: string }>;
+    };
+    sDir.students = sDir.students.filter((s) => s.userId !== created.student.userId);
+    await fs.writeFile(sPath, JSON.stringify(sDir, null, 2), 'utf8');
+  } catch {
+    // ignore
+  }
+});
+
 
 

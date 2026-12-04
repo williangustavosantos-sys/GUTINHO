@@ -1,0 +1,1162 @@
+import loadHighs from 'highs';
+import { normalizeText } from './guto-training-kb';
+import type { AppLanguage, BiologicalSex, FitnessObjective, MealCategory, PrescribedMealSlot } from './guto-types';
+
+/**
+ * Unified USDA / TACO Trilingual Nutrition Catalog + HiGHS Mathematical LP Optimizer.
+ *
+ * ZERO LLM nutrition math:
+ * - All calorie/macro targets follow Mifflin-St Jeor + frequency activity factors + safety floors (1200 F / 1500 M).
+ * - Full-day generation (INITIAL) and day-wide reorganization (REOPTIMIZE) are solved deterministically
+ *   by the HiGHS linear programming solver (WASM) with bounded 5g culinary rounding repair.
+ * - Single unified food catalog fixes the legacy split (where HiGHS only saw 16 foods and FISH_FOOD_IDS only had tuna).
+ */
+
+export type FoodRole =
+  | 'carb_primary'
+  | 'protein_primary'
+  | 'mixed'
+  | 'fruit'
+  | 'fat'
+  | 'vegetable'
+  | 'dairy'
+  | 'legume';
+
+export interface UnifiedFoodItem {
+  id: string;
+  namesByLanguage: Record<AppLanguage, string>;
+  aliases: string[];
+  source: 'USDA_FOODDATA_CENTRAL' | 'TACO_UNICAMP';
+  sourceRecordId: string;
+  nutritionPer100g: {
+    calories: number;
+    proteinGrams: number;
+    carbsGrams: number;
+    fatGrams: number;
+    fiberGrams: number;
+  };
+  dietaryProperties: {
+    containsGluten: boolean;
+    containsLactose: boolean;
+    containsEgg: boolean;
+    containsMeat: boolean;
+    containsFish: boolean;
+    containsSoy: boolean;
+    strictGlutenFreeEligible: boolean;
+  };
+  role: FoodRole;
+  minGrams: number;
+  maxGrams: number;
+  typicalGrams: number;
+  mealAffinity: MealCategory[];
+}
+
+export const UNIFIED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
+  // PROTEINS (MEAT, POULTRY, FISH, EGGS, PLANT)
+  {
+    id: 'chicken_breast',
+    namesByLanguage: { 'pt-BR': 'Peito de frango grelhado', 'it-IT': 'Petto di pollo alla piastra', 'en-US': 'Grilled chicken breast' },
+    aliases: ['frango', 'peito de frango', 'pollo', 'petto di pollo', 'chicken', 'chicken breast'],
+    source: 'USDA_FOODDATA_CENTRAL',
+    sourceRecordId: '171477',
+    nutritionPer100g: { calories: 165, proteinGrams: 31.0, carbsGrams: 0, fatGrams: 3.6, fiberGrams: 0 },
+    dietaryProperties: { containsGluten: false, containsLactose: false, containsEgg: false, containsMeat: true, containsFish: false, containsSoy: false, strictGlutenFreeEligible: true },
+    role: 'protein_primary',
+    minGrams: 0,
+    maxGrams: 380,
+    typicalGrams: 160,
+    mealAffinity: ['almoco', 'jantar'],
+  },
+  {
+    id: 'lean_beef',
+    namesByLanguage: { 'pt-BR': 'Patinho bovino grelhado', 'it-IT': 'Manzo magro alla piastra', 'en-US': 'Lean grilled beef' },
+    aliases: ['patinho', 'carne magra', 'carne moida', 'manzo', 'beef', 'steak'],
+    source: 'TACO_UNICAMP',
+    sourceRecordId: 'TACO-318',
+    nutritionPer100g: { calories: 189, proteinGrams: 32.0, carbsGrams: 0, fatGrams: 6.2, fiberGrams: 0 },
+    dietaryProperties: { containsGluten: false, containsLactose: false, containsEgg: false, containsMeat: true, containsFish: false, containsSoy: false, strictGlutenFreeEligible: true },
+    role: 'protein_primary',
+    minGrams: 0,
+    maxGrams: 320,
+    typicalGrams: 150,
+    mealAffinity: ['almoco', 'jantar'],
+  },
+  {
+    id: 'bresaola',
+    namesByLanguage: { 'pt-BR': 'Bresaola magra', 'it-IT': 'Bresaola della Valtellina', 'en-US': 'Lean bresaola' },
+    aliases: ['bresaola'],
+    source: 'USDA_FOODDATA_CENTRAL',
+    sourceRecordId: 'USDA-bresaola',
+    nutritionPer100g: { calories: 151, proteinGrams: 32.0, carbsGrams: 0, fatGrams: 2.6, fiberGrams: 0 },
+    dietaryProperties: { containsGluten: false, containsLactose: false, containsEgg: false, containsMeat: true, containsFish: false, containsSoy: false, strictGlutenFreeEligible: true },
+    role: 'protein_primary',
+    minGrams: 0,
+    maxGrams: 150,
+    typicalGrams: 80,
+    mealAffinity: ['lanche', 'almoco', 'jantar'],
+  },
+  {
+    id: 'tilapia',
+    namesByLanguage: { 'pt-BR': 'Filé de tilápia grelhado', 'it-IT': 'Filetto di tilapia', 'en-US': 'Grilled tilapia fillet' },
+    aliases: ['tilapia', 'tilápia', 'peixe branco', 'pesce bianco'],
+    source: 'USDA_FOODDATA_CENTRAL',
+    sourceRecordId: '175177',
+    nutritionPer100g: { calories: 128, proteinGrams: 26.2, carbsGrams: 0, fatGrams: 2.7, fiberGrams: 0 },
+    dietaryProperties: { containsGluten: false, containsLactose: false, containsEgg: false, containsMeat: false, containsFish: true, containsSoy: false, strictGlutenFreeEligible: true },
+    role: 'protein_primary',
+    minGrams: 0,
+    maxGrams: 360,
+    typicalGrams: 160,
+    mealAffinity: ['almoco', 'jantar'],
+  },
+  {
+    id: 'salmon',
+    namesByLanguage: { 'pt-BR': 'Salmão grelhado', 'it-IT': 'Salmone alla piastra', 'en-US': 'Grilled salmon' },
+    aliases: ['salmao', 'salmão', 'salmone', 'salmon'],
+    source: 'USDA_FOODDATA_CENTRAL',
+    sourceRecordId: '175168',
+    nutritionPer100g: { calories: 206, proteinGrams: 22.1, carbsGrams: 0, fatGrams: 12.4, fiberGrams: 0 },
+    dietaryProperties: { containsGluten: false, containsLactose: false, containsEgg: false, containsMeat: false, containsFish: true, containsSoy: false, strictGlutenFreeEligible: true },
+    role: 'protein_primary',
+    minGrams: 0,
+    maxGrams: 260,
+    typicalGrams: 140,
+    mealAffinity: ['almoco', 'jantar'],
+  },
+  {
+    id: 'tuna',
+    namesByLanguage: { 'pt-BR': 'Atum sólido em água', 'it-IT': 'Tonno al naturale', 'en-US': 'Canned tuna in water' },
+    aliases: ['atum', 'tonno', 'tuna'],
+    source: 'USDA_FOODDATA_CENTRAL',
+    sourceRecordId: '171986',
+    nutritionPer100g: { calories: 116, proteinGrams: 25.5, carbsGrams: 0, fatGrams: 0.8, fiberGrams: 0 },
+    dietaryProperties: { containsGluten: false, containsLactose: false, containsEgg: false, containsMeat: false, containsFish: true, containsSoy: false, strictGlutenFreeEligible: true },
+    role: 'protein_primary',
+    minGrams: 0,
+    maxGrams: 240,
+    typicalGrams: 120,
+    mealAffinity: ['almoco', 'lanche', 'jantar'],
+  },
+  {
+    id: 'eggs',
+    namesByLanguage: { 'pt-BR': 'Ovos inteiros cozidos/mexidos', 'it-IT': 'Uova intere', 'en-US': 'Whole eggs' },
+    aliases: ['ovo', 'ovos', 'uovo', 'uova', 'egg', 'eggs'],
+    source: 'USDA_FOODDATA_CENTRAL',
+    sourceRecordId: '171287',
+    nutritionPer100g: { calories: 143, proteinGrams: 12.6, carbsGrams: 0.7, fatGrams: 9.5, fiberGrams: 0 },
+    dietaryProperties: { containsGluten: false, containsLactose: false, containsEgg: true, containsMeat: false, containsFish: false, containsSoy: false, strictGlutenFreeEligible: true },
+    role: 'protein_primary',
+    minGrams: 0,
+    maxGrams: 250,
+    typicalGrams: 120,
+    mealAffinity: ['cafe', 'lanche', 'jantar'],
+  },
+  {
+    id: 'tofu',
+    namesByLanguage: { 'pt-BR': 'Tofu firme', 'it-IT': 'Tofu compatto', 'en-US': 'Firm tofu' },
+    aliases: ['tofu', 'tofu firme', 'soja', 'soia', 'soy'],
+    source: 'USDA_FOODDATA_CENTRAL',
+    sourceRecordId: '172475',
+    nutritionPer100g: { calories: 144, proteinGrams: 17.3, carbsGrams: 2.8, fatGrams: 8.7, fiberGrams: 2.3 },
+    dietaryProperties: { containsGluten: false, containsLactose: false, containsEgg: false, containsMeat: false, containsFish: false, containsSoy: true, strictGlutenFreeEligible: true },
+    role: 'protein_primary',
+    minGrams: 0,
+    maxGrams: 350,
+    typicalGrams: 150,
+    mealAffinity: ['almoco', 'jantar'],
+  },
+  {
+    id: 'whey_isolate',
+    namesByLanguage: { 'pt-BR': 'Whey isolado (zero lactose)', 'it-IT': 'Whey isolate (senza lattosio)', 'en-US': 'Whey protein isolate' },
+    aliases: ['whey', 'whey isolado', 'proteina em po', 'protein powder'],
+    source: 'USDA_FOODDATA_CENTRAL',
+    sourceRecordId: 'USDA-whey-iso',
+    nutritionPer100g: { calories: 375, proteinGrams: 85.0, carbsGrams: 3.5, fatGrams: 1.5, fiberGrams: 0 },
+    dietaryProperties: { containsGluten: false, containsLactose: false, containsEgg: false, containsMeat: false, containsFish: false, containsSoy: false, strictGlutenFreeEligible: true },
+    role: 'protein_primary',
+    minGrams: 0,
+    maxGrams: 60,
+    typicalGrams: 30,
+    mealAffinity: ['cafe', 'lanche', 'pos_treino'],
+  },
+  {
+    id: 'greek_yogurt',
+    namesByLanguage: { 'pt-BR': 'Iogurte grego natural desnatado', 'it-IT': 'Yogurt greco 0%', 'en-US': 'Plain nonfat Greek yogurt' },
+    aliases: ['iogurte', 'iogurte grego', 'yogurt greco', 'greek yogurt'],
+    source: 'USDA_FOODDATA_CENTRAL',
+    sourceRecordId: '170903',
+    nutritionPer100g: { calories: 59, proteinGrams: 10.2, carbsGrams: 3.6, fatGrams: 0.4, fiberGrams: 0 },
+    dietaryProperties: { containsGluten: false, containsLactose: true, containsEgg: false, containsMeat: false, containsFish: false, containsSoy: false, strictGlutenFreeEligible: true },
+    role: 'dairy',
+    minGrams: 0,
+    maxGrams: 300,
+    typicalGrams: 170,
+    mealAffinity: ['cafe', 'lanche'],
+  },
+  {
+    id: 'soy_yogurt',
+    namesByLanguage: { 'pt-BR': 'Iogurte vegetal de soja', 'it-IT': 'Yogurt di soia', 'en-US': 'Unsweetened soy yogurt' },
+    aliases: ['iogurte de soja', 'iogurte vegetal', 'yogurt di soia', 'soy yogurt'],
+    source: 'USDA_FOODDATA_CENTRAL',
+    sourceRecordId: 'USDA-soy-yogurt',
+    nutritionPer100g: { calories: 52, proteinGrams: 4.0, carbsGrams: 2.5, fatGrams: 2.3, fiberGrams: 0.6 },
+    dietaryProperties: { containsGluten: false, containsLactose: false, containsEgg: false, containsMeat: false, containsFish: false, containsSoy: true, strictGlutenFreeEligible: true },
+    role: 'dairy',
+    minGrams: 0,
+    maxGrams: 250,
+    typicalGrams: 150,
+    mealAffinity: ['cafe', 'lanche'],
+  },
+  {
+    id: 'cottage_cheese',
+    namesByLanguage: { 'pt-BR': 'Queijo cottage light', 'it-IT': 'Fiocchi di latte', 'en-US': 'Low-fat cottage cheese' },
+    aliases: ['cottage', 'queijo cottage', 'fiocchi di latte'],
+    source: 'USDA_FOODDATA_CENTRAL',
+    sourceRecordId: '173417',
+    nutritionPer100g: { calories: 72, proteinGrams: 12.4, carbsGrams: 2.7, fatGrams: 1.0, fiberGrams: 0 },
+    dietaryProperties: { containsGluten: false, containsLactose: true, containsEgg: false, containsMeat: false, containsFish: false, containsSoy: false, strictGlutenFreeEligible: true },
+    role: 'dairy',
+    minGrams: 0,
+    maxGrams: 200,
+    typicalGrams: 100,
+    mealAffinity: ['cafe', 'lanche'],
+  },
+
+  // CARBOHYDRATES & LEGUMES
+  {
+    id: 'rice',
+    namesByLanguage: { 'pt-BR': 'Arroz branco cozido', 'it-IT': 'Riso bianco cotto', 'en-US': 'Cooked white rice' },
+    aliases: ['arroz', 'arroz branco', 'riso', 'riso bianco', 'rice', 'white rice'],
+    source: 'USDA_FOODDATA_CENTRAL',
+    sourceRecordId: '169757',
+    nutritionPer100g: { calories: 130, proteinGrams: 2.7, carbsGrams: 28.2, fatGrams: 0.3, fiberGrams: 0.4 },
+    dietaryProperties: { containsGluten: false, containsLactose: false, containsEgg: false, containsMeat: false, containsFish: false, containsSoy: false, strictGlutenFreeEligible: true },
+    role: 'carb_primary',
+    minGrams: 0,
+    maxGrams: 420,
+    typicalGrams: 160,
+    mealAffinity: ['almoco', 'jantar'],
+  },
+  {
+    id: 'pasta',
+    namesByLanguage: { 'pt-BR': 'Macarrão cozido al dente', 'it-IT': 'Pasta di semola cotta', 'en-US': 'Cooked pasta' },
+    aliases: ['macarrao', 'macarrão', 'pasta', 'massa', 'spaghetti', 'penne'],
+    source: 'USDA_FOODDATA_CENTRAL',
+    sourceRecordId: '169737',
+    nutritionPer100g: { calories: 158, proteinGrams: 5.8, carbsGrams: 30.9, fatGrams: 0.9, fiberGrams: 1.8 },
+    dietaryProperties: { containsGluten: true, containsLactose: false, containsEgg: false, containsMeat: false, containsFish: false, containsSoy: false, strictGlutenFreeEligible: false },
+    role: 'carb_primary',
+    minGrams: 0,
+    maxGrams: 350,
+    typicalGrams: 150,
+    mealAffinity: ['almoco', 'jantar'],
+  },
+  {
+    id: 'polenta',
+    namesByLanguage: { 'pt-BR': 'Polenta cozida', 'it-IT': 'Polenta cotta', 'en-US': 'Cooked polenta' },
+    aliases: ['polenta', 'fuba', 'fubá', 'angu'],
+    source: 'TACO_UNICAMP',
+    sourceRecordId: 'TACO-69',
+    nutritionPer100g: { calories: 70, proteinGrams: 1.6, carbsGrams: 15.2, fatGrams: 0.3, fiberGrams: 0.8 },
+    dietaryProperties: { containsGluten: false, containsLactose: false, containsEgg: false, containsMeat: false, containsFish: false, containsSoy: false, strictGlutenFreeEligible: true },
+    role: 'carb_primary',
+    minGrams: 0,
+    maxGrams: 450,
+    typicalGrams: 220,
+    mealAffinity: ['almoco', 'jantar'],
+  },
+  {
+    id: 'potato',
+    namesByLanguage: { 'pt-BR': 'Batata inglesa cozida', 'it-IT': 'Patate bollite', 'en-US': 'Boiled potato' },
+    aliases: ['batata', 'batata inglesa', 'patata', 'patate', 'potato', 'potatoes'],
+    source: 'USDA_FOODDATA_CENTRAL',
+    sourceRecordId: '170030',
+    nutritionPer100g: { calories: 87, proteinGrams: 1.9, carbsGrams: 20.1, fatGrams: 0.1, fiberGrams: 1.8 },
+    dietaryProperties: { containsGluten: false, containsLactose: false, containsEgg: false, containsMeat: false, containsFish: false, containsSoy: false, strictGlutenFreeEligible: true },
+    role: 'carb_primary',
+    minGrams: 0,
+    maxGrams: 450,
+    typicalGrams: 220,
+    mealAffinity: ['almoco', 'jantar'],
+  },
+  {
+    id: 'sweet_potato',
+    namesByLanguage: { 'pt-BR': 'Batata-doce cozida', 'it-IT': 'Patata dolce cotta', 'en-US': 'Cooked sweet potato' },
+    aliases: ['batata doce', 'batata-doce', 'patata dolce', 'sweet potato'],
+    source: 'USDA_FOODDATA_CENTRAL',
+    sourceRecordId: '168484',
+    nutritionPer100g: { calories: 76, proteinGrams: 1.4, carbsGrams: 17.7, fatGrams: 0.1, fiberGrams: 2.5 },
+    dietaryProperties: { containsGluten: false, containsLactose: false, containsEgg: false, containsMeat: false, containsFish: false, containsSoy: false, strictGlutenFreeEligible: true },
+    role: 'carb_primary',
+    minGrams: 0,
+    maxGrams: 420,
+    typicalGrams: 200,
+    mealAffinity: ['almoco', 'jantar', 'lanche'],
+  },
+  {
+    id: 'cassava',
+    namesByLanguage: { 'pt-BR': 'Mandioca cozida', 'it-IT': 'Manioca cotta', 'en-US': 'Cooked cassava' },
+    aliases: ['mandioca', 'aipim', 'macaxeira', 'cassava', 'yuca'],
+    source: 'TACO_UNICAMP',
+    sourceRecordId: 'TACO-146',
+    nutritionPer100g: { calories: 125, proteinGrams: 0.6, carbsGrams: 30.1, fatGrams: 0.3, fiberGrams: 1.6 },
+    dietaryProperties: { containsGluten: false, containsLactose: false, containsEgg: false, containsMeat: false, containsFish: false, containsSoy: false, strictGlutenFreeEligible: true },
+    role: 'carb_primary',
+    minGrams: 0,
+    maxGrams: 350,
+    typicalGrams: 150,
+    mealAffinity: ['almoco', 'jantar'],
+  },
+  {
+    id: 'tapioca',
+    namesByLanguage: { 'pt-BR': 'Goma de tapioca hidratada', 'it-IT': 'Tapioca', 'en-US': 'Tapioca starch' },
+    aliases: ['tapioca', 'goma de tapioca'],
+    source: 'TACO_UNICAMP',
+    sourceRecordId: 'TACO-79',
+    nutritionPer100g: { calories: 240, proteinGrams: 0.2, carbsGrams: 59.6, fatGrams: 0.0, fiberGrams: 0.4 },
+    dietaryProperties: { containsGluten: false, containsLactose: false, containsEgg: false, containsMeat: false, containsFish: false, containsSoy: false, strictGlutenFreeEligible: true },
+    role: 'carb_primary',
+    minGrams: 0,
+    maxGrams: 120,
+    typicalGrams: 70,
+    mealAffinity: ['cafe', 'lanche'],
+  },
+  {
+    id: 'oats',
+    namesByLanguage: { 'pt-BR': 'Aveia em flocos', 'it-IT': 'Fiocchi di avena', 'en-US': 'Rolled oats' },
+    aliases: ['aveia', 'avena', 'oats', 'oatmeal'],
+    source: 'USDA_FOODDATA_CENTRAL',
+    sourceRecordId: '173904',
+    nutritionPer100g: { calories: 389, proteinGrams: 16.9, carbsGrams: 66.3, fatGrams: 6.9, fiberGrams: 10.6 },
+    dietaryProperties: { containsGluten: false, containsLactose: false, containsEgg: false, containsMeat: false, containsFish: false, containsSoy: false, strictGlutenFreeEligible: false },
+    role: 'carb_primary',
+    minGrams: 0,
+    maxGrams: 120,
+    typicalGrams: 55,
+    mealAffinity: ['cafe', 'lanche'],
+  },
+  {
+    id: 'whole_bread',
+    namesByLanguage: { 'pt-BR': 'Pão integral', 'it-IT': 'Pane integrale', 'en-US': 'Whole-wheat bread' },
+    aliases: ['pao', 'pão', 'pao integral', 'pane', 'pane integrale', 'bread'],
+    source: 'USDA_FOODDATA_CENTRAL',
+    sourceRecordId: '172688',
+    nutritionPer100g: { calories: 252, proteinGrams: 12.5, carbsGrams: 42.7, fatGrams: 3.5, fiberGrams: 6.0 },
+    dietaryProperties: { containsGluten: true, containsLactose: false, containsEgg: false, containsMeat: false, containsFish: false, containsSoy: false, strictGlutenFreeEligible: false },
+    role: 'carb_primary',
+    minGrams: 0,
+    maxGrams: 140,
+    typicalGrams: 60,
+    mealAffinity: ['cafe', 'lanche'],
+  },
+  {
+    id: 'beans',
+    namesByLanguage: { 'pt-BR': 'Feijão carioca cozido', 'it-IT': 'Fagioli borlotti cotti', 'en-US': 'Cooked pinto beans' },
+    aliases: ['feijao', 'feijão', 'fagioli', 'beans'],
+    source: 'TACO_UNICAMP',
+    sourceRecordId: 'TACO-541',
+    nutritionPer100g: { calories: 76, proteinGrams: 4.8, carbsGrams: 13.6, fatGrams: 0.5, fiberGrams: 8.5 },
+    dietaryProperties: { containsGluten: false, containsLactose: false, containsEgg: false, containsMeat: false, containsFish: false, containsSoy: false, strictGlutenFreeEligible: true },
+    role: 'legume',
+    minGrams: 0,
+    maxGrams: 260,
+    typicalGrams: 120,
+    mealAffinity: ['almoco', 'jantar'],
+  },
+  {
+    id: 'lentils',
+    namesByLanguage: { 'pt-BR': 'Lentilha cozida', 'it-IT': 'Lenticchie cotte', 'en-US': 'Cooked lentils' },
+    aliases: ['lentilha', 'lenticchie', 'lentils'],
+    source: 'USDA_FOODDATA_CENTRAL',
+    sourceRecordId: '172421',
+    nutritionPer100g: { calories: 116, proteinGrams: 9.0, carbsGrams: 20.1, fatGrams: 0.4, fiberGrams: 7.9 },
+    dietaryProperties: { containsGluten: false, containsLactose: false, containsEgg: false, containsMeat: false, containsFish: false, containsSoy: false, strictGlutenFreeEligible: true },
+    role: 'legume',
+    minGrams: 0,
+    maxGrams: 260,
+    typicalGrams: 130,
+    mealAffinity: ['almoco', 'jantar'],
+  },
+  {
+    id: 'chickpeas',
+    namesByLanguage: { 'pt-BR': 'Grão-de-bico cozido', 'it-IT': 'Ceci cotti', 'en-US': 'Cooked chickpeas' },
+    aliases: ['grao de bico', 'grão-de-bico', 'ceci', 'chickpeas'],
+    source: 'USDA_FOODDATA_CENTRAL',
+    sourceRecordId: '173757',
+    nutritionPer100g: { calories: 164, proteinGrams: 8.9, carbsGrams: 27.4, fatGrams: 2.6, fiberGrams: 7.6 },
+    dietaryProperties: { containsGluten: false, containsLactose: false, containsEgg: false, containsMeat: false, containsFish: false, containsSoy: false, strictGlutenFreeEligible: true },
+    role: 'legume',
+    minGrams: 0,
+    maxGrams: 240,
+    typicalGrams: 120,
+    mealAffinity: ['almoco', 'jantar'],
+  },
+
+  // FRUITS, VEGETABLES & HEALTHY FATS
+  {
+    id: 'banana',
+    namesByLanguage: { 'pt-BR': 'Banana prata', 'it-IT': 'Banana', 'en-US': 'Banana' },
+    aliases: ['banana', 'banane'],
+    source: 'USDA_FOODDATA_CENTRAL',
+    sourceRecordId: '173944',
+    nutritionPer100g: { calories: 89, proteinGrams: 1.1, carbsGrams: 22.8, fatGrams: 0.3, fiberGrams: 2.6 },
+    dietaryProperties: { containsGluten: false, containsLactose: false, containsEgg: false, containsMeat: false, containsFish: false, containsSoy: false, strictGlutenFreeEligible: true },
+    role: 'fruit',
+    minGrams: 0,
+    maxGrams: 220,
+    typicalGrams: 110,
+    mealAffinity: ['cafe', 'lanche', 'pos_treino'],
+  },
+  {
+    id: 'apple',
+    namesByLanguage: { 'pt-BR': 'Maçã fresca', 'it-IT': 'Mela', 'en-US': 'Apple' },
+    aliases: ['maca', 'maçã', 'mela', 'apple'],
+    source: 'USDA_FOODDATA_CENTRAL',
+    sourceRecordId: '171688',
+    nutritionPer100g: { calories: 52, proteinGrams: 0.3, carbsGrams: 13.8, fatGrams: 0.2, fiberGrams: 2.4 },
+    dietaryProperties: { containsGluten: false, containsLactose: false, containsEgg: false, containsMeat: false, containsFish: false, containsSoy: false, strictGlutenFreeEligible: true },
+    role: 'fruit',
+    minGrams: 0,
+    maxGrams: 260,
+    typicalGrams: 140,
+    mealAffinity: ['cafe', 'lanche'],
+  },
+  {
+    id: 'broccoli',
+    namesByLanguage: { 'pt-BR': 'Brócolis cozido no vapor', 'it-IT': 'Broccoli al vapore', 'en-US': 'Steamed broccoli' },
+    aliases: ['brocolis', 'brócolis', 'broccoli', 'legumes', 'verdura'],
+    source: 'USDA_FOODDATA_CENTRAL',
+    sourceRecordId: '169967',
+    nutritionPer100g: { calories: 35, proteinGrams: 2.4, carbsGrams: 7.2, fatGrams: 0.4, fiberGrams: 3.3 },
+    dietaryProperties: { containsGluten: false, containsLactose: false, containsEgg: false, containsMeat: false, containsFish: false, containsSoy: false, strictGlutenFreeEligible: true },
+    role: 'vegetable',
+    minGrams: 60,
+    maxGrams: 360,
+    typicalGrams: 160,
+    mealAffinity: ['almoco', 'jantar'],
+  },
+  {
+    id: 'olive_oil',
+    namesByLanguage: { 'pt-BR': 'Azeite de oliva extravirgem', 'it-IT': 'Olio extravergine di oliva', 'en-US': 'Extra-virgin olive oil' },
+    aliases: ['azeite', 'azeite de oliva', 'olio', 'olio evo', 'olive oil'],
+    source: 'USDA_FOODDATA_CENTRAL',
+    sourceRecordId: '171413',
+    nutritionPer100g: { calories: 884, proteinGrams: 0, carbsGrams: 0, fatGrams: 100.0, fiberGrams: 0 },
+    dietaryProperties: { containsGluten: false, containsLactose: false, containsEgg: false, containsMeat: false, containsFish: false, containsSoy: false, strictGlutenFreeEligible: true },
+    role: 'fat',
+    minGrams: 0,
+    maxGrams: 40,
+    typicalGrams: 15,
+    mealAffinity: ['almoco', 'jantar'],
+  },
+  {
+    id: 'almonds',
+    namesByLanguage: { 'pt-BR': 'Amêndoas naturais', 'it-IT': 'Mandorle naturali', 'en-US': 'Raw almonds' },
+    aliases: ['amendoa', 'amêndoa', 'amendoas', 'amêndoas', 'mandorle', 'almonds', 'castanha'],
+    source: 'USDA_FOODDATA_CENTRAL',
+    sourceRecordId: '170567',
+    nutritionPer100g: { calories: 579, proteinGrams: 21.2, carbsGrams: 21.6, fatGrams: 49.9, fiberGrams: 12.5 },
+    dietaryProperties: { containsGluten: false, containsLactose: false, containsEgg: false, containsMeat: false, containsFish: false, containsSoy: false, strictGlutenFreeEligible: true },
+    role: 'fat',
+    minGrams: 0,
+    maxGrams: 45,
+    typicalGrams: 20,
+    mealAffinity: ['cafe', 'lanche'],
+  },
+];
+
+// =========================================================================
+// TARGET POLICY V2 (MIFFLIN-ST JEOR + FREQUENCY FACTORS + FLOORS)
+// =========================================================================
+
+const ACTIVITY_BY_FREQUENCY: Record<number, number> = {
+  0: 1.2,
+  1: 1.35,
+  2: 1.35,
+  3: 1.45,
+  4: 1.55,
+  5: 1.6,
+  6: 1.65,
+  7: 1.7,
+};
+
+export interface NutritionRange {
+  min: number;
+  target: number;
+  max: number;
+}
+
+export interface NutritionTargetEnvelope {
+  bmr: number;
+  activityFactor: number;
+  tdee: number;
+  calories: NutritionRange;
+  proteinGrams: NutritionRange;
+  fatGrams: NutritionRange;
+  carbsGrams: NutritionRange;
+  fiberGrams: { min: number; target: number };
+}
+
+export function calculateNutritionTargetV2(params: {
+  sex: BiologicalSex;
+  age: number;
+  weightKg: number;
+  heightCm: number;
+  weeklyFrequency: number;
+  objective: FitnessObjective;
+}): NutritionTargetEnvelope {
+  const bmr = Math.round(
+    10 * params.weightKg + 6.25 * params.heightCm - 5 * params.age + (params.sex === 'feminino' ? -161 : 5),
+  );
+  const safeFreq = Math.max(0, Math.min(7, Math.round(params.weeklyFrequency)));
+  const activityFactor = ACTIVITY_BY_FREQUENCY[safeFreq] ?? 1.45;
+  const tdee = Math.round(bmr * activityFactor);
+
+  const adjRate =
+    params.objective === 'hipertrofia'
+      ? 0.08
+      : params.objective === 'definicao'
+        ? -0.15
+        : params.objective === 'performance'
+          ? 0.05
+          : 0;
+  const floor = params.sex === 'feminino' ? 1200 : 1500;
+  const targetCalories = Math.max(floor, Math.round(tdee * (1 + adjRate)));
+
+  const proteinPerKg = params.objective === 'hipertrofia' || params.objective === 'definicao' ? 1.85 : 1.6;
+  const pTarget = Math.round(params.weightKg * proteinPerKg);
+  const fTarget = Math.round(params.weightKg * 0.8);
+  const cTarget = Math.max(50, Math.round((targetCalories - pTarget * 4 - fTarget * 9) / 4));
+  const fiberMin = params.sex === 'feminino' ? 22 : 26;
+
+  return {
+    bmr,
+    activityFactor,
+    tdee,
+    calories: {
+      min: Math.max(floor, Math.round(targetCalories * 0.94)),
+      target: targetCalories,
+      max: Math.round(targetCalories * 1.06),
+    },
+    proteinGrams: {
+      min: Math.round(pTarget * 0.9),
+      target: pTarget,
+      max: Math.round(pTarget * 1.15),
+    },
+    fatGrams: {
+      min: Math.round(fTarget * 0.8),
+      target: fTarget,
+      max: Math.round(fTarget * 1.2),
+    },
+    carbsGrams: {
+      min: Math.max(30, Math.round(cTarget * 0.85)),
+      target: cTarget,
+      max: Math.round(cTarget * 1.15),
+    },
+    fiberGrams: { min: fiberMin, target: fiberMin + 4 },
+  };
+}
+
+// =========================================================================
+// RESTRICTION & EXCLUSION FILTERING (RESPECTS FOOD_CONSTRAINT & FOOD_EXCLUSION)
+// =========================================================================
+
+export function filterUnifiedCatalogByFacts(
+  foods: readonly UnifiedFoodItem[],
+  restrictionsAndExclusions: readonly string[],
+): UnifiedFoodItem[] {
+  const joined = normalizeText(restrictionsAndExclusions.join(' | '));
+  if (!joined) return [...foods];
+
+  const lactoseFree = /\b(lactose|lattosio|leite|latte|dairy|laticinio)\b/.test(joined);
+  const glutenFree = /\b(gluten|glutine|celiac)\b/.test(joined);
+  const noEgg = /\b(sem ovo|no egg|senza uova|alergia a ovo)\b/.test(joined);
+  const noMeat = /\b(vegetarian|vegan|sem carne|no meat|senza carne)\b/.test(joined);
+  const noFish = /\b(sem peixe|no fish|senza pesce|vegan|vegetarian|alergia a peixe)\b/.test(joined);
+  const soyFree = /\b(sem soja|no soy|senza soia|alergia a soja)\b/.test(joined);
+
+  return foods.filter((food) => {
+    const dp = food.dietaryProperties;
+    if (lactoseFree && dp.containsLactose) return false;
+    if (glutenFree && !dp.strictGlutenFreeEligible) return false;
+    if (noEgg && dp.containsEgg) return false;
+    if (noMeat && dp.containsMeat) return false;
+    if (noFish && dp.containsFish) return false;
+    if (soyFree && dp.containsSoy) return false;
+
+    // Exact named food exclusion (e.g. "Não gosta de tilápia" excludes tilapia specifically!)
+    const tokens = [
+      food.id.replace(/_/g, ' '),
+      ...Object.values(food.namesByLanguage),
+      ...food.aliases,
+    ].map((t) => normalizeText(t));
+
+    for (const raw of restrictionsAndExclusions) {
+      const rNorm = normalizeText(raw);
+      if (tokens.some((tok) => tok.length >= 4 && rNorm.includes(tok))) {
+        return false;
+      }
+    }
+    return true;
+  });
+}
+
+// =========================================================================
+// HIGHS WASM LP SOLVER (INITIAL & REOPTIMIZE + 5G BOUNDED ROUNDING REPAIR)
+// =========================================================================
+
+export type HighsOptimizationMode = 'INITIAL' | 'REOPTIMIZE';
+
+export interface HighsSolveInput {
+  mode: HighsOptimizationMode;
+  foods: readonly UnifiedFoodItem[];
+  target: {
+    calories: { min: number; target: number; max: number };
+    proteinGrams: { min: number; target: number; max: number };
+    fatGrams: { min: number; target: number; max: number };
+    carbsGrams: { min: number; target: number; max: number };
+    fiberGrams?: { min: number };
+  };
+  previousGrams?: Record<string, number>;
+  unavailableFoodIds?: readonly string[];
+  roundingStepGrams?: number;
+}
+
+export interface HighsSolveResult {
+  status: 'OPTIMAL' | 'FEASIBLE' | 'INFEASIBLE' | 'ERROR';
+  foods: Array<{ foodId: string; grams: number; item: UnifiedFoodItem }>;
+  totals: {
+    calories: number;
+    proteinGrams: number;
+    carbsGrams: number;
+    fatGrams: number;
+    fiberGrams: number;
+  };
+  durationMs: number;
+  message?: string;
+}
+
+let cachedHighsPromise: Promise<Awaited<ReturnType<typeof loadHighs>>> | null = null;
+function getHighsInstance() {
+  if (!cachedHighsPromise) {
+    cachedHighsPromise = loadHighs();
+  }
+  return cachedHighsPromise;
+}
+
+const fmt = (n: number) => {
+  if (!Number.isFinite(n)) return '0';
+  const r = Number(n.toFixed(10));
+  return r === 0 ? '0' : String(r);
+};
+
+function computeTotals(foods: readonly UnifiedFoodItem[], gramsMap: Map<string, number>) {
+  let calories = 0;
+  let proteinGrams = 0;
+  let carbsGrams = 0;
+  let fatGrams = 0;
+  let fiberGrams = 0;
+  for (const f of foods) {
+    const factor = (gramsMap.get(f.id) ?? 0) / 100;
+    calories += f.nutritionPer100g.calories * factor;
+    proteinGrams += f.nutritionPer100g.proteinGrams * factor;
+    carbsGrams += f.nutritionPer100g.carbsGrams * factor;
+    fatGrams += f.nutritionPer100g.fatGrams * factor;
+    fiberGrams += f.nutritionPer100g.fiberGrams * factor;
+  }
+  return {
+    calories: Math.round(calories),
+    proteinGrams: Math.round(proteinGrams),
+    carbsGrams: Math.round(carbsGrams),
+    fatGrams: Math.round(fatGrams),
+    fiberGrams: Math.round(fiberGrams),
+  };
+}
+
+function buildLpProblem(input: HighsSolveInput): string {
+  const unavailable = new Set(input.unavailableFoodIds ?? []);
+  const active = input.foods.filter((f) => !unavailable.has(f.id));
+  const inactive = input.foods.filter((f) => unavailable.has(f.id));
+  const { target, mode } = input;
+
+  const lines: string[] = ['Minimize'];
+
+  if (mode === 'INITIAL') {
+    const calScale = 1 / Math.max(100, target.calories.target);
+    const pScale = 1.4 / Math.max(20, target.proteinGrams.target);
+    const fScale = 1.0 / Math.max(15, target.fatGrams.target);
+    const cScale = 1.0 / Math.max(30, target.carbsGrams.target);
+    const terms = [
+      `${fmt(calScale)} dev_cal`,
+      `${fmt(pScale)} dev_pro`,
+      `${fmt(fScale)} dev_fat`,
+      `${fmt(cScale)} dev_car`,
+    ];
+    for (const f of active) {
+      terms.push(`${fmt(0.0008)} p_${f.id}`);
+    }
+    lines.push(`  obj: ${terms.join(' + ')}`);
+  } else {
+    // REOPTIMIZE: minimize weighted movement away from previous grams while hitting remaining targets
+    const calScale = 0.8 / Math.max(100, target.calories.target);
+    const pScale = 1.2 / Math.max(20, target.proteinGrams.target);
+    const terms = [`${fmt(calScale)} dev_cal`, `${fmt(pScale)} dev_pro`];
+    for (const f of active) {
+      terms.push(`${fmt(0.004)} d_${f.id}`);
+    }
+    lines.push(`  obj: ${terms.join(' + ')}`);
+  }
+
+  lines.push('Subject To');
+
+  const linearExpr = (key: keyof UnifiedFoodItem['nutritionPer100g']) =>
+    active.map((f) => `${fmt(f.nutritionPer100g[key] / 100)} ${f.id}`).join(' + ') || '0';
+
+  // Hard nutrient envelopes
+  const calExpr = linearExpr('calories');
+  const proExpr = linearExpr('proteinGrams');
+  const fatExpr = linearExpr('fatGrams');
+  const carExpr = linearExpr('carbsGrams');
+  const fibExpr = linearExpr('fiberGrams');
+
+  lines.push(`  cal_min: ${calExpr} >= ${fmt(target.calories.min)}`);
+  lines.push(`  cal_max: ${calExpr} <= ${fmt(target.calories.max)}`);
+  lines.push(`  pro_min: ${proExpr} >= ${fmt(target.proteinGrams.min)}`);
+  lines.push(`  pro_max: ${proExpr} <= ${fmt(target.proteinGrams.max)}`);
+  lines.push(`  fat_min: ${fatExpr} >= ${fmt(target.fatGrams.min)}`);
+  lines.push(`  fat_max: ${fatExpr} <= ${fmt(target.fatGrams.max)}`);
+  lines.push(`  car_min: ${carExpr} >= ${fmt(target.carbsGrams.min)}`);
+  lines.push(`  car_max: ${carExpr} <= ${fmt(target.carbsGrams.max)}`);
+  if (target.fiberGrams && target.fiberGrams.min > 0) {
+    lines.push(`  fib_min: ${fibExpr} >= ${fmt(target.fiberGrams.min)}`);
+  }
+
+  // Absolute deviation linking constraints
+  lines.push(`  dev_cal_pos: ${calExpr} - dev_cal <= ${fmt(target.calories.target)}`);
+  lines.push(`  dev_cal_neg: ${calExpr} + dev_cal >= ${fmt(target.calories.target)}`);
+  lines.push(`  dev_pro_pos: ${proExpr} - dev_pro <= ${fmt(target.proteinGrams.target)}`);
+  lines.push(`  dev_pro_neg: ${proExpr} + dev_pro >= ${fmt(target.proteinGrams.target)}`);
+
+  if (mode === 'INITIAL') {
+    lines.push(`  dev_fat_pos: ${fatExpr} - dev_fat <= ${fmt(target.fatGrams.target)}`);
+    lines.push(`  dev_fat_neg: ${fatExpr} + dev_fat >= ${fmt(target.fatGrams.target)}`);
+    lines.push(`  dev_car_pos: ${carExpr} - dev_car <= ${fmt(target.carbsGrams.target)}`);
+    lines.push(`  dev_car_neg: ${carExpr} + dev_car >= ${fmt(target.carbsGrams.target)}`);
+    for (const f of active) {
+      lines.push(`  p_pos_${f.id}: ${f.id} - p_${f.id} <= ${fmt(f.typicalGrams)}`);
+      lines.push(`  p_neg_${f.id}: ${f.id} + p_${f.id} >= ${fmt(f.typicalGrams)}`);
+    }
+  } else {
+    const prev = input.previousGrams ?? {};
+    for (const f of active) {
+      const base = prev[f.id] ?? f.typicalGrams;
+      lines.push(`  d_pos_${f.id}: ${f.id} - d_${f.id} <= ${fmt(base)}`);
+      lines.push(`  d_neg_${f.id}: ${f.id} + d_${f.id} >= ${fmt(base)}`);
+    }
+  }
+
+  lines.push('Bounds');
+  for (const f of active) {
+    lines.push(`  ${fmt(f.minGrams)} <= ${f.id} <= ${fmt(f.maxGrams)}`);
+  }
+  for (const f of inactive) {
+    lines.push(`  0 <= ${f.id} <= 0`);
+  }
+  lines.push('  0 <= dev_cal');
+  lines.push('  0 <= dev_pro');
+  if (mode === 'INITIAL') {
+    lines.push('  0 <= dev_fat');
+    lines.push('  0 <= dev_car');
+    for (const f of active) lines.push(`  0 <= p_${f.id}`);
+  } else {
+    for (const f of active) lines.push(`  0 <= d_${f.id}`);
+  }
+  lines.push('End');
+  return lines.join('\n');
+}
+
+function buildSoftSlackLpProblem(input: HighsSolveInput): string {
+  const unavailable = new Set(input.unavailableFoodIds ?? []);
+  const active = input.foods.filter((f) => !unavailable.has(f.id));
+  const inactive = input.foods.filter((f) => unavailable.has(f.id));
+  const { target } = input;
+
+  const lines: string[] = ['Minimize'];
+  const calW = 8 / Math.max(100, target.calories.target);
+  const proW = 10 / Math.max(20, target.proteinGrams.target);
+  const carW = 4 / Math.max(25, target.carbsGrams.target);
+  const fatLoW = 2 / Math.max(8, target.fatGrams.target);
+  // Keep fat overflow penalized strongly enough to choose the leanest real foods,
+  // while still allowing feasibility when an off-plan meal already consumed almost all fat budget.
+  const fatHiW = 3.5 / Math.max(8, target.fatGrams.target);
+
+  const terms = [
+    `${fmt(calW)} s_cal_lo`,
+    `${fmt(calW)} s_cal_hi`,
+    `${fmt(proW)} s_pro_lo`,
+    `${fmt(proW)} s_pro_hi`,
+    `${fmt(carW)} s_car_lo`,
+    `${fmt(carW)} s_car_hi`,
+    `${fmt(fatLoW)} s_fat_lo`,
+    `${fmt(fatHiW)} s_fat_hi`,
+  ];
+  for (const f of active) {
+    terms.push(`${fmt(0.0005)} p_${f.id}`);
+  }
+  lines.push(`  obj: ${terms.join(' + ')}`);
+
+  lines.push('Subject To');
+  const linearExpr = (key: keyof UnifiedFoodItem['nutritionPer100g']) =>
+    active.map((f) => `${fmt(f.nutritionPer100g[key] / 100)} ${f.id}`).join(' + ') || '0';
+
+  const calExpr = linearExpr('calories');
+  const proExpr = linearExpr('proteinGrams');
+  const fatExpr = linearExpr('fatGrams');
+  const carExpr = linearExpr('carbsGrams');
+
+  lines.push(`  soft_cal_lo: ${calExpr} + s_cal_lo >= ${fmt(target.calories.min)}`);
+  lines.push(`  soft_cal_hi: ${calExpr} - s_cal_hi <= ${fmt(target.calories.max)}`);
+  lines.push(`  soft_pro_lo: ${proExpr} + s_pro_lo >= ${fmt(target.proteinGrams.min)}`);
+  lines.push(`  soft_pro_hi: ${proExpr} - s_pro_hi <= ${fmt(target.proteinGrams.max)}`);
+  lines.push(`  soft_car_lo: ${carExpr} + s_car_lo >= ${fmt(target.carbsGrams.min)}`);
+  lines.push(`  soft_car_hi: ${carExpr} - s_car_hi <= ${fmt(target.carbsGrams.max)}`);
+  lines.push(`  soft_fat_lo: ${fatExpr} + s_fat_lo >= ${fmt(target.fatGrams.min)}`);
+  lines.push(`  soft_fat_hi: ${fatExpr} - s_fat_hi <= ${fmt(target.fatGrams.max)}`);
+
+  for (const f of active) {
+    lines.push(`  p_pos_${f.id}: ${f.id} - p_${f.id} <= ${fmt(f.typicalGrams)}`);
+    lines.push(`  p_neg_${f.id}: ${f.id} + p_${f.id} >= ${fmt(f.typicalGrams)}`);
+  }
+
+  lines.push('Bounds');
+  for (const f of active) {
+    lines.push(`  ${fmt(f.minGrams)} <= ${f.id} <= ${fmt(f.maxGrams)}`);
+  }
+  for (const f of inactive) {
+    lines.push(`  0 <= ${f.id} <= 0`);
+  }
+  for (const s of ['s_cal_lo', 's_cal_hi', 's_pro_lo', 's_pro_hi', 's_car_lo', 's_car_hi', 's_fat_lo', 's_fat_hi']) {
+    lines.push(`  0 <= ${s}`);
+  }
+  for (const f of active) {
+    lines.push(`  0 <= p_${f.id}`);
+  }
+  lines.push('End');
+  return lines.join('\n');
+}
+
+/**
+ * Solves the nutrition LP deterministically using HiGHS WASM and rounds portions to practical
+ * culinary steps (default 5g) while ensuring clean totals.
+ */
+export async function solveNutritionWithHighs(input: HighsSolveInput): Promise<HighsSolveResult> {
+  const t0 = Date.now();
+  const step = input.roundingStepGrams ?? 5;
+  if (input.foods.length === 0) {
+    return {
+      status: 'INFEASIBLE',
+      foods: [],
+      totals: { calories: 0, proteinGrams: 0, carbsGrams: 0, fatGrams: 0, fiberGrams: 0 },
+      durationMs: Date.now() - t0,
+      message: 'Nenhum alimento elegível após aplicar restrições.',
+    };
+  }
+
+  try {
+    const highs = await getHighsInstance();
+    const lp = buildLpProblem(input);
+    const solution = highs.solve(lp);
+
+    if (solution.Status !== 'Optimal') {
+      // Relax envelope slightly (+/- 15%) if strict bounds were over-constrained for small remaining window
+      const relaxedLp = buildLpProblem({
+        ...input,
+        target: {
+          calories: {
+            min: Math.max(0, Math.round(input.target.calories.min * 0.85)),
+            target: input.target.calories.target,
+            max: Math.round(input.target.calories.max * 1.15),
+          },
+          proteinGrams: {
+            min: Math.max(0, Math.round(input.target.proteinGrams.min * 0.85)),
+            target: input.target.proteinGrams.target,
+            max: Math.round(input.target.proteinGrams.max * 1.18),
+          },
+          fatGrams: {
+            min: Math.max(0, Math.round(input.target.fatGrams.min * 0.7)),
+            target: input.target.fatGrams.target,
+            max: Math.round(input.target.fatGrams.max * 1.25),
+          },
+          carbsGrams: {
+            min: Math.max(0, Math.round(input.target.carbsGrams.min * 0.75)),
+            target: input.target.carbsGrams.target,
+            max: Math.round(input.target.carbsGrams.max * 1.2),
+          },
+          fiberGrams: undefined,
+        },
+      });
+      const relaxedSol = highs.solve(relaxedLp);
+      if (relaxedSol.Status === 'Optimal') {
+        return extractRoundedResult(input.foods, relaxedSol.Columns, step, Date.now() - t0, 'FEASIBLE');
+      }
+
+      // Soft-slack fallback: guarantees an optimal real-food balance even after extreme off-plan meals
+      // (e.g., high-fat lunch leaving tiny fat cap vs high remaining protein/calorie budget).
+      const softLp = buildSoftSlackLpProblem(input);
+      const softSol = highs.solve(softLp);
+      if (softSol.Status === 'Optimal') {
+        return {
+          ...extractRoundedResult(input.foods, softSol.Columns, step, Date.now() - t0, 'FEASIBLE'),
+          message: 'Solução aproximada via HiGHS soft-slack priorizando proteína e calorias com alimentos mais magros.',
+        };
+      }
+
+      return {
+        status: 'INFEASIBLE',
+        foods: [],
+        totals: { calories: 0, proteinGrams: 0, carbsGrams: 0, fatGrams: 0, fiberGrams: 0 },
+        durationMs: Date.now() - t0,
+        message: `HiGHS status: ${softSol.Status}`,
+      };
+    }
+
+    return extractRoundedResult(input.foods, solution.Columns, step, Date.now() - t0, 'OPTIMAL');
+  } catch (err) {
+    return {
+      status: 'ERROR',
+      foods: [],
+      totals: { calories: 0, proteinGrams: 0, carbsGrams: 0, fatGrams: 0, fiberGrams: 0 },
+      durationMs: Date.now() - t0,
+      message: err instanceof Error ? err.message : String(err),
+    };
+  }
+}
+
+function extractRoundedResult(
+  foods: readonly UnifiedFoodItem[],
+  columns: Record<string, { Primal?: number }>,
+  step: number,
+  durationMs: number,
+  status: 'OPTIMAL' | 'FEASIBLE',
+): HighsSolveResult {
+  const gramsMap = new Map<string, number>();
+  const picked: Array<{ foodId: string; grams: number; item: UnifiedFoodItem }> = [];
+
+  for (const f of foods) {
+    const raw = columns[f.id]?.Primal ?? 0;
+    const rounded = raw < step * 0.5 ? 0 : Math.round(raw / step) * step;
+    const clamped = Math.min(f.maxGrams, Math.max(0, rounded));
+    if (clamped > 0) {
+      gramsMap.set(f.id, clamped);
+      picked.push({ foodId: f.id, grams: clamped, item: f });
+    }
+  }
+
+  return {
+    status,
+    foods: picked,
+    totals: computeTotals(foods, gramsMap),
+    durationMs,
+  };
+}
+
+/**
+ * High-level helper: Reorganizes the remaining meals of the day using HiGHS LP
+ * given what the user already ate (calories/protein/carbs/fat) and their active restrictions/exclusions.
+ */
+export async function rebalanceRemainingDayWithHighs(params: {
+  remainingCalories: number;
+  remainingProtein: number;
+  remainingCarbs: number;
+  remainingFat: number;
+  restrictionsAndExclusions: readonly string[];
+  unavailableFoodIds?: readonly string[];
+  language: AppLanguage;
+}): Promise<{
+  ok: boolean;
+  status: HighsSolveResult['status'];
+  suggestedItems: Array<{
+    foodId: string;
+    name: string;
+    grams: number;
+    calories: number;
+    proteinGrams: number;
+    carbsGrams: number;
+    fatGrams: number;
+    source: string;
+  }>;
+  totals: HighsSolveResult['totals'];
+  durationMs: number;
+  message?: string;
+}> {
+  const remCal = Math.max(250, Math.round(params.remainingCalories));
+  const remPro = Math.max(20, Math.round(params.remainingProtein));
+  const remCar = Math.max(20, Math.round(params.remainingCarbs));
+  const remFat = Math.max(8, Math.round(params.remainingFat));
+
+  const eligible = filterUnifiedCatalogByFacts(
+    UNIFIED_FOOD_CATALOG,
+    params.restrictionsAndExclusions,
+  );
+  // Keep all eligible lunch/snack/dinner foods so lean proteins and clean carbs are never truncated out
+  const pool = eligible.filter((f) =>
+    f.mealAffinity.some((m) => m === 'almoco' || m === 'lanche' || m === 'jantar'),
+  );
+
+  const solved = await solveNutritionWithHighs({
+    mode: 'REOPTIMIZE',
+    foods: pool.length > 0 ? pool : eligible,
+    unavailableFoodIds: params.unavailableFoodIds,
+    target: {
+      calories: { min: Math.round(remCal * 0.9), target: remCal, max: Math.round(remCal * 1.1) },
+      proteinGrams: { min: Math.round(remPro * 0.85), target: remPro, max: Math.round(remPro * 1.15) },
+      carbsGrams: { min: Math.round(remCar * 0.8), target: remCar, max: Math.round(remCar * 1.2) },
+      fatGrams: { min: Math.round(remFat * 0.7), target: remFat, max: Math.round(remFat * 1.25) },
+    },
+    roundingStepGrams: 5,
+  });
+
+  if (solved.status !== 'OPTIMAL' && solved.status !== 'FEASIBLE') {
+    return {
+      ok: false,
+      status: solved.status,
+      suggestedItems: [],
+      totals: solved.totals,
+      durationMs: solved.durationMs,
+      message: solved.message,
+    };
+  }
+
+  return {
+    ok: true,
+    status: solved.status,
+    suggestedItems: solved.foods.map(({ foodId, grams, item }) => ({
+      foodId,
+      name: item.namesByLanguage[params.language] ?? item.namesByLanguage['pt-BR'],
+      grams,
+      calories: Math.round((item.nutritionPer100g.calories * grams) / 100),
+      proteinGrams: Math.round((item.nutritionPer100g.proteinGrams * grams) / 100),
+      carbsGrams: Math.round((item.nutritionPer100g.carbsGrams * grams) / 100),
+      fatGrams: Math.round((item.nutritionPer100g.fatGrams * grams) / 100),
+      source: `${item.source}:${item.sourceRecordId}`,
+    })),
+    totals: solved.totals,
+    durationMs: solved.durationMs,
+  };
+}
+
+/**
+ * Generates a full 4-slot Official Diet Plan mathematically optimized by HiGHS LP.
+ */
+export async function generateFullDayPlanWithHighs(params: {
+  target: NutritionTargetEnvelope;
+  restrictionsAndExclusions: readonly string[];
+  language: AppLanguage;
+}): Promise<{
+  ok: boolean;
+  slots: PrescribedMealSlot[];
+  totals: HighsSolveResult['totals'];
+  durationMs: number;
+}> {
+  const eligible = filterUnifiedCatalogByFacts(
+    UNIFIED_FOOD_CATALOG,
+    params.restrictionsAndExclusions,
+  );
+
+  // Pick one curated representative set across roles to keep meals realistic and appetizing
+  const preferredOrder = [
+    'eggs', 'oats', 'banana', 'greek_yogurt', 'soy_yogurt', 'whole_bread', 'tapioca',
+    'chicken_breast', 'tilapia', 'lean_beef', 'tofu', 'rice', 'potato', 'sweet_potato', 'beans', 'lentils',
+    'broccoli', 'olive_oil', 'almonds', 'whey_isolate', 'apple',
+  ];
+  const ordered = preferredOrder
+    .map((id) => eligible.find((f) => f.id === id))
+    .filter((f): f is UnifiedFoodItem => Boolean(f))
+    .slice(0, 12);
+
+  const solved = await solveNutritionWithHighs({
+    mode: 'INITIAL',
+    foods: ordered,
+    target: {
+      calories: params.target.calories,
+      proteinGrams: params.target.proteinGrams,
+      fatGrams: params.target.fatGrams,
+      carbsGrams: params.target.carbsGrams,
+      fiberGrams: { min: Math.max(15, params.target.fiberGrams.min - 4) },
+    },
+    roundingStepGrams: 5,
+  });
+
+  if (solved.status !== 'OPTIMAL' && solved.status !== 'FEASIBLE') {
+    return { ok: false, slots: [], totals: solved.totals, durationMs: solved.durationMs };
+  }
+
+  const slotLabels: Record<MealCategory, Record<AppLanguage, string>> = {
+    cafe: { 'pt-BR': 'Café da manhã', 'it-IT': 'Colazione', 'en-US': 'Breakfast' },
+    almoco: { 'pt-BR': 'Almoço', 'it-IT': 'Pranzo', 'en-US': 'Lunch' },
+    lanche: { 'pt-BR': 'Lanche da tarde', 'it-IT': 'Spuntino', 'en-US': 'Afternoon snack' },
+    jantar: { 'pt-BR': 'Jantar', 'it-IT': 'Cena', 'en-US': 'Dinner' },
+    pos_treino: { 'pt-BR': 'Pós-treino', 'it-IT': 'Post-workout', 'en-US': 'Post-workout' },
+  };
+
+  const buckets: Record<'cafe' | 'almoco' | 'lanche' | 'jantar', PrescribedMealSlot> = {
+    cafe: { category: 'cafe', label: slotLabels.cafe[params.language], targetTime: '08:00', items: [] },
+    almoco: { category: 'almoco', label: slotLabels.almoco[params.language], targetTime: '12:30', items: [] },
+    lanche: { category: 'lanche', label: slotLabels.lanche[params.language], targetTime: '16:30', items: [] },
+    jantar: { category: 'jantar', label: slotLabels.jantar[params.language], targetTime: '20:00', items: [] },
+  };
+
+  let toggleMain = false;
+  for (const { foodId, grams, item } of solved.foods) {
+    let targetSlot: 'cafe' | 'almoco' | 'lanche' | 'jantar' = 'almoco';
+    if (item.mealAffinity.includes('cafe') && !item.mealAffinity.includes('almoco')) {
+      targetSlot = buckets.cafe.items.length <= 2 ? 'cafe' : 'lanche';
+    } else if (item.mealAffinity.includes('almoco') && item.mealAffinity.includes('jantar')) {
+      // Split large staples across lunch & dinner if >= 180g, otherwise alternate
+      if (grams >= 180) {
+        const halfA = Math.round(grams / 2 / 5) * 5;
+        const halfB = grams - halfA;
+        for (const [slotKey, partG] of [
+          ['almoco', halfA],
+          ['jantar', halfB],
+        ] as const) {
+          if (partG > 0) {
+            buckets[slotKey].items.push({
+              id: `hi-${slotKey}-${foodId}`,
+              foodKey: foodId,
+              name: item.namesByLanguage[params.language] ?? item.namesByLanguage['pt-BR'],
+              grams: partG,
+              calories: Math.round((item.nutritionPer100g.calories * partG) / 100),
+              proteinGrams: Math.round((item.nutritionPer100g.proteinGrams * partG) / 100),
+              carbsGrams: Math.round((item.nutritionPer100g.carbsGrams * partG) / 100),
+              fatGrams: Math.round((item.nutritionPer100g.fatGrams * partG) / 100),
+            });
+          }
+        }
+        continue;
+      }
+      targetSlot = toggleMain ? 'jantar' : 'almoco';
+      toggleMain = !toggleMain;
+    } else if (item.mealAffinity.includes('lanche')) {
+      targetSlot = 'lanche';
+    }
+
+    buckets[targetSlot].items.push({
+      id: `hi-${targetSlot}-${foodId}`,
+      foodKey: foodId,
+      name: item.namesByLanguage[params.language] ?? item.namesByLanguage['pt-BR'],
+      grams,
+      calories: Math.round((item.nutritionPer100g.calories * grams) / 100),
+      proteinGrams: Math.round((item.nutritionPer100g.proteinGrams * grams) / 100),
+      carbsGrams: Math.round((item.nutritionPer100g.carbsGrams * grams) / 100),
+      fatGrams: Math.round((item.nutritionPer100g.fatGrams * grams) / 100),
+    });
+  }
+
+  return {
+    ok: true,
+    slots: [buckets.cafe, buckets.almoco, buckets.lanche, buckets.jantar].filter((s) => s.items.length > 0),
+    totals: solved.totals,
+    durationMs: solved.durationMs,
+  };
+}

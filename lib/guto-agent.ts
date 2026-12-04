@@ -7,17 +7,23 @@ import {
   ThinkingLevel,
 } from '@google/genai';
 import {
-  executeGutoCapability,
+  executeGutoCapabilityAsync,
   getFunctionDeclarationsForDomains,
   inferInitialDomainsForTurn,
   type CapabilityDomain,
 } from './guto-capabilities';
 import {
   calculateEvolutionStage,
+  calculateStreakDays,
   generateDeterministicId,
-  getActiveMemories,
-  getMemoriesNeedingFollowUp,
 } from './guto-engine';
+import {
+  buildReadyContextDossier,
+  type ReadyContextDossier,
+} from './guto-memory';
+import { getLocalizedWeekdayName } from './guto-plans';
+import { recordOfficialUserPresence } from './guto-time-and-bond';
+import { buildGutoVoiceInstruction } from './guto-voice';
 import {
   scanDeterministicProactiveTriggers,
   type ProactiveTriggerSignal,
@@ -87,16 +93,29 @@ function addTokenUsage(a: TokenUsageStats, b?: TokenUsageStats): TokenUsageStats
   };
 }
 
-/**
- * Modelo operacional principal: `gemini-3.1-flash-lite` (menor custo, ~3-4s de latência,
- * maior cota gratuita e function calling multi-domínio real comprovado).
- * Contingência automática real em 503/429: `gemini-4-hydrogen`.
- * TODAS as tentativas (incluindo falhas) são contabilizadas honestamente em `providerAttempts`.
- */
 export const PRIMARY_GEMINI_MODEL = 'gemini-3.1-flash-lite';
 export const FALLBACK_GEMINI_MODEL = 'gemini-4-hydrogen';
-const PRIMARY_COOLDOWN_MS = 60_000;
+const PRIMARY_COOLDOWN_MS = 45_000;
+const MODEL_CALL_TIMEOUT_MS = 45_000;
 let primaryCooldownUntil = 0;
+
+function withModelTimeout<T>(promise: Promise<T>, ms: number, model: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error(`MODEL_TIMEOUT (${ms}ms) on ${model}`));
+    }, ms);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      },
+    );
+  });
+}
 
 function isQuotaOrUnavailableError(err: unknown): boolean {
   const msg = err instanceof Error ? err.message : String(err ?? '');
@@ -108,7 +127,8 @@ function isQuotaOrUnavailableError(err: unknown): boolean {
     msg.includes('high demand') ||
     msg.includes('overloaded') ||
     msg.includes('ECONNRESET') ||
-    msg.includes('ETIMEDOUT')
+    msg.includes('ETIMEDOUT') ||
+    msg.includes('MODEL_TIMEOUT')
   );
 }
 
@@ -118,10 +138,14 @@ async function runWithModelFallback<T>(
   const attempts: ProviderAttemptRecord[] = [];
 
   if (Date.now() >= primaryCooldownUntil) {
-    for (let attempt = 0; attempt < 3; attempt += 1) {
+    for (let attempt = 0; attempt < 2; attempt += 1) {
       const t0 = Date.now();
       try {
-        const result = await invoke(PRIMARY_GEMINI_MODEL);
+        const result = await withModelTimeout(
+          invoke(PRIMARY_GEMINI_MODEL),
+          MODEL_CALL_TIMEOUT_MS,
+          PRIMARY_GEMINI_MODEL,
+        );
         attempts.push({ model: PRIMARY_GEMINI_MODEL, ok: true, latencyMs: Date.now() - t0 });
         return { result, modelUsed: PRIMARY_GEMINI_MODEL, providerAttempts: attempts };
       } catch (err) {
@@ -138,7 +162,7 @@ async function runWithModelFallback<T>(
           msg.includes('high demand') ||
           msg.includes('overloaded');
         const isQuota = msg.includes('429') || msg.includes('RESOURCE_EXHAUSTED');
-        if (isTransient && attempt < 2) {
+        if (isTransient && attempt < 1) {
           await new Promise((r) => setTimeout(r, 900 * (attempt + 1)));
           continue;
         }
@@ -158,7 +182,11 @@ async function runWithModelFallback<T>(
   for (let attempt = 0; attempt < 2; attempt += 1) {
     const t0 = Date.now();
     try {
-      const result = await invoke(FALLBACK_GEMINI_MODEL);
+      const result = await withModelTimeout(
+        invoke(FALLBACK_GEMINI_MODEL),
+        MODEL_CALL_TIMEOUT_MS + 10_000,
+        FALLBACK_GEMINI_MODEL,
+      );
       attempts.push({ model: FALLBACK_GEMINI_MODEL, ok: true, latencyMs: Date.now() - t0 });
       return { result, modelUsed: FALLBACK_GEMINI_MODEL, providerAttempts: attempts };
     } catch (fallbackErr) {
@@ -186,14 +214,16 @@ async function runWithModelFallback<T>(
 
 /**
  * Executor único do CÉREBROGUTO conectado ao SDK @google/genai (server-side).
- * Usado TANTO para conversa quanto para proatividade unificada.
+ * Usado TANTO para conversa quanto para primeiro contato e proatividade unificada.
  */
 export function createGeminiModelRunner(ai: GoogleGenAI): AgentModelRunner {
   return {
     async generateTurn({ systemInstruction, contents, declarations, allowWebSearch }) {
       const tools = allowWebSearch
         ? [{ googleSearch: {} }, { functionDeclarations: declarations }]
-        : [{ functionDeclarations: declarations }];
+        : declarations.length > 0
+          ? [{ functionDeclarations: declarations }]
+          : undefined;
 
       const { result: response, modelUsed, providerAttempts } = await runWithModelFallback((model) =>
         ai.models.generateContent({
@@ -201,7 +231,7 @@ export function createGeminiModelRunner(ai: GoogleGenAI): AgentModelRunner {
           contents,
           config: {
             systemInstruction,
-            tools,
+            ...(tools ? { tools } : {}),
             ...(allowWebSearch ? { toolConfig: { includeServerSideToolInvocations: true } } : {}),
             thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
           },
@@ -220,27 +250,36 @@ export function createGeminiModelRunner(ai: GoogleGenAI): AgentModelRunner {
   };
 }
 
-function getLanguageDirective(lang: GutoState['settings']['language']): string {
-  if (lang === 'en-US') return 'Speak natural, concise English with GUTO’s fixed personality.';
-  if (lang === 'it-IT') return 'Parla italiano naturale e conciso mantenendo la personalità fissa di GUTO.';
-  return 'Fale em português do Brasil natural, direto e humano.';
+function computeDaysTogether(duoCreatedAt: string | undefined, activeDate: string): number {
+  if (!duoCreatedAt) return 1;
+  const a = new Date(`${duoCreatedAt}T00:00:00Z`).getTime();
+  const b = new Date(`${activeDate}T00:00:00Z`).getTime();
+  if (!Number.isFinite(a) || !Number.isFinite(b)) return 1;
+  return Math.max(1, Math.round((b - a) / 86_400_000) + 1);
 }
 
 /**
- * Orientação compacta de custo fixo (~190 tokens).
- * Carrega o pulso essencial (incluindo IDs de propostas pendentes para correção precisa)
- * e define o tom humano de melhor amigo leal — sem relatórios operacionais robóticos.
+ * Identidade permanente do GUTO (GUTO Voice) + Dossiê Contextual Pronto entregue pelo aplicativo.
+ * Sem scripts engessados por situação nem prompt inchado: o aplicativo entrega os fatos
+ * relevantes, memórias recuperadas semanticamente e a linha do tempo real; a IA compreende e decide.
  */
 export function buildCompactOrientationPrompt(
   state: GutoState,
-  options?: { mountedDomains?: Set<CapabilityDomain>; mode?: 'chat' | 'proactive' },
+  options?: {
+    mountedDomains?: Set<CapabilityDomain>;
+    mode?: 'chat' | 'proactive' | 'first_contact';
+    dossier?: ReadyContextDossier;
+  },
 ): string {
   const stage = calculateEvolutionStage(state.xpTotal);
+  const streak = calculateStreakDays(state.xpByDate, state.activeDate);
+  const daysTogether = computeDaysTogether(state.duoCreatedAt, state.activeDate);
+  const weekday = getLocalizedWeekdayName(state.activeDate, state.settings.language);
   const activeEx =
     state.workout.exercises.find((e) => e.id === state.workout.activeExerciseId) ??
     state.workout.exercises.find((e) => e.sets.some((s) => !s.completed));
-  const activeLimitations = getActiveMemories(state, { category: 'limitacao' }).map((m) => m.content);
-  const followUpLimitations = getMemoriesNeedingFollowUp(state).map((m) => m.content);
+
+  const coach = state.access.linkedProfessionals.find((p) => p.role === 'treinador');
   const pendingProposals = state.proposals
     .filter((p) => p.status === 'pending')
     .map((p) => ({
@@ -249,39 +288,74 @@ export function buildCompactOrientationPrompt(
       date: p.payload.date,
     }));
 
+  const completedHistory = (state.workoutHistory ?? []).filter((h) => h.status === 'concluido');
+  const recentWorkouts = (state.workoutHistory ?? []).slice(0, 3).map((h) => ({
+    date: h.date,
+    title: h.title,
+    status: h.status,
+    adapted: h.adapted,
+  }));
+
+  const cal = state.activation.calibration;
   const compactPulse = {
-    today: state.activeDate,
+    today: `${state.activeDate} (${weekday})`,
+    timezone: state.timezone ?? 'America/Sao_Paulo',
+    duoCreatedAt: state.duoCreatedAt ?? state.activeDate,
+    daysTogether,
+    completedWorkoutsTotal: completedHistory.length,
+    bondState: state.relationshipLifecycle?.state ?? 'ACTIVE',
+    returnedFromDormant: Boolean(state.relationshipLifecycle?.returnedFromDormant),
     dupla: `GUTO & ${state.settings.userName}`,
-    city: state.activation.calibration.city || null,
+    streakDays: streak,
+    xpReserve: state.xpTotal,
     stage: stage.label,
-    xpProtection: state.xpProtection.active,
-    workout: `${state.workout.title} (${state.workout.status}, ${state.workout.durationMin}m, ativo: ${activeEx?.name ?? 'fim'})`,
-    limitations: activeLimitations,
-    ...(followUpLimitations.length > 0 ? { limitationsToCheck: followUpLimitations } : {}),
+    city: cal.city || null,
+    profile: `${cal.sex}, ${cal.age}a, ${cal.weightKg}kg, ${cal.heightCm}cm, nível: ${cal.fitnessLevel}, obj: ${state.settings.objective}, local: ${state.settings.gymEnvironment}`,
+    coach: coach ? coach.name : null,
+    xpProtection: state.xpProtection.active ? state.xpProtection.reason ?? true : false,
+    todayWorkout:
+      state.workout.status === 'descanso'
+        ? `Descanso (${state.workout.title})`
+        : `${state.workout.title} (${state.workout.status}, ${state.workout.durationMin}m${state.workout.prescribedBy === 'coach' ? `, prescrito pelo Coach ${state.workout.coachName ?? ''}` : ''}, ativo: ${activeEx?.name ?? 'fim'})`,
+    recentWorkouts,
+    ...(options?.dossier
+      ? {
+          operationalFacts: options.dossier.operationalFacts,
+          relevantMemories: options.dossier.relevantMemories.map((m) => ({
+            category: m.category,
+            scope: m.scope,
+            content: m.content,
+          })),
+          ...(options.dossier.unresolvedSituations.length > 0
+            ? { unresolvedSituations: options.dossier.unresolvedSituations }
+            : {}),
+        }
+      : {}),
     ...(pendingProposals.length > 0 ? { pendingProposals } : {}),
   };
 
-  const mounted = options?.mountedDomains
-    ? Array.from(options.mountedDomains).join(',')
-    : 'core,training,nutrition,meta';
+  const modeDirective =
+    options?.mode === 'first_contact'
+      ? 'PRIMEIRO CONTATO REAL APÓS O PACTO: A Dupla acabou de nascer hoje (dia 1, 0 treinos feitos ainda). Cumprimente de forma curta, natural e humana (2 a 3 frases), mostrando que já conhece a calibragem sem recitar a ficha inteira e sabendo o dia da semana.'
+      : options?.mode === 'proactive'
+        ? 'MODO PROATIVO: Você tomou iniciativa sem ser chamado. Só fale se houver ajuda, cuidado ou continuidade real. Se interromper agora não ajudar, chame stay_silent(reason). Nunca altere agenda ou dieta oficial sem Card de Confirmação.'
+        : 'MODO CONVERSA: Seja presente, real e natural. Conecte treino, dieta, agenda e vida quando fizer sentido no mesmo turno.';
 
-  const modeNote =
-    options?.mode === 'proactive'
-      ? 'MODO PROATIVO: Você pode usar suas ferramentas de leitura/proposta normalmente. Se falar agora NÃO trouxer ajuda concreta, chame stay_silent com o motivo. Nunca altere agenda ou dieta oficial sem Card de Confirmação.'
-      : 'Tom: melhor amigo leal, sincero e breve (2 a 4 frases naturais). Sem listas numeradas de sistema, sem narrar ferramentas nem cobrar XP à toa.';
+  const operationalRules = [
+    'REGRAS OPERACIONAIS OBJETIVAS:',
+    '- HONESTIDADE DE EXECUÇÃO: NUNCA diga que anotou, salvou, adaptou ou registrou algo sem realmente executar a ferramenta correspondente neste turno. Quando a pessoa revelar um fato novo relevante (exclusão/restrição alimentar, dor/limitação física, preferência permanente, rotina recorrente ou mudança de hábito), chame record_operational_fact e/ou record_relational_memory antes de responder.',
+    '- Use as ferramentas do aplicativo para consultar e calcular treino, nutrição, agenda e clima — nunca invente gramagens, macros ou histórico de treinos que não estejam em recentWorkouts/completedWorkoutsTotal.',
+    '- Memória: use record_operational_fact para fatos estruturados (FOOD_EXCLUSION para alimento que não gosta, FOOD_CONSTRAINT para alergia/intolerância, PHYSICAL_CONSTRAINT somente para dor/lesão física, BEHAVIORAL_PREFERENCE para preferência permanente, GOAL/BODY_WEIGHT/TRAINING_FREQUENCY/LOCATION). Use record_relational_memory para rotina recorrente, histórias e acontecimentos em aberto.',
+    '- Se o usuário recusar alteração no treino/dieta, respeite sem executar a ferramenta de alteração. Se o Coach prescreveu o treino, adapte só o dia preservando a prescrição oficial.',
+    '- Mudanças oficiais (compromissos, dieta oficial, plano semanal, metas) passam por Card de Confirmação; para revisar um card pendente use propose_commitment_change(mode="revise_proposal", targetProposalId).',
+  ].join('\n');
 
   return [
-    'Você é o GUTO — companheiro ativo desta Dupla. Uma verdade, uma Dupla, um GUTO.',
-    modeNote,
-    getLanguageDirective(state.settings.language),
-    'Princípios:',
-    '- Nunca invente números nem contrarie o retorno das ferramentas. Em trocas alimentares, seja transparente sobre diferenças de calorias/macros (deltas).',
-    '- Nunca adivinhe palavras ambíguas ou digitadas erradas (ex: "abos" -> pergunte antes de agir). Se o usuário recusar alteração ("não mexe/não salva"), respeite e apenas oriente.',
-    '- Ao detectar dor/limitação no treino, observe todos os exercícios afetados na sessão (sessionBiomechanicalRisks / otherRiskyExercisesInSession), não só o primeiro.',
-    '- Para corrigir um Card pendente, use propose_commitment_change com mode="revise_proposal" e o targetProposalId exato do pulso. Para um novo evento distinto, use mode="schedule".',
-    `- Domínios carregados agora: [${mounted}]. Se precisar de outro (training/nutrition/meta), chame unlock_capabilities.`,
-    `Pulso: ${JSON.stringify(compactPulse)}`,
-  ].join('\n');
+    buildGutoVoiceInstruction(state.settings.language),
+    operationalRules,
+    modeDirective,
+    `Dossiê pronto da Dupla: ${JSON.stringify(compactPulse)}`,
+  ].join('\n\n');
 }
 
 export interface ToolCallTrace {
@@ -315,6 +389,11 @@ export interface RunGutoTurnResult {
 
 const WRITE_TOOLS = new Set([
   'adapt_today_workout',
+  'complete_today_workout',
+  'evaluate_exercise_progression',
+  'propose_weekly_plan_adjustment',
+  'record_operational_fact',
+  'record_relational_memory',
   'record_temporary_context',
   'log_daily_intake',
   'set_xp_protection',
@@ -329,8 +408,9 @@ export async function runGutoTurn(params: {
   userMessage: string;
   history?: Array<{ role: 'user' | 'guto'; content: string }>;
   modelRunner: AgentModelRunner;
+  embeddingClient?: GoogleGenAI | null;
   activeTab?: AppTab;
-  mode?: 'chat' | 'proactive';
+  mode?: 'chat' | 'proactive' | 'first_contact';
   proactiveTriggerKinds?: string[];
   allowWebSearch?: boolean;
   liveWeather?: LocalWeatherSnapshot | null;
@@ -338,7 +418,16 @@ export async function runGutoTurn(params: {
   maxRounds?: number;
 }): Promise<RunGutoTurnResult> {
   const startedAt = Date.now();
-  let workingState: GutoState = params.state;
+  let workingState: GutoState =
+    params.mode === 'proactive'
+      ? params.state
+      : {
+          ...params.state,
+          relationshipLifecycle: recordOfficialUserPresence(
+            params.state.relationshipLifecycle,
+            params.state.activeDate,
+          ),
+        };
   const executedActions: ExecutedToolAudit[] = [];
   const toolTraces: ToolCallTrace[] = [];
   const createdProposals: PendingProposal[] = [];
@@ -350,21 +439,35 @@ export async function runGutoTurn(params: {
   let stayedSilent = false;
   let silenceReason: string | undefined;
 
-  const mountedDomains = inferInitialDomainsForTurn({
+  const mountedDomains =
+    params.mode === 'first_contact'
+      ? new Set<CapabilityDomain>(['core', 'training'])
+      : inferInitialDomainsForTurn({
+          userMessage: params.userMessage,
+          activeTab: params.activeTab,
+          mode: params.mode === 'proactive' ? 'proactive' : 'chat',
+          proactiveTriggerKinds: params.proactiveTriggerKinds,
+        });
+
+  // Dossiê contextual pré-montado pelo aplicativo (fatos operacionais + recuperação semântica gemini-embedding-2)
+  let currentDossier = await buildReadyContextDossier({
+    state: workingState,
     userMessage: params.userMessage,
-    activeTab: params.activeTab,
-    mode: params.mode ?? 'chat',
-    proactiveTriggerKinds: params.proactiveTriggerKinds,
+    ai: params.embeddingClient,
   });
 
-  const recentHistory = Array.isArray(params.history) ? params.history.slice(-6) : [];
+  const recentHistory = Array.isArray(params.history)
+    ? params.history
+        .filter((item) => item && typeof item.content === 'string' && item.content.trim().length > 0)
+        .slice(-10)
+    : [];
   const contents: Content[] = recentHistory.map((item) => ({
     role: item.role === 'user' ? 'user' : 'model',
-    parts: [{ text: item.content }],
+    parts: [{ text: item.content.trim() }],
   }));
   contents.push({
     role: 'user',
-    parts: [{ text: params.userMessage }],
+    parts: [{ text: params.userMessage.trim() || 'Olá' }],
   });
 
   let finalReply = '';
@@ -373,13 +476,15 @@ export async function runGutoTurn(params: {
 
   for (let round = 0; round < maxRounds; round += 1) {
     aiCallsCount += 1;
-    const declarations = getFunctionDeclarationsForDomains(mountedDomains);
+    const declarations =
+      params.mode === 'first_contact' ? [] : getFunctionDeclarationsForDomains(mountedDomains);
     lastDeclCount = declarations.length;
 
     const turn = await params.modelRunner.generateTurn({
       systemInstruction: buildCompactOrientationPrompt(workingState, {
         mountedDomains,
         mode: params.mode ?? 'chat',
+        dossier: currentDossier,
       }),
       contents,
       declarations,
@@ -410,10 +515,10 @@ export async function runGutoTurn(params: {
           resolvedWeather = await params.resolveLiveWeather();
         }
 
-        const execution = executeGutoCapability(workingState, toolName, args, {
+        const execution = await executeGutoCapabilityAsync(workingState, toolName, args, {
           liveWeather: resolvedWeather,
           userMessage: params.userMessage,
-          mode: params.mode ?? 'chat',
+          mode: params.mode === 'proactive' ? 'proactive' : 'chat',
         });
         workingState = execution.nextState;
 
@@ -480,6 +585,21 @@ export async function runGutoTurn(params: {
         role: 'user',
         parts: responseParts,
       });
+      // Reatualiza dossiê se fatos/memórias mudaram nesta rodada (sem refazer chamadas desnecessárias de embedding)
+      if (
+        calls.some(
+          (c) =>
+            c.name === 'record_operational_fact' ||
+            c.name === 'record_relational_memory' ||
+            c.name === 'record_temporary_context',
+        )
+      ) {
+        currentDossier = await buildReadyContextDossier({
+          state: workingState,
+          userMessage: params.userMessage,
+          ai: params.embeddingClient,
+        });
+      }
       continue;
     }
 
@@ -523,6 +643,33 @@ export async function runGutoTurn(params: {
   };
 }
 
+/**
+ * Gera a mensagem REAL de nascimento da Dupla via Gemini imediatamente após o Pacto (Tela 06).
+ * Considera dia da semana, calibragem completa, limitações, Coach vinculado e idioma.
+ */
+export async function generateFirstContactGreeting(params: {
+  state: GutoState;
+  modelRunner: AgentModelRunner;
+}): Promise<RunGutoTurnResult> {
+  const weekday = getLocalizedWeekdayName(params.state.activeDate, params.state.settings.language);
+  const weekOverview = params.state.weeklyPlan.days
+    .filter((d) => !d.isRestDay)
+    .map((d) => `dia ${d.dayOfWeek}: ${d.title} (${d.durationMin}m)`)
+    .join('; ');
+
+  const prompt = `[NASCIMENTO DA DUPLA — ${params.state.activeDate} (${weekday})]
+Acabamos de selar o Pacto. Plano semanal base: ${weekOverview || 'ainda livre'}.
+Escreva seu primeiro contato real e natural para ${params.state.settings.userName}, no idioma ${params.state.settings.language}, reconhecendo o dia da semana e o contexto calibrado (sem recitar números da ficha inteira nem parecer robô).`;
+
+  return runGutoTurn({
+    state: params.state,
+    userMessage: prompt,
+    modelRunner: params.modelRunner,
+    mode: 'first_contact',
+    maxRounds: 1,
+  });
+}
+
 export interface ProactiveCheckResult {
   contacted: boolean;
   aiCallsCount: number;
@@ -543,8 +690,8 @@ export interface ProactiveCheckResult {
 /**
  * Proatividade UNIFICADA no mesmo runtime CÉREBROGUTO (uma única inteligência):
  * 1) Scanner determinístico ($0, 0 chamadas de IA). Sem sinal inédito -> silêncio imediato.
- * 2) Mesmo loop `runGutoTurn` com acesso às capacidades (ler treino, checar alternativas,
- *    criar Card de Proposta) e à ferramenta explícita `stay_silent`.
+ * 2) Mesmo loop `runGutoTurn` com acesso às capacidades e à ferramenta explícita `stay_silent`.
+ * 3) Enfileira aviso no `queuedPushOutbox` pronto para entrega push quando o app estiver fechado.
  */
 export async function runProactiveCheck(params: {
   state: GutoState;
@@ -601,11 +748,12 @@ export async function runProactiveCheck(params: {
     };
   }
 
+  const weekday = getLocalizedWeekdayName(params.state.activeDate, params.state.settings.language);
   const proactivePrompt = [
-    `[AVALIAÇÃO PROATIVA INTERNA — ${params.state.activeDate}]`,
+    `[AVALIAÇÃO PROATIVA INTERNA — ${params.state.activeDate} (${weekday})]`,
     'O scanner determinístico encontrou estes sinais inéditos:',
     JSON.stringify(scan.triggers.map((t) => ({ kind: t.kind, headline: t.headline, detail: t.detail }))),
-    'Se quiser consultar treino/alternativas antes de falar, use suas ferramentas. Se julgar melhor não interromper agora, chame stay_silent(reason). Caso fale, escreva uma mensagem breve, humana e útil (2 a 3 frases).',
+    'Se quiser consultar treino/semana/memória antes de falar, use suas ferramentas. Se julgar melhor não interromper agora, chame stay_silent(reason). Caso fale, escreva como um amigo de verdade: curto, natural e útil (1 a 3 frases), sem parecer notificação automática.',
   ].join('\n');
 
   const turn = await runGutoTurn({
@@ -643,6 +791,7 @@ export async function runProactiveCheck(params: {
       nextState: {
         ...turn.nextState,
         proactive: {
+          ...turn.nextState.proactive,
           handledTriggerKeys: nextHandled,
           lastEvaluatedAt: nowIso,
           lastDecision: 'silent',
@@ -661,6 +810,16 @@ export async function runProactiveCheck(params: {
     actions: turn.actions.length > 0 ? turn.actions : undefined,
     proposalIds:
       turn.createdProposals.length > 0 ? turn.createdProposals.map((p) => p.id) : undefined,
+  };
+
+  const pushEntry = {
+    id: generateDeterministicId('push'),
+    createdAt: nowIso,
+    date: params.state.activeDate,
+    title: `GUTO & ${params.state.settings.userName}`,
+    body: turn.reply.slice(0, 180),
+    triggerKinds: scan.triggers.map((t) => t.kind),
+    delivered: false,
   };
 
   return {
@@ -683,6 +842,7 @@ export async function runProactiveCheck(params: {
         handledTriggerKeys: nextHandled,
         lastEvaluatedAt: nowIso,
         lastDecision: 'contacted',
+        queuedPushOutbox: [pushEntry, ...(turn.nextState.proactive.queuedPushOutbox ?? [])].slice(0, 30),
       },
     },
   };

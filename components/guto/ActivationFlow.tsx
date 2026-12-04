@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import Link from 'next/link';
 import { motion } from 'motion/react';
 import {
   AlertTriangle,
@@ -16,6 +17,7 @@ import {
   Handshake,
   HeartPulse,
   KeyRound,
+  Loader2,
   Lock,
   MapPin,
   Pencil,
@@ -26,6 +28,7 @@ import {
   User,
 } from 'lucide-react';
 import GutoAvatar from './GutoAvatar';
+import { getActivationCopy } from '@/lib/guto-i18n';
 import type {
   AppLanguage,
   BiologicalSex,
@@ -33,14 +36,13 @@ import type {
   FitnessObjective,
   GutoState,
   OnboardingStep,
-  TrainingStatusLevel,
 } from '@/lib/guto-types';
 
 interface ActivationFlowProps {
   state: GutoState;
   onSelectLanguage: (language: AppLanguage) => void;
   onStepChange: (step: OnboardingStep) => void;
-  onCompleteLogin: (email: string, inviteCode: string) => void;
+  onCompleteLogin: (redeemedState: GutoState) => void;
   onConfirmConsent: () => void;
   onSetPartnerName: (name: string) => void;
   onSaveCalibration: (calibration: BodyCalibration, objective: FitnessObjective) => void;
@@ -58,18 +60,11 @@ const LANGUAGES: ReadonlyArray<{
   { id: 'it-IT', label: 'Italiano', region: 'ITALIA', flagType: 'it' },
 ];
 
-const NAME_SUGGESTIONS = ['ANA', 'ANA MARIA', 'ALINE', 'LUCAS', 'MARIA'] as const;
-
-const OBJECTIVE_OPTIONS: ReadonlyArray<{
-  label: string;
-  value: FitnessObjective;
-}> = [
-  { label: 'EMAGRECER', value: 'definicao' },
-  { label: 'HIPERTROFIA', value: 'hipertrofia' },
-  { label: 'PERFORMANCE', value: 'performance' },
-  { label: 'SAÚDE', value: 'recomposicao' },
-  { label: 'CONSISTÊNCIA', value: 'recomposicao' },
-];
+const NAME_SUGGESTIONS: Record<AppLanguage, readonly string[]> = {
+  'pt-BR': ['ANA', 'MATHEUS', 'ALINE', 'LUCAS', 'MARIA'],
+  'it-IT': ['GIULIA', 'MATTEO', 'SOFIA', 'MARCO', 'CHIARA'],
+  'en-US': ['ALEX', 'MAYA', 'LIAM', 'CHLOE', 'SAM'],
+};
 
 function FlagOrb({ type }: { type: 'br' | 'us' | 'it' }) {
   return (
@@ -178,29 +173,42 @@ export default function ActivationFlow({
   onConfirmPacto,
 }: ActivationFlowProps) {
   const step = state.activation.currentStep;
+  const lang = state.settings.language;
+  const copy = getActivationCopy(lang);
+  const nameSuggestions = NAME_SUGGESTIONS[lang] ?? NAME_SUGGESTIONS['pt-BR'];
 
-  // Step 02: Login state
-  const [email, setEmail] = useState(state.activation.inviteEmail || 'lucas@dupla.guto');
+  // Step 02: Login state (no hardcoded Lucas identity on clean activation)
+  const [email, setEmail] = useState(state.activation.inviteEmail || '');
   const [password, setPassword] = useState('••••••••');
   const [inviteCode, setInviteCode] = useState(state.activation.inviteCode || 'GUTO-BETA');
   const [showPassword, setShowPassword] = useState(false);
   const [loginError, setLoginError] = useState<string | null>(null);
+  const [isRedeeming, setIsRedeeming] = useState(false);
 
   // Step 03: Consent state
   const [healthAccepted, setHealthAccepted] = useState(state.activation.healthDataAccepted);
   const [termsAccepted, setTermsAccepted] = useState(state.activation.termsAccepted);
 
-  // Step 04: Partner Name state
-  const [partnerName, setPartnerName] = useState(state.settings.userName || 'Lucas');
+  // Step 04: Partner Name state (empty unless Studio pre-filled it)
+  const [partnerName, setPartnerName] = useState(
+    state.access.userId === 'local-demo-lucas' ? '' : state.settings.userName || '',
+  );
   const [nameError, setNameError] = useState<string | null>(null);
 
   // Step 05: Calibration state (2 crisp zero-scroll sub-steps: 1 = Corpo, 2 = Perfil)
   const [cal, setCal] = useState<BodyCalibration>(state.activation.calibration);
   const [calSubStep, setCalSubStep] = useState<1 | 2>(1);
-  const [selectedObjectiveLabel, setSelectedObjectiveLabel] = useState<string>(() => {
-    const match = OBJECTIVE_OPTIONS.find((o) => o.value === state.settings.objective);
-    return match?.label ?? 'HIPERTROFIA';
-  });
+  const [selectedObjectiveKey, setSelectedObjectiveKey] = useState<string>('hip');
+
+  // Sync calibration & partner name when a Studio invite redeems a linked user
+  const prevUserIdRef = useRef(state.access.userId);
+  useEffect(() => {
+    if (prevUserIdRef.current !== state.access.userId) {
+      prevUserIdRef.current = state.access.userId;
+      setPartnerName(state.settings.userName || '');
+      setCal(state.activation.calibration);
+    }
+  }, [state.access.userId, state.settings.userName, state.activation.calibration]);
 
   // Step 06: Pacto Press-and-Hold state
   const [holdProgress, setHoldProgress] = useState(0);
@@ -229,7 +237,7 @@ export default function ActivationFlow({
     setIsHolding(false);
     if (!didComplete && !completedHoldRef.current) {
       setHoldProgress(0);
-      setHoldHint('Continue pressionando até fechar o anel luminoso.');
+      setHoldHint(copy.holdInterrupted);
     }
   };
 
@@ -267,31 +275,58 @@ export default function ActivationFlow({
     }
   };
 
-  const handleLoginSubmit = (e: React.FormEvent) => {
+  const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoginError(null);
     const cleanEmail = email.trim();
-    const cleanInvite = inviteCode.trim();
+    const cleanInvite = inviteCode.trim().toUpperCase();
     if (!cleanEmail) {
-      setLoginError('Informe seu usuário ou e-mail.');
+      setLoginError(copy.loginErrEmail);
       return;
     }
     if (!password.trim()) {
-      setLoginError('Informe sua senha de acesso.');
+      setLoginError(copy.loginErrPassword);
       return;
     }
     if (!cleanInvite) {
-      setLoginError('Informe o código de convite (ex: GUTO-BETA).');
+      setLoginError(copy.loginErrInvite);
       return;
     }
-    onCompleteLogin(cleanEmail, cleanInvite);
+
+    setIsRedeeming(true);
+    try {
+      const res = await fetch('/api/studio/invite/redeem', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          inviteCode: cleanInvite,
+          email: cleanEmail,
+          language: lang,
+          activeDate: state.activeDate,
+        }),
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        state?: GutoState;
+        error?: string;
+      };
+      if (!res.ok || !data.ok || !data.state) {
+        setLoginError(data.error ?? copy.loginErrInvite);
+        return;
+      }
+      onCompleteLogin(data.state);
+    } catch {
+      setLoginError('Erro de conexão ao validar convite.');
+    } finally {
+      setIsRedeeming(false);
+    }
   };
 
   const handleNameSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const clean = partnerName.trim();
     if (!clean) {
-      setNameError('Escolha como o GUTO vai chamar você.');
+      setNameError(copy.nameErrEmpty);
       return;
     }
     setNameError(null);
@@ -306,7 +341,7 @@ export default function ActivationFlow({
       return;
     }
     const foundObj =
-      OBJECTIVE_OPTIONS.find((o) => o.label === selectedObjectiveLabel)?.value ?? 'hipertrofia';
+      copy.objectiveOptions.find((o) => o.key === selectedObjectiveKey)?.value ?? 'hipertrofia';
     onSaveCalibration(cal, foundObj);
   };
 
@@ -344,7 +379,7 @@ export default function ActivationFlow({
               <button
                 type="button"
                 onClick={handleBack}
-                aria-label="Voltar etapa anterior"
+                aria-label={copy.backAria}
                 className="guto-orb-btn w-8 h-8 rounded-full flex items-center justify-center text-[#0D2235] dark:text-cyan-100 cursor-pointer"
               >
                 <ArrowLeft className="w-4 h-4" />
@@ -353,7 +388,7 @@ export default function ActivationFlow({
               <span className="w-8 h-8" />
             )}
 
-            <div className="flex items-center gap-1.5" aria-label={`Etapa ${step} de 6`}>
+            <div className="flex items-center gap-1.5" aria-label={`Step ${step} / 6`}>
               {([1, 2, 3, 4, 5, 6] as const).map((idx) => (
                 <span
                   key={idx}
@@ -394,18 +429,18 @@ export default function ActivationFlow({
                   />
                 </div>
                 <p className="font-display text-xs font-extrabold uppercase tracking-[0.22em] text-slate-600 dark:text-cyan-200">
-                  SELECIONE SEU IDIOMA
+                  {copy.selectLanguage}
                 </p>
               </div>
 
               <div className="space-y-2.5 my-auto">
-                {LANGUAGES.map((lang) => {
-                  const active = state.settings.language === lang.id;
+                {LANGUAGES.map((langOpt) => {
+                  const active = state.settings.language === langOpt.id;
                   return (
                     <button
-                      key={lang.id}
+                      key={langOpt.id}
                       type="button"
-                      onClick={() => onSelectLanguage(lang.id)}
+                      onClick={() => onSelectLanguage(langOpt.id)}
                       className={`w-full rounded-[22px] p-3.5 flex items-center justify-between gap-3 transition-all cursor-pointer ${
                         active
                           ? 'guto-cyan-outline bg-white dark:bg-slate-900/90'
@@ -413,14 +448,14 @@ export default function ActivationFlow({
                       }`}
                     >
                       <div className="flex items-center gap-3">
-                        <FlagOrb type={lang.flagType} />
+                        <FlagOrb type={langOpt.flagType} />
                         <div className="h-6 w-px bg-slate-200 dark:bg-slate-700" />
                         <div className="text-left">
                           <p className="font-display text-sm font-extrabold text-[#0D2235] dark:text-white leading-tight">
-                            {lang.label}
+                            {langOpt.label}
                           </p>
                           <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-cyan-600 dark:text-cyan-400 mt-0.5">
-                            {lang.region}
+                            {langOpt.region}
                           </p>
                         </div>
                       </div>
@@ -444,23 +479,23 @@ export default function ActivationFlow({
                 onClick={() => onStepChange(2)}
                 className="shrink-0 w-full guto-cyan-cta rounded-full py-3.5 font-display text-xs font-extrabold uppercase tracking-[0.16em] inline-flex items-center justify-center gap-2 cursor-pointer"
               >
-                CONTINUAR
+                {copy.continueBtn}
                 <ArrowRight className="w-4 h-4" />
               </button>
             </motion.div>
           )}
 
           {/* ============================================================== */}
-          {/* TELA 02 — LOGIN (ACESSO RESTRITO POR CONVITE)                  */}
+          {/* TELA 02 — LOGIN (ACESSO RESTRITO POR CONVITE REAL)             */}
           {/* ============================================================== */}
           {step === 2 && (
             <motion.form
               key="step-2"
-              onSubmit={handleLoginSubmit}
+              onSubmit={(e) => void handleLoginSubmit(e)}
               initial={{ opacity: 0, x: 14 }}
               animate={{ opacity: 1, x: 0 }}
               transition={{ duration: 0.18 }}
-              className="flex-1 min-h-0 flex flex-col justify-between gap-2.5"
+              className="flex-1 min-h-0 flex flex-col justify-between gap-2"
             >
               <div className="flex flex-col items-center text-center">
                 <div className="relative flex flex-col items-center">
@@ -483,49 +518,49 @@ export default function ActivationFlow({
                 <div className="flex items-center gap-2.5 w-full mt-2">
                   <span className="h-px flex-1 bg-gradient-to-r from-transparent to-cyan-400/70" />
                   <span className="text-[10px] font-extrabold uppercase tracking-[0.2em] text-[#0D2235] dark:text-cyan-200">
-                    ACESSO RESTRITO
+                    {copy.restrictedAccess}
                   </span>
                   <span className="h-px flex-1 bg-gradient-to-l from-transparent to-cyan-400/70" />
                 </div>
               </div>
 
               <div className="space-y-2">
-                <label className="guto-card rounded-[18px] px-3.5 py-2.5 flex items-center gap-2.5">
+                <label className="guto-card rounded-[18px] px-3.5 py-2 flex items-center gap-2.5">
                   <User className="w-4 h-4 text-cyan-500 shrink-0" />
                   <span className="h-6 w-px bg-slate-200 dark:bg-slate-700" />
                   <span className="flex-1 min-w-0">
                     <span className="block text-[9.5px] font-extrabold uppercase tracking-[0.14em] text-slate-500">
-                      USUÁRIO OU E-MAIL
+                      {copy.emailLabel}
                     </span>
                     <input
                       type="text"
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
-                      placeholder="Identidade ou e-mail"
+                      placeholder={copy.emailPlaceholder}
                       className="w-full bg-transparent text-xs font-semibold text-[#0D2235] dark:text-white focus:outline-none mt-0.5"
                     />
                   </span>
                 </label>
 
-                <label className="guto-card rounded-[18px] px-3.5 py-2.5 flex items-center gap-2.5">
+                <label className="guto-card rounded-[18px] px-3.5 py-2 flex items-center gap-2.5">
                   <Lock className="w-4 h-4 text-cyan-500 shrink-0" />
                   <span className="h-6 w-px bg-slate-200 dark:bg-slate-700" />
                   <span className="flex-1 min-w-0">
                     <span className="block text-[9.5px] font-extrabold uppercase tracking-[0.14em] text-slate-500">
-                      SENHA
+                      {copy.passwordLabel}
                     </span>
                     <input
                       type={showPassword ? 'text' : 'password'}
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
-                      placeholder="Sua senha"
+                      placeholder={copy.passwordPlaceholder}
                       className="w-full bg-transparent text-xs font-semibold text-[#0D2235] dark:text-white focus:outline-none mt-0.5"
                     />
                   </span>
                   <button
                     type="button"
                     onClick={() => setShowPassword((prev) => !prev)}
-                    aria-label={showPassword ? 'Ocultar senha' : 'Mostrar senha'}
+                    aria-label={showPassword ? 'Hide password' : 'Show password'}
                     className="text-slate-400 hover:text-cyan-600 cursor-pointer p-1"
                   >
                     {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
@@ -537,13 +572,13 @@ export default function ActivationFlow({
                   <span className="h-5 w-px bg-slate-200 dark:bg-slate-700" />
                   <span className="flex-1 min-w-0">
                     <span className="block text-[9.5px] font-extrabold uppercase tracking-[0.14em] text-slate-500">
-                      CONVITE (DEMONSTRATIVO)
+                      {copy.inviteLabel}
                     </span>
                     <input
                       type="text"
                       value={inviteCode}
                       onChange={(e) => setInviteCode(e.target.value.toUpperCase())}
-                      placeholder="GUTO-BETA"
+                      placeholder={copy.invitePlaceholder}
                       className="w-full bg-transparent font-mono text-xs font-bold text-cyan-700 dark:text-cyan-300 focus:outline-none mt-0.5"
                     />
                   </span>
@@ -554,21 +589,40 @@ export default function ActivationFlow({
                 <p className="text-[11px] font-semibold text-rose-600 text-center">{loginError}</p>
               )}
 
-              <div className="space-y-2 shrink-0">
+              <div className="space-y-1.5 shrink-0">
                 <button
                   type="submit"
-                  className="w-full guto-cyan-cta rounded-full py-3.5 font-display text-xs font-extrabold uppercase tracking-[0.16em] inline-flex items-center justify-center gap-2 cursor-pointer"
+                  disabled={isRedeeming}
+                  className="w-full guto-cyan-cta rounded-full py-3 font-display text-xs font-extrabold uppercase tracking-[0.16em] inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
                 >
-                  ENTRAR
-                  <ArrowRight className="w-4 h-4" />
+                  {isRedeeming ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      {copy.validatingInvite}
+                    </>
+                  ) : (
+                    <>
+                      {copy.enterBtn}
+                      <ArrowRight className="w-4 h-4" />
+                    </>
+                  )}
                 </button>
 
-                <div className="guto-card rounded-[16px] px-3 py-2 text-center text-[10px] font-bold leading-snug text-[#0D2235] dark:text-slate-200">
-                  ACESSO RESTRITO POR{' '}
-                  <span className="inline-block rounded-full bg-cyan-200/80 dark:bg-cyan-500/25 text-[#0D2235] dark:text-cyan-100 px-2 py-0.5 mx-0.5">
-                    CONVITE
+                <div className="guto-card rounded-[14px] px-3 py-1.5 text-center text-[9.5px] font-bold leading-snug text-[#0D2235] dark:text-slate-200">
+                  {copy.inviteBannerPrefix}{' '}
+                  <span className="inline-block rounded-full bg-cyan-200/80 dark:bg-cyan-500/25 text-[#0D2235] dark:text-cyan-100 px-1.5 py-0.5 mx-0.5">
+                    {copy.inviteBannerPill}
                   </span>{' '}
-                  PARA ATIVAR O GUTO.
+                  {copy.inviteBannerSuffix}
+                </div>
+
+                <div className="text-center">
+                  <Link
+                    href="/studio"
+                    className="text-[10.5px] font-bold text-cyan-700 dark:text-cyan-300 underline"
+                  >
+                    {copy.studioPortalLink}
+                  </Link>
                 </div>
               </div>
             </motion.form>
@@ -595,10 +649,10 @@ export default function ActivationFlow({
                   />
                 </div>
                 <h1 className="font-display text-lg font-extrabold text-[#0D2235] dark:text-white tracking-tight">
-                  ANTES DE COMEÇAR
+                  {copy.beforeStartTitle}
                 </h1>
                 <p className="text-[11px] text-slate-600 dark:text-slate-300">
-                  Leia e confirme abaixo para continuar.
+                  {copy.beforeStartSub}
                 </p>
               </div>
 
@@ -609,10 +663,10 @@ export default function ActivationFlow({
                   </div>
                   <div className="min-w-0">
                     <h2 className="font-display text-[11px] font-extrabold uppercase tracking-[0.06em] text-[#0D2235] dark:text-white">
-                      O GUTO É UMA IA
+                      {copy.aiCardTitle}
                     </h2>
                     <p className="text-[11px] leading-snug text-slate-600 dark:text-slate-300 mt-0.5">
-                      Parceiro digital com IA para treino, dieta e rotina. Não substitui médico ou nutricionista.
+                      {copy.aiCardBody}
                     </p>
                   </div>
                 </div>
@@ -623,10 +677,10 @@ export default function ActivationFlow({
                   </div>
                   <div className="min-w-0">
                     <h2 className="font-display text-[11px] font-extrabold uppercase tracking-[0.06em] text-[#0D2235] dark:text-white">
-                      DADOS DE SAÚDE E FITNESS
+                      {copy.healthCardTitle}
                     </h2>
                     <p className="text-[11px] leading-snug text-slate-600 dark:text-slate-300 mt-0.5">
-                      Usa peso, altura, objetivo, limitações e histórico real para adaptar sua rotina.
+                      {copy.healthCardBody}
                     </p>
                   </div>
                 </div>
@@ -637,10 +691,10 @@ export default function ActivationFlow({
                   </div>
                   <div className="min-w-0">
                     <h2 className="font-display text-[11px] font-extrabold uppercase tracking-[0.06em] text-[#0D2235] dark:text-white">
-                      RESPONSABILIDADE
+                      {copy.respCardTitle}
                     </h2>
                     <p className="text-[11px] leading-snug text-slate-600 dark:text-slate-300 mt-0.5">
-                      Ao sentir dor, tontura ou mal-estar, interrompa o treino e procure um profissional.
+                      {copy.respCardBody}
                     </p>
                   </div>
                 </div>
@@ -655,7 +709,7 @@ export default function ActivationFlow({
                     className="mt-0.5 w-4 h-4 rounded accent-cyan-500 cursor-pointer shrink-0"
                   />
                   <span className="text-[11px] leading-snug text-[#0D2235] dark:text-slate-200 font-medium">
-                    Aceito que o GUTO use meus dados de saúde/fitness para gerar treino e dieta.
+                    {copy.acceptHealth}
                   </span>
                 </label>
 
@@ -669,8 +723,8 @@ export default function ActivationFlow({
                     className="mt-0.5 w-4 h-4 rounded accent-cyan-500 cursor-pointer shrink-0"
                   />
                   <span className="text-[11px] leading-snug text-[#0D2235] dark:text-slate-200 font-medium">
-                    Li e aceito os <strong className="underline">Termos de Uso</strong> e a{' '}
-                    <strong className="underline">Política de Privacidade</strong>.
+                    {copy.acceptTermsPre} <strong className="underline">{copy.termsOfUse}</strong>{' '}
+                    {copy.andWord} <strong className="underline">{copy.privacyPolicy}</strong>.
                   </span>
                 </label>
               </div>
@@ -685,7 +739,7 @@ export default function ActivationFlow({
                     : 'bg-slate-300/80 dark:bg-slate-800 text-white/80 cursor-not-allowed'
                 }`}
               >
-                CONTINUAR
+                {copy.continueBtn}
                 <ArrowRight className="w-4 h-4" />
               </button>
             </motion.div>
@@ -705,8 +759,16 @@ export default function ActivationFlow({
             >
               <div className="text-center">
                 <p className="text-[10.5px] font-extrabold uppercase tracking-[0.18em] text-cyan-700 dark:text-cyan-400">
-                  NOME DA DUPLA
+                  {copy.duoNameEyebrow}
                 </p>
+                {state.access.tenantName && (
+                  <p className="text-[10px] font-semibold text-slate-500 mt-0.5">
+                    {state.access.tenantName}
+                    {state.access.linkedProfessionals.find((p) => p.role === 'treinador')?.name
+                      ? ` · ${state.access.linkedProfessionals.find((p) => p.role === 'treinador')?.name}`
+                      : ''}
+                  </p>
+                )}
               </div>
 
               <div className="flex flex-col items-center space-y-3">
@@ -730,13 +792,13 @@ export default function ActivationFlow({
                     type="text"
                     value={partnerName}
                     onChange={(e) => setPartnerName(e.target.value)}
-                    placeholder="SEU NOME"
-                    aria-label="Nome do parceiro da Dupla"
+                    placeholder={copy.yourNamePlaceholder}
+                    aria-label={copy.duoNameEyebrow}
                     className="flex-1 bg-transparent font-display text-base font-extrabold uppercase tracking-wider text-[#0D2235] dark:text-white focus:outline-none min-w-0"
                   />
                   <button
                     type="submit"
-                    aria-label="Confirmar nome da dupla"
+                    aria-label={copy.continueBtn}
                     className="w-9 h-9 rounded-full guto-orb-btn-active flex items-center justify-center text-cyan-700 shrink-0 cursor-pointer"
                   >
                     <Send className="w-4 h-4" />
@@ -746,7 +808,7 @@ export default function ActivationFlow({
                 {nameError && <p className="text-xs font-semibold text-rose-600">{nameError}</p>}
 
                 <p className="text-[11px] leading-snug text-slate-600 dark:text-slate-300 text-center max-w-xs">
-                  Defina o nome da sua dupla. Ele acompanha vocês em toda a jornada.
+                  {copy.duoNameDesc}
                 </p>
               </div>
 
@@ -754,12 +816,12 @@ export default function ActivationFlow({
                 <div className="flex items-center gap-2">
                   <span className="h-px flex-1 bg-cyan-300/60" />
                   <span className="text-[9.5px] font-extrabold uppercase tracking-[0.16em] text-slate-500">
-                    SUGESTÕES
+                    {copy.suggestionsLabel}
                   </span>
                   <span className="h-px flex-1 bg-cyan-300/60" />
                 </div>
                 <div className="grid grid-cols-2 gap-1.5">
-                  {NAME_SUGGESTIONS.map((suggestion) => {
+                  {nameSuggestions.map((suggestion) => {
                     const active = partnerName.trim().toUpperCase() === suggestion;
                     return (
                       <button
@@ -781,7 +843,7 @@ export default function ActivationFlow({
                     onClick={() => setPartnerName('')}
                     className="guto-card rounded-full py-2 px-2.5 text-[10.5px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 hover:border-cyan-300 cursor-pointer"
                   >
-                    OUTRO NOME
+                    {copy.otherNameBtn}
                   </button>
                 </div>
               </div>
@@ -790,7 +852,7 @@ export default function ActivationFlow({
                 type="submit"
                 className="shrink-0 w-full guto-cyan-cta rounded-full py-3.5 font-display text-xs font-extrabold uppercase tracking-[0.16em] inline-flex items-center justify-center gap-2 cursor-pointer"
               >
-                CONTINUAR
+                {copy.continueBtn}
                 <ArrowRight className="w-4 h-4" />
               </button>
             </motion.form>
@@ -812,10 +874,10 @@ export default function ActivationFlow({
               <div className="space-y-2 text-center">
                 <div>
                   <p className="text-[9.5px] font-extrabold uppercase tracking-[0.2em] text-cyan-700 dark:text-cyan-400">
-                    ESCANEAMENTO GUTO · {calSubStep}/2
+                    {copy.scanEyebrow} · {calSubStep}/2
                   </p>
                   <h1 className="font-display text-lg font-extrabold text-[#0D2235] dark:text-white tracking-tight">
-                    CALIBRAGEM INICIAL
+                    {copy.calibrationTitle}
                   </h1>
                 </div>
 
@@ -829,7 +891,7 @@ export default function ActivationFlow({
                         : 'text-slate-600 dark:text-slate-300'
                     }`}
                   >
-                    1. Corpo &amp; Local
+                    {copy.subStep1}
                   </button>
                   <button
                     type="button"
@@ -840,7 +902,7 @@ export default function ActivationFlow({
                         : 'text-slate-600 dark:text-slate-300'
                     }`}
                   >
-                    2. Perfil &amp; Metas
+                    {copy.subStep2}
                   </button>
                 </div>
               </div>
@@ -852,7 +914,7 @@ export default function ActivationFlow({
                     <label className="guto-card rounded-[16px] px-3 py-2">
                       <span className="inline-flex items-center gap-1 text-[9.5px] font-extrabold uppercase tracking-wider text-cyan-700 dark:text-cyan-400">
                         <Globe className="w-3 h-3" />
-                        PAÍS
+                        {copy.countryLabel}
                       </span>
                       <select
                         value={cal.country}
@@ -869,13 +931,13 @@ export default function ActivationFlow({
                     <label className="guto-card rounded-[16px] px-3 py-2">
                       <span className="inline-flex items-center gap-1 text-[9.5px] font-extrabold uppercase tracking-wider text-cyan-700 dark:text-cyan-400">
                         <Building2 className="w-3 h-3" />
-                        CIDADE
+                        {copy.cityLabel}
                       </span>
                       <input
                         type="text"
                         value={cal.city}
                         onChange={(e) => setCal({ ...cal, city: e.target.value })}
-                        placeholder="São Paulo"
+                        placeholder={copy.cityPlaceholder}
                         className="mt-0.5 w-full bg-transparent text-xs font-bold text-[#0D2235] dark:text-white focus:outline-none"
                       />
                     </label>
@@ -898,7 +960,7 @@ export default function ActivationFlow({
                                   : 'text-slate-500 dark:text-slate-400'
                               }`}
                             >
-                              {sexOpt}
+                              {sexOpt === 'feminino' ? copy.femaleLabel : copy.maleLabel}
                             </button>
                           );
                         })}
@@ -907,7 +969,7 @@ export default function ActivationFlow({
                       <label className="block guto-card rounded-[16px] p-2 text-center">
                         <span className="inline-flex items-center justify-center gap-1 text-[9px] font-extrabold uppercase tracking-wider text-cyan-700 dark:text-cyan-400">
                           <Calendar className="w-3 h-3" />
-                          IDADE
+                          {copy.ageLabel}
                         </span>
                         <input
                           type="number"
@@ -926,7 +988,7 @@ export default function ActivationFlow({
                       <label className="block guto-card rounded-[16px] p-2 text-center">
                         <span className="inline-flex items-center justify-center gap-1 text-[9px] font-extrabold uppercase tracking-wider text-cyan-700 dark:text-cyan-400">
                           <Scale className="w-3 h-3" />
-                          PESO KG
+                          {copy.weightLabel}
                         </span>
                         <input
                           type="number"
@@ -942,7 +1004,7 @@ export default function ActivationFlow({
                       <label className="block guto-card rounded-[16px] p-2 text-center">
                         <span className="inline-flex items-center justify-center gap-1 text-[9px] font-extrabold uppercase tracking-wider text-cyan-700 dark:text-cyan-400">
                           <Ruler className="w-3 h-3" />
-                          ALT. CM
+                          {copy.heightLabel}
                         </span>
                         <input
                           type="number"
@@ -963,7 +1025,7 @@ export default function ActivationFlow({
                     <div className="flex items-center justify-between gap-2">
                       <span className="inline-flex items-center gap-1 text-[9.5px] font-extrabold uppercase tracking-wider text-cyan-700 dark:text-cyan-400">
                         <Pencil className="w-3 h-3" />
-                        RESTRIÇÕES ALIMENTARES
+                        {copy.dietRestrictionsLabel}
                       </span>
                       <button
                         type="button"
@@ -980,15 +1042,15 @@ export default function ActivationFlow({
                             : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
                         }`}
                       >
-                        COMO DE TUDO
+                        {copy.eatEverythingBtn}
                       </button>
                     </div>
                     <input
                       type="text"
                       disabled={cal.eatsEverything}
-                      value={cal.eatsEverything ? 'Sem restrições alimentares' : cal.dietaryRestrictions}
+                      value={cal.eatsEverything ? copy.noDietRestrictionsValue : cal.dietaryRestrictions}
                       onChange={(e) => setCal({ ...cal, dietaryRestrictions: e.target.value })}
-                      placeholder="Ex: Sem lactose, sem amendoim..."
+                      placeholder={copy.dietRestrictionsPlaceholder}
                       className="w-full rounded-xl bg-slate-50/90 dark:bg-slate-900/70 border border-cyan-200/70 dark:border-slate-700 px-2.5 py-1.5 text-xs font-semibold text-[#0D2235] dark:text-white disabled:opacity-60"
                     />
                   </div>
@@ -998,17 +1060,10 @@ export default function ActivationFlow({
                   {/* Estado Atual */}
                   <div className="guto-card rounded-[16px] p-2.5 space-y-1.5">
                     <span className="block text-[9.5px] font-extrabold uppercase tracking-wider text-cyan-700 dark:text-cyan-400">
-                      ESTADO ATUAL DE TREINO
+                      {copy.trainingStatusLabel}
                     </span>
                     <div className="grid grid-cols-4 gap-1">
-                      {(
-                        [
-                          { id: 'parado', label: 'PARADO' },
-                          { id: 'voltando', label: 'VOLTANDO' },
-                          { id: 'treinando', label: 'TREINO' },
-                          { id: 'avancado', label: 'AVANÇADO' },
-                        ] as ReadonlyArray<{ id: TrainingStatusLevel; label: string }>
-                      ).map((opt) => {
+                      {copy.statusOptions.map((opt) => {
                         const active = cal.fitnessLevel === opt.id;
                         return (
                           <button
@@ -1032,16 +1087,16 @@ export default function ActivationFlow({
                   <div className="guto-card rounded-[16px] p-2.5 space-y-1.5">
                     <span className="inline-flex items-center gap-1 text-[9.5px] font-extrabold uppercase tracking-wider text-cyan-700 dark:text-cyan-400">
                       <Target className="w-3 h-3" />
-                      OBJETIVO PRINCIPAL
+                      {copy.objectiveLabel}
                     </span>
                     <div className="flex flex-wrap gap-1.5">
-                      {OBJECTIVE_OPTIONS.map((opt) => {
-                        const active = selectedObjectiveLabel === opt.label;
+                      {copy.objectiveOptions.map((opt) => {
+                        const active = selectedObjectiveKey === opt.key;
                         return (
                           <button
-                            key={opt.label}
+                            key={opt.key}
                             type="button"
-                            onClick={() => setSelectedObjectiveLabel(opt.label)}
+                            onClick={() => setSelectedObjectiveKey(opt.key)}
                             className={`rounded-full px-3 py-1.5 text-[10px] font-extrabold uppercase tracking-wider transition-all cursor-pointer ${
                               active
                                 ? 'guto-cyan-cta'
@@ -1059,13 +1114,13 @@ export default function ActivationFlow({
                   <label className="guto-card rounded-[16px] p-2.5 block">
                     <span className="inline-flex items-center gap-1 text-[9.5px] font-extrabold uppercase tracking-wider text-cyan-700 dark:text-cyan-400">
                       <HeartPulse className="w-3 h-3" />
-                      LIMITAÇÃO FÍSICA OU DOR
+                      {copy.limitationsLabel}
                     </span>
                     <input
                       type="text"
                       value={cal.limitations}
                       onChange={(e) => setCal({ ...cal, limitations: e.target.value })}
-                      placeholder="Ex: Nenhuma, ou desconforto no ombro..."
+                      placeholder={copy.limitationsPlaceholder}
                       className="mt-1 w-full rounded-xl bg-slate-50/90 dark:bg-slate-900/70 border border-cyan-200/70 dark:border-slate-700 px-2.5 py-1.5 text-xs font-semibold text-[#0D2235] dark:text-white"
                     />
                   </label>
@@ -1074,13 +1129,13 @@ export default function ActivationFlow({
                   <label className="guto-card rounded-[16px] p-2.5 block">
                     <span className="inline-flex items-center gap-1 text-[9.5px] font-extrabold uppercase tracking-wider text-cyan-700 dark:text-cyan-400">
                       <MapPin className="w-3 h-3" />
-                      LOCAL DE TREINO
+                      {copy.locationLabel}
                     </span>
                     <input
                       type="text"
                       value={cal.trainingLocation}
                       onChange={(e) => setCal({ ...cal, trainingLocation: e.target.value })}
-                      placeholder="Ex: Academia completa, casa com halteres..."
+                      placeholder={copy.locationPlaceholder}
                       className="mt-1 w-full rounded-xl bg-slate-50/90 dark:bg-slate-900/70 border border-cyan-200/70 dark:border-slate-700 px-2.5 py-1.5 text-xs font-semibold text-[#0D2235] dark:text-white"
                     />
                   </label>
@@ -1091,7 +1146,7 @@ export default function ActivationFlow({
                 type="submit"
                 className="shrink-0 w-full guto-cyan-cta rounded-full py-3.5 font-display text-xs font-extrabold uppercase tracking-[0.16em] inline-flex items-center justify-center gap-2 cursor-pointer"
               >
-                {calSubStep === 1 ? 'PRÓXIMO: PERFIL' : 'SALVAR E IR AO PACTO'}
+                {calSubStep === 1 ? copy.nextProfileBtn : copy.saveToPactoBtn}
                 <ArrowRight className="w-4 h-4" />
               </button>
             </motion.form>
@@ -1115,7 +1170,7 @@ export default function ActivationFlow({
 
                 <div>
                   <h1 className="font-display text-2xl font-extrabold text-[#0D2235] dark:text-white tracking-tight">
-                    Tem certeza?
+                    {copy.pactoTitle}
                   </h1>
                   <p className="font-display text-xs font-extrabold uppercase tracking-[0.12em] text-cyan-700 dark:text-cyan-300 mt-1">
                     GUTO &amp; {state.settings.userName.toUpperCase()}
@@ -1123,8 +1178,7 @@ export default function ActivationFlow({
                 </div>
 
                 <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300 max-w-xs">
-                  Este é o nascimento real da nossa Dupla. Treino, dieta e rotina calibrados para a
-                  sua realidade.
+                  {copy.pactoDesc}
                 </p>
               </div>
 
@@ -1149,7 +1203,7 @@ export default function ActivationFlow({
                       stopHold(false);
                     }
                   }}
-                  aria-label="Pressione e segure para confirmar o Pacto com o GUTO"
+                  aria-label={copy.holdToActivate}
                   className={`relative w-40 h-40 rounded-full flex items-center justify-center select-none touch-none transition-transform cursor-pointer focus:outline-none ${
                     isHolding ? 'scale-95' : 'hover:scale-[1.02]'
                   }`}
@@ -1193,24 +1247,25 @@ export default function ActivationFlow({
                       }`}
                     />
                     <span className="font-display text-[10px] font-extrabold uppercase tracking-[0.14em] text-[#0D2235] dark:text-white leading-tight">
-                      {isHolding ? `${Math.round(holdProgress)}%` : 'SEGURE PARA ATIVAR'}
+                      {isHolding ? `${Math.round(holdProgress)}%` : copy.holdToActivate}
                     </span>
                   </span>
                 </button>
 
                 <p className="text-[11px] font-semibold text-cyan-700 dark:text-cyan-300 h-4">
-                  {holdHint ?? 'Pressione e segure o ícone por 1,3 segundos.'}
+                  {holdHint ?? copy.holdPrompt}
                 </p>
               </div>
 
               <p className="text-[10.5px] text-slate-500 dark:text-slate-400 max-w-xs">
-                Sua meta diária foi calibrada em{' '}
+                {copy.pactoCalibratedPrefix}{' '}
                 <strong className="font-mono text-cyan-700 dark:text-cyan-300">
-                  {state.settings.dailyCalories.toLocaleString('pt-BR')} kcal
+                  {state.settings.dailyCalories.toLocaleString(lang)} kcal
                 </strong>{' '}
-                e{' '}
+                ·{' '}
                 <strong className="font-mono text-cyan-700 dark:text-cyan-300">
-                  {state.settings.proteinGrams}g prot
+                  {state.settings.proteinGrams}
+                  {copy.pactoProtSuffix}
                 </strong>
                 .
               </p>

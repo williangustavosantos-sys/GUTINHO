@@ -1,4 +1,17 @@
+import {
+  buildPersonalizedDietPlan,
+  buildPersonalizedWeeklyPlan,
+  buildWorkoutSessionForDate,
+  getLocalizedWeekdayName,
+} from './guto-plans';
 import { createInitialGutoState, shiftIsoDate } from './guto-seed';
+import {
+  CANONICAL_EVOLUTION_THRESHOLDS,
+  PACTO_INITIAL_XP_RESERVE,
+  inferTimeZoneFromLocation,
+  recordOfficialUserPresence,
+} from './guto-time-and-bond';
+import { upsertOperationalFact } from './guto-memory';
 import {
   computeSafeConvertedLoad,
   lookupExerciseInKb,
@@ -13,9 +26,11 @@ import type {
   ActivationState,
   AppLanguage,
   BodyCalibration,
+  CoachAdaptationAlert,
   Commitment,
   CommitmentCategory,
   CommitmentPriority,
+  DayOfWeekIndex,
   EvolutionStageId,
   EvolutionStageInfo,
   ExecutedToolAudit,
@@ -30,7 +45,10 @@ import type {
   ThemeMode,
   TimeWindow,
   WeekDayStripItem,
+  WeeklyPlanDay,
+  WeeklyTrainingPlan,
   WorkoutExercise,
+  WorkoutHistoryEntry,
   WorkoutSession,
   WorkoutSummary,
 } from './guto-types';
@@ -38,55 +56,10 @@ import type {
 const TIME_PATTERN = /^([01]\d|2[0-3]):([0-5]\d)$/;
 
 /**
- * Estágios oficiais da trajetória do GUTO: Baby, Teen, Adult e Supreme.
- * Os marcos numéricos abaixo são demonstrativos até definição definitiva do balanceamento do produto.
+ * Estágios oficiais canônicos da trajetória do GUTO:
+ * baby (0), teen (1000), adult (2350) e supreme (4150).
  */
-export const EVOLUTION_STAGES: ReadonlyArray<{
-  id: EvolutionStageId;
-  label: string;
-  level: number;
-  minXp: number;
-  nextMinXp: number | null;
-  tagline: string;
-  visualUpgrade: string;
-}> = [
-  {
-    id: 'baby',
-    label: 'BABY',
-    level: 1,
-    minXp: 0,
-    nextMinXp: 200,
-    tagline: 'Nascimento da Dupla após o Pacto — presença inicial e primeiros passos reais.',
-    visualUpgrade: 'Casco porcelana compacto, visor ciano luminoso e núcleo central ativo.',
-  },
-  {
-    id: 'teen',
-    label: 'TEEN',
-    level: 2,
-    minXp: 200,
-    nextMinXp: 500,
-    tagline: 'Ritmo em formação — consistência semanal e escolhas conscientes ampliam a reserva.',
-    visualUpgrade: 'Arco luminoso no visor, anel energético no núcleo e braços energizados.',
-  },
-  {
-    id: 'adult',
-    label: 'ADULT',
-    level: 3,
-    minXp: 500,
-    nextMinXp: 1000,
-    tagline: 'Maturidade da Dupla — treino, dieta e rotina operando em sintonia real.',
-    visualUpgrade: 'Estabilizadores aero-laterais, crista frontal e órbita telemétrica.',
-  },
-  {
-    id: 'supreme',
-    label: 'SUPREME',
-    level: 4,
-    minXp: 1000,
-    nextMinXp: null,
-    tagline: 'Alta constância sustentada — forma plena do GUTO junto ao seu parceiro.',
-    visualUpgrade: 'Dupla órbita holográfica, núcleo prisma e coroa de energia ciano.',
-  },
-];
+export const EVOLUTION_STAGES = CANONICAL_EVOLUTION_THRESHOLDS;
 
 export function calculateEvolutionStage(xpTotal: number): EvolutionStageInfo {
   const safeXp = Math.max(0, Math.round(xpTotal));
@@ -243,6 +216,107 @@ export function appendDecisionAudit(
   return {
     ...state,
     decisionLog: [audit, ...state.decisionLog].slice(0, 50),
+  };
+}
+
+/**
+ * Registra sinal técnico estruturado para o Coach (NUNCA inclui conversa pessoal da Dupla).
+ */
+export function appendCoachAdaptationAlert(
+  state: GutoState,
+  alert: Omit<CoachAdaptationAlert, 'id' | 'createdAt'>,
+): GutoState {
+  const entry: CoachAdaptationAlert = {
+    ...alert,
+    id: generateDeterministicId('calert'),
+    createdAt: new Date().toISOString(),
+  };
+  return {
+    ...state,
+    coachAlerts: [entry, ...(state.coachAlerts ?? [])].slice(0, 40),
+  };
+}
+
+/**
+ * Avança a linha do tempo da Dupla para uma nova data (ex: dia seguinte numa jornada de 7 dias):
+ * - Arquiva a sessão anterior no histórico se houve treino ou conclusão;
+ * - Registra alerta técnico de sessão perdida se havia treino planejado e não foi concluído sem proteção;
+ * - Carrega a sessão FRESCA do `weeklyPlan` para `targetDate` (preservando a prescrição original —
+ *   adaptações temporárias de ontem NUNCA vazam para amanhã!);
+ * - Atualiza o ciclo de vida da memória (`needs_followup` para limitações).
+ */
+export function advanceStateToDate(state: GutoState, targetDate: string): GutoState {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(targetDate) || targetDate === state.activeDate) {
+    return state;
+  }
+
+  let nextHistory = [...(state.workoutHistory ?? [])];
+  let nextAlerts = [...(state.coachAlerts ?? [])];
+  const prevWorkout = state.workout;
+  const prevSummary = calculateWorkoutSummary(prevWorkout);
+  const alreadyArchived = nextHistory.some((h) => h.date === prevWorkout.date);
+
+  if (prevWorkout.status !== 'descanso' && prevWorkout.exercises.length > 0 && !alreadyArchived) {
+    const wasAdapted =
+      prevWorkout.status === 'adaptado' ||
+      Boolean(prevWorkout.adaptedForMinutes) ||
+      prevWorkout.exercises.some((e) => Boolean(e.adaptedFromName));
+
+    if (prevWorkout.status === 'concluido' || prevSummary.completedSets > 0 || wasAdapted) {
+      nextHistory = [
+        {
+          id: generateDeterministicId('wh'),
+          date: prevWorkout.date,
+          title: prevWorkout.title,
+          status: prevWorkout.status,
+          durationMin: prevWorkout.durationMin,
+          baseDurationMin: prevWorkout.baseDurationMin,
+          adapted: wasAdapted,
+          adaptationSummary: prevWorkout.adaptationReason,
+          completedSets: prevSummary.completedSets,
+          totalSets: prevSummary.totalSets,
+          tonnageKg: prevSummary.completedTonnageKg,
+          validatedAt: prevWorkout.validatedAt,
+        },
+        ...nextHistory,
+      ].slice(0, 60);
+    }
+
+    if (
+      prevWorkout.status !== 'concluido' &&
+      targetDate > prevWorkout.date &&
+      !state.xpProtection.active
+    ) {
+      nextAlerts = [
+        {
+          id: generateDeterministicId('calert'),
+          date: prevWorkout.date,
+          createdAt: new Date().toISOString(),
+          kind: 'missed_session' as const,
+          originalTitle: prevWorkout.title,
+          summary: `Sessão planejada "${prevWorkout.title}" (${prevWorkout.date}) não foi concluída.`,
+          appliedChanges: ['Sessão não concluída na data prevista'],
+          preservesOriginalPrescription: true,
+        },
+        ...nextAlerts,
+      ].slice(0, 40);
+    }
+  }
+
+  const nextWorkout = buildWorkoutSessionForDate(
+    state.weeklyPlan,
+    targetDate,
+    state.settings.objective,
+  );
+  const nextMemories = normalizeMemoriesForDate(state.memories, targetDate);
+
+  return {
+    ...state,
+    activeDate: targetDate,
+    workout: nextWorkout,
+    workoutHistory: nextHistory,
+    coachAlerts: nextAlerts,
+    memories: nextMemories,
   };
 }
 
@@ -475,19 +549,46 @@ export function finalizeWorkoutSession(
   state: GutoState,
 ): { nextState: GutoState; xpAwarded: number; alreadyValidated: boolean; blockedByProtection: boolean } {
   const alreadyValidated = state.validatedWorkoutDates.includes(state.activeDate);
+  const nowIso = new Date().toISOString();
   const completedWorkout: WorkoutSession = {
     ...state.workout,
     status: 'concluido',
-    validatedAt: new Date().toISOString(),
+    validatedAt: nowIso,
     exercises: state.workout.exercises.map((ex) => ({
       ...ex,
       sets: ex.sets.map((s) => ({ ...s, completed: true })),
     })),
   };
 
+  const summary = calculateWorkoutSummary(completedWorkout);
+  const wasAdapted =
+    Boolean(completedWorkout.adaptedForMinutes) ||
+    completedWorkout.exercises.some((e) => Boolean(e.adaptedFromName));
+
+  const historyEntry: WorkoutHistoryEntry = {
+    id: generateDeterministicId('wh'),
+    date: state.activeDate,
+    title: completedWorkout.title,
+    status: 'concluido',
+    durationMin: completedWorkout.durationMin,
+    baseDurationMin: completedWorkout.baseDurationMin,
+    adapted: wasAdapted,
+    adaptationSummary: completedWorkout.adaptationReason,
+    completedSets: summary.completedSets,
+    totalSets: summary.totalSets,
+    tonnageKg: summary.completedTonnageKg,
+    validatedAt: nowIso,
+  };
+
+  const nextHistory = [
+    historyEntry,
+    ...(state.workoutHistory ?? []).filter((h) => h.date !== state.activeDate),
+  ].slice(0, 60);
+
   let nextState: GutoState = {
     ...state,
     workout: completedWorkout,
+    workoutHistory: nextHistory,
     validatedWorkoutDates: alreadyValidated
       ? state.validatedWorkoutDates
       : [...state.validatedWorkoutDates, state.activeDate],
@@ -500,6 +601,18 @@ export function finalizeWorkoutSession(
     nextState = xpResult.nextState;
     xpAwarded = xpResult.appliedDelta;
     blockedByProtection = xpResult.blockedByProtection;
+    nextState = appendCoachAdaptationAlert(nextState, {
+      date: state.activeDate,
+      kind: 'workout_completed',
+      originalTitle: completedWorkout.title,
+      summary: wasAdapted
+        ? `Treino concluído com adaptação (${completedWorkout.durationMin} min vs ${completedWorkout.baseDurationMin} min; ${summary.completedSets} séries, ${summary.completedTonnageKg} kg).`
+        : `Treino oficial concluído integralmente (${completedWorkout.durationMin} min; ${summary.completedSets} séries, ${summary.completedTonnageKg} kg).`,
+      appliedChanges: wasAdapted
+        ? [completedWorkout.adaptationReason ?? `Duração ajustada para ${completedWorkout.durationMin} min`]
+        : ['Prescrição seguida na íntegra'],
+      preservesOriginalPrescription: true,
+    });
   }
 
   nextState = appendDecisionAudit(nextState, {
@@ -511,7 +624,7 @@ export function finalizeWorkoutSession(
         ? `Treino "${completedWorkout.title}" confirmado novamente hoje.`
         : `Treino "${completedWorkout.title}" validado (+${xpAwarded} XP na reserva).`,
     ok: true,
-    timestamp: new Date().toISOString(),
+    timestamp: nowIso,
     xpAwarded,
   });
 
@@ -800,6 +913,39 @@ export function commitProposal(
     return { ok: true, nextState: working, message: 'Configurações atualizadas com sucesso.' };
   }
 
+  if (proposal.type === 'update_weekly_plan') {
+    const updatedDays = Array.isArray(payload.days) ? (payload.days as WeeklyPlanDay[]) : null;
+    if (!updatedDays || updatedDays.length === 0) {
+      return { ok: false, nextState: state, message: 'Dias do plano semanal inválidos.' };
+    }
+    const nextPlan: WeeklyTrainingPlan = {
+      ...working.weeklyPlan,
+      updatedAt: nowIso,
+      days: working.weeklyPlan.days.map((existing) => {
+        const replacement = updatedDays.find((u) => u.dayOfWeek === existing.dayOfWeek);
+        return replacement ? { ...existing, ...replacement } : existing;
+      }),
+    };
+    const nextTodayWorkout =
+      working.workout.status === 'concluido'
+        ? working.workout
+        : buildWorkoutSessionForDate(nextPlan, working.activeDate, working.settings.objective);
+
+    working = {
+      ...working,
+      weeklyPlan: nextPlan,
+      workout: nextTodayWorkout,
+    };
+    working = appendDecisionAudit(working, {
+      toolName: 'commit_proposal',
+      humanLabel: 'Semana de treino atualizada',
+      summary: proposal.summary,
+      ok: true,
+      timestamp: nowIso,
+    });
+    return { ok: true, nextState: working, message: 'Planejamento semanal atualizado.' };
+  }
+
   return { ok: false, nextState: state, message: 'Tipo de proposta não suportado.' };
 }
 
@@ -817,7 +963,9 @@ export function rejectProposal(state: GutoState, proposalId: string): GutoState 
 
 /**
  * Calcula metas reais de calorias, macronutrientes e hidratação via Mifflin-St Jeor
- * a partir da Calibragem Inicial (Tela 05) e registra restrições/limitações na memória permanente.
+ * a partir da Calibragem Inicial (Tela 05), reconstrói o plano semanal de treino e o
+ * plano alimentar demonstrativo adequados ao perfil, e garante que uma nova Dupla
+ * NUNCA herde dados fictícios de Lucas (0 XP, zero refeições/compromissos/memórias antigas).
  */
 export function applyInitialCalibration(
   state: GutoState,
@@ -860,7 +1008,8 @@ export function applyInitialCalibration(
   const waterMl = Math.max(2000, Math.round((weight * 35) / 100) * 100);
 
   const nowIso = new Date().toISOString();
-  const nextMemories = [...state.memories];
+  const isFreshBirth = !state.activation.completed;
+  const nextMemories: MemoryEntry[] = isFreshBirth ? [] : [...state.memories];
 
   const upsertMemory = (category: MemoryCategory, rawValue: string, formatted: string, marker: string) => {
     const cleanVal = normalizeText(rawValue);
@@ -909,9 +1058,38 @@ export function applyInitialCalibration(
       'env',
     );
   }
+  upsertMemory(
+    'objetivo',
+    objective,
+    `Objetivo principal: ${objective} (${calibration.fitnessLevel}, ${weight} kg, ${height} cm, ${age} anos).`,
+    'obj',
+  );
+
+  // Preserva prescrição do Coach caso já exista um plano oficial do estúdio para este aluno!
+  const hasCoachPlan = state.weeklyPlan?.prescribedBy === 'coach';
+  const nextWeeklyPlan = hasCoachPlan
+    ? state.weeklyPlan
+    : buildPersonalizedWeeklyPlan({
+        calibration,
+        objective,
+        language: state.settings.language,
+      });
+
+  const nextWorkout = buildWorkoutSessionForDate(nextWeeklyPlan, state.activeDate, objective);
+  const nextDietPlan = buildPersonalizedDietPlan({
+    calibration,
+    settings: {
+      dailyCalories,
+      proteinGrams,
+      carbsGrams,
+      fatGrams,
+      language: state.settings.language,
+    },
+  });
 
   return {
     ...state,
+    duoCreatedAt: isFreshBirth ? state.activeDate : state.duoCreatedAt,
     activation: {
       ...state.activation,
       calibration,
@@ -926,32 +1104,117 @@ export function applyInitialCalibration(
       waterMl,
       gymEnvironment: calibration.trainingLocation.trim() || state.settings.gymEnvironment,
     },
-    workout: {
-      ...state.workout,
-      objective,
-    },
+    weeklyPlan: nextWeeklyPlan,
+    workout: nextWorkout,
+    dietPlan: nextDietPlan,
     memories: nextMemories,
+    ...(isFreshBirth
+      ? {
+          meals: [],
+          waterByDate: {},
+          commitments: [],
+          proposals: [],
+          messages: [],
+          workoutHistory: [],
+          coachAlerts: [],
+          xpTotal: 0,
+          xpByDate: {},
+          xpEventKeys: [],
+          validatedWorkoutDates: [],
+          decisionLog: [],
+          proactive: { handledTriggerKeys: [], queuedPushOutbox: [] },
+        }
+      : {}),
   };
 }
 
 /**
  * Confirma o Pacto (Tela 06 — Pressione e Segure) e desbloqueia a Fase 2 do aplicativo.
+ * Aceita uma mensagem real gerada pelo Gemini (`customIntroMessage`) para que o primeiro
+ * contato seja genuinamente individualizado (sem frase genérica fixa).
  */
-export function completeActivationPacto(state: GutoState): GutoState {
+export function completeActivationPacto(
+  state: GutoState,
+  customIntroMessage?: string,
+): GutoState {
   const nowIso = new Date().toISOString();
   const partner = state.settings.userName.trim() || 'Parceiro';
+  const lang = state.settings.language;
+  const weekday = getLocalizedWeekdayName(state.activeDate, lang);
   const lim = state.activation.calibration.limitations.trim();
-  const limNote = lim ? ` Já considerei sua atenção com ${lim.toLowerCase()}.` : '';
+
+  const fallbackIntro =
+    lang === 'it-IT'
+      ? `Ehi ${partner}, eccomi qui. Oggi è ${weekday}${state.workout.status === 'descanso' ? ' — giorno più leggero per partire bene.' : ` e abbiamo "${state.workout.title}" già tarato su di te.`}${lim ? ` Tengo d'occhio ${lim.toLowerCase()}.` : ''} Com'è messa la tua settimana?`
+      : lang === 'en-US'
+        ? `Hey ${partner}, I'm here. It's ${weekday}${state.workout.status === 'descanso' ? ' — easy start today.' : ` and we've got "${state.workout.title}" lined up for you.`}${lim ? ` I'm keeping ${lim.toLowerCase()} in mind.` : ''} How's the rest of your week looking?`
+        : `Fala ${partner}, tô aqui. Hoje é ${weekday}${state.workout.status === 'descanso' ? ' — dia leve pra gente organizar o terreno.' : ` e já deixei "${state.workout.title}" alinhado pro teu perfil.`}${lim ? ` Já tô de olho em ${lim.toLowerCase()}.` : ''} Como tá o resto da tua semana?`;
 
   const introMessage = {
     id: generateDeterministicId('msg-pacto'),
     role: 'guto' as const,
-    content: `GUTO & ${partner} no ar — pacto selado. Hoje temos ${state.workout.title} (${state.workout.durationMin} min) organizado na nossa Missão, e sua meta já está calibrada em ${state.settings.dailyCalories} kcal e ${state.settings.proteinGrams} g de proteína/dia.${limNote} Vamos começar por aí ou tem alguma viagem ou compromisso na semana que eu precise considerar?`,
+    content: customIntroMessage?.trim() || fallbackIntro,
     timestamp: nowIso,
   };
 
-  const withPacto: GutoState = {
+  const cal = state.activation.calibration;
+  const tz =
+    state.timezone ?? inferTimeZoneFromLocation(cal.country, cal.city, state.settings.language);
+
+  let seededFacts = Array.isArray(state.operationalFacts) ? [...state.operationalFacts] : [];
+  const seedFact = (
+    factType: NonNullable<GutoState['operationalFacts']>[number]['factType'],
+    canonicalKey: string,
+    summary: string,
+    value: Record<string, unknown> = {},
+  ) => {
+    seededFacts = upsertOperationalFact({
+      existingFacts: seededFacts,
+      factType,
+      canonicalKey,
+      summary,
+      value,
+      scope: 'profile',
+      activeDate: state.activeDate,
+      source: 'calibration',
+      newId: generateDeterministicId('fact-cal'),
+      nowIso,
+    }).facts;
+  };
+
+  seedFact('GOAL', state.settings.objective, `Objetivo principal: ${state.settings.objective}`, {
+    code: state.settings.objective,
+  });
+  seedFact('BODY_WEIGHT', 'body_weight', `${cal.weightKg} kg`, { weightKg: cal.weightKg });
+  seedFact('EXPERIENCE_LEVEL', cal.fitnessLevel, `Nível de treino: ${cal.fitnessLevel}`, {
+    level: cal.fitnessLevel,
+  });
+  if (cal.trainingLocation.trim()) {
+    seedFact('LOCATION', 'training_location', cal.trainingLocation.trim(), {
+      location: cal.trainingLocation.trim(),
+    });
+  }
+  if (!cal.eatsEverything && cal.dietaryRestrictions.trim()) {
+    seedFact('FOOD_CONSTRAINT', 'calibration_diet_restriction', cal.dietaryRestrictions.trim(), {
+      restriction: cal.dietaryRestrictions.trim(),
+    });
+  }
+  if (cal.limitations.trim()) {
+    seedFact('PHYSICAL_CONSTRAINT', 'calibration_physical_limitation', cal.limitations.trim(), {
+      limitation: cal.limitations.trim(),
+    });
+  }
+
+  let withPacto: GutoState = {
     ...state,
+    timezone: tz,
+    duoCreatedAt: state.duoCreatedAt ?? state.activeDate,
+    relationshipLifecycle: recordOfficialUserPresence(
+      state.relationshipLifecycle,
+      state.activeDate,
+      nowIso,
+    ),
+    operationalFacts: seededFacts,
     activation: {
       ...state.activation,
       completed: true,
@@ -965,10 +1228,21 @@ export function completeActivationPacto(state: GutoState): GutoState {
     messages: [introMessage],
   };
 
+  // Regra canônica do produto: ao selar o Pacto, a Dupla nasce com reserva inicial de 100 XP.
+  if (!withPacto.xpEventKeys.includes('pacto:initial_reserve') && withPacto.xpTotal === 0) {
+    const reserveRes = awardIdempotentXp(
+      withPacto,
+      'pacto:initial_reserve',
+      PACTO_INITIAL_XP_RESERVE,
+      state.activeDate,
+    );
+    withPacto = reserveRes.nextState;
+  }
+
   return appendDecisionAudit(withPacto, {
     toolName: 'pacto_dupla',
     humanLabel: 'Pacto firmado',
-    summary: `Pacto da Dupla GUTO & ${partner} ativado com sucesso.`,
+    summary: `Pacto da Dupla GUTO & ${partner} ativado com reserva inicial de ${PACTO_INITIAL_XP_RESERVE} XP.`,
     ok: true,
     timestamp: nowIso,
   });
@@ -1268,16 +1542,43 @@ export function validateGutoStateSnapshot(raw: unknown): GutoState | null {
       ? candidate.revision
       : 1;
 
+  const rawWeeklyPlan = candidate.weeklyPlan as WeeklyTrainingPlan | undefined;
+  const rawWorkoutHistory = Array.isArray(candidate.workoutHistory)
+    ? (candidate.workoutHistory as WorkoutHistoryEntry[])
+    : defaults.workoutHistory;
+  const rawCoachAlerts = Array.isArray(candidate.coachAlerts)
+    ? (candidate.coachAlerts as CoachAdaptationAlert[])
+    : [];
+
   return {
     version: 2,
     revision,
     activeDate,
+    timezone:
+      typeof candidate.timezone === 'string' && candidate.timezone.trim()
+        ? candidate.timezone.trim()
+        : inferTimeZoneFromLocation(
+            normalizedActivation.calibration.country,
+            normalizedActivation.calibration.city,
+            VALID_LANGUAGES.includes(rawSettings.language as AppLanguage)
+              ? (rawSettings.language as AppLanguage)
+              : 'pt-BR',
+          ),
+    duoCreatedAt:
+      typeof candidate.duoCreatedAt === 'string' ? candidate.duoCreatedAt : defaults.duoCreatedAt,
     activation: normalizedActivation,
     pacto: normalizedPacto,
     xpProtection:
       rawXpProtection && typeof rawXpProtection.active === 'boolean'
         ? rawXpProtection
         : defaults.xpProtection,
+    relationshipLifecycle:
+      candidate.relationshipLifecycle && typeof candidate.relationshipLifecycle === 'object'
+        ? (candidate.relationshipLifecycle as GutoState['relationshipLifecycle'])
+        : recordOfficialUserPresence(undefined, activeDate),
+    dailyMissions: Array.isArray(candidate.dailyMissions)
+      ? (candidate.dailyMissions as GutoState['dailyMissions'])
+      : [],
     settings: {
       userName:
         typeof rawSettings.userName === 'string' && rawSettings.userName.trim()
@@ -1338,6 +1639,15 @@ export function validateGutoStateSnapshot(raw: unknown): GutoState | null {
           : rawWorkout.exercises.find((e) => e.sets.some((s) => !s.completed))?.id ??
             rawWorkout.exercises[0]?.id,
     },
+    weeklyPlan:
+      rawWeeklyPlan && Array.isArray(rawWeeklyPlan.days) && rawWeeklyPlan.days.length > 0
+        ? rawWeeklyPlan
+        : defaults.weeklyPlan,
+    workoutHistory: rawWorkoutHistory,
+    exerciseFeedbackHistory: Array.isArray(candidate.exerciseFeedbackHistory)
+      ? (candidate.exerciseFeedbackHistory as GutoState['exerciseFeedbackHistory'])
+      : [],
+    coachAlerts: rawCoachAlerts,
     dietPlan:
       rawDietPlan && Array.isArray(rawDietPlan.slots)
         ? rawDietPlan
@@ -1345,6 +1655,9 @@ export function validateGutoStateSnapshot(raw: unknown): GutoState | null {
     meals: candidate.meals as GutoState['meals'],
     waterByDate: candidate.waterByDate as Record<string, number>,
     commitments: candidate.commitments as Commitment[],
+    operationalFacts: Array.isArray(candidate.operationalFacts)
+      ? (candidate.operationalFacts as GutoState['operationalFacts'])
+      : [],
     memories: normalizedMemories,
     proposals: Array.isArray(candidate.proposals)
       ? (candidate.proposals as PendingProposal[])
@@ -1448,6 +1761,20 @@ export function reconcileClientStateWithServer(
 
   // Recalcula ganhos legítimos de XP somente se houve evento real novo no estado do cliente
   const today = authoritative.activeDate;
+  const newlySealedPacto =
+    clientState.pacto.active &&
+    !serverState.pacto.active &&
+    !authoritative.xpEventKeys.includes('pacto:initial_reserve') &&
+    authoritative.xpTotal === 0;
+  if (newlySealedPacto) {
+    authoritative = awardIdempotentXp(
+      authoritative,
+      'pacto:initial_reserve',
+      PACTO_INITIAL_XP_RESERVE,
+      today,
+    ).nextState;
+  }
+
   const newlyCompletedWorkout =
     clientState.workout.status === 'concluido' &&
     !serverState.validatedWorkoutDates.includes(today);

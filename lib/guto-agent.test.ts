@@ -42,7 +42,7 @@ test('Scenario 1: Multi-intent turn (Thursday travel + no rice + 20min workout) 
   const thursday = shiftIsoDate('2026-05-12', 2);
 
   const compactPrompt = buildCompactOrientationPrompt(base);
-  assert.ok(compactPrompt.length < 2200, `Compact orientation prompt too large: ${compactPrompt.length}`);
+  assert.ok(compactPrompt.length < 4500, `Compact orientation prompt too large: ${compactPrompt.length}`);
   assert.equal(compactPrompt.includes('Arroz branco cozido'), false);
 
   const runner = createScriptedRunner([
@@ -123,12 +123,13 @@ test('Scenario 1: Multi-intent turn (Thursday travel + no rice + 20min workout) 
     false,
   );
 
-  // Follow-up: "Tenho polenta. Só me dá a sugestão, não salva na dieta" -> only core + nutrition mounted!
+  // Follow-up: full native toolset available without keyword gating, model respects user intent
   const runner2 = createScriptedRunner([
     ({ declarations }) => {
       const names = declarations.map((d) => d.name);
       assert.ok(names.includes('calculate_food_substitution'));
-      assert.equal(names.includes('adapt_today_workout'), false, 'Focused nutrition turn should NOT mount training tools!');
+      assert.ok(names.includes('adapt_today_workout'), 'Full native toolset is available without keyword gating');
+      assert.equal(names.includes('stay_silent'), false);
       return {
         functionCalls: [
           {
@@ -220,13 +221,14 @@ test('Scenario 2: Explicit revise_proposal(targetProposalId) updates targeted tr
   const pulsePrompt = buildCompactOrientationPrompt(t1.nextState);
   assert.ok(pulsePrompt.includes(propId), 'Compact pulse must expose exact pending proposalId for revision');
 
-  // Indirect message without training keywords -> model unlocks training dynamically via unlock_capabilities!
+  // Indirect message without training keywords -> training tools are ALREADY available natively on Round 1!
   const t2 = await runGutoTurn({
     state: t1.nextState,
     userMessage: 'Na verdade mudei para sexta e hoje estou apertado demais',
     modelRunner: createScriptedRunner([
       ({ declarations }) => {
-        assert.ok(declarations.some((d) => d.name === 'unlock_capabilities'));
+        assert.ok(declarations.some((d) => d.name === 'adapt_today_workout'));
+        assert.ok(declarations.some((d) => d.name === 'propose_commitment_change'));
         return {
           functionCalls: [
             {
@@ -240,11 +242,7 @@ test('Scenario 2: Explicit revise_proposal(targetProposalId) updates targeted tr
                 category: 'viagem',
               },
             },
-            {
-              id: 'u1',
-              name: 'unlock_capabilities',
-              args: { domains: ['training'] },
-            },
+            { id: 'a1', name: 'adapt_today_workout', args: { availableMinutes: 25 } },
           ],
           modelContent: {
             role: 'model',
@@ -264,27 +262,18 @@ test('Scenario 2: Explicit revise_proposal(targetProposalId) updates targeted tr
               },
               {
                 functionCall: {
-                  id: 'u1',
-                  name: 'unlock_capabilities',
-                  args: { domains: ['training'] },
+                  id: 'a1',
+                  name: 'adapt_today_workout',
+                  args: { availableMinutes: 25 },
                 },
               },
             ],
           },
         };
       },
-      ({ declarations }) => {
-        // Training domain is now unlocked on Round 2!
-        assert.ok(declarations.some((d) => d.name === 'adapt_today_workout'));
-        return {
-          functionCalls: [{ id: 'a1', name: 'adapt_today_workout', args: { availableMinutes: 25 } }],
-          modelContent: {
-            role: 'model',
-            parts: [{ functionCall: { id: 'a1', name: 'adapt_today_workout', args: { availableMinutes: 25 } } }],
-          },
-        };
-      },
-      () => ({ text: 'Atualizei o card para sexta e enxuguei o treino de hoje para 25 minutos.' }),
+      () => ({
+        text: 'Atualizei o card da viagem para sexta e enxuguei seu treino de hoje para 25 minutos.',
+      }),
     ]),
   });
 

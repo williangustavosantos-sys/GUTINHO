@@ -1,0 +1,641 @@
+import { promises as fs } from 'node:fs';
+import path from 'node:path';
+import {
+  appendCoachAdaptationAlert,
+  calculateEvolutionStage,
+  calculateStreakDays,
+  generateDeterministicId,
+  getActiveMemories,
+} from './guto-engine';
+import { buildWorkoutSessionForDate } from './guto-plans';
+import { createCleanOnboardingState, getLocalIsoDate } from './guto-seed';
+import { serverFileGutoRepository } from './guto-storage';
+import type {
+  AppLanguage,
+  CoachAdaptationAlert,
+  GutoState,
+  StudioCoach,
+  StudioDirectoryState,
+  StudioOrganization,
+  StudioStudentRecord,
+  WeeklyPlanDay,
+  WeeklyTrainingPlan,
+  WorkoutHistoryEntry,
+  WorkoutSession,
+} from './guto-types';
+
+const DATA_DIR = path.join(process.cwd(), '.guto-data');
+const STUDIO_FILE = path.join(DATA_DIR, 'studio-store.json');
+
+let studioWriteChain: Promise<void> = Promise.resolve();
+
+function withStudioLock<T>(fn: () => Promise<T>): Promise<T> {
+  const run = studioWriteChain.then(fn, fn);
+  studioWriteChain = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  return run;
+}
+
+function createDefaultStudioDirectory(): StudioDirectoryState {
+  const now = new Date().toISOString();
+  return {
+    version: 1,
+    organizations: [
+      {
+        id: 'org-guto-individual',
+        name: 'GUTO Individual',
+        city: 'Global',
+        country: 'Brasil',
+        kind: 'individual_internal',
+        active: true,
+        createdAt: now,
+      },
+      {
+        id: 'org-movimento-milano',
+        name: 'Estúdio Movimento Milano',
+        city: 'Milano',
+        country: 'Italia',
+        kind: 'studio',
+        active: true,
+        createdAt: now,
+      },
+    ],
+    coaches: [
+      {
+        id: 'coach-guto-individual',
+        orgId: 'org-guto-individual',
+        name: 'Acompanhamento Individual GUTO',
+        email: 'individual@guto.app',
+        specialty: 'Autonomia acompanhada',
+        active: true,
+        createdAt: now,
+      },
+      {
+        id: 'coach-marco-rossi',
+        orgId: 'org-movimento-milano',
+        name: 'Coach Marco Rossi',
+        email: 'marco@movimentomilano.it',
+        specialty: 'Força, hipertrofia e biomecânica',
+        active: true,
+        createdAt: now,
+      },
+    ],
+    students: [],
+  };
+}
+
+async function readStudioDirectory(): Promise<StudioDirectoryState> {
+  try {
+    const raw = await fs.readFile(STUDIO_FILE, 'utf8');
+    const parsed = JSON.parse(raw) as {
+      organizations?: Array<Record<string, unknown>>;
+      coaches?: Array<Record<string, unknown>>;
+      students?: Array<Record<string, unknown>>;
+    };
+    if (
+      parsed &&
+      Array.isArray(parsed.organizations) &&
+      Array.isArray(parsed.coaches) &&
+      Array.isArray(parsed.students)
+    ) {
+      const organizations: StudioOrganization[] = parsed.organizations.map((o) => ({
+        id: String(o.id ?? ''),
+        name: String(o.name ?? ''),
+        city: String(o.city ?? 'Milano'),
+        country: String(o.country ?? 'Italia'),
+        kind:
+          o.kind === 'individual_internal' || o.isInternalIndividual === true
+            ? 'individual_internal'
+            : 'studio',
+        active: o.active !== false,
+        createdAt: String(o.createdAt ?? new Date().toISOString()),
+      }));
+      const coaches: StudioCoach[] = parsed.coaches.map((c) => ({
+        id: String(c.id ?? ''),
+        orgId: String(c.orgId ?? c.organizationId ?? ''),
+        name: String(c.name ?? ''),
+        email: String(c.email ?? ''),
+        specialty: String(c.specialty ?? 'Treinamento personalizado'),
+        active: c.active !== false,
+        createdAt: String(c.createdAt ?? new Date().toISOString()),
+      }));
+      const students: StudioStudentRecord[] = parsed.students.map((s) => ({
+        userId: String(s.userId ?? ''),
+        orgId: String(s.orgId ?? s.organizationId ?? ''),
+        coachId: s.coachId ? String(s.coachId) : null,
+        name: String(s.name ?? ''),
+        email: String(s.email ?? ''),
+        inviteCode: String(s.inviteCode ?? ''),
+        language:
+          s.language === 'it-IT' || s.language === 'en-US' || s.language === 'pt-BR'
+            ? s.language
+            : 'pt-BR',
+        activated:
+          typeof s.activated === 'boolean' ? s.activated : s.inviteStatus === 'active',
+        createdAt: String(s.createdAt ?? new Date().toISOString()),
+        activatedAt: typeof s.activatedAt === 'string' ? s.activatedAt : undefined,
+      }));
+      return {
+        version: 1,
+        organizations,
+        coaches,
+        students,
+      };
+    }
+    return createDefaultStudioDirectory();
+  } catch (err: unknown) {
+    const code = (err as NodeJS.ErrnoException)?.code;
+    if (code === 'ENOENT') {
+      const seeded = createDefaultStudioDirectory();
+      await writeStudioDirectory(seeded);
+      return seeded;
+    }
+    throw err;
+  }
+}
+
+async function writeStudioDirectory(dir: StudioDirectoryState): Promise<void> {
+  await fs.mkdir(DATA_DIR, { recursive: true });
+  const tempPath = `${STUDIO_FILE}.${Date.now()}.${Math.random().toString(36).slice(2, 6)}.tmp`;
+  await fs.writeFile(tempPath, JSON.stringify(dir, null, 2), 'utf8');
+  await fs.rename(tempPath, STUDIO_FILE);
+}
+
+function makeInviteCode(orgName: string, existingCodes: Set<string>): string {
+  const prefix =
+    orgName
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-zA-Z]/g, '')
+      .toUpperCase()
+      .slice(0, 3) || 'GUT';
+  for (let i = 0; i < 30; i += 1) {
+    const suffix = Math.floor(1000 + Math.random() * 8999);
+    const candidate = `${prefix}-${suffix}`;
+    if (!existingCodes.has(candidate)) return candidate;
+  }
+  return `${prefix}-${Date.now().toString().slice(-4)}`;
+}
+
+function makeCleanStudentUserId(prefix: string, seed: string): string {
+  const slug = seed
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 20);
+  const tail = Math.random().toString(36).slice(2, 7);
+  return `${prefix}-${slug || 'dupla'}-${tail}`;
+}
+
+export async function getStudioDirectory(): Promise<StudioDirectoryState> {
+  return readStudioDirectory();
+}
+
+export async function createStudioOrganization(params: {
+  name: string;
+  city: string;
+  country: string;
+}): Promise<StudioOrganization> {
+  const name = params.name.trim();
+  const city = params.city.trim() || 'Milano';
+  const country = params.country.trim() || 'Italia';
+  if (!name) throw new Error('Nome da empresa/estúdio é obrigatório.');
+
+  return withStudioLock(async () => {
+    const dir = await readStudioDirectory();
+    const org: StudioOrganization = {
+      id: generateDeterministicId('org'),
+      name,
+      city,
+      country,
+      kind: 'studio',
+      active: true,
+      createdAt: new Date().toISOString(),
+    };
+    dir.organizations.push(org);
+    await writeStudioDirectory(dir);
+    return org;
+  });
+}
+
+export async function createStudioCoach(params: {
+  organizationId: string;
+  name: string;
+  email: string;
+  specialty?: string;
+}): Promise<StudioCoach> {
+  const name = params.name.trim();
+  const email = params.email.trim().toLowerCase();
+  if (!name || !email) throw new Error('Nome e e-mail do Coach são obrigatórios.');
+
+  return withStudioLock(async () => {
+    const dir = await readStudioDirectory();
+    const org = dir.organizations.find((o) => o.id === params.organizationId);
+    if (!org) throw new Error('Empresa/estúdio não encontrado.');
+
+    const coach: StudioCoach = {
+      id: generateDeterministicId('coach'),
+      orgId: org.id,
+      name,
+      email,
+      specialty: params.specialty?.trim() || 'Treinamento personalizado',
+      active: true,
+      createdAt: new Date().toISOString(),
+    };
+    dir.coaches.push(coach);
+    await writeStudioDirectory(dir);
+    return coach;
+  });
+}
+
+export async function createStudioStudent(params: {
+  organizationId: string;
+  coachId: string;
+  name: string;
+  email: string;
+  language?: AppLanguage;
+  activeDate?: string;
+}): Promise<{ student: StudioStudentRecord; initialState: GutoState }> {
+  const name = params.name.trim();
+  const email = params.email.trim().toLowerCase();
+  if (!name || !email) throw new Error('Nome e e-mail do aluno são obrigatórios.');
+
+  return withStudioLock(async () => {
+    const dir = await readStudioDirectory();
+    const org = dir.organizations.find((o) => o.id === params.organizationId);
+    if (!org) throw new Error('Empresa/estúdio não encontrado.');
+    const coach = dir.coaches.find((c) => c.id === params.coachId && c.orgId === org.id);
+    if (!coach) throw new Error('Coach não encontrado nesta empresa.');
+
+    const existingCodes = new Set(dir.students.map((s) => s.inviteCode.toUpperCase()));
+    const inviteCode = makeInviteCode(org.name, existingCodes);
+    const userId = makeCleanStudentUserId('stu', name);
+    const language: AppLanguage = params.language ?? (org.country.toLowerCase().includes('ital') ? 'it-IT' : 'pt-BR');
+    const activeDate = params.activeDate ?? getLocalIsoDate();
+
+    const student: StudioStudentRecord = {
+      userId,
+      orgId: org.id,
+      coachId: coach.id,
+      name,
+      email,
+      language,
+      inviteCode,
+      activated: false,
+      createdAt: new Date().toISOString(),
+    };
+
+    const cleanState = createCleanOnboardingState({
+      dateIso: activeDate,
+      userId,
+      language,
+      partnerName: name,
+      inviteEmail: email,
+      inviteCode,
+      tenantId: org.id,
+      tenantName: org.name,
+      coach: { id: coach.id, name: coach.name },
+      city: org.city === 'Global' ? 'São Paulo' : org.city,
+      country: org.country,
+    });
+
+    await serverFileGutoRepository.save(userId, cleanState);
+
+    dir.students.unshift(student);
+    await writeStudioDirectory(dir);
+    return { student, initialState: cleanState };
+  });
+}
+
+export async function redeemInviteCode(params: {
+  inviteCode: string;
+  email: string;
+  language?: AppLanguage;
+  activeDate?: string;
+}): Promise<
+  | {
+      ok: true;
+      state: GutoState;
+      organizationName: string;
+      coachName?: string;
+      isStudio: boolean;
+    }
+  | { ok: false; error: string }
+> {
+  const code = params.inviteCode.trim().toUpperCase();
+  const email = params.email.trim().toLowerCase();
+  const language: AppLanguage = params.language ?? 'pt-BR';
+  const activeDate = params.activeDate ?? getLocalIsoDate();
+
+  if (!code || !email) {
+    return { ok: false, error: 'Informe e-mail e código de convite.' };
+  }
+
+  return withStudioLock(async () => {
+    const dir = await readStudioDirectory();
+
+    // 1. Real Studio invite code lookup
+    const student = dir.students.find((s) => s.inviteCode.toUpperCase() === code);
+    if (student) {
+      const org = dir.organizations.find((o) => o.id === student.orgId);
+      const coach = dir.coaches.find((c) => c.id === student.coachId);
+
+      student.activated = true;
+      student.activatedAt = student.activatedAt ?? new Date().toISOString();
+      await writeStudioDirectory(dir);
+
+      const loaded = await serverFileGutoRepository.load(student.userId);
+      const baseState =
+        loaded ??
+        createCleanOnboardingState({
+          dateIso: activeDate,
+          userId: student.userId,
+          language,
+          partnerName: student.name,
+          inviteEmail: email,
+          inviteCode: code,
+          tenantId: org?.id ?? student.orgId,
+          tenantName: org?.name ?? 'Estúdio GUTO',
+          coach: coach ? { id: coach.id, name: coach.name } : null,
+          city: org?.city ?? 'Milano',
+          country: org?.country ?? 'Italia',
+        });
+
+      const updated: GutoState = {
+        ...baseState,
+        settings: {
+          ...baseState.settings,
+          language,
+        },
+        activation: {
+          ...baseState.activation,
+          inviteEmail: email,
+          inviteCode: code,
+          currentStep: baseState.activation.completed ? 6 : 3,
+        },
+      };
+
+      const persisted = await serverFileGutoRepository.save(student.userId, updated);
+      return {
+        ok: true,
+        state: persisted,
+        organizationName: org?.name ?? 'Estúdio GUTO',
+        coachName: coach?.name,
+        isStudio: true,
+      };
+    }
+
+    // 2. Individual pilot invite code ("GUTO-BETA") -> creates clean Duo under "GUTO Individual" (ZERO Lucas demo data!)
+    if (code === 'GUTO-BETA' || code === 'GUTO-PILOTO' || code === 'GUTO-INDIVIDUAL') {
+      const existingInd = dir.students.find(
+        (s) => s.orgId === 'org-guto-individual' && s.email === email,
+      );
+
+      if (existingInd) {
+        const loaded = await serverFileGutoRepository.load(existingInd.userId);
+        if (loaded) {
+          const resumed: GutoState = {
+            ...loaded,
+            settings: { ...loaded.settings, language },
+            activation: {
+              ...loaded.activation,
+              inviteEmail: email,
+              inviteCode: code,
+              currentStep: loaded.activation.completed ? 6 : 3,
+            },
+          };
+          const persisted = await serverFileGutoRepository.save(existingInd.userId, resumed);
+          return {
+            ok: true,
+            state: persisted,
+            organizationName: 'GUTO Individual',
+            isStudio: false,
+          };
+        }
+      }
+
+      const userId = makeCleanStudentUserId('ind', email.split('@')[0] || 'dupla');
+      const cleanState = createCleanOnboardingState({
+        dateIso: activeDate,
+        userId,
+        language,
+        partnerName: '',
+        inviteEmail: email,
+        inviteCode: code,
+        tenantId: 'org-guto-individual',
+        tenantName: 'GUTO Individual',
+      });
+      cleanState.activation.currentStep = 3;
+
+      const persisted = await serverFileGutoRepository.save(userId, cleanState);
+      const nowIso = new Date().toISOString();
+
+      dir.students.unshift({
+        userId,
+        orgId: 'org-guto-individual',
+        coachId: 'coach-guto-individual',
+        name: email.split('@')[0] || 'Parceiro',
+        email,
+        language,
+        inviteCode: code,
+        activated: true,
+        createdAt: nowIso,
+        activatedAt: nowIso,
+      });
+      await writeStudioDirectory(dir);
+
+      return {
+        ok: true,
+        state: persisted,
+        organizationName: 'GUTO Individual',
+        isStudio: false,
+      };
+    }
+
+    return {
+      ok: false,
+      error: `Código de convite "${code}" não encontrado. Use um código gerado pelo estúdio ou GUTO-BETA.`,
+    };
+  });
+}
+
+/**
+ * HARD PRIVACY WALL:
+ * Visão operacional do Coach sobre um aluno.
+ * NUNCA inclui `messages` (chat privado da Dupla), NUNCA inclui memórias pessoais/emocionais
+ * e NUNCA inclui compromissos privados do aluno.
+ */
+export interface CoachStudentSafeView {
+  privacyGuarantee: 'private_duo_chat_excluded';
+  student: StudioStudentRecord;
+  organizationName: string;
+  coachName: string;
+  profile: {
+    userName: string;
+    language: AppLanguage;
+    objective: GutoState['settings']['objective'];
+    gymEnvironment: string;
+    calibration: GutoState['activation']['calibration'];
+    activePhysicalLimitations: string[];
+  };
+  progress: {
+    activeDate: string;
+    activationCompleted: boolean;
+    xpTotal: number;
+    stageLabel: string;
+    streakDays: number;
+    validatedWorkoutsCount: number;
+    xpProtectionActive: boolean;
+    xpProtectionReason?: string;
+  };
+  weeklyPlan: WeeklyTrainingPlan;
+  todayWorkout: WorkoutSession;
+  workoutHistory: WorkoutHistoryEntry[];
+  coachAlerts: CoachAdaptationAlert[];
+}
+
+export async function getCoachStudentView(userId: string): Promise<CoachStudentSafeView | null> {
+  const dir = await readStudioDirectory();
+  const student = dir.students.find((s) => s.userId === userId);
+  const state = await serverFileGutoRepository.load(userId);
+  if (!student || !state) return null;
+
+  const org = dir.organizations.find((o) => o.id === student.orgId);
+  const coach = dir.coaches.find((c) => c.id === student.coachId);
+  const stage = calculateEvolutionStage(state.xpTotal);
+  const streak = calculateStreakDays(state.xpByDate, state.activeDate);
+
+  // Somente limitações físicas operacionais — ZERO memórias pessoais, ZERO exclusões alimentares, ZERO mensagens da Dupla!
+  const physicalFactSummaries = (state.operationalFacts ?? [])
+    .filter((f) => f.factType === 'PHYSICAL_CONSTRAINT' && !f.supersededAt)
+    .map((f) => f.summary);
+  const physicalMemorySummaries = getActiveMemories(state, {
+    category: 'limitacao',
+    includeNeedsFollowUp: true,
+  }).map((m) => m.content);
+  const physicalLimitations = Array.from(new Set([...physicalFactSummaries, ...physicalMemorySummaries]));
+
+  const linkedCoachName =
+    state.access.linkedProfessionals.find((p) => p.role === 'treinador')?.name ?? 'Coach';
+
+  return {
+    privacyGuarantee: 'private_duo_chat_excluded',
+    student,
+    organizationName: org?.name ?? state.access.tenantName ?? 'Estúdio GUTO',
+    coachName: coach?.name ?? linkedCoachName,
+    profile: {
+      userName: state.settings.userName || student.name,
+      language: state.settings.language,
+      objective: state.settings.objective,
+      gymEnvironment: state.settings.gymEnvironment,
+      calibration: state.activation.calibration,
+      activePhysicalLimitations: physicalLimitations,
+    },
+    progress: {
+      activeDate: state.activeDate,
+      activationCompleted: state.activation.completed,
+      xpTotal: state.xpTotal,
+      stageLabel: stage.label,
+      streakDays: streak,
+      validatedWorkoutsCount: state.validatedWorkoutDates.length,
+      xpProtectionActive: state.xpProtection.active,
+      xpProtectionReason: state.xpProtection.reason,
+    },
+    weeklyPlan: state.weeklyPlan,
+    todayWorkout: state.workout,
+    workoutHistory: state.workoutHistory,
+    coachAlerts: state.coachAlerts,
+  };
+}
+
+/**
+ * Coach atualiza a prescrição oficial semanal do aluno diretamente no estado autoritativo.
+ * O GUTO enxerga imediatamente essa prescrição no próximo turno e a preserva nas adaptações diárias.
+ */
+export async function updateStudentOfficialWeeklyPlanByCoach(params: {
+  userId: string;
+  coachName: string;
+  planName: string;
+  days: WeeklyPlanDay[];
+  note?: string;
+}): Promise<CoachStudentSafeView | null> {
+  const state = await serverFileGutoRepository.load(params.userId);
+  if (!state) return null;
+
+  const nowIso = new Date().toISOString();
+  const existingCoach = state.access.linkedProfessionals.find((p) => p.role === 'treinador');
+  const nextWeeklyPlan: WeeklyTrainingPlan = {
+    updatedAt: nowIso,
+    prescribedBy: 'coach',
+    coachId: existingCoach?.id ?? 'coach-studio',
+    coachName: params.coachName,
+    sourceLabel: params.planName.trim() || state.weeklyPlan.sourceLabel,
+    days: params.days,
+  };
+
+  // Se o treino de hoje ainda não foi concluído, já reflete imediatamente a nova prescrição oficial
+  const refreshedTodayWorkout =
+    state.workout.status === 'concluido'
+      ? state.workout
+      : buildWorkoutSessionForDate(nextWeeklyPlan, state.activeDate, state.settings.objective);
+
+  const hasCoachEntry = state.access.linkedProfessionals.some(
+    (p) => p.role === 'treinador' && p.name === params.coachName,
+  );
+  const nextProfessionals = hasCoachEntry
+    ? state.access.linkedProfessionals
+    : [
+        ...state.access.linkedProfessionals,
+        {
+          id: existingCoach?.id ?? generateDeterministicId('coach'),
+          role: 'treinador' as const,
+          name: params.coachName,
+          canAccessDuplaConversation: false as const,
+        },
+      ];
+
+  let nextState: GutoState = {
+    ...state,
+    weeklyPlan: nextWeeklyPlan,
+    workout: refreshedTodayWorkout,
+    access: {
+      ...state.access,
+      linkedProfessionals: nextProfessionals,
+    },
+  };
+
+  nextState = appendCoachAdaptationAlert(nextState, {
+    date: state.activeDate,
+    kind: 'workout_adapted',
+    originalTitle: refreshedTodayWorkout.title,
+    summary:
+      params.note?.trim() ||
+      `${params.coachName} atualizou o plano semanal oficial "${nextWeeklyPlan.sourceLabel}".`,
+    appliedChanges: [`Plano semanal oficial: ${nextWeeklyPlan.sourceLabel}`],
+    preservesOriginalPrescription: true,
+    acknowledgedByCoach: true,
+  });
+
+  await serverFileGutoRepository.save(params.userId, nextState);
+  return getCoachStudentView(params.userId);
+}
+
+export async function acknowledgeCoachAlert(
+  userId: string,
+  alertId: string,
+): Promise<CoachStudentSafeView | null> {
+  const state = await serverFileGutoRepository.load(userId);
+  if (!state) return null;
+  const nextState: GutoState = {
+    ...state,
+    coachAlerts: state.coachAlerts.map((a) =>
+      a.id === alertId ? { ...a, acknowledgedByCoach: true } : a,
+    ),
+  };
+  await serverFileGutoRepository.save(userId, nextState);
+  return getCoachStudentView(userId);
+}
