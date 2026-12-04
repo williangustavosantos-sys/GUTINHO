@@ -1,0 +1,615 @@
+'use client';
+
+import { useState } from 'react';
+import {
+  Apple,
+  ArrowLeftRight,
+  ChevronRight,
+  Droplet,
+  Dumbbell,
+  Flame,
+  Info,
+  Plus,
+  Sun,
+  Sunrise,
+  Sunset,
+  Trash2,
+  UtensilsCrossed,
+  X,
+} from 'lucide-react';
+import {
+  calculateNutritionSummary,
+  generateDeterministicId,
+  getActiveMemories,
+} from '@/lib/guto-engine';
+import {
+  DEMONSTRATIVE_NUTRITION_TABLE,
+  calculateFoodSubstitution,
+} from '@/lib/guto-nutrition-kb';
+import type { GutoState, MealCategory, MealEntry } from '@/lib/guto-types';
+
+interface DietViewProps {
+  state: GutoState;
+  onAddMeal: (meal: MealEntry) => void;
+  onDeleteMeal: (mealId: string) => void;
+  onAddWater: (amountMl: number) => void;
+}
+
+const OBJECTIVE_LABELS: Record<GutoState['settings']['objective'], string> = {
+  hipertrofia: 'HIPERTROFIA',
+  recomposicao: 'RECOMPOSIÇÃO',
+  definicao: 'DEFINIÇÃO',
+  performance: 'PERFORMANCE',
+};
+
+function renderSlotIcon(category: MealCategory) {
+  switch (category) {
+    case 'cafe':
+      return <Sunrise className="w-4 h-4 text-cyan-500" />;
+    case 'almoco':
+      return <Sun className="w-4 h-4 text-cyan-500" />;
+    case 'lanche':
+      return <Apple className="w-4 h-4 text-cyan-500" />;
+    case 'jantar':
+      return <Sunset className="w-4 h-4 text-cyan-500" />;
+    default:
+      return <UtensilsCrossed className="w-4 h-4 text-cyan-500" />;
+  }
+}
+
+export default function DietView({
+  state,
+  onAddMeal,
+  onDeleteMeal,
+  onAddWater,
+}: DietViewProps) {
+  const summary = calculateNutritionSummary(state);
+  const todayMeals = state.meals.filter((m) => m.date === state.activeDate);
+  const dietNotes = getActiveMemories(state).filter(
+    (m) => m.category === 'restricao' || m.category === 'objetivo' || m.category === 'preferencia',
+  );
+
+  const [dietSubTab, setDietSubTab] = useState<'plano' | 'troca' | 'registro'>('plano');
+  const [selectedSlotCategory, setSelectedSlotCategory] = useState<MealCategory | null>(null);
+  const [notesSheetOpen, setNotesSheetOpen] = useState(false);
+
+  // Temporary substitution calculator (never mutates official plan)
+  const [origFood, setOrigFood] = useState('arroz_cozido');
+  const [origGrams, setOrigGrams] = useState('150');
+  const [subFood, setSubFood] = useState('polenta_cozida');
+
+  const [name, setName] = useState('');
+  const [category, setCategory] = useState<MealCategory>('almoco');
+  const [calories, setCalories] = useState('520');
+  const [protein, setProtein] = useState('42');
+  const [carbs, setCarbs] = useState('54');
+  const [fat, setFat] = useState('14');
+  const [time, setTime] = useState('13:00');
+
+  const selectedSlot = state.dietPlan.slots.find((s) => s.category === selectedSlotCategory) ?? null;
+
+  const subPreview = calculateFoodSubstitution({
+    originalFoodQuery: origFood,
+    originalGrams: Math.max(10, Number(origGrams) || 150),
+    substituteFoodQuery: subFood,
+    lactoseRestricted: dietNotes.some((m) => m.content.toLowerCase().includes('lactose')),
+  });
+
+  const handleSubmitMeal = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanName = name.trim();
+    if (!cleanName) return;
+
+    onAddMeal({
+      id: generateDeterministicId('meal'),
+      date: state.activeDate,
+      time: /^\d{2}:\d{2}$/.test(time) ? time : '13:00',
+      name: cleanName,
+      category,
+      calories: Math.max(0, Math.round(Number(calories) || 0)),
+      proteinGrams: Math.max(0, Math.round(Number(protein) || 0)),
+      carbsGrams: Math.max(0, Math.round(Number(carbs) || 0)),
+      fatGrams: Math.max(0, Math.round(Number(fat) || 0)),
+      source: 'manual',
+    });
+
+    setName('');
+    setDietSubTab('plano');
+    setSelectedSlotCategory(category);
+  };
+
+  return (
+    <div className="flex-1 min-h-0 flex flex-col gap-2 overflow-hidden relative">
+      {/* Compact Hero Macro & Water Card */}
+      <div className="shrink-0 guto-card rounded-[20px] p-3 space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <Flame className="w-5 h-5 text-cyan-500 shrink-0" />
+            <div className="flex items-baseline gap-1 min-w-0">
+              <span className="font-display font-extrabold text-xl tracking-tight text-[#0D2235] dark:text-white tabular-nums">
+                {state.settings.dailyCalories.toLocaleString('pt-BR')}
+              </span>
+              <span className="text-[10.5px] font-semibold text-slate-500 dark:text-slate-400">
+                kcal/dia
+              </span>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            <span className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[9.5px] font-extrabold uppercase tracking-[0.08em] bg-cyan-50 text-cyan-700 border border-cyan-200/80 dark:bg-cyan-500/15 dark:text-cyan-200 dark:border-cyan-500/30">
+              <Dumbbell className="w-3 h-3" />
+              {OBJECTIVE_LABELS[state.settings.objective]}
+            </span>
+            <button
+              type="button"
+              onClick={() => setNotesSheetOpen(true)}
+              aria-label="Observações da dieta"
+              title="Observações da dieta"
+              className="guto-orb-btn w-7 h-7 rounded-full flex items-center justify-center text-cyan-600 dark:text-cyan-400 cursor-pointer"
+            >
+              <Info className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+
+        {/* 3 Compact Macro Columns */}
+        <div className="grid grid-cols-3 divide-x divide-slate-200/80 dark:divide-slate-700/80">
+          <div className="text-center px-1">
+            <p className="font-mono text-xs font-extrabold text-[#0D2235] dark:text-white tabular-nums">
+              {summary.proteinGrams}/{state.settings.proteinGrams}g
+            </p>
+            <p className="text-[9px] font-extrabold uppercase tracking-[0.12em] text-cyan-700 dark:text-cyan-400">
+              PROTEÍNA
+            </p>
+          </div>
+          <div className="text-center px-1">
+            <p className="font-mono text-xs font-extrabold text-[#0D2235] dark:text-white tabular-nums">
+              {summary.carbsGrams}/{state.settings.carbsGrams}g
+            </p>
+            <p className="text-[9px] font-extrabold uppercase tracking-[0.12em] text-slate-500 dark:text-slate-400">
+              CARBO
+            </p>
+          </div>
+          <div className="text-center px-1">
+            <p className="font-mono text-xs font-extrabold text-[#0D2235] dark:text-white tabular-nums">
+              {summary.fatGrams}/{state.settings.fatGrams}g
+            </p>
+            <p className="text-[9px] font-extrabold uppercase tracking-[0.12em] text-slate-500 dark:text-slate-400">
+              GORDURA
+            </p>
+          </div>
+        </div>
+
+        {/* Calorie Progress + Hydration Row */}
+        <div className="space-y-1.5 pt-1 border-t border-slate-100 dark:border-slate-800">
+          <div className="flex items-center justify-between text-[10px] font-mono text-slate-600 dark:text-slate-300 tabular-nums">
+            <span>Hoje: {summary.calories} kcal</span>
+            <span>
+              {summary.remainingCalories >= 0
+                ? `Restam ${summary.remainingCalories} kcal`
+                : `+${Math.abs(summary.remainingCalories)} kcal`}
+            </span>
+          </div>
+          <div className="h-1.5 w-full rounded-full guto-xp-track overflow-hidden">
+            <div
+              className="h-full rounded-full guto-xp-fill transition-all duration-300"
+              style={{ width: `${Math.min(100, summary.caloriePct)}%` }}
+            />
+          </div>
+
+          <div className="flex items-center justify-between gap-2 pt-0.5">
+            <div className="flex items-center gap-1.5">
+              <Droplet className="w-3.5 h-3.5 text-cyan-500 shrink-0" />
+              <span className="text-[11px] font-bold text-[#0D2235] dark:text-white font-mono tabular-nums">
+                {(summary.waterMl / 1000).toFixed(2)}L / {(state.settings.waterMl / 1000).toFixed(1)}L
+              </span>
+            </div>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => onAddWater(250)}
+                className="rounded-full px-2.5 py-0.5 text-[10px] font-extrabold bg-cyan-50 text-cyan-800 border border-cyan-200/80 hover:bg-cyan-100 dark:bg-cyan-500/15 dark:text-cyan-200 cursor-pointer"
+              >
+                +250ml
+              </button>
+              <button
+                type="button"
+                onClick={() => onAddWater(500)}
+                className="rounded-full px-2.5 py-0.5 text-[10px] font-extrabold bg-cyan-50 text-cyan-800 border border-cyan-200/80 hover:bg-cyan-100 dark:bg-cyan-500/15 dark:text-cyan-200 cursor-pointer"
+              >
+                +500ml
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Crisp 3-Tab Switcher (Short Labels — ZERO truncation!) */}
+      <div className="shrink-0 grid grid-cols-3 gap-1.5">
+        <button
+          type="button"
+          onClick={() => setDietSubTab('plano')}
+          className={`rounded-full py-2 px-2 inline-flex items-center justify-center gap-1 text-[11px] font-extrabold transition-all cursor-pointer ${
+            dietSubTab === 'plano'
+              ? 'guto-cyan-cta'
+              : 'guto-card text-[#0D2235] dark:text-slate-200'
+          }`}
+        >
+          <UtensilsCrossed className="w-3.5 h-3.5 shrink-0" />
+          <span>Plano</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setDietSubTab('troca')}
+          className={`rounded-full py-2 px-2 inline-flex items-center justify-center gap-1 text-[11px] font-extrabold transition-all cursor-pointer ${
+            dietSubTab === 'troca'
+              ? 'guto-cyan-cta'
+              : 'guto-card text-[#0D2235] dark:text-slate-200'
+          }`}
+        >
+          <ArrowLeftRight className="w-3.5 h-3.5 shrink-0" />
+          <span>Trocar</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setDietSubTab('registro')}
+          className={`rounded-full py-2 px-2 inline-flex items-center justify-center gap-1 text-[11px] font-extrabold transition-all cursor-pointer ${
+            dietSubTab === 'registro'
+              ? 'guto-cyan-cta'
+              : 'guto-card text-[#0D2235] dark:text-slate-200'
+          }`}
+        >
+          <Plus className="w-3.5 h-3.5 shrink-0" />
+          <span>Registrar</span>
+        </button>
+      </div>
+
+      {/* Tab 1: All 4 Prescribed Meal Slots Visible Simultaneously! */}
+      {dietSubTab === 'plano' && (
+        <div className="flex-1 min-h-0 flex flex-col gap-1.5 overflow-y-auto pr-0.5">
+          {state.dietPlan.slots.map((slot) => {
+            const plannedKcal = slot.items.reduce((acc, i) => acc + i.calories, 0);
+            const loggedItems = todayMeals.filter((m) => m.category === slot.category);
+            const previewSummary = slot.items
+              .map((i) => i.name.split(' ')[0])
+              .slice(0, 3)
+              .join(', ');
+
+            return (
+              <button
+                key={slot.category}
+                type="button"
+                onClick={() => setSelectedSlotCategory(slot.category)}
+                className="w-full guto-card rounded-[18px] px-3 py-2.5 flex items-center justify-between gap-2 text-left hover:border-cyan-300/90 transition-all cursor-pointer"
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-9 h-9 rounded-full bg-cyan-50/90 dark:bg-cyan-500/15 border border-cyan-200/80 dark:border-cyan-500/30 flex items-center justify-center shrink-0">
+                    {renderSlotIcon(slot.category)}
+                  </div>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <p className="font-display text-xs font-extrabold tracking-wide text-[#0D2235] dark:text-white truncate">
+                        {slot.label}
+                      </p>
+                      {loggedItems.length > 0 && (
+                        <span className="w-2 h-2 rounded-full bg-cyan-500 shrink-0" />
+                      )}
+                    </div>
+                    <p className="text-[10.5px] text-slate-500 dark:text-slate-400 truncate">
+                      {slot.targetTime} · {previewSummary}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-1 shrink-0">
+                  <span className="font-mono text-xs font-extrabold text-[#0D2235] dark:text-slate-100 tabular-nums">
+                    {plannedKcal} <span className="text-[10px] font-normal text-slate-500">kcal</span>
+                  </span>
+                  <ChevronRight className="w-4 h-4 text-cyan-500" />
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Tab 2: Deterministic Food Substitution Calculator */}
+      {dietSubTab === 'troca' && (
+        <div className="flex-1 min-h-0 guto-card rounded-[20px] p-3.5 flex flex-col justify-between gap-2.5 overflow-y-auto">
+          <div>
+            <p className="text-[10.5px] font-extrabold uppercase tracking-[0.12em] text-cyan-700 dark:text-cyan-300">
+              Equivalência pontual (sem alterar plano oficial)
+            </p>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+              Tabela nutricional demonstrativa do GUTO.
+            </p>
+          </div>
+
+          <div className="space-y-2">
+            <div className="grid grid-cols-3 gap-2">
+              <label className="col-span-2 text-[10px] font-bold uppercase text-slate-500">
+                No plano
+                <select
+                  value={origFood}
+                  onChange={(e) => setOrigFood(e.target.value)}
+                  className="mt-1 w-full rounded-xl bg-white dark:bg-slate-900 border border-cyan-200 dark:border-slate-700 px-2.5 py-2 text-xs text-[#0D2235] dark:text-white"
+                >
+                  {DEMONSTRATIVE_NUTRITION_TABLE.map((f) => (
+                    <option key={f.key} value={f.key}>
+                      {f.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="text-[10px] font-bold uppercase text-slate-500">
+                Gramas
+                <input
+                  type="number"
+                  min={10}
+                  value={origGrams}
+                  onChange={(e) => setOrigGrams(e.target.value)}
+                  className="mt-1 w-full rounded-xl bg-white dark:bg-slate-900 border border-cyan-200 dark:border-slate-700 px-2 py-2 font-mono text-xs text-[#0D2235] dark:text-white"
+                />
+              </label>
+            </div>
+
+            <label className="block text-[10px] font-bold uppercase text-slate-500">
+              O que você tem agora
+              <select
+                value={subFood}
+                onChange={(e) => setSubFood(e.target.value)}
+                className="mt-1 w-full rounded-xl bg-white dark:bg-slate-900 border border-cyan-200 dark:border-slate-700 px-2.5 py-2 text-xs text-[#0D2235] dark:text-white"
+              >
+                {DEMONSTRATIVE_NUTRITION_TABLE.map((f) => (
+                  <option key={f.key} value={f.key}>
+                    {f.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+
+          {subPreview.ok && subPreview.original && subPreview.substitute && (
+            <div className="rounded-2xl bg-cyan-50/90 dark:bg-cyan-950/55 border border-cyan-200/80 dark:border-cyan-500/30 px-3.5 py-3 text-xs text-[#0D2235] dark:text-cyan-100">
+              <p className="font-bold">
+                {subPreview.original.grams}g {subPreview.original.name} →{' '}
+                <span className="text-cyan-700 dark:text-cyan-300 font-mono">
+                  {subPreview.substitute.grams}g {subPreview.substitute.name}
+                </span>
+              </p>
+              <p className="font-mono text-[10.5px] text-slate-600 dark:text-slate-300 mt-1 tabular-nums">
+                Por {subPreview.matchedBy}: {subPreview.substitute.calories} kcal ·{' '}
+                {subPreview.substitute.carbsGrams}g C · {subPreview.substitute.proteinGrams}g P
+              </p>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Tab 3: Log Meal Consumed Today */}
+      {dietSubTab === 'registro' && (
+        <form
+          onSubmit={handleSubmitMeal}
+          className="flex-1 min-h-0 guto-card rounded-[20px] p-3.5 flex flex-col justify-between gap-2 overflow-y-auto"
+        >
+          <p className="text-[10.5px] font-extrabold uppercase tracking-[0.12em] text-cyan-700 dark:text-cyan-300">
+            Registrar consumo real de hoje
+          </p>
+
+          <div className="space-y-2">
+            <input
+              type="text"
+              placeholder="Ex: Polenta (275g), frango (160g)"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              required
+              className="w-full rounded-xl bg-white dark:bg-slate-900 border border-cyan-200 dark:border-slate-700 px-3 py-2 text-xs text-[#0D2235] dark:text-white"
+            />
+
+            <div className="grid grid-cols-2 gap-2">
+              <select
+                value={category}
+                onChange={(e) => setCategory(e.target.value as MealCategory)}
+                className="rounded-xl bg-white dark:bg-slate-900 border border-cyan-200 dark:border-slate-700 px-2.5 py-2 text-xs text-[#0D2235] dark:text-white"
+              >
+                {state.dietPlan.slots.map((g) => (
+                  <option key={g.category} value={g.category}>
+                    {g.label}
+                  </option>
+                ))}
+              </select>
+              <input
+                type="time"
+                value={time}
+                onChange={(e) => setTime(e.target.value)}
+                aria-label="Horário da refeição"
+                className="rounded-xl bg-white dark:bg-slate-900 border border-cyan-200 dark:border-slate-700 px-2.5 py-2 font-mono text-xs text-[#0D2235] dark:text-white"
+              />
+            </div>
+
+            <div className="grid grid-cols-4 gap-1.5">
+              <label className="text-[9.5px] font-bold uppercase text-slate-500">
+                Kcal
+                <input
+                  type="number"
+                  min={0}
+                  value={calories}
+                  onChange={(e) => setCalories(e.target.value)}
+                  className="mt-0.5 w-full rounded-xl bg-white dark:bg-slate-900 border border-cyan-200 dark:border-slate-700 px-2 py-1.5 font-mono text-xs text-[#0D2235] dark:text-white"
+                />
+              </label>
+              <label className="text-[9.5px] font-bold uppercase text-slate-500">
+                Prot
+                <input
+                  type="number"
+                  min={0}
+                  value={protein}
+                  onChange={(e) => setProtein(e.target.value)}
+                  className="mt-0.5 w-full rounded-xl bg-white dark:bg-slate-900 border border-cyan-200 dark:border-slate-700 px-2 py-1.5 font-mono text-xs text-[#0D2235] dark:text-white"
+                />
+              </label>
+              <label className="text-[9.5px] font-bold uppercase text-slate-500">
+                Carbo
+                <input
+                  type="number"
+                  min={0}
+                  value={carbs}
+                  onChange={(e) => setCarbs(e.target.value)}
+                  className="mt-0.5 w-full rounded-xl bg-white dark:bg-slate-900 border border-cyan-200 dark:border-slate-700 px-2 py-1.5 font-mono text-xs text-[#0D2235] dark:text-white"
+                />
+              </label>
+              <label className="text-[9.5px] font-bold uppercase text-slate-500">
+                Gord
+                <input
+                  type="number"
+                  min={0}
+                  value={fat}
+                  onChange={(e) => setFat(e.target.value)}
+                  className="mt-0.5 w-full rounded-xl bg-white dark:bg-slate-900 border border-cyan-200 dark:border-slate-700 px-2 py-1.5 font-mono text-xs text-[#0D2235] dark:text-white"
+                />
+              </label>
+            </div>
+          </div>
+
+          <button
+            type="submit"
+            className="w-full guto-cyan-cta py-2.5 rounded-full text-xs font-extrabold uppercase tracking-[0.12em] cursor-pointer"
+          >
+            Salvar consumo (+15 XP)
+          </button>
+        </form>
+      )}
+
+      {/* In-Chamber Meal Slot Detail Sheet */}
+      {selectedSlot && (
+        <div className="absolute inset-0 z-20 rounded-[20px] bg-[#f4f9fd]/98 dark:bg-[#09172b]/98 backdrop-blur-xl p-3.5 flex flex-col gap-2.5 overflow-hidden border border-cyan-200/80 dark:border-cyan-500/30">
+          <div className="shrink-0 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <div className="w-8 h-8 rounded-full bg-cyan-50 dark:bg-cyan-500/15 border border-cyan-200/80 flex items-center justify-center shrink-0">
+                {renderSlotIcon(selectedSlot.category)}
+              </div>
+              <div className="min-w-0">
+                <h2 className="font-display text-sm font-extrabold text-[#0D2235] dark:text-white truncate">
+                  {selectedSlot.label}
+                </h2>
+                <p className="text-[10px] font-mono text-cyan-700 dark:text-cyan-400">
+                  Horário sugerido {selectedSlot.targetTime}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setSelectedSlotCategory(null)}
+              aria-label="Fechar detalhes da refeição"
+              className="guto-orb-btn w-8 h-8 rounded-full flex items-center justify-center text-slate-600 dark:text-slate-200 cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          <div className="flex-1 min-h-0 overflow-y-auto space-y-2 pr-0.5">
+            <p className="text-[10px] font-extrabold uppercase tracking-[0.14em] text-cyan-700 dark:text-cyan-400">
+              Plano oficial ({selectedSlot.items.length} itens)
+            </p>
+            {selectedSlot.items.map((item) => (
+              <div
+                key={item.id}
+                className="flex items-center justify-between gap-2 rounded-xl guto-card px-3 py-2 text-xs"
+              >
+                <span className="font-semibold text-[#0D2235] dark:text-white">{item.name}</span>
+                <span className="font-mono text-[11px] text-slate-600 dark:text-slate-300 tabular-nums shrink-0">
+                  {item.grams}g · {item.calories} kcal
+                </span>
+              </div>
+            ))}
+
+            {todayMeals.filter((m) => m.category === selectedSlot.category).length > 0 && (
+              <div className="pt-2 space-y-1.5 border-t border-slate-200/70 dark:border-slate-800">
+                <p className="text-[10px] font-extrabold uppercase tracking-[0.14em] text-slate-500">
+                  Registrado hoje
+                </p>
+                {todayMeals
+                  .filter((m) => m.category === selectedSlot.category)
+                  .map((meal) => (
+                    <div
+                      key={meal.id}
+                      className="flex items-start justify-between gap-2 rounded-xl bg-cyan-50/75 dark:bg-cyan-950/40 px-3 py-2"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold text-[#0D2235] dark:text-white">
+                          {meal.name}
+                        </p>
+                        <p className="font-mono text-[10.5px] text-slate-500 dark:text-slate-400 tabular-nums">
+                          {meal.time} · {meal.calories} kcal · {meal.proteinGrams}g P
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onDeleteMeal(meal.id)}
+                        aria-label={`Remover ${meal.name}`}
+                        className="text-slate-400 hover:text-rose-600 p-1 cursor-pointer shrink-0"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ))}
+              </div>
+            )}
+          </div>
+
+          <div className="shrink-0 flex gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setCategory(selectedSlot.category);
+                setSelectedSlotCategory(null);
+                setDietSubTab('registro');
+              }}
+              className="flex-1 guto-cyan-cta rounded-full py-2.5 text-xs font-extrabold uppercase tracking-[0.12em] cursor-pointer"
+            >
+              Registrar aqui
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* In-Chamber Diet Notes Sheet */}
+      {notesSheetOpen && (
+        <div className="absolute inset-0 z-20 rounded-[20px] bg-[#f4f9fd]/98 dark:bg-[#09172b]/98 backdrop-blur-xl p-4 flex flex-col gap-3 overflow-hidden border border-cyan-200/80 dark:border-cyan-500/30">
+          <div className="flex items-center justify-between">
+            <h2 className="font-display text-sm font-extrabold uppercase tracking-[0.1em] text-[#0D2235] dark:text-white">
+              Observações da Dieta
+            </h2>
+            <button
+              type="button"
+              onClick={() => setNotesSheetOpen(false)}
+              aria-label="Fechar observações"
+              className="guto-orb-btn w-8 h-8 rounded-full flex items-center justify-center text-slate-600 dark:text-slate-200 cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+          <div className="flex-1 min-h-0 overflow-y-auto space-y-2">
+            <p className="text-[11px] font-semibold text-cyan-700 dark:text-cyan-300">
+              {state.dietPlan.sourceLabel} · Hidratação alvo:{' '}
+              {(state.settings.waterMl / 1000).toFixed(1)}L/dia.
+            </p>
+            {dietNotes.map((mem) => (
+              <div
+                key={mem.id}
+                className="guto-card rounded-xl px-3 py-2 text-xs text-slate-700 dark:text-slate-200"
+              >
+                <span className="font-extrabold uppercase text-[10px] tracking-wider text-cyan-700 dark:text-cyan-400 mr-1.5">
+                  {mem.category}:
+                </span>
+                {mem.content}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

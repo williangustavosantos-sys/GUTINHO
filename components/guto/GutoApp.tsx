@@ -1,0 +1,1077 @@
+'use client';
+
+import { useEffect, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
+import {
+  Dumbbell,
+  MapPin,
+  MessageCircle,
+  Settings,
+  Shield,
+  Swords,
+  TrendingUp,
+  UtensilsCrossed,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
+import ActivationFlow from './ActivationFlow';
+import type { AvatarMood } from './GutoAvatar';
+import GutoHubView from './GutoHubView';
+import MissionView from './MissionView';
+import DietView from './DietView';
+import ArenaView from './ArenaView';
+import EvolveView from './EvolveView';
+import JourneyView from './JourneyView';
+import SettingsModal from './SettingsModal';
+import { createInitialGutoState } from '@/lib/guto-seed';
+import {
+  adaptWorkoutForMinutes,
+  adjustXpReserve,
+  appendDecisionAudit,
+  applyInitialCalibration,
+  calculateEvolutionStage,
+  calculateNutritionSummary,
+  calculateStreakDays,
+  calculateWorkoutSummary,
+  commitProposal,
+  completeActivationPacto,
+  detectScheduleConflicts,
+  finalizeWorkoutSession,
+  generateDeterministicId,
+  rejectProposal,
+  sortCommitmentsChronologically,
+  swapWorkoutExercise,
+  validateGutoStateSnapshot,
+} from '@/lib/guto-engine';
+import type {
+  AppLanguage,
+  AppTab,
+  BodyCalibration,
+  Commitment,
+  DuplaMessage,
+  ExecutedToolAudit,
+  FitnessObjective,
+  GoalSettings,
+  GutoState,
+  MealEntry,
+  MemoryEntry,
+  OnboardingStep,
+  PendingProposal,
+  WorkoutSession,
+} from '@/lib/guto-types';
+
+const STORAGE_KEY_V2 = 'guto_os_state_v2';
+const STORAGE_KEY_V1 = 'guto_os_state_v1';
+
+const NAV_ITEMS: ReadonlyArray<{
+  id: AppTab;
+  label: string;
+  icon: typeof MessageCircle;
+}> = [
+  { id: 'guto', label: 'GUTO', icon: MessageCircle },
+  { id: 'missao', label: 'MISSÃO', icon: Dumbbell },
+  { id: 'dieta', label: 'DIETA', icon: UtensilsCrossed },
+  { id: 'arena', label: 'ARENA', icon: Swords },
+  { id: 'evoluir', label: 'EVOLUIR', icon: TrendingUp },
+  { id: 'percurso', label: 'PERCURSO', icon: MapPin },
+];
+
+interface GutoAppProps {
+  initialState: GutoState;
+  loadedFromServer?: boolean;
+  autoStart?: boolean;
+}
+
+function readLocalBackupState(): GutoState | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw =
+      window.localStorage.getItem(STORAGE_KEY_V2) ??
+      window.localStorage.getItem(STORAGE_KEY_V1);
+    if (raw) {
+      const parsed = JSON.parse(raw) as unknown;
+      return validateGutoStateSnapshot(parsed);
+    }
+  } catch {
+    // Ignore unavailable storage gracefully
+  }
+  return null;
+}
+
+export default function GutoApp({
+  initialState,
+  loadedFromServer = false,
+  autoStart = false,
+}: GutoAppProps) {
+  const [state, setState] = useState<GutoState>(initialState);
+  const [activeTab, setActiveTab] = useState<AppTab>('guto');
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [isAiLoading, setIsAiLoading] = useState(false);
+  const [isEvaluatingProactive, setIsEvaluatingProactive] = useState(false);
+  const [isSpeaking, setIsSpeaking] = useState(false);
+  const [avatarMood, setAvatarMood] = useState<AvatarMood>('idle');
+  const [avatarReaction, setAvatarReaction] = useState<string | null>(null);
+  const [evolutionBanner, setEvolutionBanner] = useState<string | null>(null);
+  const [hasHydratedServer, setHasHydratedServer] = useState(loadedFromServer);
+  const proactiveCheckedRef = useRef(false);
+  const skipNextServerSyncRef = useRef(false);
+  const latestStateRef = useRef<GutoState>(state);
+  const isPhase2Active = state.activation.completed || autoStart;
+
+  useEffect(() => {
+    latestStateRef.current = state;
+  }, [state]);
+
+  // Post-hydration reconciliation: restore local backup if server had no record, then sync server state
+  useEffect(() => {
+    let cancelled = false;
+    const userId = latestStateRef.current.access.userId;
+
+    async function reconcilePersistence() {
+      try {
+        if (!loadedFromServer) {
+          const res = await fetch(`/api/state?userId=${encodeURIComponent(userId)}`, {
+            cache: 'no-store',
+          });
+          if (res.ok && !cancelled) {
+            const data = (await res.json()) as { state: GutoState | null };
+            if (data.state) {
+              const validated = validateGutoStateSnapshot(data.state);
+              if (validated) {
+                setState(validated);
+                return;
+              }
+            }
+          }
+
+          if (!cancelled) {
+            const localBackup = readLocalBackupState();
+            if (localBackup) {
+              setState(localBackup);
+            }
+          }
+        }
+      } catch {
+        if (!cancelled && !loadedFromServer) {
+          const localBackup = readLocalBackupState();
+          if (localBackup) {
+            setState(localBackup);
+          }
+        }
+      } finally {
+        if (!cancelled) {
+          setHasHydratedServer(true);
+        }
+      }
+    }
+
+    void reconcilePersistence();
+    return () => {
+      cancelled = true;
+    };
+  }, [loadedFromServer]);
+
+  // Persist unified operational reality to localStorage and debounced server store after hydration
+  useEffect(() => {
+    if (!hasHydratedServer) return;
+    try {
+      window.localStorage.setItem(STORAGE_KEY_V2, JSON.stringify(state));
+    } catch {
+      // Ignore quota errors gracefully
+    }
+
+    if (skipNextServerSyncRef.current) {
+      skipNextServerSyncRef.current = false;
+      return;
+    }
+
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      void fetch('/api/state', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ state }),
+      })
+        .then(async (res) => {
+          if (cancelled) return;
+          const payload = (await res.json()) as {
+            ok?: boolean;
+            conflict?: boolean;
+            state?: GutoState;
+            serverState?: GutoState;
+          };
+          if (res.status === 409 && payload.serverState) {
+            const validated = validateGutoStateSnapshot(payload.serverState);
+            if (validated) {
+              skipNextServerSyncRef.current = true;
+              setState(validated);
+            }
+            return;
+          }
+          if (res.ok && payload.state && payload.state.revision !== latestStateRef.current.revision) {
+            skipNextServerSyncRef.current = true;
+            setState((prev) => ({
+              ...prev,
+              revision: payload.state!.revision,
+              xpTotal: payload.state!.xpTotal,
+              xpByDate: payload.state!.xpByDate,
+              xpEventKeys: payload.state!.xpEventKeys,
+              validatedWorkoutDates: payload.state!.validatedWorkoutDates,
+            }));
+          }
+        })
+        .catch(() => {
+          // Local persistence still preserves continuity
+        });
+    }, 550);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [state, hasHydratedServer]);
+
+  // Event-driven proactive check once Phase 2 is active (0 LLM calls if no trigger!)
+  useEffect(() => {
+    if (!hasHydratedServer || !isPhase2Active || proactiveCheckedRef.current) return;
+    proactiveCheckedRef.current = true;
+
+    let cancelled = false;
+    async function runInitialProactiveCheck() {
+      try {
+        const res = await fetch('/api/guto/proactive', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ state: latestStateRef.current }),
+        });
+        if (!res.ok || cancelled) return;
+        const data = (await res.json()) as {
+          decision?: 'contacted' | 'silent';
+          nextState?: GutoState;
+        };
+        if (!cancelled && data.nextState) {
+          const validated = validateGutoStateSnapshot(data.nextState);
+          if (validated) {
+            skipNextServerSyncRef.current = true;
+            setState(validated);
+          }
+        }
+      } catch {
+        // Silent fallback
+      }
+    }
+    void runInitialProactiveCheck();
+    return () => {
+      cancelled = true;
+    };
+  }, [hasHydratedServer, isPhase2Active]);
+
+  // Sync light/dark theme class on <html>
+  useEffect(() => {
+    const root = document.documentElement;
+    if (state.settings.theme === 'dark') {
+      root.classList.add('dark');
+    } else {
+      root.classList.remove('dark');
+    }
+  }, [state.settings.theme]);
+
+  // Scroll to top when switching views
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'instant' });
+    }
+  }, [activeTab]);
+
+  const speakIfEnabled = (text: string, enabled: boolean, lang: string) => {
+    if (!enabled || typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    try {
+      window.speechSynthesis.cancel();
+      const utterance = new SpeechSynthesisUtterance(text);
+      utterance.lang = lang;
+      utterance.rate = 1.04;
+      utterance.onstart = () => setIsSpeaking(true);
+      utterance.onend = () => setIsSpeaking(false);
+      utterance.onerror = () => setIsSpeaking(false);
+      window.speechSynthesis.speak(utterance);
+    } catch {
+      setIsSpeaking(false);
+    }
+  };
+
+  const applyStateWithEvolutionCheck = (updater: (prev: GutoState) => GutoState) => {
+    setState((prev) => {
+      const prevStage = calculateEvolutionStage(prev.xpTotal);
+      const next = updater(prev);
+      const nextStage = calculateEvolutionStage(next.xpTotal);
+      if (nextStage.level > prevStage.level) {
+        setAvatarMood('celebrating');
+        setEvolutionBanner(
+          `GUTO evoluiu para o estágio ${nextStage.label} (${next.xpTotal} XP na reserva)!`,
+        );
+        setTimeout(() => setAvatarMood('idle'), 3200);
+      }
+      return next;
+    });
+  };
+
+  const handleAvatarInteract = () => {
+    const nutrition = calculateNutritionSummary(state);
+    const workout = calculateWorkoutSummary(state.workout);
+    const conflicts = detectScheduleConflicts(state.commitments, state.activeDate);
+    const stage = calculateEvolutionStage(state.xpTotal);
+    const pendingCount = state.proposals.filter((p) => p.status === 'pending').length;
+
+    let line = `Estágio ${stage.label} ativo (${state.xpTotal} XP na reserva).`;
+    if (pendingCount > 0) {
+      line = `Tenho ${pendingCount} ${pendingCount === 1 ? 'proposta aguardando' : 'propostas aguardando'} seu aval na conversa.`;
+    } else if (state.xpProtection.active) {
+      line = `Reserva de XP protegida agora (${state.xpTotal} XP congelados, sem ganho nem perda).`;
+    } else if (conflicts.length > 0) {
+      line = `Atenção na agenda: conflito entre ${conflicts[0].overlapStart} e ${conflicts[0].overlapEnd}.`;
+    } else if (!state.validatedWorkoutDates.includes(state.activeDate)) {
+      line = `Faltam ${Math.max(0, workout.totalSets - workout.completedSets)} séries na Missão de hoje.`;
+    } else if (nutrition.remainingProtein > 20) {
+      line = `Treino validado. Ainda faltam ${nutrition.remainingProtein} g de proteína hoje.`;
+    } else {
+      line = `Dupla no trilho: treino validado, dieta acompanhada e ${calculateStreakDays(state.xpByDate, state.activeDate)} dias de sequência.`;
+    }
+
+    setAvatarReaction(line);
+    setTimeout(() => {
+      setAvatarReaction((curr) => (curr === line ? null : curr));
+    }, 5000);
+  };
+
+  const handleToggleVoice = () => {
+    setState((prev) => {
+      const nextVoice = !prev.settings.voiceEnabled;
+      if (!nextVoice && typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+        setIsSpeaking(false);
+      }
+      return {
+        ...prev,
+        settings: { ...prev.settings, voiceEnabled: nextVoice },
+      };
+    });
+  };
+
+  const handleSendMessage = async (message: string) => {
+    const userMsg: DuplaMessage = {
+      id: generateDeterministicId('msg-u'),
+      role: 'user',
+      content: message,
+      timestamp: new Date().toISOString(),
+    };
+
+    const historyForApi = state.messages
+      .filter((m) => !m.error)
+      .slice(-6)
+      .map((m) => ({ role: m.role, content: m.content }));
+
+    const snapshotWithUserMsg: GutoState = {
+      ...state,
+      messages: [...state.messages, userMsg],
+    };
+
+    setState(snapshotWithUserMsg);
+    setIsAiLoading(true);
+    setAvatarMood('thinking');
+
+    try {
+      const res = await fetch('/api/guto', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          message,
+          state: snapshotWithUserMsg,
+          history: historyForApi,
+          activeTab,
+        }),
+      });
+
+      const data = (await res.json()) as {
+        reply?: string;
+        nextState?: GutoState;
+        actions?: ExecutedToolAudit[];
+        createdProposals?: PendingProposal[];
+        error?: string;
+      };
+
+      if (!res.ok || !data.reply) {
+        const errorText =
+          data.error ?? 'Não foi possível concluir a solicitação com a inteligência do GUTO.';
+        const errMsg: DuplaMessage = {
+          id: generateDeterministicId('msg-e'),
+          role: 'guto',
+          content: '',
+          error: errorText,
+          timestamp: new Date().toISOString(),
+        };
+        setState((prev) => ({ ...prev, messages: [...prev.messages, errMsg] }));
+        setAvatarMood('alert');
+        return;
+      }
+
+      const gutoMsg: DuplaMessage = {
+        id: generateDeterministicId('msg-g'),
+        role: 'guto',
+        content: data.reply,
+        actions: data.actions,
+        proposalIds: data.createdProposals?.map((p) => p.id),
+        timestamp: new Date().toISOString(),
+      };
+
+      applyStateWithEvolutionCheck((prev) => {
+        const mergedBase = data.nextState ?? prev;
+        return {
+          ...mergedBase,
+          messages: [...prev.messages, gutoMsg],
+        };
+      });
+
+      setAvatarMood(data.actions?.some((a) => a.ok) ? 'celebrating' : 'happy');
+      speakIfEnabled(data.reply, state.settings.voiceEnabled, state.settings.language);
+      setTimeout(() => setAvatarMood('idle'), 2400);
+    } catch {
+      const errMsg: DuplaMessage = {
+        id: generateDeterministicId('msg-e'),
+        role: 'guto',
+        content: '',
+        error: 'Falha de rede ao consultar o GUTO. As funções locais continuam operando.',
+        timestamp: new Date().toISOString(),
+      };
+      setState((prev) => ({ ...prev, messages: [...prev.messages, errMsg] }));
+      setAvatarMood('alert');
+    } finally {
+      setIsAiLoading(false);
+    }
+  };
+
+  const handleTriggerProactiveCheck = async () => {
+    setIsEvaluatingProactive(true);
+    try {
+      const res = await fetch('/api/guto/proactive', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ state: latestStateRef.current }),
+      });
+      if (!res.ok) return;
+      const data = (await res.json()) as {
+        contacted?: boolean;
+        decision?: 'contacted' | 'silent';
+        nextState?: GutoState;
+      };
+      if (data.nextState) {
+        const validated = validateGutoStateSnapshot(data.nextState);
+        if (validated) {
+          skipNextServerSyncRef.current = true;
+          setState(validated);
+        }
+      }
+      if (data.contacted || data.decision === 'contacted') {
+        setSettingsOpen(false);
+        setActiveTab('guto');
+      }
+    } finally {
+      setIsEvaluatingProactive(false);
+    }
+  };
+
+  // Explicit user authorization handlers for Tier 3 Consent Proposals
+  const handleConfirmProposal = (proposalId: string) => {
+    applyStateWithEvolutionCheck((prev) => {
+      const result = commitProposal(prev, proposalId);
+      if (!result.ok) {
+        const errMsg: DuplaMessage = {
+          id: generateDeterministicId('msg-p'),
+          role: 'guto',
+          content: result.message,
+          timestamp: new Date().toISOString(),
+        };
+        return { ...prev, messages: [...prev.messages, errMsg] };
+      }
+      const confirmMsg: DuplaMessage = {
+        id: generateDeterministicId('msg-p'),
+        role: 'guto',
+        content: `Feito. ${result.message}`,
+        timestamp: new Date().toISOString(),
+      };
+      return {
+        ...result.nextState,
+        messages: [...result.nextState.messages, confirmMsg],
+      };
+    });
+    setAvatarMood('celebrating');
+    setTimeout(() => setAvatarMood('idle'), 2000);
+  };
+
+  const handleRejectProposal = (proposalId: string) => {
+    setState((prev) => {
+      const target = prev.proposals.find((p) => p.id === proposalId);
+      const next = rejectProposal(prev, proposalId);
+      if (!target) return next;
+      const replyMsg: DuplaMessage = {
+        id: generateDeterministicId('msg-r'),
+        role: 'guto',
+        content: `Beleza, não salvei "${target.title}". Seguimos sem alterar nada.`,
+        timestamp: new Date().toISOString(),
+      };
+      return {
+        ...next,
+        messages: [...next.messages, replyMsg],
+      };
+    });
+  };
+
+  // Deterministic mutation handlers
+  const handleUpdateWorkout = (nextWorkout: WorkoutSession, xpDelta: number = 0) => {
+    applyStateWithEvolutionCheck((prev) => {
+      let next: GutoState = { ...prev, workout: nextWorkout };
+      if (xpDelta > 0) {
+        next = adjustXpReserve(next, xpDelta, prev.activeDate).nextState;
+      }
+      return next;
+    });
+  };
+
+  const handleAdaptWorkoutMinutes = (minutes: number) => {
+    applyStateWithEvolutionCheck((prev) => {
+      const adapted = adaptWorkoutForMinutes(prev.workout, minutes);
+      const xpRes = adjustXpReserve({ ...prev, workout: adapted }, 15, prev.activeDate);
+      return appendDecisionAudit(xpRes.nextState, {
+        toolName: 'adapt_today_workout',
+        humanLabel: 'Treino adaptado',
+        summary: `Sessão de hoje ajustada para ${adapted.durationMin} min (base ${adapted.baseDurationMin} min preservada).`,
+        ok: true,
+        timestamp: new Date().toISOString(),
+        xpAwarded: xpRes.appliedDelta,
+      });
+    });
+  };
+
+  const handleSwapExercise = (
+    targetExerciseName: string,
+    replacementKbId: string,
+    suggestedWeightKg?: number,
+  ) => {
+    applyStateWithEvolutionCheck((prev) => {
+      const swapped = swapWorkoutExercise(prev.workout, {
+        targetExerciseQuery: targetExerciseName,
+        replacementKbIdOrName: replacementKbId,
+        suggestedWeightKg,
+      });
+      if (!swapped.ok) return prev;
+      const xpRes = adjustXpReserve({ ...prev, workout: swapped.nextWorkout }, 10, prev.activeDate);
+      return appendDecisionAudit(xpRes.nextState, {
+        toolName: 'adapt_today_workout',
+        humanLabel: 'Exercício adaptado',
+        summary: `"${swapped.replacedName}" trocado por "${swapped.replacementName}" na sessão de hoje.`,
+        ok: true,
+        timestamp: new Date().toISOString(),
+        xpAwarded: xpRes.appliedDelta,
+      });
+    });
+  };
+
+  const handleResetWorkoutAdaptation = () => {
+    setState((prev) => {
+      const fresh = createInitialGutoState(prev.activeDate).workout;
+      return {
+        ...prev,
+        workout: {
+          ...fresh,
+          status: prev.workout.status === 'concluido' ? 'concluido' : 'em_andamento',
+        },
+      };
+    });
+  };
+
+  const handleFinalizeWorkout = () => {
+    applyStateWithEvolutionCheck((prev) => {
+      const { nextState } = finalizeWorkoutSession(prev);
+      return nextState;
+    });
+    setAvatarMood('celebrating');
+    setTimeout(() => setAvatarMood('idle'), 2800);
+  };
+
+  const handleAddMeal = (meal: MealEntry) => {
+    applyStateWithEvolutionCheck((prev) => {
+      const xpRes = adjustXpReserve(
+        { ...prev, meals: [...prev.meals, meal] },
+        15,
+        prev.activeDate,
+      );
+      return appendDecisionAudit(xpRes.nextState, {
+        toolName: 'log_daily_intake',
+        humanLabel: 'Refeição registrada',
+        summary: `${meal.name} (${meal.calories} kcal · ${meal.proteinGrams}g P)`,
+        ok: true,
+        timestamp: new Date().toISOString(),
+        xpAwarded: xpRes.appliedDelta,
+      });
+    });
+  };
+
+  const handleDeleteMeal = (mealId: string) => {
+    setState((prev) => ({
+      ...prev,
+      meals: prev.meals.filter((m) => m.id !== mealId),
+    }));
+  };
+
+  const handleAddWater = (amountMl: number) => {
+    applyStateWithEvolutionCheck((prev) => {
+      const current = prev.waterByDate[prev.activeDate] ?? 0;
+      const withWater: GutoState = {
+        ...prev,
+        waterByDate: { ...prev.waterByDate, [prev.activeDate]: current + amountMl },
+      };
+      return adjustXpReserve(withWater, 5, prev.activeDate).nextState;
+    });
+  };
+
+  const handleAddCommitment = (commitment: Commitment) => {
+    applyStateWithEvolutionCheck((prev) => {
+      const withCmt: GutoState = {
+        ...prev,
+        commitments: sortCommitmentsChronologically([...prev.commitments, commitment]),
+      };
+      const xpRes = adjustXpReserve(withCmt, 10, prev.activeDate);
+      return appendDecisionAudit(xpRes.nextState, {
+        toolName: 'schedule_commitment',
+        humanLabel: 'Agenda atualizada',
+        summary: `${commitment.title} (${commitment.date} · ${commitment.startTime}–${commitment.endTime})`,
+        ok: true,
+        timestamp: new Date().toISOString(),
+        xpAwarded: xpRes.appliedDelta,
+      });
+    });
+  };
+
+  const handleToggleCommitment = (commitmentId: string) => {
+    applyStateWithEvolutionCheck((prev) => {
+      const target = prev.commitments.find((c) => c.id === commitmentId);
+      if (!target) return prev;
+      const nextStatus = target.status === 'concluido' ? 'pendente' : 'concluido';
+      const xpGain = nextStatus === 'concluido' ? 20 : 0;
+      let next: GutoState = {
+        ...prev,
+        commitments: prev.commitments.map((c) =>
+          c.id === commitmentId ? { ...c, status: nextStatus } : c,
+        ),
+      };
+      if (xpGain > 0) {
+        const xpRes = adjustXpReserve(next, xpGain, prev.activeDate);
+        next = appendDecisionAudit(xpRes.nextState, {
+          toolName: 'update_commitment_status',
+          humanLabel: 'Compromisso concluído',
+          summary: target.title,
+          ok: true,
+          timestamp: new Date().toISOString(),
+          xpAwarded: xpRes.appliedDelta,
+        });
+      }
+      return next;
+    });
+  };
+
+  const handleDeleteCommitment = (commitmentId: string) => {
+    setState((prev) => ({
+      ...prev,
+      commitments: prev.commitments.filter((c) => c.id !== commitmentId),
+    }));
+  };
+
+  const handleAddMemory = (memory: MemoryEntry) => {
+    applyStateWithEvolutionCheck((prev) => {
+      const withMem: GutoState = { ...prev, memories: [memory, ...prev.memories] };
+      const xpRes = adjustXpReserve(withMem, 10, prev.activeDate);
+      return appendDecisionAudit(xpRes.nextState, {
+        toolName: 'save_memory',
+        humanLabel: memory.scope === 'temporary' ? 'Contexto temporário' : 'Memória salva',
+        summary: memory.content,
+        ok: true,
+        timestamp: new Date().toISOString(),
+        xpAwarded: xpRes.appliedDelta,
+      });
+    });
+  };
+
+  const handleTogglePinMemory = (memoryId: string) => {
+    setState((prev) => ({
+      ...prev,
+      memories: prev.memories.map((m) => (m.id === memoryId ? { ...m, pinned: !m.pinned } : m)),
+    }));
+  };
+
+  const handleDeleteMemory = (memoryId: string) => {
+    setState((prev) => ({
+      ...prev,
+      memories: prev.memories.filter((m) => m.id !== memoryId),
+    }));
+  };
+
+  const handleToggleXpProtection = (active: boolean, reason?: string) => {
+    setState((prev) => {
+      const nowIso = new Date().toISOString();
+      const next: GutoState = {
+        ...prev,
+        xpProtection: active
+          ? {
+              active: true,
+              reason: reason || 'Proteção ativada manualmente na Casa do GUTO.',
+              activatedAt: nowIso,
+              activatedBy: 'user',
+            }
+          : { active: false },
+      };
+      return appendDecisionAudit(next, {
+        toolName: 'set_xp_protection',
+        humanLabel: 'Proteção de XP',
+        summary: active
+          ? `Reserva protegida (${reason || 'sem ganho nem perda de XP'}).`
+          : 'Proteção de XP encerrada.',
+        ok: true,
+        timestamp: nowIso,
+      });
+    });
+  };
+
+  const handleUpdateSettings = (nextSettings: GoalSettings) => {
+    setState((prev) => ({ ...prev, settings: nextSettings }));
+  };
+
+  // Phase 1 Activation Flow handlers (Telas 01–06)
+  const handleSelectLanguage = (language: AppLanguage) => {
+    setState((prev) => ({
+      ...prev,
+      settings: { ...prev.settings, language },
+    }));
+  };
+
+  const handleStepChange = (step: OnboardingStep) => {
+    setState((prev) => ({
+      ...prev,
+      activation: { ...prev.activation, currentStep: step },
+    }));
+  };
+
+  const handleCompleteLogin = (email: string, inviteCode: string) => {
+    setState((prev) => ({
+      ...prev,
+      activation: {
+        ...prev.activation,
+        inviteEmail: email,
+        inviteCode,
+        currentStep: 3,
+      },
+    }));
+  };
+
+  const handleConfirmConsent = () => {
+    setState((prev) => ({
+      ...prev,
+      activation: {
+        ...prev.activation,
+        healthDataAccepted: true,
+        termsAccepted: true,
+        consentAcceptedAt: new Date().toISOString(),
+        currentStep: 4,
+      },
+    }));
+  };
+
+  const handleSetPartnerName = (name: string) => {
+    setState((prev) => ({
+      ...prev,
+      settings: { ...prev.settings, userName: name },
+      activation: { ...prev.activation, currentStep: 5 },
+    }));
+  };
+
+  const handleSaveCalibration = (calibration: BodyCalibration, objective: FitnessObjective) => {
+    setState((prev) => {
+      const calibrated = applyInitialCalibration(prev, calibration, objective);
+      return {
+        ...calibrated,
+        activation: { ...calibrated.activation, currentStep: 6 },
+      };
+    });
+  };
+
+  const handleConfirmPacto = () => {
+    setState((prev) => completeActivationPacto(prev));
+    setActiveTab('guto');
+    setAvatarMood('celebrating');
+    setTimeout(() => setAvatarMood('idle'), 2600);
+  };
+
+  const handleReplayActivation = () => {
+    setSettingsOpen(false);
+    setState((prev) => ({
+      ...prev,
+      activation: {
+        ...prev.activation,
+        completed: false,
+        currentStep: 1,
+      },
+    }));
+  };
+
+  // Phase 1 Gate: Telas 01–06 NEVER render the main Phase 2 top bar or 6-item bottom menu!
+  if (!isPhase2Active) {
+    return (
+      <ActivationFlow
+        state={state}
+        onSelectLanguage={handleSelectLanguage}
+        onStepChange={handleStepChange}
+        onCompleteLogin={handleCompleteLogin}
+        onConfirmConsent={handleConfirmConsent}
+        onSetPartnerName={handleSetPartnerName}
+        onSaveCalibration={handleSaveCalibration}
+        onConfirmPacto={handleConfirmPacto}
+      />
+    );
+  }
+
+  const evolution = calculateEvolutionStage(state.xpTotal);
+  const pendingProposalsCount = state.proposals.filter((p) => p.status === 'pending').length;
+
+  return (
+    <div className="h-dvh w-full overflow-hidden flex items-center justify-center md:p-3 relative">
+      {/* Subtle ambient architectural light arcs on wide screens */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-0 overflow-hidden opacity-55 dark:opacity-25"
+      >
+        <div className="absolute -left-24 top-12 bottom-12 w-48 rounded-full border border-white/80 dark:border-cyan-500/15" />
+        <div className="absolute -right-24 top-12 bottom-12 w-48 rounded-full border border-white/80 dark:border-cyan-500/15" />
+      </div>
+
+      {/* Native Mobile-First Single-Viewport App Chassis (100dvh, zero outer scroll) */}
+      <div className="relative z-10 w-full h-full md:max-w-[430px] md:h-[min(860px,calc(100dvh-24px))] md:rounded-[36px] md:border md:border-white/90 dark:md:border-cyan-500/20 md:shadow-[0_24px_70px_-16px_rgba(13,34,53,0.22)] flex flex-col overflow-hidden bg-[#ebf4fb]/90 dark:bg-[#071221]/95">
+        {/* Compact Futuristic Top Bar (48px) */}
+        <header className="shrink-0 h-12 px-3 flex items-center justify-between gap-2 backdrop-blur-xl bg-white/65 dark:bg-[#09172b]/85 border-b border-white/85 dark:border-cyan-500/15">
+          {/* Official GUTO HD Logo + Partner Name */}
+          <button
+            type="button"
+            onClick={() => setActiveTab('guto')}
+            className="flex items-center gap-2 min-w-0 cursor-pointer focus:outline-none"
+          >
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src="/assets/aistudio/GUTO-logo-HD_317e43bc.png"
+              alt="GUTO"
+              className="h-6 w-auto object-contain shrink-0"
+            />
+            <span className="inline-flex items-center gap-1 min-w-0">
+              <span className="w-4 h-4 rounded-full bg-cyan-100/90 dark:bg-cyan-500/20 border border-cyan-300/80 dark:border-cyan-400/40 text-cyan-700 dark:text-cyan-300 text-[9px] font-extrabold flex items-center justify-center shrink-0">
+                &amp;
+              </span>
+              <span className="font-display text-xs font-extrabold uppercase tracking-[0.06em] text-cyan-700 dark:text-cyan-300 truncate max-w-[110px]">
+                {state.settings.userName}
+              </span>
+            </span>
+          </button>
+
+          {/* Compact Right Action Orbs */}
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setActiveTab('evoluir')}
+              title={`Estágio ${evolution.label} · ${state.xpTotal} XP`}
+              className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 bg-white/90 dark:bg-slate-900/85 border border-cyan-200/80 dark:border-cyan-500/30 text-[10.5px] font-mono font-extrabold text-[#0D2235] dark:text-cyan-100 cursor-pointer hover:border-cyan-400 transition-colors tabular-nums"
+            >
+              {state.xpProtection.active && <Shield className="w-3 h-3 text-cyan-600" />}
+              <span className="text-cyan-700 dark:text-cyan-400">{evolution.label}</span>
+              <span className="text-slate-300 dark:text-slate-600">·</span>
+              <span>{state.xpTotal}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleToggleVoice}
+              aria-label={state.settings.voiceEnabled ? 'Desativar voz' : 'Ativar voz'}
+              title={state.settings.voiceEnabled ? 'Voz ativa' : 'Ativar leitura por voz'}
+              className={`w-8 h-8 rounded-full flex items-center justify-center transition-all cursor-pointer ${
+                state.settings.voiceEnabled
+                  ? 'guto-orb-btn-active text-cyan-800'
+                  : 'guto-orb-btn text-cyan-600 dark:text-cyan-400'
+              }`}
+            >
+              {state.settings.voiceEnabled ? (
+                <Volume2 className="w-3.5 h-3.5" />
+              ) : (
+                <VolumeX className="w-3.5 h-3.5" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setSettingsOpen(true)}
+              aria-label="Abrir configurações"
+              className="guto-orb-btn w-8 h-8 rounded-full flex items-center justify-center text-slate-600 dark:text-slate-200 hover:text-cyan-700 dark:hover:text-cyan-300 transition-colors cursor-pointer"
+            >
+              <Settings className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </header>
+
+        {/* Evolution Unlock Toast (overlay, never pushes layout down) */}
+        <AnimatePresence>
+          {evolutionBanner && (
+            <motion.div
+              initial={{ opacity: 0, y: -12 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -12 }}
+              className="absolute top-14 inset-x-3 z-40"
+            >
+              <div className="guto-cyan-cta rounded-2xl px-3.5 py-2.5 flex items-center justify-between gap-2 text-[11px] font-extrabold shadow-lg">
+                <span>{evolutionBanner}</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEvolutionBanner(null);
+                    setActiveTab('evoluir');
+                  }}
+                  className="underline cursor-pointer shrink-0"
+                >
+                  Ver
+                </button>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* Single-Viewport Porcelain Chamber (flex-1 min-h-0, NEVER overlaps bottom dock) */}
+        <main className="flex-1 min-h-0 flex flex-col overflow-hidden px-2 py-1.5">
+          <section className="guto-chamber flex-1 min-h-0 flex flex-col overflow-hidden rounded-[24px] p-2.5 sm:p-3 relative">
+            <motion.div
+              key={activeTab}
+              initial={{ opacity: 0, y: 3 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.12 }}
+              className="flex-1 min-h-0 flex flex-col overflow-hidden relative"
+            >
+              {activeTab === 'guto' && (
+                <GutoHubView
+                  state={state}
+                  isLoading={isAiLoading}
+                  isSpeaking={isSpeaking}
+                  avatarMood={avatarMood}
+                  avatarReaction={avatarReaction}
+                  onAvatarInteract={handleAvatarInteract}
+                  onToggleVoice={handleToggleVoice}
+                  onSendMessage={handleSendMessage}
+                  onConfirmProposal={handleConfirmProposal}
+                  onRejectProposal={handleRejectProposal}
+                />
+              )}
+              {activeTab === 'missao' && (
+                <MissionView
+                  state={state}
+                  onUpdateWorkout={handleUpdateWorkout}
+                  onAdaptMinutes={handleAdaptWorkoutMinutes}
+                  onSwapExercise={handleSwapExercise}
+                  onResetAdaptation={handleResetWorkoutAdaptation}
+                  onFinalizeWorkout={handleFinalizeWorkout}
+                />
+              )}
+              {activeTab === 'dieta' && (
+                <DietView
+                  state={state}
+                  onAddMeal={handleAddMeal}
+                  onDeleteMeal={handleDeleteMeal}
+                  onAddWater={handleAddWater}
+                />
+              )}
+              {activeTab === 'arena' && (
+                <ArenaView state={state} onNavigate={setActiveTab} />
+              )}
+              {activeTab === 'evoluir' && (
+                <EvolveView
+                  state={state}
+                  avatarMood={avatarMood}
+                  avatarReaction={avatarReaction}
+                  onAvatarInteract={handleAvatarInteract}
+                  onToggleXpProtection={handleToggleXpProtection}
+                  onNavigate={setActiveTab}
+                />
+              )}
+              {activeTab === 'percurso' && (
+                <JourneyView
+                  state={state}
+                  onAddCommitment={handleAddCommitment}
+                  onToggleCommitment={handleToggleCommitment}
+                  onDeleteCommitment={handleDeleteCommitment}
+                  onAddMemory={handleAddMemory}
+                  onTogglePinMemory={handleTogglePinMemory}
+                  onDeleteMemory={handleDeleteMemory}
+                />
+              )}
+            </motion.div>
+          </section>
+        </main>
+
+        {/* Permanent 6-Tile Glass Bottom Dock (normal flex child — ZERO clipping!) */}
+        <nav
+          aria-label="Navegação principal do GUTO"
+          className="shrink-0 px-2 pt-1 pb-2 bg-[#ebf4fb]/90 dark:bg-[#071221]/95"
+        >
+          <div className="grid grid-cols-6 gap-1">
+            {NAV_ITEMS.map((item) => {
+              const Icon = item.icon;
+              const active = activeTab === item.id;
+              const showDot = item.id === 'guto' && pendingProposalsCount > 0 && !active;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setActiveTab(item.id)}
+                  className={`relative rounded-[14px] py-2 px-0.5 flex flex-col items-center justify-center gap-0.5 transition-all cursor-pointer ${
+                    active ? 'guto-dock-tile-active' : 'guto-dock-tile'
+                  }`}
+                >
+                  <Icon
+                    className={`w-4 h-4 ${
+                      active ? 'text-white' : 'text-cyan-600/85 dark:text-cyan-400/80'
+                    }`}
+                  />
+                  <span
+                    className={`text-[8.5px] font-extrabold tracking-tight leading-none whitespace-nowrap ${
+                      active ? 'text-white' : 'text-slate-600 dark:text-slate-400'
+                    }`}
+                  >
+                    {item.label}
+                  </span>
+                  {showDot && (
+                    <span className="absolute top-1 right-1.5 w-2 h-2 rounded-full bg-cyan-500 shadow-[0_0_8px_rgba(6,182,212,0.9)]" />
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </nav>
+      </div>
+
+      {/* Settings & Operational Transparency Modal (Tela 13 — accessed only via gear icon) */}
+      <SettingsModal
+        open={settingsOpen}
+        state={state}
+        isEvaluatingProactive={isEvaluatingProactive}
+        onClose={() => setSettingsOpen(false)}
+        onUpdateSettings={handleUpdateSettings}
+        onTriggerProactiveCheck={handleTriggerProactiveCheck}
+        onImportState={(imported) => setState(imported)}
+        onReplayActivation={handleReplayActivation}
+        onResetState={() => {
+          setState(createInitialGutoState());
+          setSettingsOpen(false);
+        }}
+      />
+    </div>
+  );
+}

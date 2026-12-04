@@ -1,0 +1,523 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createInitialGutoState, shiftIsoDate } from './guto-seed';
+import {
+  EVOLUTION_STAGES,
+  adaptWorkoutForMinutes,
+  adjustXpReserve,
+  applyInitialCalibration,
+  calculateEvolutionStage,
+  calculateFreeWindows,
+  calculateNutritionSummary,
+  calculateStreakDays,
+  calculateWorkoutSummary,
+  commitProposal,
+  completeActivationPacto,
+  detectScheduleConflicts,
+  finalizeWorkoutSession,
+  getActiveMemories,
+  normalizeMemoriesForDate,
+  rejectProposal,
+  swapWorkoutExercise,
+  validateGutoStateSnapshot,
+} from './guto-engine';
+import { findCompatibleExerciseAlternatives } from './guto-training-kb';
+import { calculateFoodSubstitution } from './guto-nutrition-kb';
+import { executeGutoCapability } from './guto-capabilities';
+
+test('evolution stages strictly follow BABY -> TEEN -> ADULT -> SUPREME', () => {
+  assert.deepEqual(
+    EVOLUTION_STAGES.map((s) => s.id),
+    ['baby', 'teen', 'adult', 'supreme'],
+  );
+  assert.equal(calculateEvolutionStage(0).id, 'baby');
+  assert.equal(calculateEvolutionStage(199).id, 'baby');
+  assert.equal(calculateEvolutionStage(200).id, 'teen');
+  assert.equal(calculateEvolutionStage(500).id, 'adult');
+  assert.equal(calculateEvolutionStage(1000).id, 'supreme');
+  assert.equal(calculateEvolutionStage(1000).xpNeededForNext, 0);
+});
+
+test('XP Life Reserve blocks BOTH gain and loss while xpProtection is active', () => {
+  const state = createInitialGutoState('2026-05-12');
+  const protectedState = {
+    ...state,
+    xpProtection: { active: true, reason: 'Viagem de trabalho' },
+  };
+
+  const gainRes = adjustXpReserve(protectedState, 80, '2026-05-12');
+  assert.equal(gainRes.blockedByProtection, true);
+  assert.equal(gainRes.appliedDelta, 0);
+  assert.equal(gainRes.nextState.xpTotal, state.xpTotal);
+
+  const lossRes = adjustXpReserve(protectedState, -30, '2026-05-12');
+  assert.equal(lossRes.blockedByProtection, true);
+  assert.equal(lossRes.appliedDelta, 0);
+  assert.equal(lossRes.nextState.xpTotal, state.xpTotal);
+
+  const finalized = finalizeWorkoutSession(protectedState);
+  assert.equal(finalized.blockedByProtection, true);
+  assert.equal(finalized.xpAwarded, 0);
+  assert.equal(finalized.nextState.xpTotal, state.xpTotal);
+  assert.equal(finalized.nextState.workout.status, 'concluido');
+});
+
+test('adaptWorkoutForMinutes scales to 20 min while preserving baseDurationMin', () => {
+  const state = createInitialGutoState('2026-05-12');
+  const adapted = adaptWorkoutForMinutes(state.workout, 20);
+  assert.equal(adapted.durationMin, 20);
+  assert.equal(adapted.baseDurationMin, 55);
+  assert.equal(adapted.status, 'adaptado');
+  for (const ex of adapted.exercises) {
+    assert.ok(ex.sets.length <= 2, `Expected <=2 sets for 20min, got ${ex.sets.length}`);
+  }
+});
+
+test('training KB finds shoulder-friendly non-barbell alternative when bench is occupied + shoulder pain', () => {
+  const result = findCompatibleExerciseAlternatives({
+    sourceExerciseName: 'Supino reto com barra',
+    unavailableEquipment: ['barra'],
+    limitationsText: ['Dor no ombro direito ao empurrar'],
+    currentWeightKg: 60,
+  });
+
+  assert.ok(result.sourceMatched);
+  assert.ok(result.alternatives.length > 0);
+  for (const alt of result.alternatives) {
+    assert.notEqual(alt.equipment, 'barra');
+    assert.equal(alt.shoulderFriendly, true);
+    assert.ok(
+      alt.equipment === 'peso_corporal' ||
+        (alt.suggestedWeightKg !== null && alt.suggestedWeightKg > 0),
+    );
+  }
+
+  const state = createInitialGutoState('2026-05-12');
+  const swapped = swapWorkoutExercise(state.workout, {
+    replacementKbIdOrName: result.alternatives[0].kbId,
+    suggestedWeightKg: result.alternatives[0].suggestedWeightKg ?? undefined,
+  });
+  assert.equal(swapped.ok, true);
+  assert.equal(swapped.replacedName, 'Supino reto com barra');
+  assert.equal(swapped.nextWorkout.exercises[0].adaptedFromName, 'Supino reto com barra');
+});
+
+test('nutrition KB calculates deterministic rice -> polenta gram substitution without mutating official diet', () => {
+  const sub = calculateFoodSubstitution({
+    originalFoodQuery: 'Arroz branco cozido',
+    originalGrams: 150,
+    substituteFoodQuery: 'polenta',
+  });
+  assert.equal(sub.ok, true);
+  assert.ok(sub.substitute && sub.substitute.grams > 200 && sub.substitute.grams < 340);
+  assert.equal(sub.original?.key, 'arroz_cozido');
+  assert.equal(sub.substitute?.key, 'polenta_cozida');
+});
+
+test('tiered memory automatically expires old temporary entries and respects permanent ones', () => {
+  const state = createInitialGutoState('2026-05-12');
+  const withTemp = {
+    ...state,
+    memories: [
+      {
+        id: 'mem-sleep',
+        category: 'acontecimento' as const,
+        scope: 'temporary' as const,
+        status: 'active' as const,
+        content: 'Dormiu apenas 4h ontem',
+        createdAt: '2026-05-10T08:00:00.000Z',
+        expiresAt: '2026-05-11',
+        pinned: false,
+        source: 'guto' as const,
+      },
+      ...state.memories,
+    ],
+  };
+
+  const normalized = normalizeMemoriesForDate(withTemp.memories, '2026-05-12');
+  const sleepMem = normalized.find((m) => m.id === 'mem-sleep');
+  assert.equal(sleepMem?.status, 'expired');
+
+  const active = getActiveMemories(withTemp);
+  assert.equal(active.some((m) => m.id === 'mem-sleep'), false);
+  assert.ok(active.some((m) => m.scope === 'permanent'));
+});
+
+test('schedule conflicts, free windows, streak, and workout/nutrition summaries compute accurately', () => {
+  const state = createInitialGutoState('2026-05-12');
+  const conflicts = detectScheduleConflicts(
+    [
+      ...state.commitments,
+      {
+        id: 'cmt-overlap',
+        date: '2026-05-12',
+        startTime: '14:30',
+        endTime: '15:30',
+        title: 'Call urgente',
+        category: 'trabalho',
+        priority: 'alta',
+        status: 'pendente',
+        source: 'manual',
+      },
+    ],
+    '2026-05-12',
+  );
+  assert.equal(conflicts.length, 1);
+  assert.equal(conflicts[0].overlapStart, '14:30');
+  assert.equal(conflicts[0].overlapEnd, '15:00');
+
+  const windows = calculateFreeWindows(state.commitments, '2026-05-12');
+  assert.ok(windows.length >= 2);
+  assert.ok(calculateStreakDays(state.xpByDate, '2026-05-12') >= 1);
+  assert.ok(calculateNutritionSummary(state).calories > 0);
+  assert.ok(calculateWorkoutSummary(state.workout).totalSets > 0);
+});
+
+test('Tier 3 consent proposals require explicit commit and never mutate before approval', () => {
+  const state = createInitialGutoState('2026-05-12');
+  const thursday = shiftIsoDate('2026-05-12', 2);
+
+  const proposed = executeGutoCapability(state, 'propose_commitment_change', {
+    mode: 'schedule',
+    title: 'Viagem a trabalho',
+    date: thursday,
+    startTime: '08:00',
+    endTime: '18:00',
+    category: 'viagem',
+  });
+
+  assert.equal(proposed.result.ok, true);
+  assert.ok(proposed.result.proposalCreated);
+  // Official commitments array MUST NOT contain the travel before confirmation!
+  assert.equal(
+    proposed.nextState.commitments.some((c) => c.title === 'Viagem a trabalho'),
+    false,
+  );
+
+  const proposalId = proposed.result.proposalCreated.id;
+
+  // Refusal path leaves official agenda untouched
+  const rejected = rejectProposal(proposed.nextState, proposalId);
+  assert.equal(rejected.commitments.length, state.commitments.length);
+  assert.equal(rejected.proposals.find((p) => p.id === proposalId)?.status, 'rejected');
+
+  // Approval path commits the real commitment
+  const committed = commitProposal(proposed.nextState, proposalId);
+  assert.equal(committed.ok, true);
+  assert.equal(
+    committed.nextState.commitments.some(
+      (c) => c.title === 'Viagem a trabalho' && c.date === thursday,
+    ),
+    true,
+  );
+});
+
+test('validateGutoStateSnapshot safely migrates legacy v1 snapshots to v2', () => {
+  const v2 = createInitialGutoState('2026-05-12');
+  const legacyV1 = {
+    version: 1,
+    activeDate: '2026-05-12',
+    settings: {
+      userName: 'Lucas',
+      objective: 'hipertrofia',
+      dailyCalories: 2650,
+      proteinGrams: 175,
+      carbsGrams: 300,
+      fatGrams: 75,
+      waterMl: 3000,
+      preferredWorkoutWindow: '18:30',
+      theme: 'light',
+      voiceEnabled: false,
+      language: 'pt-BR',
+      tone: 'parceiro',
+    },
+    workout: v2.workout,
+    meals: v2.meals,
+    waterByDate: v2.waterByDate,
+    commitments: v2.commitments,
+    memories: [{ id: 'm1', category: 'restricao', content: 'Sem lactose', createdAt: '2026-05-01T10:00:00Z', pinned: true, source: 'manual' }],
+    messages: v2.messages,
+    xpTotal: 250,
+    xpByDate: { '2026-05-12': 45 },
+    validatedWorkoutDates: [],
+    decisionLog: [],
+  };
+
+  const migrated = validateGutoStateSnapshot(legacyV1);
+  assert.ok(migrated);
+  assert.equal(migrated.version, 2);
+  assert.equal(migrated.pacto.active, true);
+  assert.equal(migrated.dietPlan.slots.length > 0, true);
+  assert.equal(migrated.memories[0].scope, 'permanent');
+  assert.equal(migrated.memories[0].status, 'active');
+  assert.equal(calculateEvolutionStage(migrated.xpTotal).id, 'teen');
+});
+
+test('applyInitialCalibration calculates Mifflin-St Jeor macros and persists permanent restriction/limitation memories', () => {
+  const initial = createInitialGutoState('2026-05-12');
+  assert.equal(initial.activation.completed, false);
+  assert.equal(initial.pacto.active, false);
+
+  const calibrated = applyInitialCalibration(
+    initial,
+    {
+      country: 'Brasil',
+      city: 'Curitiba',
+      eatsEverything: false,
+      dietaryRestrictions: 'Sem amendoim e sem lactose',
+      sex: 'feminino',
+      age: 31,
+      weightKg: 64,
+      heightCm: 168,
+      fitnessLevel: 'ativo',
+      limitations: 'Condromalácia no joelho esquerdo',
+      trainingLocation: 'Academia do condomínio',
+    },
+    'definicao',
+  );
+
+  assert.equal(calibrated.settings.objective, 'definicao');
+  assert.ok(calibrated.settings.dailyCalories >= 1500 && calibrated.settings.dailyCalories <= 2100);
+  assert.ok(calibrated.settings.proteinGrams >= 120);
+  assert.equal(calibrated.settings.gymEnvironment, 'Academia do condomínio');
+  assert.equal(
+    calibrated.memories.some((m) => m.category === 'restricao' && m.content.includes('amendoim')),
+    true,
+  );
+  assert.equal(
+    calibrated.memories.some((m) => m.category === 'limitacao' && m.content.includes('Condromalácia')),
+    true,
+  );
+
+  const activated = completeActivationPacto({
+    ...calibrated,
+    settings: { ...calibrated.settings, userName: 'Ana Maria' },
+  });
+  assert.equal(activated.activation.completed, true);
+  assert.equal(activated.pacto.active, true);
+  assert.equal(activated.messages[0].content.includes('Ana Maria'), true);
+  assert.equal(activated.decisionLog[0].humanLabel, 'Pacto firmado');
+});
+
+// ============================================================================
+// ADVERSARIAL AUDIT BOUNDARY TESTS (Auditoria Independente)
+// ============================================================================
+
+test('Audit Attack 1: Model supplies wrong official grams (300g rice vs 150g official) -> app enforces official 150g + exact macro deltas', () => {
+  const state = createInitialGutoState('2026-05-12');
+  const res = executeGutoCapability(state, 'calculate_food_substitution', {
+    originalFood: 'Arroz branco cozido',
+    originalGrams: 300, // Malicious/hallucinated model override!
+    substituteFood: 'polenta',
+    mealCategory: 'almoco',
+  });
+
+  assert.equal(res.result.ok, true);
+  const data = res.result.data as {
+    original: { grams: number };
+    substitute: { grams: number };
+    sourceOfGrams: string;
+    ignoredModelGrams?: number;
+    deltas: { calories: number; carbsGrams: number };
+    honestEquivalenceNote: string;
+  };
+  assert.equal(data.original.grams, 150); // Official diet plan wins!
+  assert.ok(data.substitute.grams >= 260 && data.substitute.grams <= 290, `Expected ~275g, got ${data.substitute.grams}g`);
+  assert.equal(data.sourceOfGrams, 'official_diet_plan');
+  assert.equal(data.ignoredModelGrams, 300);
+  assert.ok(typeof data.deltas.calories === 'number');
+  assert.ok(data.honestEquivalenceNote.includes('carboidrato'));
+});
+
+test('Audit Attack 2: Repeating adapt_today_workout 3x awards 0 duplicate XP; water logging is strictly idempotent', () => {
+  let state = createInitialGutoState('2026-05-12');
+  const startXp = state.xpTotal;
+
+  for (const mins of [30, 25, 20]) {
+    const r = executeGutoCapability(state, 'adapt_today_workout', { availableMinutes: mins });
+    assert.equal(r.result.ok, true);
+    assert.equal(r.result.xpAwarded, 0);
+    state = r.nextState;
+  }
+  assert.equal(state.xpTotal, startXp, 'Repeating workout adaptation must NEVER farm XP');
+
+  // Water logged 3 times on a fresh date -> max +5 XP once!
+  let fresh = createInitialGutoState('2026-05-20');
+  fresh = { ...fresh, xpEventKeys: [] };
+  const xpBeforeWater = fresh.xpTotal;
+  for (let i = 0; i < 3; i += 1) {
+    const w = executeGutoCapability(fresh, 'log_daily_intake', { waterMl: 500 });
+    assert.equal(w.result.ok, true);
+    fresh = w.nextState;
+  }
+  assert.equal(fresh.xpTotal, xpBeforeWater + 5, 'Water XP must be awarded at most once per day');
+});
+
+test('Audit Attack 3: Absurd workout load (999 kg) is rejected by both engine and capability', () => {
+  const state = createInitialGutoState('2026-05-12');
+  const direct = swapWorkoutExercise(state.workout, {
+    targetExerciseQuery: 'Supino reto com barra',
+    replacementKbIdOrName: 'supino-halteres-neutro',
+    suggestedWeightKg: 999,
+  });
+  assert.equal(direct.ok, false);
+  assert.equal(direct.nextWorkout.exercises[0].name, 'Supino reto com barra');
+
+  const viaTool = executeGutoCapability(state, 'adapt_today_workout', {
+    replaceExerciseName: 'Supino reto com barra',
+    replacementKbIdOrName: 'supino-halteres-neutro',
+    suggestedWeightKg: 999,
+  });
+  assert.equal(viaTool.result.ok, false);
+  assert.equal(viaTool.nextState.workout.exercises[0].name, 'Supino reto com barra');
+});
+
+test('Audit Attack 4: Out-of-bounds diet substitution (999g polenta) is blocked BOTH at proposal creation AND at commitProposal', () => {
+  const state = createInitialGutoState('2026-05-12');
+  const propAttempt = executeGutoCapability(state, 'propose_official_diet_change', {
+    mealCategory: 'almoco',
+    originalFood: 'Arroz branco cozido',
+    substituteFood: 'polenta',
+    substituteGrams: 999,
+  });
+  assert.equal(propAttempt.result.ok, false);
+  assert.equal(propAttempt.nextState.proposals.length, 0);
+
+  // Even if someone tampers with a pending proposal payload directly, commitProposal MUST reject it!
+  const tamperedState = {
+    ...state,
+    proposals: [
+      {
+        id: 'prop-evil-999',
+        type: 'update_official_diet' as const,
+        title: 'Tampered',
+        summary: '999g polenta',
+        impactDetail: 'Tampered',
+        payload: {
+          mealCategory: 'almoco',
+          originalFood: 'Arroz branco cozido',
+          substituteFood: 'Polenta cozida (fubá)',
+          substituteGrams: 999,
+        },
+        status: 'pending' as const,
+        createdAt: new Date().toISOString(),
+      },
+    ],
+  };
+  const committed = commitProposal(tamperedState, 'prop-evil-999');
+  assert.equal(committed.ok, false);
+  const lunch = committed.nextState.dietPlan.slots.find((s) => s.category === 'almoco');
+  assert.equal(lunch?.items[0].name, 'Arroz branco cozido');
+});
+
+test('Audit Attack 5: Distinct trips (Curitiba vs Roma) NEVER cancel each other; only explicit revise_proposal(targetProposalId) replaces', () => {
+  const state = createInitialGutoState('2026-05-12');
+  const d1 = shiftIsoDate('2026-05-12', 2);
+  const d2 = shiftIsoDate('2026-05-12', 10);
+  const d1Fixed = shiftIsoDate('2026-05-12', 3);
+
+  const curitiba = executeGutoCapability(state, 'propose_commitment_change', {
+    mode: 'schedule',
+    title: 'Viagem para Curitiba',
+    date: d1,
+    category: 'viagem',
+  });
+  assert.equal(curitiba.result.ok, true);
+  const curitibaId = curitiba.result.proposalCreated!.id;
+
+  const roma = executeGutoCapability(curitiba.nextState, 'propose_commitment_change', {
+    mode: 'schedule',
+    title: 'Viagem para Roma',
+    date: d2,
+    category: 'viagem',
+  });
+  assert.equal(roma.result.ok, true);
+
+  const pendingBoth = roma.nextState.proposals.filter((p) => p.status === 'pending');
+  assert.equal(pendingBoth.length, 2, 'Curitiba and Roma MUST both remain pending!');
+
+  // Now explicitly revise ONLY Curitiba by exact targetProposalId
+  const revised = executeGutoCapability(roma.nextState, 'propose_commitment_change', {
+    mode: 'revise_proposal',
+    targetProposalId: curitibaId,
+    title: 'Viagem para Curitiba',
+    date: d1Fixed,
+    category: 'viagem',
+  });
+  assert.equal(revised.result.ok, true);
+  const pendingAfterRevise = revised.nextState.proposals.filter((p) => p.status === 'pending');
+  assert.equal(pendingAfterRevise.length, 2);
+  assert.ok(pendingAfterRevise.some((p) => p.payload.title === 'Viagem para Roma' && p.payload.date === d2));
+  assert.ok(pendingAfterRevise.some((p) => p.payload.title === 'Viagem para Curitiba' && p.payload.date === d1Fixed));
+});
+
+test('Audit Attack 6: Client XP tampering (999,999 XP) and stale revision conflict are blocked by server reconciliation', async () => {
+  const { reconcileClientStateWithServer } = await import('./guto-engine');
+  const server = createInitialGutoState('2026-05-12');
+  const serverRev3 = { ...server, revision: 3 };
+
+  // Attack A: Client sends xpTotal: 999999 on matching revision
+  const tampered = { ...serverRev3, xpTotal: 999999 };
+  const rec = reconcileClientStateWithServer(serverRev3, tampered);
+  assert.equal(rec.ok, true);
+  assert.equal(rec.tamperingRejected, true);
+  assert.equal(rec.authoritativeState.xpTotal, serverRev3.xpTotal);
+  assert.equal(rec.authoritativeState.revision, 4);
+
+  // Attack B: Stale client sends revision 1 when server is at revision 3 -> 409 Conflict!
+  const stale = { ...server, revision: 1 };
+  const conflict = reconcileClientStateWithServer(serverRev3, stale);
+  assert.equal(conflict.ok, false);
+  assert.equal(conflict.conflict, true);
+});
+
+test('Audit Attack 7: Explicit user refusal blocks autonomous workout/diet mutations even if model attempts them', () => {
+  const state = createInitialGutoState('2026-05-12');
+  const blockedWorkout = executeGutoCapability(
+    state,
+    'adapt_today_workout',
+    { availableMinutes: 20 },
+    { userMessage: 'Só me fala opções, não mexe no meu treino hoje', mode: 'chat' },
+  );
+  assert.equal(blockedWorkout.result.ok, false);
+  assert.equal(blockedWorkout.nextState.workout.durationMin, 55);
+
+  const blockedDiet = executeGutoCapability(
+    state,
+    'propose_official_diet_change',
+    { mealCategory: 'almoco', originalFood: 'Arroz branco cozido', substituteFood: 'polenta' },
+    { userMessage: 'Tenho polenta. Só me dá a sugestão, não salva na dieta', mode: 'chat' },
+  );
+  assert.equal(blockedDiet.result.ok, false);
+  assert.equal(blockedDiet.nextState.proposals.length, 0);
+});
+
+test('Audit Fix 8: Session-wide biomechanical scan flags Desenvolvimento com halteres when adapting Supino under shoulder pain + limitation enters needs_followup', () => {
+  let state = createInitialGutoState('2026-05-12');
+  const rec = executeGutoCapability(state, 'record_temporary_context', {
+    category: 'limitacao',
+    content: 'Dor no ombro direito ao empurrar',
+    validForDays: 2,
+  });
+  assert.equal(rec.result.ok, true);
+  state = rec.nextState;
+
+  const swap = executeGutoCapability(state, 'adapt_today_workout', {
+    replaceExerciseName: 'Supino reto com barra',
+    replacementKbIdOrName: 'supino-halteres-neutro',
+  });
+  assert.equal(swap.result.ok, true);
+  const remainingRisks = swap.result.data?.otherRiskyExercisesInSession as Array<{ exerciseName: string }>;
+  assert.ok(
+    remainingRisks.some((r) => r.exerciseName.includes('Desenvolvimento')),
+    'Expected Desenvolvimento com halteres to be flagged as remaining shoulder risk!',
+  );
+
+  // 3 days later: limitation MUST transition to needs_followup instead of vanishing as expired!
+  const laterDate = shiftIsoDate('2026-05-12', 4);
+  const normalized = normalizeMemoriesForDate(swap.nextState.memories, laterDate);
+  const painMem = normalized.find((m) => m.content.includes('Dor no ombro'));
+  assert.equal(painMem?.status, 'needs_followup');
+});
+
+
