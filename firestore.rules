@@ -1,0 +1,438 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 1 / Global Safety Net: Default-deny catch-all MUST be first.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // GLOBAL PRIMITIVES
+    // =========================================================================
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidIsoDate(val) {
+      return val is string && val.size() == 10 && val.matches('^\\d{4}-\\d{2}-\\d{2}$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'williangustavosantos@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isBoundedStringArray(arr, maxLen) {
+      return arr is list && arr.size() <= maxLen && (arr.size() == 0 || (arr[0] is string && arr[0].size() <= 128));
+    }
+
+    // =========================================================================
+    // VALIDATION BLUEPRINTS (ANTI-UPDATE-GAP)
+    // =========================================================================
+    function isValidDuoCore(data, duoId) {
+      return data.keys().hasAll([
+          'ownerUid', 'duoId', 'userName', 'language', 'activeDate',
+          'revision', 'xpTotal', 'stateData', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerUid', 'duoId', 'userName', 'language', 'activeDate',
+          'revision', 'xpTotal', 'tenantId', 'livingProfileSummary',
+          'stateData', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.ownerUid) &&
+        data.ownerUid == request.auth.uid &&
+        isValidId(data.duoId) &&
+        data.duoId == duoId &&
+        duoId == request.auth.uid &&
+        data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 12 &&
+        data.language in ['pt-BR', 'it-IT', 'en-US'] &&
+        isValidIsoDate(data.activeDate) &&
+        data.revision is int && data.revision >= 1 &&
+        data.xpTotal is number && data.xpTotal >= 0 && data.xpTotal <= 1000000 &&
+        (!('tenantId' in data) || (isValidId(data.tenantId))) &&
+        (!('livingProfileSummary' in data) || (data.livingProfileSummary is string && data.livingProfileSummary.size() <= 320)) &&
+        data.stateData is map &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCognitiveEpisode(data, duoId) {
+      return data.keys().hasAll([
+          'ownerUid', 'duoId', 'date', 'source', 'rawExcerpt',
+          'domainHint', 'assimilationState', 'surprisalScore', 'retracted',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerUid', 'duoId', 'date', 'source', 'rawExcerpt',
+          'domainHint', 'assimilationState', 'surprisalScore', 'retracted',
+          'refusalReason', 'retryCount', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.ownerUid) &&
+        data.ownerUid == request.auth.uid &&
+        isValidId(data.duoId) &&
+        data.duoId == duoId &&
+        duoId == request.auth.uid &&
+        isValidIsoDate(data.date) &&
+        data.source in ['chat', 'workout', 'nutrition', 'proactive', 'calendar'] &&
+        data.rawExcerpt is string && data.rawExcerpt.size() >= 1 && data.rawExcerpt.size() <= 480 &&
+        data.domainHint in ['training', 'nutrition', 'routine', 'work', 'energy', 'social', 'personal', 'other'] &&
+        data.assimilationState in ['OWED', 'MEANT', 'LIVED', 'REFUSED'] &&
+        data.surprisalScore is number && data.surprisalScore >= 0 && data.surprisalScore <= 1 &&
+        data.retracted is bool &&
+        (!('refusalReason' in data) || (data.refusalReason is string && data.refusalReason.size() <= 240)) &&
+        (!('retryCount' in data) || (data.retryCount is int && data.retryCount >= 0 && data.retryCount <= 50)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCognitiveLearning(data, duoId) {
+      return data.keys().hasAll([
+          'ownerUid', 'duoId', 'domain', 'statement', 'status',
+          'supportingEpisodeIds', 'contradictingEpisodeIds', 'validFrom',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerUid', 'duoId', 'domain', 'statement', 'contextCondition', 'status',
+          'supportingEpisodeIds', 'contradictingEpisodeIds', 'validFrom', 'validUntil',
+          'needsRevalidation', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.ownerUid) &&
+        data.ownerUid == request.auth.uid &&
+        isValidId(data.duoId) &&
+        data.duoId == duoId &&
+        duoId == request.auth.uid &&
+        data.domain in ['training', 'nutrition', 'routine', 'work', 'energy', 'social', 'personal', 'other'] &&
+        data.statement is string && data.statement.size() >= 3 && data.statement.size() <= 400 &&
+        (!('contextCondition' in data) || (data.contextCondition is string && data.contextCondition.size() <= 240)) &&
+        data.status in ['emerging_hypothesis', 'consolidated', 'contested', 'revised', 'retracted'] &&
+        isBoundedStringArray(data.supportingEpisodeIds, 50) &&
+        isBoundedStringArray(data.contradictingEpisodeIds, 50) &&
+        isValidIsoDate(data.validFrom) &&
+        (!('validUntil' in data) || isValidIsoDate(data.validUntil)) &&
+        (!('needsRevalidation' in data) || data.needsRevalidation is bool) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCognitiveRelation(data, duoId) {
+      return data.keys().hasAll([
+          'ownerUid', 'duoId', 'subject', 'relation', 'object',
+          'evidenceEpisodeIds', 'validFrom', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerUid', 'duoId', 'subject', 'relation', 'object',
+          'evidenceEpisodeIds', 'validFrom', 'validUntil', 'supersededById',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.ownerUid) &&
+        data.ownerUid == request.auth.uid &&
+        isValidId(data.duoId) &&
+        data.duoId == duoId &&
+        duoId == request.auth.uid &&
+        data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 120 &&
+        data.relation is string && data.relation.size() >= 1 && data.relation.size() <= 120 &&
+        data.object is string && data.object.size() >= 1 && data.object.size() <= 180 &&
+        isBoundedStringArray(data.evidenceEpisodeIds, 50) &&
+        isValidIsoDate(data.validFrom) &&
+        (!('validUntil' in data) || isValidIsoDate(data.validUntil)) &&
+        (!('supersededById' in data) || isValidId(data.supersededById)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidOrganization(data, orgId) {
+      return data.keys().hasAll(['orgId', 'ownerUid', 'name', 'city', 'country', 'kind', 'active', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['orgId', 'ownerUid', 'name', 'city', 'country', 'kind', 'active', 'createdAt', 'updatedAt']) &&
+        isValidId(data.orgId) && data.orgId == orgId &&
+        isValidId(data.ownerUid) &&
+        data.name is string && data.name.size() >= 2 && data.name.size() <= 120 &&
+        data.city is string && data.city.size() >= 1 && data.city.size() <= 80 &&
+        data.country is string && data.country.size() >= 1 && data.country.size() <= 80 &&
+        data.kind in ['studio', 'individual_internal'] &&
+        data.active is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCoach(data, coachId) {
+      return data.keys().hasAll(['coachId', 'orgId', 'ownerUid', 'name', 'specialty', 'active', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['coachId', 'orgId', 'ownerUid', 'name', 'specialty', 'active', 'createdAt', 'updatedAt']) &&
+        isValidId(data.coachId) && data.coachId == coachId &&
+        isValidId(data.orgId) &&
+        isValidId(data.ownerUid) &&
+        data.name is string && data.name.size() >= 2 && data.name.size() <= 120 &&
+        data.specialty is string && data.specialty.size() >= 1 && data.specialty.size() <= 160 &&
+        data.active is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidStudioStudent(data, studentId) {
+      return data.keys().hasAll(['studentId', 'orgId', 'coachUid', 'studentUid', 'displayName', 'language', 'activated', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['studentId', 'orgId', 'coachUid', 'studentUid', 'displayName', 'language', 'activated', 'createdAt', 'updatedAt']) &&
+        isValidId(data.studentId) && data.studentId == studentId &&
+        isValidId(data.orgId) &&
+        isValidId(data.coachUid) &&
+        isValidId(data.studentUid) &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60 &&
+        data.language in ['pt-BR', 'it-IT', 'en-US'] &&
+        data.activated is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // Master Gate helper for Duo subcollections
+    function isDuoParentOwner(duoId) {
+      return duoId == request.auth.uid &&
+        exists(/databases/$(database)/documents/duplas/$(duoId)) &&
+        get(/databases/$(database)/documents/duplas/$(duoId)).data.ownerUid == request.auth.uid;
+    }
+
+    // =========================================================================
+    // COLLECTION: /admins/{uid}
+    // =========================================================================
+    match /admins/{uid} {
+      allow get: if isValidId(uid) && isAdmin();
+      allow list: if isAdmin();
+      allow create, update, delete: if false;
+    }
+
+    // =========================================================================
+    // COLLECTION: /duplas/{duoId} — PRIVATE DUO (HARD PRIVACY WALL)
+    // Coaches and Empresas have ZERO access here.
+    // =========================================================================
+    match /duplas/{duoId} {
+      allow get: if isVerifiedUser() && isValidId(duoId) && duoId == request.auth.uid && existing().ownerUid == request.auth.uid;
+      allow list: if isVerifiedUser() && resource.data.ownerUid == request.auth.uid;
+
+      allow create: if isVerifiedUser() &&
+        isValidId(duoId) &&
+        isValidDuoCore(incoming(), duoId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser() &&
+        isValidId(duoId) &&
+        isValidDuoCore(incoming(), duoId) &&
+        existing().ownerUid == request.auth.uid &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().duoId == existing().duoId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().revision >= existing().revision &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'userName', 'language', 'activeDate', 'revision', 'xpTotal',
+          'tenantId', 'livingProfileSummary', 'stateData', 'updatedAt'
+        ]);
+
+      allow delete: if isVerifiedUser() && isValidId(duoId) && duoId == request.auth.uid && existing().ownerUid == request.auth.uid;
+
+      // SUBCOLLECTION: /duplas/{duoId}/episodes/{episodeId}
+      match /episodes/{episodeId} {
+        allow get: if isVerifiedUser() && isValidId(duoId) && isValidId(episodeId) &&
+          existing().ownerUid == request.auth.uid && isDuoParentOwner(duoId);
+        allow list: if isVerifiedUser() && resource.data.ownerUid == request.auth.uid && isDuoParentOwner(duoId);
+
+        allow create: if isVerifiedUser() &&
+          isValidId(duoId) && isValidId(episodeId) &&
+          isValidCognitiveEpisode(incoming(), duoId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          isDuoParentOwner(duoId);
+
+        allow update: if isVerifiedUser() &&
+          isValidId(duoId) && isValidId(episodeId) &&
+          isValidCognitiveEpisode(incoming(), duoId) &&
+          existing().ownerUid == request.auth.uid &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().duoId == existing().duoId &&
+          incoming().rawExcerpt == existing().rawExcerpt &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          isDuoParentOwner(duoId) &&
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['assimilationState', 'refusalReason', 'retryCount', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['retracted', 'updatedAt'])
+          );
+
+        allow delete: if false;
+      }
+
+      // SUBCOLLECTION: /duplas/{duoId}/learnings/{learningId}
+      match /learnings/{learningId} {
+        allow get: if isVerifiedUser() && isValidId(duoId) && isValidId(learningId) &&
+          existing().ownerUid == request.auth.uid && isDuoParentOwner(duoId);
+        allow list: if isVerifiedUser() && resource.data.ownerUid == request.auth.uid && isDuoParentOwner(duoId);
+
+        allow create: if isVerifiedUser() &&
+          isValidId(duoId) && isValidId(learningId) &&
+          isValidCognitiveLearning(incoming(), duoId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          isDuoParentOwner(duoId);
+
+        allow update: if isVerifiedUser() &&
+          isValidId(duoId) && isValidId(learningId) &&
+          isValidCognitiveLearning(incoming(), duoId) &&
+          existing().ownerUid == request.auth.uid &&
+          existing().status != 'retracted' &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().duoId == existing().duoId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          isDuoParentOwner(duoId) &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'domain', 'statement', 'contextCondition', 'status',
+            'supportingEpisodeIds', 'contradictingEpisodeIds', 'validUntil',
+            'needsRevalidation', 'updatedAt'
+          ]);
+
+        allow delete: if false;
+      }
+
+      // SUBCOLLECTION: /duplas/{duoId}/relations/{relationId}
+      match /relations/{relationId} {
+        allow get: if isVerifiedUser() && isValidId(duoId) && isValidId(relationId) &&
+          existing().ownerUid == request.auth.uid && isDuoParentOwner(duoId);
+        allow list: if isVerifiedUser() && resource.data.ownerUid == request.auth.uid && isDuoParentOwner(duoId);
+
+        allow create: if isVerifiedUser() &&
+          isValidId(duoId) && isValidId(relationId) &&
+          isValidCognitiveRelation(incoming(), duoId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          isDuoParentOwner(duoId);
+
+        allow update: if isVerifiedUser() &&
+          isValidId(duoId) && isValidId(relationId) &&
+          isValidCognitiveRelation(incoming(), duoId) &&
+          existing().ownerUid == request.auth.uid &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().duoId == existing().duoId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          isDuoParentOwner(duoId) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['validUntil', 'supersededById', 'updatedAt']);
+
+        allow delete: if false;
+      }
+    }
+
+    // =========================================================================
+    // STUDIO HIERARCHY: /organizations, /coaches, /students
+    // =========================================================================
+    match /organizations/{orgId} {
+      allow get: if isVerifiedUser() && isValidId(orgId) &&
+        (isAdmin() || existing().ownerUid == request.auth.uid);
+      allow list: if isVerifiedUser() && (isAdmin() || resource.data.ownerUid == request.auth.uid);
+
+      allow create: if isVerifiedUser() &&
+        isValidId(orgId) &&
+        isValidOrganization(incoming(), orgId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (isAdmin() || incoming().ownerUid == request.auth.uid);
+
+      allow update: if isVerifiedUser() &&
+        isValidId(orgId) &&
+        isValidOrganization(incoming(), orgId) &&
+        (isAdmin() || existing().ownerUid == request.auth.uid) &&
+        incoming().orgId == existing().orgId &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'city', 'country', 'active', 'updatedAt']);
+
+      allow delete: if isValidId(orgId) && isAdmin();
+    }
+
+    match /coaches/{coachId} {
+      allow get: if isVerifiedUser() && isValidId(coachId) &&
+        (isAdmin() || existing().ownerUid == request.auth.uid ||
+          get(/databases/$(database)/documents/organizations/$(existing().orgId)).data.ownerUid == request.auth.uid);
+      allow list: if isVerifiedUser() && (isAdmin() || resource.data.ownerUid == request.auth.uid);
+
+      allow create: if isVerifiedUser() &&
+        isValidId(coachId) &&
+        isValidCoach(incoming(), coachId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/organizations/$(incoming().orgId)) &&
+        (isAdmin() || get(/databases/$(database)/documents/organizations/$(incoming().orgId)).data.ownerUid == request.auth.uid);
+
+      allow update: if isVerifiedUser() &&
+        isValidId(coachId) &&
+        isValidCoach(incoming(), coachId) &&
+        incoming().coachId == existing().coachId &&
+        incoming().orgId == existing().orgId &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (isAdmin() ||
+          existing().ownerUid == request.auth.uid ||
+          get(/databases/$(database)/documents/organizations/$(existing().orgId)).data.ownerUid == request.auth.uid) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'specialty', 'active', 'updatedAt']);
+
+      allow delete: if isValidId(coachId) && isAdmin();
+    }
+
+    match /students/{studentId} {
+      allow get: if isVerifiedUser() && isValidId(studentId) &&
+        (isAdmin() ||
+          existing().studentUid == request.auth.uid ||
+          existing().coachUid == request.auth.uid ||
+          get(/databases/$(database)/documents/organizations/$(existing().orgId)).data.ownerUid == request.auth.uid);
+      allow list: if isVerifiedUser() && (
+        isAdmin() ||
+        resource.data.studentUid == request.auth.uid ||
+        resource.data.coachUid == request.auth.uid
+      );
+
+      allow create: if isVerifiedUser() &&
+        isValidId(studentId) &&
+        isValidStudioStudent(incoming(), studentId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/organizations/$(incoming().orgId)) &&
+        (isAdmin() ||
+          get(/databases/$(database)/documents/organizations/$(incoming().orgId)).data.ownerUid == request.auth.uid);
+
+      allow update: if isVerifiedUser() &&
+        isValidId(studentId) &&
+        isValidStudioStudent(incoming(), studentId) &&
+        incoming().studentId == existing().studentId &&
+        incoming().orgId == existing().orgId &&
+        incoming().studentUid == existing().studentUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (existing().coachUid == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'language', 'activated', 'updatedAt'])) ||
+          (existing().studentUid == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'language', 'activated', 'updatedAt']))
+        );
+
+      allow delete: if isValidId(studentId) && isAdmin();
+    }
+  }
+}

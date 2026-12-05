@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { validateGutoStateSnapshot } from '@/lib/guto-engine';
 import GoogleDrivePanel from './GoogleDrivePanel';
+import FirestoreSyncCard from './FirestoreSyncCard';
 import type {
   AppLanguage,
   FitnessObjective,
@@ -454,6 +455,7 @@ export default function SettingsModal({
                 </p>
               </div>
 
+              <FirestoreSyncCard state={state} onImportState={onImportState} />
               <GoogleDrivePanel state={state} onImportState={onImportState} />
 
               <div className="grid grid-cols-2 gap-2">

@@ -32,14 +32,31 @@ const SECRET_FILE = path.join(DATA_DIR, 'auth-secret.txt');
 export const SESSION_COOKIE_NAME = 'guto_session';
 
 let cachedSecret: string | null = null;
+let authWriteChain: Promise<void> = Promise.resolve();
+
+function withAuthLock<T>(fn: () => Promise<T>): Promise<T> {
+  const run = authWriteChain.then(fn, fn);
+  authWriteChain = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  return run;
+}
+
+async function atomicWriteJson(filePath: string, data: unknown): Promise<void> {
+  await fs.mkdir(DATA_DIR, { recursive: true });
+  const tmp = `${filePath}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 6)}.tmp`;
+  await fs.writeFile(tmp, JSON.stringify(data, null, 2), 'utf8');
+  await fs.rename(tmp, filePath);
+}
 
 async function getSessionSecret(): Promise<string> {
-  if (cachedSecret) return cachedSecret;
   const fromEnv = process.env.GUTO_AUTH_SECRET?.trim();
   if (fromEnv && fromEnv.length >= 24) {
     cachedSecret = fromEnv;
     return cachedSecret;
   }
+  if (cachedSecret) return cachedSecret;
   await fs.mkdir(DATA_DIR, { recursive: true });
   try {
     const saved = (await fs.readFile(SECRET_FILE, 'utf8')).trim();
@@ -48,12 +65,30 @@ async function getSessionSecret(): Promise<string> {
       return cachedSecret;
     }
   } catch {
-    // Generate below
+    // Generate fresh cryptographically random 256-bit secret below
   }
   const fresh = crypto.randomBytes(32).toString('hex');
   await fs.writeFile(SECRET_FILE, fresh, 'utf8');
   cachedSecret = fresh;
   return cachedSecret;
+}
+
+/**
+ * Forces rotation of the locally generated HMAC session secret (unless overridden by GUTO_AUTH_SECRET env).
+ */
+export async function rotateSessionSecret(): Promise<{ rotated: boolean; source: 'env' | 'file' }> {
+  const fromEnv = process.env.GUTO_AUTH_SECRET?.trim();
+  if (fromEnv && fromEnv.length >= 24) {
+    cachedSecret = fromEnv;
+    return { rotated: false, source: 'env' };
+  }
+  await fs.mkdir(DATA_DIR, { recursive: true });
+  const fresh = crypto.randomBytes(32).toString('hex');
+  const tmp = `${SECRET_FILE}.${process.pid}.${Date.now()}.tmp`;
+  await fs.writeFile(tmp, fresh, 'utf8');
+  await fs.rename(tmp, SECRET_FILE);
+  cachedSecret = fresh;
+  return { rotated: true, source: 'file' };
 }
 
 export function hashPassword(password: string, salt?: string): { salt: string; hash: string } {
@@ -98,59 +133,110 @@ export async function verifySessionToken(token: string | undefined | null): Prom
   }
 }
 
-async function readOrSeedAuthUsers(): Promise<LocalAuthUserRecord[]> {
+/**
+ * Reads persisted auth users.
+ * PILOT SECURITY: Hardcoded demo credentials are NO LONGER created automatically.
+ * - If `GUTO_BOOTSTRAP_ADMIN_EMAIL` & `GUTO_BOOTSTRAP_ADMIN_PASSWORD` (>= 8 chars) are set and
+ *   no users exist yet, creates that single Admin account automatically.
+ * - Legacy demo seed is strictly opt-in via `GUTO_ALLOW_DEMO_SEED=true` for isolated dev testing only.
+ */
+async function readAuthUsers(): Promise<LocalAuthUserRecord[]> {
   await fs.mkdir(DATA_DIR, { recursive: true });
   try {
     const raw = await fs.readFile(AUTH_FILE, 'utf8');
     const parsed = JSON.parse(raw) as unknown;
-    if (Array.isArray(parsed) && parsed.length > 0) {
+    if (Array.isArray(parsed)) {
       return parsed as LocalAuthUserRecord[];
     }
   } catch {
-    // Seed local studio pilot accounts
+    // No users persisted yet
   }
 
-  const now = new Date().toISOString();
-  const makeSeed = (
-    id: string,
-    email: string,
-    name: string,
-    role: LocalAuthRole,
-    orgId: string | null,
-    linkedUserId: string,
-    password: string,
-  ): LocalAuthUserRecord => {
-    const { salt, hash } = hashPassword(password);
-    return {
-      id,
-      email: email.toLowerCase(),
-      name,
-      role,
-      orgId,
-      linkedUserId,
+  const bootstrapEmail = process.env.GUTO_BOOTSTRAP_ADMIN_EMAIL?.trim().toLowerCase();
+  const bootstrapPassword = process.env.GUTO_BOOTSTRAP_ADMIN_PASSWORD ?? '';
+  if (bootstrapEmail && bootstrapEmail.includes('@') && bootstrapPassword.length >= 8) {
+    const { salt, hash } = hashPassword(bootstrapPassword);
+    const adminUser: LocalAuthUserRecord = {
+      id: `auth-admin-${crypto.randomBytes(4).toString('hex')}`,
+      email: bootstrapEmail,
+      name: 'Admin GUTO',
+      role: 'admin',
+      orgId: null,
+      linkedUserId: 'admin-root',
       passwordSalt: salt,
       passwordHash: hash,
-      createdAt: now,
+      createdAt: new Date().toISOString(),
     };
-  };
+    await atomicWriteJson(AUTH_FILE, [adminUser]);
+    return [adminUser];
+  }
 
-  const seeded: LocalAuthUserRecord[] = [
-    makeSeed('auth-admin', 'admin@guto.studio', 'Admin GUTO', 'admin', null, 'admin-root', 'guto-pilot-2026'),
-    makeSeed('auth-empresa', 'gestao@studio-milano.guto', 'Direção Studio Milano', 'empresa', 'org-studio-milano', 'empresa-milano', 'guto-pilot-2026'),
-    makeSeed('auth-coach', 'coach@studio-milano.guto', 'Coach Marco', 'coach', 'org-studio-milano', 'coach-marco', 'guto-pilot-2026'),
-    makeSeed('auth-aluno-demo', 'aluno@guto.studio', 'Aluno Piloto', 'aluno', 'org-studio-milano', 'local-demo-lucas', 'guto-pilot-2026'),
-    makeSeed('auth-individual', 'individual@guto.app', 'Usuário Individual', 'individual', null, 'individual-pilot-1', 'guto-pilot-2026'),
-  ];
+  return [];
+}
 
-  await fs.writeFile(AUTH_FILE, JSON.stringify(seeded, null, 2), 'utf8');
-  return seeded;
+export async function hasAnyRegisteredUsers(): Promise<boolean> {
+  const users = await readAuthUsers();
+  return users.length > 0;
+}
+
+/**
+ * First-time secure Admin bootstrap for a fresh pilot deployment.
+ * Strictly fails if ANY account already exists (cannot be used to escalate privileges).
+ */
+export async function bootstrapFirstAdmin(params: {
+  email: string;
+  password: string;
+  name?: string;
+}): Promise<{ user: Omit<LocalAuthUserRecord, 'passwordHash' | 'passwordSalt'>; token: string }> {
+  const email = params.email.trim().toLowerCase();
+  if (!email || !email.includes('@')) {
+    throw new Error('Informe um e-mail válido para o Admin inicial.');
+  }
+  if (!params.password || params.password.length < 8) {
+    throw new Error('A senha do Admin precisa ter pelo menos 8 caracteres.');
+  }
+
+  return withAuthLock(async () => {
+    const existing = await readAuthUsers();
+    if (existing.length > 0) {
+      throw new Error('Bootstrap bloqueado: já existem contas cadastradas neste servidor.');
+    }
+
+    const { salt, hash } = hashPassword(params.password);
+    const record: LocalAuthUserRecord = {
+      id: `auth-admin-${crypto.randomBytes(5).toString('hex')}`,
+      email,
+      name: params.name?.trim() || 'Admin GUTO',
+      role: 'admin',
+      orgId: null,
+      linkedUserId: 'admin-root',
+      passwordSalt: salt,
+      passwordHash: hash,
+      createdAt: new Date().toISOString(),
+    };
+
+    await atomicWriteJson(AUTH_FILE, [record]);
+
+    const payload: AuthSessionPayload = {
+      userId: record.id,
+      email: record.email,
+      name: record.name,
+      role: record.role,
+      orgId: record.orgId,
+      linkedUserId: record.linkedUserId,
+      exp: Date.now() + 7 * 24 * 60 * 60 * 1000,
+    };
+    const token = await signSessionToken(payload);
+    const { passwordHash: _h, passwordSalt: _s, ...safeUser } = record;
+    return { user: safeUser, token };
+  });
 }
 
 export async function authenticateLocalUser(
   email: string,
   password: string,
 ): Promise<{ user: Omit<LocalAuthUserRecord, 'passwordHash' | 'passwordSalt'>; token: string } | null> {
-  const users = await readOrSeedAuthUsers();
+  const users = await readAuthUsers();
   const found = users.find((u) => u.email === email.trim().toLowerCase());
   if (!found) return null;
   if (!verifyPassword(password, found.passwordSalt, found.passwordHash)) return null;
@@ -181,47 +267,47 @@ export async function registerLocalUser(params: {
   if (!email || !email.includes('@')) {
     throw new Error('Informe um e-mail válido.');
   }
-  if (!params.password || params.password.length < 6) {
-    throw new Error('A senha precisa ter pelo menos 6 caracteres.');
+  if (!params.password || params.password.length < 8) {
+    throw new Error('A senha precisa ter pelo menos 8 caracteres.');
   }
 
-  const users = await readOrSeedAuthUsers();
-  if (users.some((u) => u.email === email)) {
-    throw new Error('Já existe uma conta cadastrada com este e-mail.');
-  }
+  return withAuthLock(async () => {
+    const users = await readAuthUsers();
+    if (users.some((u) => u.email === email)) {
+      throw new Error('Já existe uma conta cadastrada com este e-mail.');
+    }
 
-  const { salt, hash } = hashPassword(params.password);
-  const id = `auth-${crypto.randomBytes(6).toString('hex')}`;
-  const linkedUserId = params.linkedUserId?.trim() || `user-${crypto.randomBytes(5).toString('hex')}`;
-  const record: LocalAuthUserRecord = {
-    id,
-    email,
-    name: params.name.trim() || email.split('@')[0],
-    role: params.role ?? 'individual',
-    orgId: params.orgId ?? null,
-    linkedUserId,
-    passwordSalt: salt,
-    passwordHash: hash,
-    createdAt: new Date().toISOString(),
-  };
+    const { salt, hash } = hashPassword(params.password);
+    const id = `auth-${crypto.randomBytes(6).toString('hex')}`;
+    const linkedUserId = params.linkedUserId?.trim() || `user-${crypto.randomBytes(5).toString('hex')}`;
+    const record: LocalAuthUserRecord = {
+      id,
+      email,
+      name: params.name.trim() || email.split('@')[0],
+      role: params.role ?? 'individual',
+      orgId: params.orgId ?? null,
+      linkedUserId,
+      passwordSalt: salt,
+      passwordHash: hash,
+      createdAt: new Date().toISOString(),
+    };
 
-  users.push(record);
-  const tmp = `${AUTH_FILE}.${Date.now()}.tmp`;
-  await fs.writeFile(tmp, JSON.stringify(users, null, 2), 'utf8');
-  await fs.rename(tmp, AUTH_FILE);
+    users.push(record);
+    await atomicWriteJson(AUTH_FILE, users);
 
-  const payload: AuthSessionPayload = {
-    userId: record.id,
-    email: record.email,
-    name: record.name,
-    role: record.role,
-    orgId: record.orgId,
-    linkedUserId: record.linkedUserId,
-    exp: Date.now() + 7 * 24 * 60 * 60 * 1000,
-  };
-  const token = await signSessionToken(payload);
-  const { passwordHash: _h, passwordSalt: _s, ...safeUser } = record;
-  return { user: safeUser, token };
+    const payload: AuthSessionPayload = {
+      userId: record.id,
+      email: record.email,
+      name: record.name,
+      role: record.role,
+      orgId: record.orgId,
+      linkedUserId: record.linkedUserId,
+      exp: Date.now() + 7 * 24 * 60 * 60 * 1000,
+    };
+    const token = await signSessionToken(payload);
+    const { passwordHash: _h, passwordSalt: _s, ...safeUser } = record;
+    return { user: safeUser, token };
+  });
 }
 
 export function buildSessionCookieOptions(maxAgeSec: number = 7 * 24 * 60 * 60) {
@@ -365,4 +451,3 @@ export function authorizeStudioRole(
   }
   return { allowed: true, status: 200 };
 }
-

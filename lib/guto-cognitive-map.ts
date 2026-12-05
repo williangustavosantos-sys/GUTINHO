@@ -1076,6 +1076,11 @@ export async function runCognitiveConsolidationWithGemini(params: {
   mode?: 'incremental' | 'rem_review';
   maxBatchSize?: number;
   staleClaimThresholdMs?: number;
+  /**
+   * Optional persistence hook invoked immediately AFTER episodes transition OWED -> MEANT
+   * and BEFORE Gemini is called, ensuring interrupted runs are durably recoverable.
+   */
+  onClaimBatchPersisted?: (claimedState: GutoState) => Promise<void>;
 }): Promise<CognitiveConsolidationResult> {
   const mode = params.mode ?? 'incremental';
   const maxBatchSize = Math.max(1, Math.min(40, params.maxBatchSize ?? DEFAULT_MAX_BATCH_SIZE));
@@ -1151,6 +1156,21 @@ export async function runCognitiveConsolidationWithGemini(params: {
         }
       : ep,
   );
+
+  // Persist MEANT reservation BEFORE invoking Gemini so mid-flight crashes leave recoverable MEANT markers
+  if (params.onClaimBatchPersisted && (batchIds.size > 0 || recovered.recoveredIds.length > 0)) {
+    const claimedState: GutoState = {
+      ...workingState,
+      cognitiveMap: {
+        ...map,
+        episodes: claimedEpisodes,
+        pendingConsolidationCount: claimedEpisodes.filter(
+          (e) => !e.retracted && getEpisodeAssimilationState(e) === 'OWED',
+        ).length,
+      },
+    };
+    await params.onClaimBatchPersisted(claimedState);
+  }
 
   // Step 3: Scope existing active learnings so we don't blindly dump everything
   const scopedLearnings = selectScopedLearningsForConsolidation({

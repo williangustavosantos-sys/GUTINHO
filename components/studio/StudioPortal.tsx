@@ -39,8 +39,10 @@ export default function StudioPortal() {
     role: string;
   } | null>(null);
   const [authChecked, setAuthChecked] = useState(false);
-  const [loginEmail, setLoginEmail] = useState('coach@studio-milano.guto');
-  const [loginPassword, setLoginPassword] = useState('guto-pilot-2026');
+  const [needsBootstrap, setNeedsBootstrap] = useState(false);
+  const [loginName, setLoginName] = useState('');
+  const [loginEmail, setLoginEmail] = useState('');
+  const [loginPassword, setLoginPassword] = useState('');
   const [authSubmitting, setAuthSubmitting] = useState(false);
 
   const [directory, setDirectory] = useState<StudioDirectoryState | null>(null);
@@ -118,7 +120,16 @@ export default function StudioPortal() {
       const res = await fetch('/api/auth', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'login', email, password }),
+        body: JSON.stringify(
+          needsBootstrap
+            ? {
+                action: 'bootstrap_admin',
+                email,
+                password,
+                name: loginName.trim() || 'Admin GUTO',
+              }
+            : { action: 'login', email, password },
+        ),
       });
       const data = (await res.json()) as {
         ok?: boolean;
@@ -133,6 +144,7 @@ export default function StudioPortal() {
         setErrorBanner('Esta conta não pertence ao Portal Estúdio (Admin/Empresa/Coach).');
         return;
       }
+      setNeedsBootstrap(false);
       setAuthSession(data.user);
       if (data.user.role === 'admin' || data.user.role === 'empresa' || data.user.role === 'coach') {
         setRoleTab(data.user.role);
@@ -159,9 +171,11 @@ export default function StudioPortal() {
         const authRes = await fetch('/api/auth', { cache: 'no-store' });
         const authData = (await authRes.json()) as {
           authenticated?: boolean;
+          needsBootstrap?: boolean;
           session?: { email: string; name: string; role: string } | null;
         };
         if (cancelled) return;
+        setNeedsBootstrap(Boolean(authData.needsBootstrap));
         const sess =
           authData.authenticated &&
           authData.session &&
@@ -510,36 +524,16 @@ export default function StudioPortal() {
               <KeyRound className="w-5 h-5 text-cyan-600" />
               <div>
                 <h1 className="font-display text-base font-extrabold text-[#0D2235] dark:text-white">
-                  Autenticação do Portal Estúdio
+                  {needsBootstrap
+                    ? 'Configuração Inicial — Admin do Estúdio'
+                    : 'Autenticação do Portal Estúdio'}
                 </h1>
                 <p className="text-xs text-slate-600 dark:text-slate-300">
-                  Sessão real assinada obrigatória para acessar alunos, prescrições e cadastros.
+                  {needsBootstrap
+                    ? 'Nenhuma conta demonstrativa ativa. Defina o primeiro Admin real (senha mínima de 8 caracteres).'
+                    : 'Sessão real assinada obrigatória para acessar alunos, prescrições e cadastros.'}
                 </p>
               </div>
-            </div>
-
-            <div className="flex flex-wrap gap-1.5">
-              {[
-                { label: 'Coach Marco', email: 'coach@studio-milano.guto' },
-                { label: 'Empresa Milano', email: 'gestao@studio-milano.guto' },
-                { label: 'Admin GUTO', email: 'admin@guto.studio' },
-              ].map((preset) => (
-                <button
-                  key={preset.email}
-                  type="button"
-                  onClick={() => {
-                    setLoginEmail(preset.email);
-                    setLoginPassword('guto-pilot-2026');
-                  }}
-                  className={`rounded-full px-3 py-1 text-[11px] font-bold cursor-pointer transition-all ${
-                    loginEmail === preset.email
-                      ? 'guto-cyan-cta'
-                      : 'guto-cyan-outline'
-                  }`}
-                >
-                  {preset.label}
-                </button>
-              ))}
             </div>
 
             <form
@@ -549,6 +543,21 @@ export default function StudioPortal() {
               }}
               className="space-y-3"
             >
+              {needsBootstrap && (
+                <div>
+                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                    Nome do Admin
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="Seu nome"
+                    value={loginName}
+                    onChange={(e) => setLoginName(e.target.value)}
+                    className="w-full rounded-xl border border-cyan-200 dark:border-slate-700 bg-white/90 dark:bg-slate-900 px-3 py-2 text-sm"
+                  />
+                </div>
+              )}
               <div>
                 <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
                   E-mail profissional
@@ -556,6 +565,7 @@ export default function StudioPortal() {
                 <input
                   type="email"
                   required
+                  placeholder="voce@estudio.com"
                   value={loginEmail}
                   onChange={(e) => setLoginEmail(e.target.value)}
                   className="w-full rounded-xl border border-cyan-200 dark:border-slate-700 bg-white/90 dark:bg-slate-900 px-3 py-2 text-sm"
@@ -563,11 +573,13 @@ export default function StudioPortal() {
               </div>
               <div>
                 <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                  Senha
+                  Senha {needsBootstrap ? '(mín. 8 caracteres)' : ''}
                 </label>
                 <input
                   type="password"
                   required
+                  minLength={needsBootstrap ? 8 : 6}
+                  placeholder="••••••••"
                   value={loginPassword}
                   onChange={(e) => setLoginPassword(e.target.value)}
                   className="w-full rounded-xl border border-cyan-200 dark:border-slate-700 bg-white/90 dark:bg-slate-900 px-3 py-2 text-sm"
@@ -579,7 +591,7 @@ export default function StudioPortal() {
                 className="w-full guto-cyan-cta rounded-full py-2.5 text-xs font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
               >
                 {authSubmitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                Entrar no Portal Estúdio
+                {needsBootstrap ? 'Criar Admin e Entrar' : 'Entrar no Portal Estúdio'}
               </button>
             </form>
           </section>

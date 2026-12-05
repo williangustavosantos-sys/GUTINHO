@@ -1,0 +1,475 @@
+{
+  "entities": {
+    "AdminGrant": {
+      "title": "AdminGrant",
+      "description": "Trusted administrator grant document keyed by Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 180
+        },
+        "grantedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "grantedAt"]
+    },
+    "DuoCore": {
+      "title": "DuoCore",
+      "description": "Primary persisted state of a single GUTO Duo owned by an authenticated user. Growing cognitive histories are stored in subcollections.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "duoId": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 12
+        },
+        "language": {
+          "type": "string",
+          "enum": ["pt-BR", "it-IT", "en-US"]
+        },
+        "activeDate": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "maxLength": 10
+        },
+        "revision": {
+          "type": "number"
+        },
+        "xpTotal": {
+          "type": "number"
+        },
+        "tenantId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "livingProfileSummary": {
+          "type": "string",
+          "maxLength": 320
+        },
+        "stateData": {
+          "type": "object",
+          "description": "Structured native Firestore map holding compact Duo operational state without unbounded episode arrays."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerUid",
+        "duoId",
+        "userName",
+        "language",
+        "activeDate",
+        "revision",
+        "xpTotal",
+        "stateData",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CognitiveEpisodeDoc": {
+      "title": "CognitiveEpisodeDoc",
+      "description": "Immutable raw lived experience episode stored under /duplas/{duoId}/episodes/{episodeId} with NativeAgent 4-state assimilation lifecycle.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "duoId": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "date": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "maxLength": 10
+        },
+        "source": {
+          "type": "string",
+          "enum": ["chat", "workout", "nutrition", "proactive", "calendar"]
+        },
+        "rawExcerpt": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 480
+        },
+        "domainHint": {
+          "type": "string",
+          "enum": ["training", "nutrition", "routine", "work", "energy", "social", "personal", "other"]
+        },
+        "assimilationState": {
+          "type": "string",
+          "enum": ["OWED", "MEANT", "LIVED", "REFUSED"]
+        },
+        "surprisalScore": {
+          "type": "number"
+        },
+        "retracted": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerUid",
+        "duoId",
+        "date",
+        "source",
+        "rawExcerpt",
+        "domainHint",
+        "assimilationState",
+        "surprisalScore",
+        "retracted",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CognitiveLearningDoc": {
+      "title": "CognitiveLearningDoc",
+      "description": "Contextualized cognitive learning stored under /duplas/{duoId}/learnings/{learningId}.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "duoId": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "domain": {
+          "type": "string",
+          "enum": ["training", "nutrition", "routine", "work", "energy", "social", "personal", "other"]
+        },
+        "statement": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 400
+        },
+        "contextCondition": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "status": {
+          "type": "string",
+          "enum": ["emerging_hypothesis", "consolidated", "contested", "revised", "retracted"]
+        },
+        "supportingEpisodeIds": {
+          "type": "array"
+        },
+        "contradictingEpisodeIds": {
+          "type": "array"
+        },
+        "validFrom": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "maxLength": 10
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerUid",
+        "duoId",
+        "domain",
+        "statement",
+        "status",
+        "supportingEpisodeIds",
+        "contradictingEpisodeIds",
+        "validFrom",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CognitiveRelationDoc": {
+      "title": "CognitiveRelationDoc",
+      "description": "Bi-temporal knowledge graph relation stored under /duplas/{duoId}/relations/{relationId}.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "duoId": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "subject": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "relation": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "object": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 180
+        },
+        "evidenceEpisodeIds": {
+          "type": "array"
+        },
+        "validFrom": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "maxLength": 10
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerUid",
+        "duoId",
+        "subject",
+        "relation",
+        "object",
+        "evidenceEpisodeIds",
+        "validFrom",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "StudioOrganizationDoc": {
+      "title": "StudioOrganizationDoc",
+      "description": "Physical fitness studio or organization record managed by Admin/Empresa.",
+      "type": "object",
+      "properties": {
+        "orgId": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "city": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "country": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["studio", "individual_internal"]
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["orgId", "ownerUid", "name", "city", "country", "kind", "active", "createdAt", "updatedAt"]
+    },
+    "StudioCoachDoc": {
+      "title": "StudioCoachDoc",
+      "description": "Coach record belonging to a StudioOrganization.",
+      "type": "object",
+      "properties": {
+        "coachId": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "orgId": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "specialty": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["coachId", "orgId", "ownerUid", "name", "specialty", "active", "createdAt", "updatedAt"]
+    },
+    "StudioStudentDoc": {
+      "title": "StudioStudentDoc",
+      "description": "Operational studio roster link between Organization, Coach, and Student (strictly excluding private Duo chat/memories).",
+      "type": "object",
+      "properties": {
+        "studentId": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "orgId": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "coachUid": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "studentUid": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "language": {
+          "type": "string",
+          "enum": ["pt-BR", "it-IT", "en-US"]
+        },
+        "activated": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["studentId", "orgId", "coachUid", "studentUid", "displayName", "language", "activated", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminGrant" },
+      "description": "Trusted administrator registry; readable only by admins, never writable by normal users."
+    },
+    "/duplas/{duoId}": {
+      "schema": { "$ref": "#/entities/DuoCore" },
+      "description": "Private Duo core document strictly accessible only to its authenticated verified owner (Coach/Empresa privacy wall enforced)."
+    },
+    "/duplas/{duoId}/episodes/{episodeId}": {
+      "schema": { "$ref": "#/entities/CognitiveEpisodeDoc" },
+      "description": "Unbounded cognitive lived episodes subcollection governed by parent Duo Master Gate."
+    },
+    "/duplas/{duoId}/learnings/{learningId}": {
+      "schema": { "$ref": "#/entities/CognitiveLearningDoc" },
+      "description": "Contextualized cognitive learnings subcollection governed by parent Duo Master Gate."
+    },
+    "/duplas/{duoId}/relations/{relationId}": {
+      "schema": { "$ref": "#/entities/CognitiveRelationDoc" },
+      "description": "Bi-temporal knowledge graph relations subcollection governed by parent Duo Master Gate."
+    },
+    "/organizations/{orgId}": {
+      "schema": { "$ref": "#/entities/StudioOrganizationDoc" },
+      "description": "Physical studio organizations managed by Admin or organization owner."
+    },
+    "/coaches/{coachId}": {
+      "schema": { "$ref": "#/entities/StudioCoachDoc" },
+      "description": "Coach roster records scoped to an existing organization."
+    },
+    "/students/{studentId}": {
+      "schema": { "$ref": "#/entities/StudioStudentDoc" },
+      "description": "Operational student roster links accessible only to linked student, assigned coach, organization owner, or admin."
+    }
+  }
+}

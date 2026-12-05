@@ -112,10 +112,26 @@ test('Etapa 3.3: Auth local scrypt+HMAC assina/verifica sessões e autentica pap
   assert.equal(verified?.role, 'coach');
   assert.equal(verified?.email, 'coach@test.local');
 
-  // Seeded pilot coach account authenticates cleanly
-  const pilotCoach = await authenticateLocalUser('coach@studio-milano.guto', 'guto-pilot-2026');
-  assert.ok(pilotCoach);
-  assert.equal(pilotCoach?.user.role, 'coach');
+  // Old hardcoded demo credentials must NOT exist automatically before pilot
+  const oldDemo = await authenticateLocalUser('coach@studio-milano.guto', 'guto-pilot-2026');
+  assert.equal(oldDemo, null, 'Hardcoded demo credentials must not be seeded automatically');
+
+  // Fresh real user registration & authentication works cleanly
+  const testEmail = `coach-test-${Date.now()}@pilot.local`;
+  const { registerLocalUser } = await import('./guto-auth');
+  const created = await registerLocalUser({
+    email: testEmail,
+    password: 'RealPilotPassword#2026',
+    name: 'Coach Real Piloto',
+    role: 'coach',
+    orgId: 'org-pilot-1',
+    linkedUserId: 'coach-pilot-1',
+  });
+  assert.equal(created.user.role, 'coach');
+
+  const authenticated = await authenticateLocalUser(testEmail, 'RealPilotPassword#2026');
+  assert.ok(authenticated);
+  assert.equal(authenticated?.user.role, 'coach');
 });
 
 test('Etapa 3.4: Web Push VAPID gera/persiste par de chaves e gerencia subscriptions por userId', async () => {

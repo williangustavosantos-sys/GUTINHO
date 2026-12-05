@@ -129,6 +129,10 @@ export default function GutoApp({
     latestStateRef.current = state;
   }, [state]);
 
+  useEffect(() => {
+    void import('@/lib/firebase-client').then((m) => m.testFirestoreConnection());
+  }, []);
+
   // Post-hydration reconciliation: restore returning Duo from server (catching Coach updates + date rollover)
   useEffect(() => {
     let cancelled = false;

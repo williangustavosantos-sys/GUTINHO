@@ -132,6 +132,9 @@ export async function POST(req: NextRequest) {
       force: Boolean(body.force),
       mode,
       maxBatchSize: typeof body.maxBatchSize === 'number' ? body.maxBatchSize : undefined,
+      onClaimBatchPersisted: async (claimedState) => {
+        await serverFileGutoRepository.save(userId, claimedState);
+      },
     });
     const shouldSave =
       result.ran &&

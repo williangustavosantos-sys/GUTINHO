@@ -183,6 +183,9 @@ export async function runServerProactiveSweep(options?: {
         state: workingState,
         ai,
         mode: remDue && !hasPendingCognitive ? 'rem_review' : 'incremental',
+        onClaimBatchPersisted: async (claimedState) => {
+          await serverFileGutoRepository.save(userId, claimedState);
+        },
       }).catch(() => null);
       if (
         consolidated?.ran &&

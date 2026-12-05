@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import {
   authenticateLocalUser,
+  bootstrapFirstAdmin,
   buildSessionCookieOptions,
+  hasAnyRegisteredUsers,
   isTrustedOrigin,
   registerLocalUser,
   resolveRequestSession,
@@ -12,11 +14,22 @@ import {
 export const runtime = 'nodejs';
 
 export async function GET(req: NextRequest) {
-  const session = await resolveRequestSession(req);
+  const [session, hasUsers] = await Promise.all([
+    resolveRequestSession(req),
+    hasAnyRegisteredUsers(),
+  ]);
   if (!session) {
-    return NextResponse.json({ authenticated: false, session: null });
+    return NextResponse.json({
+      authenticated: false,
+      session: null,
+      needsBootstrap: !hasUsers,
+    });
   }
-  return NextResponse.json({ authenticated: true, session });
+  return NextResponse.json({
+    authenticated: true,
+    session,
+    needsBootstrap: !hasUsers,
+  });
 }
 
 export async function POST(req: NextRequest) {
@@ -26,7 +39,7 @@ export async function POST(req: NextRequest) {
     }
 
     const body = (await req.json()) as {
-      action?: 'login' | 'register';
+      action?: 'login' | 'register' | 'bootstrap_admin' | 'provision_staff';
       email?: string;
       password?: string;
       name?: string;
@@ -37,6 +50,49 @@ export async function POST(req: NextRequest) {
 
     const email = typeof body.email === 'string' ? body.email.trim() : '';
     const password = typeof body.password === 'string' ? body.password : '';
+
+    if (body.action === 'bootstrap_admin') {
+      const created = await bootstrapFirstAdmin({
+        email,
+        password,
+        name: typeof body.name === 'string' ? body.name : 'Admin GUTO',
+      });
+      const res = NextResponse.json({ ok: true, user: created.user, token: created.token });
+      res.cookies.set(SESSION_COOKIE_NAME, created.token, buildSessionCookieOptions());
+      return res;
+    }
+
+    if (body.action === 'provision_staff') {
+      const session = await resolveRequestSession(req);
+      if (!session || (session.role !== 'admin' && session.role !== 'empresa')) {
+        return NextResponse.json(
+          { ok: false, error: 'Apenas Admin ou Empresa podem provisionar contas de equipe.' },
+          { status: 403 },
+        );
+      }
+      const requestedRole: LocalAuthRole =
+        body.role === 'empresa' || body.role === 'coach' || body.role === 'admin'
+          ? body.role
+          : 'coach';
+      if (session.role === 'empresa' && requestedRole !== 'coach') {
+        return NextResponse.json(
+          { ok: false, error: 'Perfil Empresa pode provisionar apenas contas de Coach da sua organização.' },
+          { status: 403 },
+        );
+      }
+      const orgId =
+        session.role === 'empresa' ? session.orgId : (body.orgId ?? null);
+      const created = await registerLocalUser({
+        email,
+        password,
+        name: typeof body.name === 'string' ? body.name : email.split('@')[0] || 'Equipe',
+        role: requestedRole,
+        orgId,
+        linkedUserId: body.linkedUserId,
+      });
+      // Do NOT overwrite the caller's session cookie when provisioning another staff account
+      return NextResponse.json({ ok: true, user: created.user });
+    }
 
     if (body.action === 'register') {
       // Self-registration only creates individual/aluno accounts (never escalates to admin/empresa/coach)

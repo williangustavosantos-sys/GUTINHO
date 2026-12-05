@@ -10,6 +10,7 @@ import {
   type Unsubscribe,
   type User,
 } from 'firebase/auth';
+import { getFirebaseClientAuth, isFirebaseConfigured } from './firebase-client';
 
 export const GOOGLE_DRIVE_SCOPES = [
   'https://www.googleapis.com/auth/drive.file',
@@ -23,6 +24,10 @@ let cachedAccessToken: string | null = null;
 
 async function ensureFirebaseAuth(): Promise<Auth | null> {
   if (firebaseAuth) return firebaseAuth;
+  if (isFirebaseConfigured()) {
+    firebaseAuth = getFirebaseClientAuth();
+    return firebaseAuth;
+  }
   const res = await fetch('/api/drive/config', { cache: 'no-store' });
   if (!res.ok) return null;
   const data = (await res.json()) as {
