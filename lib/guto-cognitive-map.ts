@@ -801,14 +801,39 @@ export function buildCompactCognitiveContext(
   };
 }
 
+export interface HybridCognitiveSearchOutcome {
+  ftsMatches: SqliteFtsMatch[];
+  semanticLearningScores: Map<string, number>;
+  semanticRelationScores: Map<string, number>;
+  missingLearningEmbeddingIds: string[];
+  missingRelationEmbeddingIds: string[];
+  retrievalBackend?: 'postgres_pgvector_fts' | 'postgres_fts_trgm';
+}
+
 /**
- * Versão híbrida RRF (SQLite FTS5 BM25 + semântica via `gemini-embedding-2` + grafo 1-hop) usada pelo runtime do GUTO.
+ * Versão híbrida RRF:
+ * - Em produção (Cloud SQL PostgreSQL): executa recuperação seletiva diretamente no SQL
+ *   via `pgvector` HNSW cosine + GIN FTS (`ts_rank_cd`) + `pg_trgm`, fazendo backfill incremental
+ *   apenas de embeddings ausentes (reduzindo chamadas de embedding para O(1) na query).
+ * - Em ambiente local isolado: usa SQLite FTS5 BM25 + `gemini-embedding-2` + grafo 1-hop.
  */
 export async function buildSemanticCognitiveContext(params: {
   state: GutoState;
   userMessage: string;
   ai?: GoogleGenAI | null;
   ftsSearch?: (query: { userId: string; query: string; limit?: number }) => Promise<SqliteFtsMatch[]>;
+  hybridSearch?: (query: {
+    userId: string;
+    query: string;
+    queryEmbedding?: number[] | null;
+    limit?: number;
+    domains?: readonly string[];
+  }) => Promise<HybridCognitiveSearchOutcome>;
+  persistEmbeddings?: (payload: {
+    userId: string;
+    learningEmbeddings?: ReadonlyMap<string, number[]>;
+    relationEmbeddings?: ReadonlyMap<string, number[]>;
+  }) => Promise<unknown>;
 }): Promise<CompactCognitiveContextSlice> {
   if (isCognitiveLowSignalMessage(params.userMessage)) {
     return buildCompactCognitiveContext(params.state, params.userMessage);
@@ -828,12 +853,106 @@ export async function buildSemanticCognitiveContext(params: {
     return buildCompactCognitiveContext(params.state, params.userMessage);
   }
 
-  // Run SQLite FTS5 BM25 retrieval in parallel with Gemini embeddings (zero extra latency)
+  const userId = params.state.access?.userId;
+
+  // Production path: selective SQL-side PostgreSQL pgvector HNSW + GIN FTS + pg_trgm
+  if (params.hybridSearch && userId) {
+    let queryVec: number[] | null = null;
+    if (params.ai) {
+      const [embeddedQuery] = await embedTextsWithGemini(params.ai, [params.userMessage.trim()]);
+      queryVec = embeddedQuery ?? null;
+    }
+
+    const scopedDomains = inferScopedDomainsHint(params.userMessage);
+    const hybrid = await params
+      .hybridSearch({
+        userId,
+        query: params.userMessage,
+        queryEmbedding: queryVec,
+        limit: 20,
+        ...(scopedDomains.length > 0 ? { domains: scopedDomains } : {}),
+      })
+      .catch(
+        (): HybridCognitiveSearchOutcome => ({
+          ftsMatches: [],
+          semanticLearningScores: new Map<string, number>(),
+          semanticRelationScores: new Map<string, number>(),
+          missingLearningEmbeddingIds: [],
+          missingRelationEmbeddingIds: [],
+        }),
+      );
+
+    const semanticLearningScores = new Map(hybrid.semanticLearningScores);
+    const semanticRelationScores = new Map(hybrid.semanticRelationScores);
+
+    // Incremental backfill ONLY for active items that don't yet have a stored pgvector embedding
+    if (
+      params.ai &&
+      queryVec &&
+      (hybrid.missingLearningEmbeddingIds.length > 0 ||
+        hybrid.missingRelationEmbeddingIds.length > 0)
+    ) {
+      const missingLearnSet = new Set(hybrid.missingLearningEmbeddingIds);
+      const missingRelSet = new Set(hybrid.missingRelationEmbeddingIds);
+      const missingLearnings = validLearnings.filter((l) => missingLearnSet.has(l.id));
+      const missingRelations = validRelations.filter((r) => missingRelSet.has(r.id));
+
+      if (missingLearnings.length > 0 || missingRelations.length > 0) {
+        const missingTexts = [
+          ...missingLearnings.map((l) =>
+            `[${l.domain}] ${l.statement} ${l.contextCondition ?? ''}`.trim(),
+          ),
+          ...missingRelations.map((r) => `${r.subject} ${r.relation} ${r.object}`),
+        ];
+        const vectors = await embedTextsWithGemini(params.ai, missingTexts);
+        const learningEmbeddingsToPersist = new Map<string, number[]>();
+        const relationEmbeddingsToPersist = new Map<string, number[]>();
+
+        for (let i = 0; i < missingLearnings.length; i += 1) {
+          const vec = vectors[i];
+          if (vec && vec.length === 768) {
+            semanticLearningScores.set(missingLearnings[i].id, cosineSimilarity(queryVec, vec));
+            learningEmbeddingsToPersist.set(missingLearnings[i].id, vec);
+          }
+        }
+
+        const relOffset = missingLearnings.length;
+        for (let j = 0; j < missingRelations.length; j += 1) {
+          const vec = vectors[relOffset + j];
+          if (vec && vec.length === 768) {
+            semanticRelationScores.set(missingRelations[j].id, cosineSimilarity(queryVec, vec));
+            relationEmbeddingsToPersist.set(missingRelations[j].id, vec);
+          }
+        }
+
+        if (
+          params.persistEmbeddings &&
+          (learningEmbeddingsToPersist.size > 0 || relationEmbeddingsToPersist.size > 0)
+        ) {
+          await params
+            .persistEmbeddings({
+              userId,
+              learningEmbeddings: learningEmbeddingsToPersist,
+              relationEmbeddings: relationEmbeddingsToPersist,
+            })
+            .catch(() => null);
+        }
+      }
+    }
+
+    return buildCompactCognitiveContext(params.state, params.userMessage, {
+      semanticLearningScores,
+      semanticRelationScores,
+      ftsMatches: hybrid.ftsMatches,
+    });
+  }
+
+  // Local / test fallback: SQLite FTS5 BM25 + in-memory Gemini cosine similarity
   const ftsPromise =
-    params.ftsSearch && params.state.access?.userId
+    params.ftsSearch && userId
       ? params
           .ftsSearch({
-            userId: params.state.access.userId,
+            userId,
             query: params.userMessage,
             limit: 20,
           })

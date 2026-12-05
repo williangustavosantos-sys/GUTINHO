@@ -30,7 +30,8 @@ import {
 import { searchCognitiveFtsBm25 } from './guto-sqlite';
 import {
   isCloudSqlConfigured,
-  searchCognitivePostgresLexical,
+  persistCognitiveEmbeddingsInPostgres,
+  searchCognitivePostgresHybrid,
 } from '../src/db/guto-pg-repository.ts';
 import { getLocalizedWeekdayName } from './guto-plans';
 import { recordOfficialUserPresence } from './guto-time-and-bond';
@@ -388,7 +389,7 @@ export function buildPromptLayers(
     state.workout.exercises.find((e) => e.id === state.workout.activeExerciseId) ??
     state.workout.exercises.find((e) => e.sets.some((s) => !s.completed));
 
-  const coach = state.access.linkedProfessionals.find((p) => p.role === 'treinador');
+  const coach = state.access.linkedProfessionals?.find((p) => p.role === 'treinador');
   const pendingProposals = state.proposals
     .filter((p) => p.status === 'pending')
     .map((p) => ({
@@ -621,7 +622,14 @@ export async function runGutoTurn(params: {
     state: workingState,
     userMessage: params.userMessage,
     ai: params.embeddingClient,
-    ftsSearch: isCloudSqlConfigured() ? searchCognitivePostgresLexical : searchCognitiveFtsBm25,
+    ...(isCloudSqlConfigured()
+      ? {
+          hybridSearch: searchCognitivePostgresHybrid,
+          persistEmbeddings: persistCognitiveEmbeddingsInPostgres,
+        }
+      : {
+          ftsSearch: searchCognitiveFtsBm25,
+        }),
   });
 
   const recentHistory = Array.isArray(params.history)

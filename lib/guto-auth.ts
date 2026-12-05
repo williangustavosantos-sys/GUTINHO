@@ -148,37 +148,32 @@ export async function verifySessionToken(token: string | undefined | null): Prom
  * - Legacy demo seed is strictly opt-in via `GUTO_ALLOW_DEMO_SEED=true` for isolated dev testing only.
  */
 async function persistAuthUsers(users: LocalAuthUserRecord[]): Promise<void> {
+  // Exclusive production write path when Cloud SQL PostgreSQL is configured
   if (isCloudSqlConfigured()) {
     await saveAuthUsersToPostgres(users);
+    return;
   }
-  try {
-    await atomicWriteJson(AUTH_FILE, users);
-  } catch (err) {
-    if (!isCloudSqlConfigured()) throw err;
-  }
+  await atomicWriteJson(AUTH_FILE, users);
 }
 
 async function readAuthUsers(): Promise<LocalAuthUserRecord[]> {
+  // Exclusive production read path when Cloud SQL PostgreSQL is configured
   if (isCloudSqlConfigured()) {
     const fromPg = await loadAuthUsersFromPostgres();
     if (fromPg.length > 0) {
       return fromPg as LocalAuthUserRecord[];
     }
-  }
-
-  await fs.mkdir(DATA_DIR, { recursive: true });
-  try {
-    const raw = await fs.readFile(AUTH_FILE, 'utf8');
-    const parsed = JSON.parse(raw) as unknown;
-    if (Array.isArray(parsed) && parsed.length > 0) {
-      const localUsers = parsed as LocalAuthUserRecord[];
-      if (isCloudSqlConfigured()) {
-        await saveAuthUsersToPostgres(localUsers).catch(() => null);
+  } else {
+    await fs.mkdir(DATA_DIR, { recursive: true });
+    try {
+      const raw = await fs.readFile(AUTH_FILE, 'utf8');
+      const parsed = JSON.parse(raw) as unknown;
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        return parsed as LocalAuthUserRecord[];
       }
-      return localUsers;
+    } catch {
+      // No users persisted yet
     }
-  } catch {
-    // No users persisted yet
   }
 
   const bootstrapEmail = process.env.GUTO_BOOTSTRAP_ADMIN_EMAIL?.trim().toLowerCase();

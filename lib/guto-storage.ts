@@ -187,35 +187,21 @@ export const serverFileGutoRepository: GutoRepository = {
   async load(userId: string): Promise<GutoState | null> {
     const key = sanitizeUserId(userId);
 
-    // 1. Primary authority when provisioned: Cloud SQL PostgreSQL
+    // 1. Exclusive production authority when Cloud SQL PostgreSQL is configured
+    //    (zero silent fallback to local SQLite/JSON; SQLite/JSON remain strictly for explicit migration/recovery/tests)
     if (isCloudSqlConfigured()) {
-      const fromPg = await loadDuoFromPostgres(key);
-      if (fromPg) return fromPg;
-
-      // Non-destructive lazy migration from local SQLite / mirror if present
-      const localCandidate =
-        (await loadDuoFromSqlite(key).catch(() => null)) ??
-        (await loadIsolatedDuoMirror(key).catch(() => null)) ??
-        (await readLegacyStoreMap()
-          .then((m) => (m && key in m ? validateGutoStateSnapshot(m[key]) : null))
-          .catch(() => null));
-
-      if (localCandidate) {
-        await saveDuoToPostgresTransactional(key, localCandidate).catch(() => null);
-        return localCandidate;
-      }
-      return null;
+      return loadDuoFromPostgres(key);
     }
 
-    // 2. Local authority (isolated unit tests / offline dev): SQLite WAL
+    // 2. Local isolated authority (unit tests / offline dev without SQL_*): SQLite WAL
     const fromSql = await loadDuoFromSqlite(key);
     if (fromSql) return fromSql;
 
-    // 3. Non-destructive fallback to per-Duo directory mirror
+    // 3. Non-destructive fallback to per-Duo directory mirror (isolated dev only)
     const fromMirror = await loadIsolatedDuoMirror(key);
     if (fromMirror) return fromMirror;
 
-    // 4. Non-destructive fallback to legacy single-file store
+    // 4. Non-destructive fallback to legacy single-file store (isolated dev only)
     const legacy = await readLegacyStoreMap();
     if (!legacy || !(key in legacy)) return null;
     return validateGutoStateSnapshot(legacy[key]);
@@ -237,19 +223,16 @@ export const serverFileGutoRepository: GutoRepository = {
     }
 
     return withDuoLock(key, async () => {
+      // Exclusive production write path: Cloud SQL PostgreSQL only (zero dual-write to SQLite/JSON)
       if (isCloudSqlConfigured()) {
         const pgResult = await saveDuoToPostgresTransactional(key, validated, expectedRevision);
         if (!pgResult.ok) {
           throw new RevisionConflictError(expectedRevision ?? 0, pgResult.serverState);
         }
-
-        // Best-effort local mirrors (never fail the authoritative Cloud SQL commit)
-        await saveDuoToSqliteTransactional(key, pgResult.state).catch(() => null);
-        await writeIsolatedDuoMirror(key, pgResult.state).catch(() => null);
         return pgResult.state;
       }
 
-      // Local SQLite WAL fallback (unit tests / offline dev)
+      // Local SQLite WAL fallback (unit tests / offline dev without SQL_*)
       const existingSql = await loadDuoFromSqlite(key);
       if (!existingSql) {
         const preExisting =
@@ -277,13 +260,12 @@ export const serverFileGutoRepository: GutoRepository = {
   },
 
   async listAllUserIds(): Promise<string[]> {
-    const ids = new Set<string>();
-
+    // Exclusive production listing when Cloud SQL PostgreSQL is configured
     if (isCloudSqlConfigured()) {
-      for (const id of await listPostgresUserIds()) {
-        ids.add(id);
-      }
+      return listPostgresUserIds();
     }
+
+    const ids = new Set<string>();
 
     for (const id of await listSqliteUserIds().catch(() => [] as string[])) {
       ids.add(id);
@@ -328,10 +310,9 @@ export const serverFileGutoRepository: GutoRepository = {
 
     for (const [rawKey, rawVal] of Object.entries(legacy)) {
       const key = sanitizeUserId(rawKey);
-      const existing =
-        (isCloudSqlConfigured() ? await loadDuoFromPostgres(key) : null) ??
-        (await loadDuoFromSqlite(key).catch(() => null)) ??
-        (await loadIsolatedDuoMirror(key));
+      const existing = isCloudSqlConfigured()
+        ? await loadDuoFromPostgres(key)
+        : (await loadDuoFromSqlite(key).catch(() => null)) ?? (await loadIsolatedDuoMirror(key));
       if (existing) {
         skippedUserIds.push(key);
         continue;
@@ -343,11 +324,7 @@ export const serverFileGutoRepository: GutoRepository = {
       }
       await withDuoLock(key, async () => {
         if (isCloudSqlConfigured()) {
-          const pgRes = await saveDuoToPostgresTransactional(key, validated);
-          if (pgRes.ok) {
-            await saveDuoToSqliteTransactional(key, pgRes.state).catch(() => null);
-            await writeIsolatedDuoMirror(key, pgRes.state).catch(() => null);
-          }
+          await saveDuoToPostgresTransactional(key, validated);
           return;
         }
         const res = await saveDuoToSqliteTransactional(key, validated);

@@ -1,4 +1,4 @@
-import { relations } from 'drizzle-orm';
+import { relations, sql } from 'drizzle-orm';
 import {
   boolean,
   doublePrecision,
@@ -10,6 +10,7 @@ import {
   serial,
   text,
   timestamp,
+  vector,
 } from 'drizzle-orm/pg-core';
 
 /**
@@ -72,11 +73,16 @@ export const cognitiveEpisodes = pgTable(
     primaryKey({ columns: [table.userId, table.id] }),
     index('idx_pg_episodes_state').on(table.userId, table.assimilationState),
     index('idx_pg_episodes_date').on(table.userId, table.date),
+    index('idx_pg_episodes_fts').using(
+      'gin',
+      sql`to_tsvector('simple', coalesce(${table.rawExcerpt}, ''))`,
+    ),
   ],
 );
 
 /**
  * Evidence-backed cognitive learnings about the person (never mutating GUTO's fixed personality).
+ * Stores 768-dim Gemini embeddings in pgvector with HNSW cosine index + FTS/trigram indexes.
  */
 export const cognitiveLearnings = pgTable(
   'cognitive_learnings',
@@ -94,16 +100,28 @@ export const cognitiveLearnings = pgTable(
     validFrom: text('valid_from').notNull(),
     validUntil: text('valid_until'),
     updatedAt: text('updated_at').notNull(),
+    embedding: vector('embedding', { dimensions: 768 }),
     payloadJson: jsonb('payload_json').notNull(),
   },
   (table) => [
     primaryKey({ columns: [table.userId, table.id] }),
     index('idx_pg_learnings_status').on(table.userId, table.status),
+    index('idx_pg_learnings_domain').on(table.userId, table.domain, table.status),
+    index('idx_pg_learnings_fts').using(
+      'gin',
+      sql`to_tsvector('simple', coalesce(${table.statement}, '') || ' ' || coalesce(${table.contextCondition}, '') || ' ' || coalesce(${table.domain}, ''))`,
+    ),
+    index('idx_pg_learnings_trgm').using('gin', table.statement.op('gin_trgm_ops')),
+    index('idx_pg_learnings_embedding_hnsw').using(
+      'hnsw',
+      table.embedding.op('vector_cosine_ops'),
+    ),
   ],
 );
 
 /**
  * Bi-temporal canonical knowledge graph edges (Graphiti pattern).
+ * Stores 768-dim Gemini embeddings in pgvector with HNSW cosine index + FTS/trigram indexes.
  */
 export const cognitiveRelations = pgTable(
   'cognitive_relations',
@@ -120,12 +138,22 @@ export const cognitiveRelations = pgTable(
     validFrom: text('valid_from').notNull(),
     validUntil: text('valid_until'),
     recordedAt: text('recorded_at').notNull(),
+    embedding: vector('embedding', { dimensions: 768 }),
     payloadJson: jsonb('payload_json').notNull(),
   },
   (table) => [
     primaryKey({ columns: [table.userId, table.id] }),
     index('idx_pg_relations_subject').on(table.userId, table.subjectCanonical),
     index('idx_pg_relations_object').on(table.userId, table.objectCanonical),
+    index('idx_pg_relations_active').on(table.userId, table.validUntil),
+    index('idx_pg_relations_fts').using(
+      'gin',
+      sql`to_tsvector('simple', coalesce(${table.subject}, '') || ' ' || coalesce(${table.relation}, '') || ' ' || coalesce(${table.object}, ''))`,
+    ),
+    index('idx_pg_relations_embedding_hnsw').using(
+      'hnsw',
+      table.embedding.op('vector_cosine_ops'),
+    ),
   ],
 );
 
@@ -151,6 +179,20 @@ export const authUsers = pgTable('auth_users', {
   passwordSalt: text('password_salt').notNull(),
   passwordHash: text('password_hash').notNull(),
   createdAt: text('created_at').notNull(),
+});
+
+/**
+ * Distributed lease lock table protecting /api/guto/proactive/sweep across Cloud Run instances
+ * against concurrent or overlapping Cloud Scheduler invocations.
+ */
+export const schedulerLocks = pgTable('scheduler_locks', {
+  lockName: text('lock_name').primaryKey(),
+  ownerId: text('owner_id').notNull(),
+  acquiredAt: timestamp('acquired_at', { withTimezone: true }).notNull(),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+  lastCompletedAt: timestamp('last_completed_at', { withTimezone: true }),
+  lastStatus: text('last_status'),
+  lastTriggerSource: text('last_trigger_source'),
 });
 
 export const duplasRelations = relations(duplas, ({ many }) => ({
