@@ -1,6 +1,13 @@
 import crypto from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
+import {
+  getOrCreateFirebaseUser,
+  isCloudSqlConfigured,
+  loadAuthUsersFromPostgres,
+  saveAuthUsersToPostgres,
+} from '../src/db/guto-pg-repository.ts';
+import { verifyFirebaseBearerToken } from '../src/lib/firebase-admin.ts';
 
 export type LocalAuthRole = 'admin' | 'empresa' | 'coach' | 'aluno' | 'individual';
 
@@ -140,13 +147,35 @@ export async function verifySessionToken(token: string | undefined | null): Prom
  *   no users exist yet, creates that single Admin account automatically.
  * - Legacy demo seed is strictly opt-in via `GUTO_ALLOW_DEMO_SEED=true` for isolated dev testing only.
  */
+async function persistAuthUsers(users: LocalAuthUserRecord[]): Promise<void> {
+  if (isCloudSqlConfigured()) {
+    await saveAuthUsersToPostgres(users);
+  }
+  try {
+    await atomicWriteJson(AUTH_FILE, users);
+  } catch (err) {
+    if (!isCloudSqlConfigured()) throw err;
+  }
+}
+
 async function readAuthUsers(): Promise<LocalAuthUserRecord[]> {
+  if (isCloudSqlConfigured()) {
+    const fromPg = await loadAuthUsersFromPostgres();
+    if (fromPg.length > 0) {
+      return fromPg as LocalAuthUserRecord[];
+    }
+  }
+
   await fs.mkdir(DATA_DIR, { recursive: true });
   try {
     const raw = await fs.readFile(AUTH_FILE, 'utf8');
     const parsed = JSON.parse(raw) as unknown;
-    if (Array.isArray(parsed)) {
-      return parsed as LocalAuthUserRecord[];
+    if (Array.isArray(parsed) && parsed.length > 0) {
+      const localUsers = parsed as LocalAuthUserRecord[];
+      if (isCloudSqlConfigured()) {
+        await saveAuthUsersToPostgres(localUsers).catch(() => null);
+      }
+      return localUsers;
     }
   } catch {
     // No users persisted yet
@@ -167,7 +196,7 @@ async function readAuthUsers(): Promise<LocalAuthUserRecord[]> {
       passwordHash: hash,
       createdAt: new Date().toISOString(),
     };
-    await atomicWriteJson(AUTH_FILE, [adminUser]);
+    await persistAuthUsers([adminUser]);
     return [adminUser];
   }
 
@@ -215,7 +244,7 @@ export async function bootstrapFirstAdmin(params: {
       createdAt: new Date().toISOString(),
     };
 
-    await atomicWriteJson(AUTH_FILE, [record]);
+    await persistAuthUsers([record]);
 
     const payload: AuthSessionPayload = {
       userId: record.id,
@@ -293,7 +322,7 @@ export async function registerLocalUser(params: {
     };
 
     users.push(record);
-    await atomicWriteJson(AUTH_FILE, users);
+    await persistAuthUsers(users);
 
     const payload: AuthSessionPayload = {
       userId: record.id,
@@ -337,7 +366,31 @@ export async function resolveRequestSession(req: {
   if (authHeader && authHeader.toLowerCase().startsWith('bearer ')) {
     const bearer = authHeader.slice(7).trim();
     if (bearer) {
-      return verifySessionToken(bearer);
+      const localSession = await verifySessionToken(bearer);
+      if (localSession) return localSession;
+
+      const decodedFirebase = await verifyFirebaseBearerToken(authHeader);
+      if (decodedFirebase?.uid) {
+        const email = decodedFirebase.email?.trim().toLowerCase() ?? `${decodedFirebase.uid}@firebase.local`;
+        const name = decodedFirebase.name ?? email.split('@')[0] ?? 'Usuário';
+        if (isCloudSqlConfigured()) {
+          await getOrCreateFirebaseUser({
+            uid: decodedFirebase.uid,
+            email,
+            displayName: name,
+            linkedUserId: decodedFirebase.uid,
+          }).catch(() => null);
+        }
+        return {
+          userId: decodedFirebase.uid,
+          email,
+          name,
+          role: 'individual',
+          orgId: null,
+          linkedUserId: decodedFirebase.uid,
+          exp: (decodedFirebase.exp ? decodedFirebase.exp * 1000 : Date.now() + 3600_000),
+        };
+      }
     }
   }
   return null;

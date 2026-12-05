@@ -11,6 +11,11 @@ import { redactSensitivePii } from './guto-cognitive-engines';
 import { buildWorkoutSessionForDate } from './guto-plans';
 import { createCleanOnboardingState, getLocalIsoDate } from './guto-seed';
 import { serverFileGutoRepository } from './guto-storage';
+import {
+  isCloudSqlConfigured,
+  loadStudioDirectoryFromPostgres,
+  saveStudioDirectoryToPostgres,
+} from '../src/db/guto-pg-repository.ts';
 import type {
   AppLanguage,
   CoachAdaptationAlert,
@@ -88,6 +93,13 @@ function createDefaultStudioDirectory(): StudioDirectoryState {
 }
 
 async function readStudioDirectory(): Promise<StudioDirectoryState> {
+  if (isCloudSqlConfigured()) {
+    const fromPg = await loadStudioDirectoryFromPostgres();
+    if (fromPg && Array.isArray(fromPg.organizations) && Array.isArray(fromPg.coaches)) {
+      return fromPg;
+    }
+  }
+
   try {
     const raw = await fs.readFile(STUDIO_FILE, 'utf8');
     const parsed = JSON.parse(raw) as {
@@ -138,14 +150,22 @@ async function readStudioDirectory(): Promise<StudioDirectoryState> {
         createdAt: String(s.createdAt ?? new Date().toISOString()),
         activatedAt: typeof s.activatedAt === 'string' ? s.activatedAt : undefined,
       }));
-      return {
+      const normalized: StudioDirectoryState = {
         version: 1,
         organizations,
         coaches,
         students,
       };
+      if (isCloudSqlConfigured()) {
+        await saveStudioDirectoryToPostgres(normalized).catch(() => null);
+      }
+      return normalized;
     }
-    return createDefaultStudioDirectory();
+    const seeded = createDefaultStudioDirectory();
+    if (isCloudSqlConfigured()) {
+      await saveStudioDirectoryToPostgres(seeded).catch(() => null);
+    }
+    return seeded;
   } catch (err: unknown) {
     const code = (err as NodeJS.ErrnoException)?.code;
     if (code === 'ENOENT') {
@@ -158,10 +178,17 @@ async function readStudioDirectory(): Promise<StudioDirectoryState> {
 }
 
 async function writeStudioDirectory(dir: StudioDirectoryState): Promise<void> {
-  await fs.mkdir(DATA_DIR, { recursive: true });
-  const tempPath = `${STUDIO_FILE}.${Date.now()}.${Math.random().toString(36).slice(2, 6)}.tmp`;
-  await fs.writeFile(tempPath, JSON.stringify(dir, null, 2), 'utf8');
-  await fs.rename(tempPath, STUDIO_FILE);
+  if (isCloudSqlConfigured()) {
+    await saveStudioDirectoryToPostgres(dir);
+  }
+  try {
+    await fs.mkdir(DATA_DIR, { recursive: true });
+    const tempPath = `${STUDIO_FILE}.${Date.now()}.${Math.random().toString(36).slice(2, 6)}.tmp`;
+    await fs.writeFile(tempPath, JSON.stringify(dir, null, 2), 'utf8');
+    await fs.rename(tempPath, STUDIO_FILE);
+  } catch (err) {
+    if (!isCloudSqlConfigured()) throw err;
+  }
 }
 
 function makeInviteCode(orgName: string, existingCodes: Set<string>): string {

@@ -6,6 +6,14 @@ import {
   loadDuoFromSqlite,
   saveDuoToSqliteTransactional,
 } from './guto-sqlite';
+import {
+  isCloudSqlConfigured,
+  listPostgresUserIds,
+  loadDuoFromPostgres,
+  migrateSqliteToPostgresNonDestructive,
+  saveDuoToPostgresTransactional,
+  type SqliteToPostgresMigrationReport,
+} from '../src/db/guto-pg-repository.ts';
 import type {
   CognitiveEpisode,
   CognitiveLearning,
@@ -38,16 +46,11 @@ export interface LegacyMigrationReport {
 /**
  * Abstração de persistência autoritativa da Dupla (Server-Side Repository).
  *
- * Motor primário: SQLite relacional nativo (Node.js `node:sqlite`, WAL + transações ACID + FTS5/BM25)
- * em `.guto-data/guto.sqlite` com tabelas normalizadas PostgreSQL-compatíveis:
- *   - `duplas`, `cognitive_episodes`, `cognitive_learnings`, `cognitive_relations`, `cognitive_fts`
- *
- * Espelho isolado por Dupla em `.guto-data/duplas/<userId>/`:
- *   - `core.json`, `episodes.json`, `learnings.json`, `relations.json`
- *
- * - Lock independente por `userId` + transação SQL `BEGIN IMMEDIATE ... COMMIT`.
- * - Controle de revisão otimista (`RevisionConflictError`).
- * - Migração verificável e não-destrutiva do legado `.guto-data/dupla-store.json` e diretórios por Dupla.
+ * - Quando Cloud SQL PostgreSQL (`SQL_HOST`/`SQL_USER`/`SQL_PASSWORD`/`SQL_DB_NAME`) está ativo:
+ *   Cloud SQL PostgreSQL via Drizzle ORM é a autoridade única com transações ACID + `FOR UPDATE`.
+ * - Fallback local (testes unitários isolados / sem `SQL_*`):
+ *   SQLite relacional nativo (`node:sqlite`, WAL + transações ACID + FTS5/BM25) em `.guto-data/guto.sqlite`.
+ * - Espelho isolado por Dupla em `.guto-data/duplas/<userId>/` preservado de forma não-destrutiva.
  */
 export interface GutoRepository {
   load(userId: string): Promise<GutoState | null>;
@@ -59,6 +62,7 @@ export interface GutoRepository {
   ): Promise<GutoState>;
   listAllUserIds(): Promise<string[]>;
   migrateLegacySingleFileIfPresent(): Promise<LegacyMigrationReport>;
+  migrateLocalSqliteToPostgres(): Promise<SqliteToPostgresMigrationReport>;
 }
 
 const DATA_DIR = path.join(process.cwd(), '.guto-data');
@@ -183,15 +187,35 @@ export const serverFileGutoRepository: GutoRepository = {
   async load(userId: string): Promise<GutoState | null> {
     const key = sanitizeUserId(userId);
 
-    // 1. Primary authority: ACID relational SQLite store
+    // 1. Primary authority when provisioned: Cloud SQL PostgreSQL
+    if (isCloudSqlConfigured()) {
+      const fromPg = await loadDuoFromPostgres(key);
+      if (fromPg) return fromPg;
+
+      // Non-destructive lazy migration from local SQLite / mirror if present
+      const localCandidate =
+        (await loadDuoFromSqlite(key).catch(() => null)) ??
+        (await loadIsolatedDuoMirror(key).catch(() => null)) ??
+        (await readLegacyStoreMap()
+          .then((m) => (m && key in m ? validateGutoStateSnapshot(m[key]) : null))
+          .catch(() => null));
+
+      if (localCandidate) {
+        await saveDuoToPostgresTransactional(key, localCandidate).catch(() => null);
+        return localCandidate;
+      }
+      return null;
+    }
+
+    // 2. Local authority (isolated unit tests / offline dev): SQLite WAL
     const fromSql = await loadDuoFromSqlite(key);
     if (fromSql) return fromSql;
 
-    // 2. Non-destructive fallback to per-Duo directory mirror
+    // 3. Non-destructive fallback to per-Duo directory mirror
     const fromMirror = await loadIsolatedDuoMirror(key);
     if (fromMirror) return fromMirror;
 
-    // 3. Non-destructive fallback to legacy single-file store
+    // 4. Non-destructive fallback to legacy single-file store
     const legacy = await readLegacyStoreMap();
     if (!legacy || !(key in legacy)) return null;
     return validateGutoStateSnapshot(legacy[key]);
@@ -213,7 +237,19 @@ export const serverFileGutoRepository: GutoRepository = {
     }
 
     return withDuoLock(key, async () => {
-      // Ensure pre-existing mirror/legacy revision is respected before first SQLite write
+      if (isCloudSqlConfigured()) {
+        const pgResult = await saveDuoToPostgresTransactional(key, validated, expectedRevision);
+        if (!pgResult.ok) {
+          throw new RevisionConflictError(expectedRevision ?? 0, pgResult.serverState);
+        }
+
+        // Best-effort local mirrors (never fail the authoritative Cloud SQL commit)
+        await saveDuoToSqliteTransactional(key, pgResult.state).catch(() => null);
+        await writeIsolatedDuoMirror(key, pgResult.state).catch(() => null);
+        return pgResult.state;
+      }
+
+      // Local SQLite WAL fallback (unit tests / offline dev)
       const existingSql = await loadDuoFromSqlite(key);
       if (!existingSql) {
         const preExisting =
@@ -241,7 +277,17 @@ export const serverFileGutoRepository: GutoRepository = {
   },
 
   async listAllUserIds(): Promise<string[]> {
-    const ids = new Set<string>(await listSqliteUserIds());
+    const ids = new Set<string>();
+
+    if (isCloudSqlConfigured()) {
+      for (const id of await listPostgresUserIds()) {
+        ids.add(id);
+      }
+    }
+
+    for (const id of await listSqliteUserIds().catch(() => [] as string[])) {
+      ids.add(id);
+    }
 
     try {
       const entries = await fs.readdir(DUPLAS_DIR, { withFileTypes: true });
@@ -282,7 +328,10 @@ export const serverFileGutoRepository: GutoRepository = {
 
     for (const [rawKey, rawVal] of Object.entries(legacy)) {
       const key = sanitizeUserId(rawKey);
-      const existing = (await loadDuoFromSqlite(key)) ?? (await loadIsolatedDuoMirror(key));
+      const existing =
+        (isCloudSqlConfigured() ? await loadDuoFromPostgres(key) : null) ??
+        (await loadDuoFromSqlite(key).catch(() => null)) ??
+        (await loadIsolatedDuoMirror(key));
       if (existing) {
         skippedUserIds.push(key);
         continue;
@@ -293,6 +342,14 @@ export const serverFileGutoRepository: GutoRepository = {
         continue;
       }
       await withDuoLock(key, async () => {
+        if (isCloudSqlConfigured()) {
+          const pgRes = await saveDuoToPostgresTransactional(key, validated);
+          if (pgRes.ok) {
+            await saveDuoToSqliteTransactional(key, pgRes.state).catch(() => null);
+            await writeIsolatedDuoMirror(key, pgRes.state).catch(() => null);
+          }
+          return;
+        }
         const res = await saveDuoToSqliteTransactional(key, validated);
         if (res.ok) {
           await writeIsolatedDuoMirror(key, res.state);
@@ -308,5 +365,9 @@ export const serverFileGutoRepository: GutoRepository = {
       skippedUserIds,
       invalidUserIds,
     };
+  },
+
+  async migrateLocalSqliteToPostgres(): Promise<SqliteToPostgresMigrationReport> {
+    return migrateSqliteToPostgresNonDestructive();
   },
 };
