@@ -621,6 +621,24 @@ export function swapWorkoutExercise(
   };
 }
 
+export function getIsoWeekStart(isoDate: string): string {
+  const [y, m, d] = isoDate.split('-').map(Number);
+  if (!y || !m || !d) return isoDate;
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  const day = dt.getUTCDay(); // 0=Sun..6=Sat
+  const diffToMonday = day === 0 ? -6 : 1 - day;
+  dt.setUTCDate(dt.getUTCDate() + diffToMonday);
+  return dt.toISOString().slice(0, 10);
+}
+
+export function countWorkoutsInIsoWeek(validatedDates: string[], activeDate: string): number {
+  const weekStart = getIsoWeekStart(activeDate);
+  const uniqueInWeek = new Set(
+    validatedDates.filter((d) => typeof d === 'string' && getIsoWeekStart(d) === weekStart),
+  );
+  return uniqueInWeek.size;
+}
+
 export function finalizeWorkoutSession(
   state: GutoState,
 ): { nextState: GutoState; xpAwarded: number; alreadyValidated: boolean; blockedByProtection: boolean } {
@@ -677,6 +695,19 @@ export function finalizeWorkoutSession(
     nextState = xpResult.nextState;
     xpAwarded = xpResult.appliedDelta;
     blockedByProtection = xpResult.blockedByProtection;
+
+    const weekStart = getIsoWeekStart(state.activeDate);
+    if (countWorkoutsInIsoWeek(nextState.validatedWorkoutDates, state.activeDate) >= 4) {
+      const weeklyBonus = awardIdempotentXp(
+        nextState,
+        `weekly_challenge:${weekStart}`,
+        100,
+        state.activeDate,
+      );
+      nextState = weeklyBonus.nextState;
+      xpAwarded += weeklyBonus.appliedDelta;
+    }
+
     nextState = appendCoachAdaptationAlert(nextState, {
       date: state.activeDate,
       kind: 'workout_completed',
@@ -1885,6 +1916,15 @@ export function reconcileClientStateWithServer(
       ...res.nextState,
       validatedWorkoutDates: Array.from(new Set([...res.nextState.validatedWorkoutDates, today])),
     };
+    const weekStart = getIsoWeekStart(today);
+    if (countWorkoutsInIsoWeek(authoritative.validatedWorkoutDates, today) >= 4) {
+      authoritative = awardIdempotentXp(
+        authoritative,
+        `weekly_challenge:${weekStart}`,
+        100,
+        today,
+      ).nextState;
+    }
   }
 
   // Água adicionada hoje (no máximo 1 crédito idempotente de +5 XP por dia)
@@ -1904,6 +1944,20 @@ export function reconcileClientStateWithServer(
       authoritative,
       `meal:${today}:${meal.category}`,
       10,
+      today,
+    ).nextState;
+  }
+
+  // Compromissos recém-concluídos (crédito idempotente único de +15 XP por compromisso)
+  const serverCommitmentStatus = new Map(serverState.commitments.map((c) => [c.id, c.status]));
+  const newlyCompletedCommitments = clientState.commitments.filter(
+    (c) => c.status === 'concluido' && serverCommitmentStatus.get(c.id) !== 'concluido',
+  );
+  for (const cmt of newlyCompletedCommitments) {
+    authoritative = awardIdempotentXp(
+      authoritative,
+      `commitment:${cmt.id}`,
+      15,
       today,
     ).nextState;
   }

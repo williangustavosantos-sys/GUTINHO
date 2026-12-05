@@ -19,6 +19,7 @@ import {
 import GutoAvatar, { type AvatarMood } from './GutoAvatar';
 import { calculateEvolutionStage, detectScheduleConflicts } from '@/lib/guto-engine';
 import type { GutoState } from '@/lib/guto-types';
+import { getPhase2Copy } from '@/lib/guto-i18n';
 
 interface GutoHubViewProps {
   state: GutoState;
@@ -57,11 +58,17 @@ const subscribeNoop = () => () => {};
 
 const WRITE_ACTION_TOOLS = new Set([
   'adapt_today_workout',
+  'complete_today_workout',
+  'evaluate_exercise_progression',
   'record_temporary_context',
+  'record_operational_fact',
+  'record_relational_memory',
   'log_daily_intake',
   'set_xp_protection',
+  'resolve_commitment_status',
   'propose_commitment_change',
   'propose_official_diet_change',
+  'propose_weekly_plan_adjustment',
   'propose_permanent_memory_or_setting',
 ]);
 
@@ -90,6 +97,8 @@ export default function GutoHubView({
     () => false,
   );
 
+  const lang = state.settings.language;
+  const p2 = getPhase2Copy(lang);
   const evolution = calculateEvolutionStage(state.xpTotal);
   const conflicts = detectScheduleConflicts(state.commitments, state.activeDate);
   const pendingProposals = state.proposals.filter((p) => p.status === 'pending');
@@ -122,7 +131,7 @@ export default function GutoHubView({
     }
     const Ctor = getSpeechRecognitionCtor();
     if (!Ctor) {
-      setSpeechError('Ditado por microfone indisponível neste navegador.');
+      setSpeechError(p2.hubVoiceUnsupported);
       return;
     }
     try {
@@ -137,7 +146,13 @@ export default function GutoHubView({
         }
       };
       rec.onerror = () => {
-        setSpeechError('Não foi possível capturar áudio do microfone.');
+        setSpeechError(
+          lang === 'it-IT'
+            ? 'Impossibile acquisire audio dal microfono.'
+            : lang === 'en-US'
+              ? 'Could not capture microphone audio.'
+              : 'Não foi possível capturar áudio do microfone.',
+        );
         setIsListening(false);
       };
       rec.onend = () => setIsListening(false);
@@ -145,7 +160,13 @@ export default function GutoHubView({
       setIsListening(true);
       rec.start();
     } catch {
-      setSpeechError('Permissão de microfone indisponível neste ambiente.');
+      setSpeechError(
+        lang === 'it-IT'
+          ? 'Permesso microfono non disponibile in questo ambiente.'
+          : lang === 'en-US'
+            ? 'Microphone permission unavailable in this environment.'
+            : 'Permissão de microfone indisponível neste ambiente.',
+      );
       setIsListening(false);
     }
   };
@@ -188,7 +209,11 @@ export default function GutoHubView({
               )}
             </div>
             <p className="text-[10px] font-semibold text-slate-500 dark:text-slate-400 truncate mt-0.5">
-              Toque no GUTO · Decisões vão pro Percurso
+              {lang === 'it-IT'
+                ? 'Tocca GUTO · Le decisioni vanno nel Percorso'
+                : lang === 'en-US'
+                  ? 'Tap GUTO · Decisions are logged in Journey'
+                  : 'Toque no GUTO · Decisões vão pro Percurso'}
             </p>
           </div>
         </div>
@@ -208,7 +233,17 @@ export default function GutoHubView({
           ) : (
             <VolumeX className="w-3 h-3 text-cyan-600 dark:text-cyan-400" />
           )}
-          {state.settings.voiceEnabled ? 'VOZ ON' : 'VOZ OFF'}
+          {lang === 'it-IT'
+            ? state.settings.voiceEnabled
+              ? 'VOCE ON'
+              : 'VOCE OFF'
+            : lang === 'en-US'
+              ? state.settings.voiceEnabled
+                ? 'VOICE ON'
+                : 'VOICE OFF'
+              : state.settings.voiceEnabled
+                ? 'VOZ ON'
+                : 'VOZ OFF'}
         </button>
       </div>
 
@@ -245,7 +280,7 @@ export default function GutoHubView({
                 {msg.isProactive && (
                   <p className="inline-flex items-center gap-1 text-[9.5px] font-bold uppercase tracking-[0.14em] text-cyan-600 dark:text-cyan-400 mb-1">
                     <Sparkles className="w-3 h-3" />
-                    Iniciativa do GUTO
+                    {p2.hubProactivePrefix}
                   </p>
                 )}
 
@@ -286,7 +321,7 @@ export default function GutoHubView({
           >
             <div>
               <p className="text-[9.5px] font-bold uppercase tracking-[0.16em] text-cyan-700 dark:text-cyan-400">
-                CONFIRMAÇÃO DA DUPLA
+                {p2.hubPendingProposals}
               </p>
               <h3 className="font-display text-xs font-extrabold text-[#0D2235] dark:text-white mt-0.5">
                 {proposal.title}
@@ -305,7 +340,7 @@ export default function GutoHubView({
                 className="flex-1 guto-cyan-cta rounded-full py-1.5 px-3 inline-flex items-center justify-center gap-1 text-[11px] font-extrabold uppercase tracking-[0.08em] cursor-pointer"
               >
                 <Check className="w-3.5 h-3.5" />
-                Confirmar
+                {p2.hubConfirmBtn}
               </button>
               <button
                 type="button"
@@ -313,7 +348,7 @@ export default function GutoHubView({
                 className="flex-1 guto-cyan-outline rounded-full py-1.5 px-3 inline-flex items-center justify-center gap-1 text-[11px] font-bold text-slate-600 dark:text-slate-300 cursor-pointer"
               >
                 <X className="w-3.5 h-3.5" />
-                Não salvar
+                {p2.hubRejectBtn}
               </button>
             </div>
           </div>
@@ -323,7 +358,7 @@ export default function GutoHubView({
           <div className="flex items-start">
             <div className="rounded-[18px] px-3.5 py-2 bg-white/90 dark:bg-slate-800/90 border border-cyan-200/80 dark:border-cyan-500/25 text-xs font-medium text-cyan-800 dark:text-cyan-200 inline-flex items-center gap-2">
               <Loader2 className="w-3.5 h-3.5 animate-spin text-cyan-600" />
-              GUTO pensando com você…
+              {p2.hubThinking}
             </div>
           </div>
         )}
@@ -343,12 +378,8 @@ export default function GutoHubView({
         <button
           type="button"
           onClick={handleToggleMic}
-          title={
-            speechSupported
-              ? 'Falar por microfone'
-              : 'Ditado por voz indisponível neste navegador'
-          }
-          aria-label="Alternar microfone"
+          title={speechSupported ? p2.hubVoiceStartAria : p2.hubVoiceUnsupported}
+          aria-label={isListening ? p2.hubVoiceStopAria : p2.hubVoiceStartAria}
           className={`w-8 h-8 rounded-full flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
             isListening
               ? 'bg-rose-500 text-white'
@@ -362,7 +393,7 @@ export default function GutoHubView({
           type="text"
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
-          placeholder="Falar com Guto..."
+          placeholder={p2.hubComposerPlaceholder}
           disabled={isLoading}
           className="flex-1 bg-transparent text-xs sm:text-sm text-[#0D2235] dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none min-w-0"
         />
@@ -370,7 +401,7 @@ export default function GutoHubView({
         <button
           type="submit"
           disabled={isLoading || !draft.trim()}
-          aria-label="Enviar mensagem para o GUTO"
+          aria-label={p2.hubSendAria}
           className="w-8 h-8 rounded-full flex items-center justify-center text-cyan-600 dark:text-cyan-300 hover:bg-cyan-50 dark:hover:bg-slate-800 disabled:opacity-40 transition-colors cursor-pointer shrink-0"
         >
           {isLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}

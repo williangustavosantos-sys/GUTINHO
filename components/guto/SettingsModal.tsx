@@ -18,6 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import { validateGutoStateSnapshot } from '@/lib/guto-engine';
+import { getPhase2Copy } from '@/lib/guto-i18n';
 import GoogleDrivePanel from './GoogleDrivePanel';
 import FirestoreSyncCard from './FirestoreSyncCard';
 import type {
@@ -64,24 +65,45 @@ export default function SettingsModal({
 
   if (!open) return null;
 
+  const lang = state.settings.language;
+  const p2 = getPhase2Copy(lang);
+
   const handleEnableWebPush = async () => {
     setEnablingPush(true);
     setPushStatus(null);
     try {
       if (typeof window === 'undefined' || !('serviceWorker' in navigator) || !('PushManager' in window)) {
-        setPushStatus('Este navegador não suporta Web Push.');
+        setPushStatus(
+          lang === 'it-IT'
+            ? 'Questo browser non supporta Web Push.'
+            : lang === 'en-US'
+              ? 'This browser does not support Web Push.'
+              : 'Este navegador não suporta Web Push.',
+        );
         return;
       }
       const perm = await Notification.requestPermission();
       if (perm !== 'granted') {
-        setPushStatus('Permissão de notificação não concedida.');
+        setPushStatus(
+          lang === 'it-IT'
+            ? 'Permesso notifiche non concesso.'
+            : lang === 'en-US'
+              ? 'Notification permission denied.'
+              : 'Permissão de notificação não concedida.',
+        );
         return;
       }
       const reg = await navigator.serviceWorker.register('/sw.js');
       const keyRes = await fetch(`/api/guto/push/subscribe?userId=${encodeURIComponent(state.access.userId)}`);
       const keyData = (await keyRes.json()) as { ok?: boolean; vapidPublicKey?: string };
       if (!keyData.ok || !keyData.vapidPublicKey) {
-        setPushStatus('Chave VAPID indisponível no servidor.');
+        setPushStatus(
+          lang === 'it-IT'
+            ? 'Chiave VAPID non disponibile.'
+            : lang === 'en-US'
+              ? 'VAPID key unavailable on server.'
+              : 'Chave VAPID indisponível no servidor.',
+        );
         return;
       }
       const base64 = keyData.vapidPublicKey.replace(/-/g, '+').replace(/_/g, '/');
@@ -100,9 +122,23 @@ export default function SettingsModal({
         body: JSON.stringify({ userId: state.access.userId, subscription: sub.toJSON() }),
       });
       const saved = (await saveRes.json()) as { ok?: boolean; error?: string };
-      setPushStatus(saved.ok ? 'Notificações com app fechado ativadas.' : saved.error ?? 'Erro ao ativar.');
+      setPushStatus(
+        saved.ok
+          ? lang === 'it-IT'
+            ? 'Notifiche attivate.'
+            : lang === 'en-US'
+              ? 'Background push enabled.'
+              : 'Notificações com app fechado ativadas.'
+          : saved.error ?? 'Error',
+      );
     } catch {
-      setPushStatus('Não foi possível registrar o Web Push neste navegador.');
+      setPushStatus(
+        lang === 'it-IT'
+          ? 'Impossibile attivare Web Push.'
+          : lang === 'en-US'
+            ? 'Could not enable Web Push in this browser.'
+            : 'Não foi possível registrar o Web Push neste navegador.',
+      );
     } finally {
       setEnablingPush(false);
     }
@@ -133,23 +169,47 @@ export default function SettingsModal({
       const parsed = JSON.parse(text) as unknown;
       const validated = validateGutoStateSnapshot(parsed);
       if (!validated) {
-        setImportStatus('Arquivo JSON incompatível.');
+        setImportStatus(
+          lang === 'it-IT'
+            ? 'File JSON non compatibile.'
+            : lang === 'en-US'
+              ? 'Incompatible JSON file.'
+              : 'Arquivo JSON incompatível.',
+        );
         return;
       }
       onImportState(validated);
-      setImportStatus('Backup restaurado.');
+      setImportStatus(
+        lang === 'it-IT'
+          ? 'Backup ripristinato.'
+          : lang === 'en-US'
+            ? 'Backup restored.'
+            : 'Backup restaurado.',
+      );
     } catch {
-      setImportStatus('Erro ao ler arquivo.');
+      setImportStatus(
+        lang === 'it-IT'
+          ? 'Errore nella lettura del file.'
+          : lang === 'en-US'
+            ? 'Failed to read file.'
+            : 'Erro ao ler arquivo.',
+      );
     } finally {
       if (fileRef.current) fileRef.current.value = '';
     }
   };
 
+  const modalTabs: ReadonlyArray<{ id: 'perfil' | 'app' | 'dados'; label: string }> = [
+    { id: 'perfil', label: lang === 'it-IT' ? 'Profilo' : lang === 'en-US' ? 'Profile' : 'Perfil' },
+    { id: 'app', label: lang === 'it-IT' ? 'App & IA' : lang === 'en-US' ? 'App & AI' : 'App & IA' },
+    { id: 'dados', label: lang === 'it-IT' ? 'Dati' : lang === 'en-US' ? 'Data' : 'Dados' },
+  ];
+
   return (
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Configurações do GUTO"
+      aria-label={p2.settingsTitle}
       className="fixed inset-0 z-50 flex items-center justify-center p-3 bg-[#071426]/55 backdrop-blur-md"
     >
       <div className="guto-chamber w-full max-w-[400px] max-h-[86dvh] rounded-[28px] p-4 flex flex-col gap-3 overflow-hidden">
@@ -163,28 +223,22 @@ export default function SettingsModal({
               className="h-5 w-auto object-contain"
             />
             <span className="text-[10.5px] font-extrabold uppercase tracking-[0.14em] text-cyan-700 dark:text-cyan-400">
-              CONFIGURAÇÕES
+              {p2.settingsTitle.toUpperCase()}
             </span>
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Fechar configurações"
+            aria-label={p2.settingsCloseAria}
             className="guto-orb-btn w-8 h-8 rounded-full flex items-center justify-center text-slate-700 dark:text-slate-200 cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        {/* 3 Crisp Tabs so EVERY section fits cleanly without endless scrolling */}
+        {/* 3 Crisp Tabs */}
         <div className="shrink-0 guto-card rounded-full p-1 grid grid-cols-3 gap-1">
-          {(
-            [
-              { id: 'perfil', label: 'Perfil' },
-              { id: 'app', label: 'App & IA' },
-              { id: 'dados', label: 'Dados' },
-            ] as const
-          ).map((item) => (
+          {modalTabs.map((item) => (
             <button
               key={item.id}
               type="button"
@@ -206,34 +260,48 @@ export default function SettingsModal({
                 <div className="flex items-center justify-between gap-2">
                   <span className="inline-flex items-center gap-1 text-[10px] font-extrabold uppercase tracking-[0.12em] text-cyan-700 dark:text-cyan-400">
                     <Activity className="w-3.5 h-3.5" />
-                    CALIBRAGEM ATIVA
+                    {lang === 'it-IT'
+                      ? 'CALIBRAZIONE ATTIVA'
+                      : lang === 'en-US'
+                        ? 'ACTIVE CALIBRATION'
+                        : 'CALIBRAGEM ATIVA'}
                   </span>
                   <button
                     type="button"
                     onClick={onReplayActivation}
                     className="text-[10.5px] font-bold text-cyan-700 dark:text-cyan-300 underline cursor-pointer"
                   >
-                    Rever telas 01–06
+                    {lang === 'it-IT'
+                      ? 'Rivedi schermate 01–06'
+                      : lang === 'en-US'
+                        ? 'Review screens 01–06'
+                        : 'Rever telas 01–06'}
                   </button>
                 </div>
                 <div className="grid grid-cols-3 gap-1.5 text-center">
                   <div className="rounded-xl bg-white/85 dark:bg-slate-900/60 py-1.5 px-1">
                     <p className="font-mono text-xs font-extrabold text-[#0D2235] dark:text-white">
-                      {calibration.age}a
+                      {calibration.age}
                     </p>
-                    <p className="text-[9px] text-slate-500 uppercase">Idade</p>
+                    <p className="text-[9px] text-slate-500 uppercase">
+                      {lang === 'it-IT' ? 'Età' : lang === 'en-US' ? 'Age' : 'Idade'}
+                    </p>
                   </div>
                   <div className="rounded-xl bg-white/85 dark:bg-slate-900/60 py-1.5 px-1">
                     <p className="font-mono text-xs font-extrabold text-[#0D2235] dark:text-white">
                       {calibration.weightKg}kg
                     </p>
-                    <p className="text-[9px] text-slate-500 uppercase">Peso</p>
+                    <p className="text-[9px] text-slate-500 uppercase">
+                      {lang === 'it-IT' ? 'Peso' : lang === 'en-US' ? 'Weight' : 'Peso'}
+                    </p>
                   </div>
                   <div className="rounded-xl bg-white/85 dark:bg-slate-900/60 py-1.5 px-1">
                     <p className="font-mono text-xs font-extrabold text-[#0D2235] dark:text-white">
                       {calibration.heightCm}cm
                     </p>
-                    <p className="text-[9px] text-slate-500 uppercase">Altura</p>
+                    <p className="text-[9px] text-slate-500 uppercase">
+                      {lang === 'it-IT' ? 'Altezza' : lang === 'en-US' ? 'Height' : 'Altura'}
+                    </p>
                   </div>
                 </div>
               </div>
@@ -241,7 +309,7 @@ export default function SettingsModal({
               <div className="guto-card rounded-[20px] p-3 space-y-2.5">
                 <div className="grid grid-cols-2 gap-2">
                   <label className="text-[10.5px] font-bold text-slate-500">
-                    Seu nome
+                    {lang === 'it-IT' ? 'Il tuo nome' : lang === 'en-US' ? 'Your name' : 'Seu nome'}
                     <input
                       type="text"
                       maxLength={12}
@@ -251,23 +319,23 @@ export default function SettingsModal({
                     />
                   </label>
                   <label className="text-[10.5px] font-bold text-slate-500">
-                    Objetivo
+                    {p2.settingsObjectiveLabel}
                     <select
                       value={settings.objective}
                       onChange={(e) => updateField('objective', e.target.value as FitnessObjective)}
                       className="mt-1 w-full rounded-xl bg-white dark:bg-slate-900 border border-cyan-200 dark:border-slate-700 px-2.5 py-1.5 text-xs text-[#0D2235] dark:text-white"
                     >
-                      <option value="hipertrofia">Hipertrofia</option>
-                      <option value="recomposicao">Recomposição</option>
-                      <option value="definicao">Definição</option>
-                      <option value="performance">Performance</option>
+                      <option value="hipertrofia">{p2.objectiveLabels.hipertrofia}</option>
+                      <option value="recomposicao">{p2.objectiveLabels.recomposicao}</option>
+                      <option value="definicao">{p2.objectiveLabels.definicao}</option>
+                      <option value="performance">{p2.objectiveLabels.performance}</option>
                     </select>
                   </label>
                 </div>
 
                 <div className="grid grid-cols-2 gap-2">
                   <label className="text-[10.5px] font-bold text-slate-500">
-                    Calorias/dia
+                    {p2.settingsCaloriesLabel}
                     <input
                       type="number"
                       value={settings.dailyCalories}
@@ -278,7 +346,7 @@ export default function SettingsModal({
                     />
                   </label>
                   <label className="text-[10.5px] font-bold text-slate-500">
-                    Proteína (g)
+                    {p2.settingsProteinLabel}
                     <input
                       type="number"
                       value={settings.proteinGrams}
@@ -291,7 +359,7 @@ export default function SettingsModal({
                 </div>
 
                 <label className="block text-[10.5px] font-bold text-slate-500">
-                  Local de treino
+                  {p2.settingsEnvironmentLabel}
                   <input
                     type="text"
                     value={settings.gymEnvironment}
@@ -307,16 +375,16 @@ export default function SettingsModal({
             <>
               <div className="guto-card rounded-[20px] p-3 space-y-2">
                 <p className="text-[10px] font-extrabold uppercase tracking-[0.12em] text-cyan-700 dark:text-cyan-400">
-                  IDIOMA
+                  {p2.settingsLanguageLabel.toUpperCase()}
                 </p>
                 <div className="grid grid-cols-3 gap-1.5">
-                  {LANGUAGES.map((lang) => {
-                    const active = settings.language === lang.id;
+                  {LANGUAGES.map((langOption) => {
+                    const active = settings.language === langOption.id;
                     return (
                       <button
-                        key={lang.id}
+                        key={langOption.id}
                         type="button"
-                        onClick={() => updateField('language', lang.id)}
+                        onClick={() => updateField('language', langOption.id)}
                         className={`rounded-xl py-2 px-1 text-center cursor-pointer transition-all ${
                           active ? 'guto-dock-tile-active' : 'bg-white/85 dark:bg-slate-900/60'
                         }`}
@@ -326,7 +394,7 @@ export default function SettingsModal({
                             active ? 'text-white' : 'text-[#0D2235] dark:text-white'
                           }`}
                         >
-                          {lang.label}
+                          {langOption.label}
                         </p>
                       </button>
                     );
@@ -344,7 +412,11 @@ export default function SettingsModal({
                     }`}
                   >
                     <Volume2 className="w-3.5 h-3.5" />
-                    Voz {settings.voiceEnabled ? 'ON' : 'OFF'}
+                    {lang === 'it-IT'
+                      ? `Voce ${settings.voiceEnabled ? 'ON' : 'OFF'}`
+                      : lang === 'en-US'
+                        ? `Voice ${settings.voiceEnabled ? 'ON' : 'OFF'}`
+                        : `Voz ${settings.voiceEnabled ? 'ON' : 'OFF'}`}
                   </button>
 
                   <button
@@ -357,12 +429,12 @@ export default function SettingsModal({
                     {settings.theme === 'light' ? (
                       <>
                         <Moon className="w-3.5 h-3.5 text-cyan-600" />
-                        Escuro
+                        {lang === 'it-IT' ? 'Scuro' : lang === 'en-US' ? 'Dark' : 'Escuro'}
                       </>
                     ) : (
                       <>
                         <Sun className="w-3.5 h-3.5 text-amber-400" />
-                        Claro
+                        {lang === 'it-IT' ? 'Chiaro' : lang === 'en-US' ? 'Light' : 'Claro'}
                       </>
                     )}
                   </button>
@@ -373,7 +445,11 @@ export default function SettingsModal({
                 <div className="flex items-center justify-between gap-2">
                   <span className="inline-flex items-center gap-1 text-[10px] font-extrabold uppercase tracking-[0.12em] text-cyan-700 dark:text-cyan-400">
                     <Sparkles className="w-3.5 h-3.5" />
-                    PROATIVIDADE
+                    {lang === 'it-IT'
+                      ? 'PROATTIVITÀ'
+                      : lang === 'en-US'
+                        ? 'PROACTIVITY'
+                        : 'PROATIVIDADE'}
                   </span>
                   <button
                     type="button"
@@ -382,11 +458,19 @@ export default function SettingsModal({
                     className="guto-cyan-outline rounded-full px-3 py-1 inline-flex items-center gap-1 text-[10.5px] font-bold text-[#0D2235] dark:text-cyan-100 cursor-pointer disabled:opacity-50"
                   >
                     {isEvaluatingProactive && <Loader2 className="w-3 h-3 animate-spin" />}
-                    Avaliar agora
+                    {lang === 'it-IT'
+                      ? 'Valuta ora'
+                      : lang === 'en-US'
+                        ? 'Check now'
+                        : 'Avaliar agora'}
                   </button>
                 </div>
                 <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-snug">
-                  Sinais locais avaliados sem limite arbitrário de contatos. A IA só age quando há acontecimento real inédito.
+                  {lang === 'it-IT'
+                    ? 'GUTO valuta segnali reali e ti scrive solo quando c’è un fatto nuovo rilevante.'
+                    : lang === 'en-US'
+                      ? 'GUTO evaluates real signals and only reaches out when something genuinely matters.'
+                      : 'Sinais locais avaliados sem limite arbitrário de contatos. A IA só age quando há acontecimento real inédito.'}
                 </p>
                 <div className="pt-1 flex items-center justify-between gap-2">
                   <button
@@ -400,7 +484,11 @@ export default function SettingsModal({
                     ) : (
                       <Bell className="w-3 h-3 text-cyan-600" />
                     )}
-                    Ativar Push (app fechado)
+                    {lang === 'it-IT'
+                      ? 'Attiva Push'
+                      : lang === 'en-US'
+                        ? 'Enable Push'
+                        : 'Ativar Push (app fechado)'}
                   </button>
                   {pushStatus && (
                     <span className="text-[10px] font-semibold text-cyan-700 dark:text-cyan-300 truncate">
@@ -414,25 +502,42 @@ export default function SettingsModal({
                 <div className="flex items-center justify-between gap-2">
                   <span className="inline-flex items-center gap-1 text-[10px] font-extrabold uppercase tracking-[0.12em] text-cyan-700 dark:text-cyan-400">
                     <Building2 className="w-3.5 h-3.5" />
-                    ESTÚDIO &amp; COACH
+                    {lang === 'it-IT'
+                      ? 'STUDIO & COACH'
+                      : lang === 'en-US'
+                        ? 'STUDIO & COACH'
+                        : 'ESTÚDIO & COACH'}
                   </span>
                   <Link
                     href="/studio"
                     onClick={onClose}
                     className="guto-cyan-cta rounded-full px-3 py-1 text-[10.5px] font-extrabold"
                   >
-                    Abrir Portal
+                    {lang === 'it-IT'
+                      ? 'Apri Portale'
+                      : lang === 'en-US'
+                        ? 'Open Portal'
+                        : 'Abrir Portal'}
                   </Link>
                 </div>
                 <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-snug">
-                  Vínculo atual:{' '}
+                  {lang === 'it-IT'
+                    ? 'Collegamento attuale: '
+                    : lang === 'en-US'
+                      ? 'Current link: '
+                      : 'Vínculo atual: '}
                   <strong className="text-[#0D2235] dark:text-white">
                     {state.access.tenantName ?? 'GUTO Individual'}
                   </strong>
                   {state.access.linkedProfessionals.find((p) => p.role === 'treinador')?.name
                     ? ` · ${state.access.linkedProfessionals.find((p) => p.role === 'treinador')?.name}`
                     : ''}
-                  . Conversas privadas nunca são compartilhadas.
+                  .{' '}
+                  {lang === 'it-IT'
+                    ? 'Le conversazioni private non vengono mai condivise.'
+                    : lang === 'en-US'
+                      ? 'Private conversations are never shared.'
+                      : 'Conversas privadas nunca são compartilhadas.'}
                 </p>
               </div>
             </>
@@ -443,15 +548,18 @@ export default function SettingsModal({
               <div className="guto-card rounded-[20px] p-3 space-y-1.5">
                 <div className="flex items-center gap-1 text-[10px] font-extrabold uppercase tracking-[0.12em] text-cyan-700 dark:text-cyan-400">
                   <ShieldCheck className="w-3.5 h-3.5" />
-                  TRANSPARÊNCIA &amp; PRIVACIDADE
+                  {lang === 'it-IT'
+                    ? 'TRASPARENZA & PRIVACY'
+                    : lang === 'en-US'
+                      ? 'TRANSPARENCY & PRIVACY'
+                      : 'TRANSPARÊNCIA & PRIVACIDADE'}
                 </div>
                 <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-snug">
-                  <strong className="text-[#0D2235] dark:text-white">Real:</strong> motor
-                  determinístico, autorização em 3 níveis em código, Mifflin-St Jeor e persistência.
-                </p>
-                <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-snug">
-                  <strong className="text-[#0D2235] dark:text-white">Demonstrativo:</strong> convite
-                  GUTO-BETA, base de exercícios e tabela nutricional de substituição.
+                  {lang === 'it-IT'
+                    ? 'Motore deterministico reale, consenso a 3 livelli nel codice, Mifflin-St Jeor e persistenza PostgreSQL.'
+                    : lang === 'en-US'
+                      ? 'Real deterministic engine, code-enforced 3-level consent, Mifflin-St Jeor, and PostgreSQL persistence.'
+                      : 'Motor determinístico real, autorização em 3 níveis em código, Mifflin-St Jeor e persistência PostgreSQL.'}
                 </p>
               </div>
 
@@ -465,7 +573,7 @@ export default function SettingsModal({
                   className="guto-cyan-outline rounded-full py-2.5 px-3 inline-flex items-center justify-center gap-1.5 text-xs font-bold text-[#0D2235] dark:text-cyan-100 cursor-pointer"
                 >
                   <Download className="w-3.5 h-3.5 text-cyan-600" />
-                  Exportar
+                  {lang === 'it-IT' ? 'Esporta' : lang === 'en-US' ? 'Export' : 'Exportar'}
                 </button>
                 <button
                   type="button"
@@ -473,7 +581,7 @@ export default function SettingsModal({
                   className="guto-cyan-outline rounded-full py-2.5 px-3 inline-flex items-center justify-center gap-1.5 text-xs font-bold text-[#0D2235] dark:text-cyan-100 cursor-pointer"
                 >
                   <Upload className="w-3.5 h-3.5 text-cyan-600" />
-                  Importar
+                  {lang === 'it-IT' ? 'Importa' : lang === 'en-US' ? 'Import' : 'Importar'}
                 </button>
                 <input
                   ref={fileRef}
@@ -490,7 +598,11 @@ export default function SettingsModal({
                 className="w-full rounded-full py-2.5 px-3 inline-flex items-center justify-center gap-1.5 text-xs font-bold text-rose-700 dark:text-rose-300 bg-rose-50/80 dark:bg-rose-950/30 cursor-pointer"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
-                Restaurar estado inicial
+                {lang === 'it-IT'
+                  ? 'Ripristina stato iniziale'
+                  : lang === 'en-US'
+                    ? 'Reset initial state'
+                    : 'Restaurar estado inicial'}
               </button>
 
               {importStatus && (

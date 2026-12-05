@@ -22,6 +22,8 @@ import {
   generateDeterministicId,
   getActiveMemories,
 } from '@/lib/guto-engine';
+import { getPhase2Copy } from '@/lib/guto-i18n';
+import { getActiveOperationalFacts } from '@/lib/guto-memory';
 import {
   DEMONSTRATIVE_NUTRITION_TABLE,
   calculateFoodSubstitution,
@@ -34,13 +36,6 @@ interface DietViewProps {
   onDeleteMeal: (mealId: string) => void;
   onAddWater: (amountMl: number) => void;
 }
-
-const OBJECTIVE_LABELS: Record<GutoState['settings']['objective'], string> = {
-  hipertrofia: 'HIPERTROFIA',
-  recomposicao: 'RECOMPOSIÇÃO',
-  definicao: 'DEFINIÇÃO',
-  performance: 'PERFORMANCE',
-};
 
 function renderSlotIcon(category: MealCategory) {
   switch (category) {
@@ -63,11 +58,34 @@ export default function DietView({
   onDeleteMeal,
   onAddWater,
 }: DietViewProps) {
+  const lang = state.settings.language;
+  const p2 = getPhase2Copy(lang);
   const summary = calculateNutritionSummary(state);
   const todayMeals = state.meals.filter((m) => m.date === state.activeDate);
-  const dietNotes = getActiveMemories(state).filter(
-    (m) => m.category === 'restricao' || m.category === 'objetivo' || m.category === 'preferencia',
-  );
+
+  const legacyDietNotes = getActiveMemories(state)
+    .filter((m) => m.category === 'restricao' || m.category === 'objetivo' || m.category === 'preferencia')
+    .map((m) => ({ id: m.id, badge: m.category, content: m.content }));
+
+  const factDietNotes = getActiveOperationalFacts(state.operationalFacts, state.activeDate)
+    .filter(
+      (f) =>
+        f.factType === 'FOOD_CONSTRAINT' ||
+        f.factType === 'FOOD_EXCLUSION' ||
+        f.factType === 'GOAL',
+    )
+    .map((f) => ({
+      id: `fact-${f.id}`,
+      badge:
+        f.factType === 'FOOD_EXCLUSION'
+          ? 'exclusao'
+          : f.factType === 'FOOD_CONSTRAINT'
+            ? 'restricao'
+            : 'objetivo',
+      content: f.summary || f.canonicalKey,
+    }));
+
+  const dietNotes = [...factDietNotes, ...legacyDietNotes];
 
   const [dietSubTab, setDietSubTab] = useState<'plano' | 'troca' | 'registro'>('plano');
   const [selectedSlotCategory, setSelectedSlotCategory] = useState<MealCategory | null>(null);
@@ -92,7 +110,7 @@ export default function DietView({
     originalFoodQuery: origFood,
     originalGrams: Math.max(10, Number(origGrams) || 150),
     substituteFoodQuery: subFood,
-    lactoseRestricted: dietNotes.some((m) => m.content.toLowerCase().includes('lactose')),
+    lactoseRestricted: dietNotes.some((m) => m.content.toLowerCase().includes('lactose') || m.content.toLowerCase().includes('lattosio')),
   });
 
   const handleSubmitMeal = (e: React.FormEvent) => {
@@ -127,10 +145,10 @@ export default function DietView({
             <Flame className="w-5 h-5 text-cyan-500 shrink-0" />
             <div className="flex items-baseline gap-1 min-w-0">
               <span className="font-display font-extrabold text-xl tracking-tight text-[#0D2235] dark:text-white tabular-nums">
-                {state.settings.dailyCalories.toLocaleString('pt-BR')}
+                {state.settings.dailyCalories.toLocaleString(lang)}
               </span>
               <span className="text-[10.5px] font-semibold text-slate-500 dark:text-slate-400">
-                kcal/dia
+                {lang === 'it-IT' ? 'kcal/giorno' : lang === 'en-US' ? 'kcal/day' : 'kcal/dia'}
               </span>
             </div>
           </div>
@@ -138,13 +156,13 @@ export default function DietView({
           <div className="flex items-center gap-1.5 shrink-0">
             <span className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[9.5px] font-extrabold uppercase tracking-[0.08em] bg-cyan-50 text-cyan-700 border border-cyan-200/80 dark:bg-cyan-500/15 dark:text-cyan-200 dark:border-cyan-500/30">
               <Dumbbell className="w-3 h-3" />
-              {OBJECTIVE_LABELS[state.settings.objective]}
+              {p2.objectiveLabels[state.settings.objective].toUpperCase()}
             </span>
             <button
               type="button"
               onClick={() => setNotesSheetOpen(true)}
-              aria-label="Observações da dieta"
-              title="Observações da dieta"
+              aria-label={p2.dietObservationsTitle}
+              title={p2.dietObservationsTitle}
               className="guto-orb-btn w-7 h-7 rounded-full flex items-center justify-center text-cyan-600 dark:text-cyan-400 cursor-pointer"
             >
               <Info className="w-3.5 h-3.5" />
@@ -159,7 +177,7 @@ export default function DietView({
               {summary.proteinGrams}/{state.settings.proteinGrams}g
             </p>
             <p className="text-[9px] font-extrabold uppercase tracking-[0.12em] text-cyan-700 dark:text-cyan-400">
-              PROTEÍNA
+              {p2.dietProteinLabel.toUpperCase()}
             </p>
           </div>
           <div className="text-center px-1">
@@ -167,7 +185,7 @@ export default function DietView({
               {summary.carbsGrams}/{state.settings.carbsGrams}g
             </p>
             <p className="text-[9px] font-extrabold uppercase tracking-[0.12em] text-slate-500 dark:text-slate-400">
-              CARBO
+              {p2.dietCarbsLabel.toUpperCase()}
             </p>
           </div>
           <div className="text-center px-1">
@@ -175,7 +193,7 @@ export default function DietView({
               {summary.fatGrams}/{state.settings.fatGrams}g
             </p>
             <p className="text-[9px] font-extrabold uppercase tracking-[0.12em] text-slate-500 dark:text-slate-400">
-              GORDURA
+              {p2.dietFatLabel.toUpperCase()}
             </p>
           </div>
         </div>
@@ -183,10 +201,16 @@ export default function DietView({
         {/* Calorie Progress + Hydration Row */}
         <div className="space-y-1.5 pt-1 border-t border-slate-100 dark:border-slate-800">
           <div className="flex items-center justify-between text-[10px] font-mono text-slate-600 dark:text-slate-300 tabular-nums">
-            <span>Hoje: {summary.calories} kcal</span>
+            <span>
+              {lang === 'it-IT' ? 'Oggi' : lang === 'en-US' ? 'Today' : 'Hoje'}: {summary.calories} kcal
+            </span>
             <span>
               {summary.remainingCalories >= 0
-                ? `Restam ${summary.remainingCalories} kcal`
+                ? lang === 'it-IT'
+                  ? `Restano ${summary.remainingCalories} kcal`
+                  : lang === 'en-US'
+                    ? `${summary.remainingCalories} kcal left`
+                    : `Restam ${summary.remainingCalories} kcal`
                 : `+${Math.abs(summary.remainingCalories)} kcal`}
             </span>
           </div>
@@ -224,7 +248,7 @@ export default function DietView({
         </div>
       </div>
 
-      {/* Crisp 3-Tab Switcher (Short Labels — ZERO truncation!) */}
+      {/* Crisp 3-Tab Switcher */}
       <div className="shrink-0 grid grid-cols-3 gap-1.5">
         <button
           type="button"
@@ -236,7 +260,7 @@ export default function DietView({
           }`}
         >
           <UtensilsCrossed className="w-3.5 h-3.5 shrink-0" />
-          <span>Plano</span>
+          <span>{lang === 'it-IT' ? 'Piano' : lang === 'en-US' ? 'Plan' : 'Plano'}</span>
         </button>
 
         <button
@@ -249,7 +273,7 @@ export default function DietView({
           }`}
         >
           <ArrowLeftRight className="w-3.5 h-3.5 shrink-0" />
-          <span>Trocar</span>
+          <span>{lang === 'it-IT' ? 'Cambia' : lang === 'en-US' ? 'Swap' : 'Trocar'}</span>
         </button>
 
         <button
@@ -262,11 +286,11 @@ export default function DietView({
           }`}
         >
           <Plus className="w-3.5 h-3.5 shrink-0" />
-          <span>Registrar</span>
+          <span>{lang === 'it-IT' ? 'Registra' : lang === 'en-US' ? 'Log' : 'Registrar'}</span>
         </button>
       </div>
 
-      {/* Tab 1: All 4 Prescribed Meal Slots Visible Simultaneously! */}
+      {/* Tab 1: Prescribed Meal Slots */}
       {dietSubTab === 'plano' && (
         <div className="flex-1 min-h-0 flex flex-col gap-1.5 overflow-y-auto pr-0.5">
           {state.dietPlan.slots.map((slot) => {
@@ -291,7 +315,7 @@ export default function DietView({
                   <div className="min-w-0">
                     <div className="flex items-center gap-1.5">
                       <p className="font-display text-xs font-extrabold tracking-wide text-[#0D2235] dark:text-white truncate">
-                        {slot.label}
+                        {p2.dietCategories[slot.category] ?? slot.label}
                       </p>
                       {loggedItems.length > 0 && (
                         <span className="w-2 h-2 rounded-full bg-cyan-500 shrink-0" />
@@ -320,17 +344,17 @@ export default function DietView({
         <div className="flex-1 min-h-0 guto-card rounded-[20px] p-3.5 flex flex-col justify-between gap-2.5 overflow-y-auto">
           <div>
             <p className="text-[10.5px] font-extrabold uppercase tracking-[0.12em] text-cyan-700 dark:text-cyan-300">
-              Equivalência pontual (sem alterar plano oficial)
+              {p2.dietSubTitle}
             </p>
             <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-              Tabela nutricional demonstrativa do GUTO.
+              {p2.dietSubApplyHint}
             </p>
           </div>
 
           <div className="space-y-2">
             <div className="grid grid-cols-3 gap-2">
               <label className="col-span-2 text-[10px] font-bold uppercase text-slate-500">
-                No plano
+                {p2.dietSubOriginalLabel}
                 <select
                   value={origFood}
                   onChange={(e) => setOrigFood(e.target.value)}
@@ -344,7 +368,7 @@ export default function DietView({
                 </select>
               </label>
               <label className="text-[10px] font-bold uppercase text-slate-500">
-                Gramas
+                {p2.dietSubGramsLabel}
                 <input
                   type="number"
                   min={10}
@@ -356,7 +380,7 @@ export default function DietView({
             </div>
 
             <label className="block text-[10px] font-bold uppercase text-slate-500">
-              O que você tem agora
+              {p2.dietSubTargetLabel}
               <select
                 value={subFood}
                 onChange={(e) => setSubFood(e.target.value)}
@@ -380,7 +404,7 @@ export default function DietView({
                 </span>
               </p>
               <p className="font-mono text-[10.5px] text-slate-600 dark:text-slate-300 mt-1 tabular-nums">
-                Por {subPreview.matchedBy}: {subPreview.substitute.calories} kcal ·{' '}
+                {subPreview.substitute.calories} kcal ·{' '}
                 {subPreview.substitute.carbsGrams}g C · {subPreview.substitute.proteinGrams}g P
               </p>
             </div>
@@ -395,13 +419,13 @@ export default function DietView({
           className="flex-1 min-h-0 guto-card rounded-[20px] p-3.5 flex flex-col justify-between gap-2 overflow-y-auto"
         >
           <p className="text-[10.5px] font-extrabold uppercase tracking-[0.12em] text-cyan-700 dark:text-cyan-300">
-            Registrar consumo real de hoje
+            {p2.dietQuickLogTitle}
           </p>
 
           <div className="space-y-2">
             <input
               type="text"
-              placeholder="Ex: Polenta (275g), frango (160g)"
+              placeholder={p2.dietQuickLogPlaceholder}
               value={name}
               onChange={(e) => setName(e.target.value)}
               required
@@ -416,7 +440,7 @@ export default function DietView({
               >
                 {state.dietPlan.slots.map((g) => (
                   <option key={g.category} value={g.category}>
-                    {g.label}
+                    {p2.dietCategories[g.category] ?? g.label}
                   </option>
                 ))}
               </select>
@@ -424,7 +448,7 @@ export default function DietView({
                 type="time"
                 value={time}
                 onChange={(e) => setTime(e.target.value)}
-                aria-label="Horário da refeição"
+                aria-label="Meal time"
                 className="rounded-xl bg-white dark:bg-slate-900 border border-cyan-200 dark:border-slate-700 px-2.5 py-2 font-mono text-xs text-[#0D2235] dark:text-white"
               />
             </div>
@@ -441,7 +465,7 @@ export default function DietView({
                 />
               </label>
               <label className="text-[9.5px] font-bold uppercase text-slate-500">
-                Prot
+                {p2.dietProteinLabel.slice(0, 4)}
                 <input
                   type="number"
                   min={0}
@@ -451,7 +475,7 @@ export default function DietView({
                 />
               </label>
               <label className="text-[9.5px] font-bold uppercase text-slate-500">
-                Carbo
+                {p2.dietCarbsLabel.slice(0, 5)}
                 <input
                   type="number"
                   min={0}
@@ -461,7 +485,7 @@ export default function DietView({
                 />
               </label>
               <label className="text-[9.5px] font-bold uppercase text-slate-500">
-                Gord
+                {p2.dietFatLabel.slice(0, 4)}
                 <input
                   type="number"
                   min={0}
@@ -477,7 +501,7 @@ export default function DietView({
             type="submit"
             className="w-full guto-cyan-cta py-2.5 rounded-full text-xs font-extrabold uppercase tracking-[0.12em] cursor-pointer"
           >
-            Salvar consumo (+15 XP)
+            {p2.dietQuickLogBtn}
           </button>
         </form>
       )}
@@ -492,17 +516,17 @@ export default function DietView({
               </div>
               <div className="min-w-0">
                 <h2 className="font-display text-sm font-extrabold text-[#0D2235] dark:text-white truncate">
-                  {selectedSlot.label}
+                  {p2.dietCategories[selectedSlot.category] ?? selectedSlot.label}
                 </h2>
                 <p className="text-[10px] font-mono text-cyan-700 dark:text-cyan-400">
-                  Horário sugerido {selectedSlot.targetTime}
+                  {selectedSlot.targetTime}
                 </p>
               </div>
             </div>
             <button
               type="button"
               onClick={() => setSelectedSlotCategory(null)}
-              aria-label="Fechar detalhes da refeição"
+              aria-label="Close"
               className="guto-orb-btn w-8 h-8 rounded-full flex items-center justify-center text-slate-600 dark:text-slate-200 cursor-pointer"
             >
               <X className="w-4 h-4" />
@@ -511,7 +535,7 @@ export default function DietView({
 
           <div className="flex-1 min-h-0 overflow-y-auto space-y-2 pr-0.5">
             <p className="text-[10px] font-extrabold uppercase tracking-[0.14em] text-cyan-700 dark:text-cyan-400">
-              Plano oficial ({selectedSlot.items.length} itens)
+              {p2.dietOfficialPlanTitle} ({selectedSlot.items.length})
             </p>
             {selectedSlot.items.map((item) => (
               <div
@@ -528,7 +552,7 @@ export default function DietView({
             {todayMeals.filter((m) => m.category === selectedSlot.category).length > 0 && (
               <div className="pt-2 space-y-1.5 border-t border-slate-200/70 dark:border-slate-800">
                 <p className="text-[10px] font-extrabold uppercase tracking-[0.14em] text-slate-500">
-                  Registrado hoje
+                  {p2.dietTodayLogTitle}
                 </p>
                 {todayMeals
                   .filter((m) => m.category === selectedSlot.category)
@@ -548,7 +572,7 @@ export default function DietView({
                       <button
                         type="button"
                         onClick={() => onDeleteMeal(meal.id)}
-                        aria-label={`Remover ${meal.name}`}
+                        aria-label={`Remove ${meal.name}`}
                         className="text-slate-400 hover:text-rose-600 p-1 cursor-pointer shrink-0"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
@@ -569,7 +593,7 @@ export default function DietView({
               }}
               className="flex-1 guto-cyan-cta rounded-full py-2.5 text-xs font-extrabold uppercase tracking-[0.12em] cursor-pointer"
             >
-              Registrar aqui
+              {p2.dietLogMealBtn}
             </button>
           </div>
         </div>
@@ -580,12 +604,12 @@ export default function DietView({
         <div className="absolute inset-0 z-20 rounded-[20px] bg-[#f4f9fd]/98 dark:bg-[#09172b]/98 backdrop-blur-xl p-4 flex flex-col gap-3 overflow-hidden border border-cyan-200/80 dark:border-cyan-500/30">
           <div className="flex items-center justify-between">
             <h2 className="font-display text-sm font-extrabold uppercase tracking-[0.1em] text-[#0D2235] dark:text-white">
-              Observações da Dieta
+              {p2.dietObservationsTitle}
             </h2>
             <button
               type="button"
               onClick={() => setNotesSheetOpen(false)}
-              aria-label="Fechar observações"
+              aria-label="Close"
               className="guto-orb-btn w-8 h-8 rounded-full flex items-center justify-center text-slate-600 dark:text-slate-200 cursor-pointer"
             >
               <X className="w-4 h-4" />
@@ -593,20 +617,24 @@ export default function DietView({
           </div>
           <div className="flex-1 min-h-0 overflow-y-auto space-y-2">
             <p className="text-[11px] font-semibold text-cyan-700 dark:text-cyan-300">
-              {state.dietPlan.sourceLabel} · Hidratação alvo:{' '}
-              {(state.settings.waterMl / 1000).toFixed(1)}L/dia.
+              {state.dietPlan.sourceLabel} · {p2.dietWaterGoalPrefix}{' '}
+              {(state.settings.waterMl / 1000).toFixed(1)}L/d
             </p>
-            {dietNotes.map((mem) => (
-              <div
-                key={mem.id}
-                className="guto-card rounded-xl px-3 py-2 text-xs text-slate-700 dark:text-slate-200"
-              >
-                <span className="font-extrabold uppercase text-[10px] tracking-wider text-cyan-700 dark:text-cyan-400 mr-1.5">
-                  {mem.category}:
-                </span>
-                {mem.content}
-              </div>
-            ))}
+            {dietNotes.length === 0 ? (
+              <p className="text-xs text-slate-500">{p2.dietNoObservations}</p>
+            ) : (
+              dietNotes.map((mem) => (
+                <div
+                  key={mem.id}
+                  className="guto-card rounded-xl px-3 py-2 text-xs text-slate-700 dark:text-slate-200"
+                >
+                  <span className="font-extrabold uppercase text-[10px] tracking-wider text-cyan-700 dark:text-cyan-400 mr-1.5">
+                    {mem.badge}:
+                  </span>
+                  {mem.content}
+                </div>
+              ))
+            )}
           </div>
         </div>
       )}

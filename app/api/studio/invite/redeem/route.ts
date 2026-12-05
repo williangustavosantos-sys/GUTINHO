@@ -1,4 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
+import {
+  buildSessionCookieOptions,
+  SESSION_COOKIE_NAME,
+  signSessionToken,
+} from '@/lib/guto-auth';
 import { redeemInviteCode } from '@/lib/guto-studio';
 import type { AppLanguage } from '@/lib/guto-types';
 
@@ -22,13 +27,29 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: false, error: result.error }, { status: 404 });
     }
 
-    return NextResponse.json({
+    const userId = result.state.access.userId;
+    const role = result.isStudio ? 'aluno' : 'individual';
+    const sessionToken = await signSessionToken({
+      userId,
+      email: (email || result.state.activation.inviteEmail || `${userId}@guto.local`)
+        .trim()
+        .toLowerCase(),
+      name: result.state.settings.userName || 'Dupla GUTO',
+      role,
+      orgId: result.state.access.tenantId ?? null,
+      linkedUserId: userId,
+      exp: Date.now() + 7 * 24 * 60 * 60 * 1000,
+    });
+
+    const res = NextResponse.json({
       ok: true,
       state: result.state,
       organizationName: result.organizationName,
       coachName: result.coachName,
       isStudio: result.isStudio,
     });
+    res.cookies.set(SESSION_COOKIE_NAME, sessionToken, buildSessionCookieOptions());
+    return res;
   } catch (err) {
     return NextResponse.json(
       { ok: false, error: err instanceof Error ? err.message : 'Erro ao validar convite.' },

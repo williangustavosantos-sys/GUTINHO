@@ -222,8 +222,9 @@ function HolographicBodyScan({ sex }: { sex: BiologicalSex }) {
           fill="none"
           stroke="#ecfeff"
           strokeWidth="1.2"
-          animate={{ r: [5.5, 9.5, 5.5], opacity: [0.85, 0.2, 0.85] }}
+          animate={{ scale: [0.85, 1.45, 0.85], opacity: [0.85, 0.2, 0.85] }}
           transition={{ duration: 2.4, repeat: Infinity, ease: 'easeInOut' }}
+          style={{ transformOrigin: '60px 66px' }}
         />
 
         {/* Volumetric laser scan sweep with soft trail */}

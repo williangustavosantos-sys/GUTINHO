@@ -10,6 +10,8 @@ import {
   Clock,
   Dumbbell,
   Flame,
+  MessageCircle,
+  Moon,
   Pause,
   Play,
   RotateCcw,
@@ -21,12 +23,14 @@ import {
   X,
 } from 'lucide-react';
 import { calculateWorkoutSummary, getActiveMemories } from '@/lib/guto-engine';
+import { getPhase2Copy } from '@/lib/guto-i18n';
+import { getActiveOperationalFacts } from '@/lib/guto-memory';
 import { findCompatibleExerciseAlternatives } from '@/lib/guto-training-kb';
-import type { GutoState, WorkoutSession } from '@/lib/guto-types';
+import type { AppTab, GutoState, WorkoutSession } from '@/lib/guto-types';
 
 interface MissionViewProps {
   state: GutoState;
-  onUpdateWorkout: (nextWorkout: WorkoutSession, xpDelta?: number) => void;
+  onUpdateWorkout: (nextWorkout: WorkoutSession) => void;
   onAdaptMinutes: (minutes: number) => void;
   onSwapExercise: (
     targetExerciseName: string,
@@ -35,17 +39,10 @@ interface MissionViewProps {
   ) => void;
   onResetAdaptation: () => void;
   onFinalizeWorkout: () => void;
+  onNavigate?: (tab: AppTab) => void;
 }
 
-const OBJECTIVE_SHORT: Record<GutoState['workout']['objective'], string> = {
-  hipertrofia: 'FORÇA · HIPERTROFIA',
-  recomposicao: 'FORÇA · RECOMPOSIÇÃO',
-  definicao: 'METABÓLICO · DEFINIÇÃO',
-  performance: 'POTÊNCIA · PERFORMANCE',
-};
-
-function formatBadgeDate(iso: string): string {
-  const months = ['JAN', 'FEV', 'MAR', 'ABR', 'MAI', 'JUN', 'JUL', 'AGO', 'SET', 'OUT', 'NOV', 'DEZ'];
+function formatBadgeDate(iso: string, months: readonly string[]): string {
   const [, m, d] = iso.split('-');
   const idx = Math.max(0, Math.min(11, Number(m) - 1));
   return d && m ? `${d} ${months[idx]}` : iso;
@@ -58,12 +55,23 @@ export default function MissionView({
   onSwapExercise,
   onResetAdaptation,
   onFinalizeWorkout,
+  onNavigate,
 }: MissionViewProps) {
   const { workout } = state;
+  const lang = state.settings.language;
+  const p2 = getPhase2Copy(lang);
   const summary = calculateWorkoutSummary(workout);
   const isAlreadyValidated = state.validatedWorkoutDates.includes(state.activeDate);
-  const activeLimitations = getActiveMemories(state, { category: 'limitacao' }).map(
-    (m) => m.content,
+  const isRestDay = workout.status === 'descanso' || workout.exercises.length === 0;
+  const activeLimitations = Array.from(
+    new Set([
+      ...getActiveMemories(state, { category: 'limitacao', includeNeedsFollowUp: true }).map(
+        (m) => m.content,
+      ),
+      ...getActiveOperationalFacts(state.operationalFacts, state.activeDate, {
+        factType: 'PHYSICAL_CONSTRAINT',
+      }).map((f) => f.summary || f.canonicalKey),
+    ]),
   );
   const estimatedKcal = Math.max(120, Math.round(workout.durationMin * 6.8));
 
@@ -112,7 +120,7 @@ export default function MissionView({
   };
 
   const handleToggleSet = (exerciseId: string, setId: string) => {
-    let gainedXp = 0;
+    let justCompleted = false;
     let restSec = 0;
     const nextExercises = workout.exercises.map((ex) => {
       if (ex.id !== exerciseId) return ex;
@@ -122,22 +130,19 @@ export default function MissionView({
         sets: ex.sets.map((s) => {
           if (s.id !== setId) return s;
           const nextCompleted = !s.completed;
-          if (nextCompleted) gainedXp = 5;
+          if (nextCompleted) justCompleted = true;
           return { ...s, completed: nextCompleted };
         }),
       };
     });
 
-    onUpdateWorkout(
-      {
-        ...workout,
-        status: workout.status === 'pendente' ? 'em_andamento' : workout.status,
-        activeExerciseId: exerciseId,
-        exercises: nextExercises,
-      },
-      gainedXp,
-    );
-    if (gainedXp > 0 && restSec > 0) {
+    onUpdateWorkout({
+      ...workout,
+      status: workout.status === 'pendente' ? 'em_andamento' : workout.status,
+      activeExerciseId: exerciseId,
+      exercises: nextExercises,
+    });
+    if (justCompleted && restSec > 0) {
       setRestSecondsLeft(restSec);
     }
   };
@@ -167,25 +172,106 @@ export default function MissionView({
     e.preventDefault();
     const parsed = Number(minutesInput);
     if (!Number.isFinite(parsed) || parsed < 15 || parsed > 120) {
-      setFeedback('Informe entre 15 e 120 minutos.');
+      setFeedback(
+        lang === 'it-IT'
+          ? 'Inserisci tra 15 e 120 minuti.'
+          : lang === 'en-US'
+            ? 'Enter between 15 and 120 minutes.'
+            : 'Informe entre 15 e 120 minutos.',
+      );
       return;
     }
     onAdaptMinutes(parsed);
     setTimeSheetOpen(false);
-    setFeedback(`Sessão ajustada para ${Math.round(parsed)} min (base preservada).`);
+    setFeedback(
+      lang === 'it-IT'
+        ? `Sessione adattata a ${Math.round(parsed)} min (piano base preservato).`
+        : lang === 'en-US'
+          ? `Session adapted to ${Math.round(parsed)} min (base plan preserved).`
+          : `Sessão ajustada para ${Math.round(parsed)} min (base preservada).`,
+    );
   };
 
   const handleFinalize = () => {
-    if (!confirmCompleted) return;
+    if (!confirmCompleted || isRestDay) return;
     onFinalizeWorkout();
     setFeedback(
       state.xpProtection.active
-        ? 'Treino concluído (XP protegido).'
+        ? lang === 'it-IT'
+          ? 'Sessione completata (XP protetto).'
+          : lang === 'en-US'
+            ? 'Workout completed (XP protected).'
+            : 'Treino concluído (XP protegido).'
         : isAlreadyValidated
-          ? 'Treino de hoje já validado.'
-          : 'Treino validado! +80 XP na reserva da Dupla.',
+          ? lang === 'it-IT'
+            ? 'Sessione di oggi già validata.'
+            : lang === 'en-US'
+              ? 'Today’s workout already validated.'
+              : 'Treino de hoje já validado.'
+          : lang === 'it-IT'
+            ? 'Sessione validata! +80 XP nella riserva della Coppia.'
+            : lang === 'en-US'
+              ? 'Workout validated! +80 XP added to Duo reserve.'
+              : 'Treino validado! +80 XP na reserva da Dupla.',
     );
   };
+
+  if (isRestDay) {
+    return (
+      <div className="flex-1 min-h-0 flex flex-col justify-between gap-3 overflow-hidden">
+        <div className="shrink-0 guto-card rounded-[20px] p-3 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-10 h-10 rounded-full bg-white/95 dark:bg-slate-900 border-2 border-cyan-300/90 dark:border-cyan-400/50 flex items-center justify-center shrink-0">
+              <Moon className="w-5 h-5 text-cyan-500" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-[9.5px] font-extrabold uppercase tracking-[0.14em] text-cyan-600 dark:text-cyan-400">
+                {p2.missionRestEyebrow}
+              </p>
+              <h1 className="font-display text-base font-extrabold tracking-tight text-[#0D2235] dark:text-white leading-none mt-0.5">
+                {p2.missionRestTitle}
+              </h1>
+            </div>
+          </div>
+          <div className="shrink-0 inline-flex items-center gap-1 rounded-full bg-white/90 dark:bg-slate-800/90 border border-cyan-200/80 dark:border-cyan-500/30 px-2.5 py-1 text-[10px] font-mono font-extrabold text-[#0D2235] dark:text-cyan-100">
+            <Calendar className="w-3 h-3 text-cyan-500" />
+            <span>{formatBadgeDate(workout.date, p2.monthsUpper)}</span>
+          </div>
+        </div>
+
+        <div className="flex-1 min-h-0 guto-card rounded-[22px] p-5 flex flex-col items-center justify-center text-center gap-3">
+          <div className="w-14 h-14 rounded-full bg-cyan-50/90 dark:bg-cyan-500/15 border-2 border-cyan-200/90 dark:border-cyan-500/35 flex items-center justify-center">
+            <Moon className="w-7 h-7 text-cyan-500" />
+          </div>
+          <h2 className="font-display text-lg font-extrabold text-[#0D2235] dark:text-white">
+            {workout.title || p2.missionRestTitle}
+          </h2>
+          <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300 max-w-xs">
+            {p2.missionRestBody}
+          </p>
+          <p className="text-[11px] font-medium text-cyan-700 dark:text-cyan-300 max-w-xs">
+            {p2.missionRestTip}
+          </p>
+          {activeLimitations.length > 0 && (
+            <div className="mt-1 rounded-xl bg-amber-50/90 dark:bg-amber-950/35 border border-amber-200/80 dark:border-amber-500/30 px-3 py-1.5 text-[10.5px] font-semibold text-amber-900 dark:text-amber-200">
+              {p2.missionSafetyActive} {activeLimitations[0]}
+            </div>
+          )}
+        </div>
+
+        {onNavigate && (
+          <button
+            type="button"
+            onClick={() => onNavigate('guto')}
+            className="shrink-0 w-full guto-cyan-cta rounded-full py-3 px-4 inline-flex items-center justify-center gap-2 text-xs font-extrabold uppercase tracking-[0.12em] cursor-pointer"
+          >
+            <MessageCircle className="w-4 h-4" />
+            {p2.missionRestAskGutoBtn}
+          </button>
+        )}
+      </div>
+    );
+  }
 
   return (
     <div className="flex-1 min-h-0 flex flex-col gap-2 overflow-hidden relative">
@@ -198,19 +284,25 @@ export default function MissionView({
             </div>
             <div className="min-w-0">
               <h1 className="font-display text-base font-extrabold tracking-tight text-[#0D2235] dark:text-white leading-none">
-                TREINO DO DIA
+                {p2.missionEyebrow}
               </h1>
               <p className="text-[9.5px] font-bold uppercase tracking-[0.1em] text-slate-500 dark:text-slate-400 truncate mt-1">
-                {OBJECTIVE_SHORT[workout.objective]}
+                {p2.objectiveLabels[workout.objective].toUpperCase()}
               </p>
             </div>
           </div>
 
           <div className="shrink-0 inline-flex items-center gap-1 rounded-full bg-white/90 dark:bg-slate-800/90 border border-cyan-200/80 dark:border-cyan-500/30 px-2.5 py-1 text-[10px] font-mono font-extrabold text-[#0D2235] dark:text-cyan-100">
             <Calendar className="w-3 h-3 text-cyan-500" />
-            <span>{formatBadgeDate(workout.date)}</span>
+            <span>{formatBadgeDate(workout.date, p2.monthsUpper)}</span>
           </div>
         </div>
+
+        {activeLimitations.length > 0 && (
+          <div className="rounded-xl bg-amber-50/90 dark:bg-amber-950/35 border border-amber-200/80 dark:border-amber-500/30 px-2.5 py-1 text-[10px] font-semibold text-amber-900 dark:text-amber-200 truncate">
+            {p2.missionSafetyActive} {activeLimitations[0]}
+          </div>
+        )}
 
         {/* Crisp 3-Metric Strip */}
         <div className="grid grid-cols-3 gap-1.5">
@@ -223,7 +315,7 @@ export default function MissionView({
           <div className="rounded-xl bg-white/85 dark:bg-slate-900/65 border border-cyan-200/60 dark:border-cyan-500/20 py-1.5 px-1 flex items-center justify-center gap-1">
             <Dumbbell className="w-3.5 h-3.5 text-cyan-500 shrink-0" />
             <span className="font-mono text-[11px] font-extrabold text-[#0D2235] dark:text-white tabular-nums">
-              {workout.exercises.length} exerc.
+              {workout.exercises.length} {lang === 'it-IT' ? 'es.' : lang === 'en-US' ? 'ex.' : 'exerc.'}
             </span>
           </div>
           <div className="rounded-xl bg-white/85 dark:bg-slate-900/65 border border-cyan-200/60 dark:border-cyan-500/20 py-1.5 px-1 flex items-center justify-center gap-1">
@@ -244,12 +336,12 @@ export default function MissionView({
             {sessionActive ? (
               <>
                 <Pause className="w-3.5 h-3.5" />
-                SESSÃO ATIVA
+                {p2.missionFocusActiveBtn}
               </>
             ) : (
               <>
                 <Play className="w-3.5 h-3.5 fill-current" />
-                INICIAR TREINO
+                {p2.missionStartBtn}
               </>
             )}
           </button>
@@ -260,14 +352,14 @@ export default function MissionView({
             className="shrink-0 guto-cyan-outline rounded-full py-2.5 px-3 inline-flex items-center gap-1 text-[10.5px] font-extrabold text-[#0D2235] dark:text-cyan-100 cursor-pointer"
           >
             <SlidersHorizontal className="w-3.5 h-3.5 text-cyan-600" />
-            Tempo
+            {lang === 'it-IT' ? 'Tempo' : lang === 'en-US' ? 'Time' : 'Tempo'}
           </button>
 
           {restSecondsLeft > 0 && (
             <button
               type="button"
               onClick={() => setRestSecondsLeft(0)}
-              title="Toque para pular descanso"
+              title={p2.missionStopTimerBtn}
               className="shrink-0 rounded-full bg-cyan-50 dark:bg-cyan-950/60 border border-cyan-300 px-2.5 py-2 inline-flex items-center gap-1 font-mono text-[10.5px] font-extrabold text-cyan-800 dark:text-cyan-200 tabular-nums cursor-pointer"
             >
               <Timer className="w-3 h-3 text-cyan-500" />
@@ -281,11 +373,19 @@ export default function MissionView({
           <div className="flex items-center justify-between text-[9.5px] font-bold uppercase tracking-[0.12em] text-slate-500 dark:text-slate-400">
             <span>
               {workout.adaptedForMinutes
-                ? `ADAPTADO SÓ HOJE (${workout.adaptedForMinutes} MIN)`
-                : 'PROGRESSO DA SESSÃO'}
+                ? lang === 'it-IT'
+                  ? `ADATTATO OGGI (${workout.adaptedForMinutes} MIN)`
+                  : lang === 'en-US'
+                    ? `ADAPTED TODAY (${workout.adaptedForMinutes} MIN)`
+                    : `ADAPTADO SÓ HOJE (${workout.adaptedForMinutes} MIN)`
+                : lang === 'it-IT'
+                  ? 'AVANZAMENTO SESSIONE'
+                  : lang === 'en-US'
+                    ? 'SESSION PROGRESS'
+                    : 'PROGRESSO DA SESSÃO'}
             </span>
             <span className="font-mono tabular-nums text-cyan-700 dark:text-cyan-300">
-              {summary.completedSets}/{summary.totalSets} séries · {summary.completionPct}%
+              {summary.completedSets}/{summary.totalSets} {p2.missionSetsLabel.toLowerCase()} · {summary.completionPct}%
             </span>
           </div>
           <div className="h-2 w-full rounded-full guto-xp-track overflow-hidden">
@@ -303,14 +403,22 @@ export default function MissionView({
         </div>
       )}
 
-      {/* Compact Interactive Exercises List — ALL 4 fit on screen at once! */}
+      {/* Compact Interactive Exercises List */}
       <div className="flex-1 min-h-0 flex flex-col gap-1.5 overflow-y-auto pr-0.5">
         <div className="flex items-center justify-between px-1 shrink-0">
           <span className="text-[10px] font-extrabold uppercase tracking-[0.14em] text-[#0D2235] dark:text-slate-200">
-            EXERCÍCIOS ({workout.exercises.length})
+            {lang === 'it-IT'
+              ? `ESERCIZI (${workout.exercises.length})`
+              : lang === 'en-US'
+                ? `EXERCISES (${workout.exercises.length})`
+                : `EXERCÍCIOS (${workout.exercises.length})`}
           </span>
           <span className="text-[10px] font-semibold text-cyan-700 dark:text-cyan-400">
-            Toque para séries ou trocar
+            {lang === 'it-IT'
+              ? 'Tocca per serie o cambio'
+              : lang === 'en-US'
+                ? 'Tap for sets or swap'
+                : 'Toque para séries ou trocar'}
           </span>
         </div>
 
@@ -368,7 +476,7 @@ export default function MissionView({
             className="w-4 h-4 rounded accent-cyan-500 cursor-pointer"
           />
           <span className="text-[11px] font-bold text-[#0D2235] dark:text-slate-200">
-            Concluí
+            {lang === 'it-IT' ? 'Fatto' : lang === 'en-US' ? 'Done' : 'Concluí'}
           </span>
         </label>
 
@@ -385,17 +493,21 @@ export default function MissionView({
           {isAlreadyValidated ? (
             <>
               <CheckCircle2 className="w-3.5 h-3.5" />
-              VALIDADO HOJE
+              {p2.missionFinishedBadge}
             </>
           ) : state.xpProtection.active ? (
             <>
               <Shield className="w-3.5 h-3.5" />
-              FINALIZAR · XP PROTEGIDO
+              {lang === 'it-IT'
+                ? 'COMPLETA · XP PROTETTO'
+                : lang === 'en-US'
+                  ? 'FINISH · XP PROTECTED'
+                  : 'FINALIZAR · XP PROTEGIDO'}
             </>
           ) : (
             <>
               <Trophy className="w-3.5 h-3.5" />
-              FINALIZAR (+80 XP)
+              {p2.missionFinishBtn}
             </>
           )}
         </button>
@@ -407,14 +519,14 @@ export default function MissionView({
           <div className="shrink-0 flex items-start justify-between gap-2">
             <div className="min-w-0">
               <p className="text-[9.5px] font-extrabold uppercase tracking-[0.16em] text-cyan-600 dark:text-cyan-400">
-                {focusedExercise.muscleGroup} · {focusedExercise.equipment ?? 'livre'}
+                {focusedExercise.muscleGroup} · {focusedExercise.equipment ?? 'free'}
               </p>
               <h2 className="font-display text-base font-extrabold text-[#0D2235] dark:text-white leading-tight truncate">
                 {focusedExercise.name}
               </h2>
               {focusedExercise.adaptedFromName && (
                 <p className="text-[10px] text-cyan-700 dark:text-cyan-300 mt-0.5">
-                  No lugar de {focusedExercise.adaptedFromName} hoje
+                  {p2.missionAdaptedFromPrefix} {focusedExercise.adaptedFromName}
                 </p>
               )}
             </div>
@@ -424,7 +536,7 @@ export default function MissionView({
                 setFocusedExerciseId(null);
                 setSwapOpen(false);
               }}
-              aria-label="Fechar exercício"
+              aria-label={p2.missionCancelSwapBtn}
               className="guto-orb-btn w-8 h-8 rounded-full flex items-center justify-center text-slate-600 dark:text-slate-200 cursor-pointer shrink-0"
             >
               <X className="w-4 h-4" />
@@ -442,7 +554,17 @@ export default function MissionView({
               }`}
             >
               <ArrowLeftRight className="w-3.5 h-3.5" />
-              {swapOpen ? 'Ver séries' : 'Trocar exercício hoje'}
+              {swapOpen
+                ? lang === 'it-IT'
+                  ? 'Vedi serie'
+                  : lang === 'en-US'
+                    ? 'View sets'
+                    : 'Ver séries'
+                : lang === 'it-IT'
+                  ? 'Cambia esercizio oggi'
+                  : lang === 'en-US'
+                    ? 'Swap exercise today'
+                    : 'Trocar exercício hoje'}
             </button>
 
             {restSecondsLeft > 0 ? (
@@ -452,12 +574,13 @@ export default function MissionView({
                 className="rounded-full bg-cyan-50 dark:bg-cyan-950/60 border border-cyan-300 px-3 py-1 font-mono text-[11px] font-extrabold text-cyan-800 dark:text-cyan-200 inline-flex items-center gap-1 cursor-pointer"
               >
                 <Timer className="w-3.5 h-3.5 text-cyan-500" />
-                {Math.floor(restSecondsLeft / 60)}:{String(restSecondsLeft % 60).padStart(2, '0')} ·
-                Pular
+                {Math.floor(restSecondsLeft / 60)}:{String(restSecondsLeft % 60).padStart(2, '0')} ·{' '}
+                {p2.missionStopTimerBtn}
               </button>
             ) : (
               <span className="font-mono text-[10.5px] text-slate-500">
-                Descanso {focusedExercise.restSeconds}s
+                {focusedExercise.restSeconds}
+                {p2.missionRestSecondsSuffix}
               </span>
             )}
           </div>
@@ -466,12 +589,10 @@ export default function MissionView({
             {swapOpen ? (
               <div className="space-y-2">
                 <p className="text-[10px] font-extrabold uppercase tracking-[0.14em] text-cyan-700 dark:text-cyan-300">
-                  Alternativas compatíveis (base demonstrativa)
+                  {p2.missionSafeAlternativesTitle}
                 </p>
                 {alternatives.length === 0 ? (
-                  <p className="text-xs text-slate-500">
-                    Nenhuma alternativa cadastrada para este padrão com as restrições atuais.
-                  </p>
+                  <p className="text-xs text-slate-500">{p2.missionNoAlternatives}</p>
                 ) : (
                   alternatives.map((alt) => (
                     <div
@@ -496,11 +617,17 @@ export default function MissionView({
                             alt.suggestedWeightKg ?? undefined,
                           );
                           setSwapOpen(false);
-                          setFeedback(`Trocado hoje para "${alt.name}".`);
+                          setFeedback(
+                            lang === 'it-IT'
+                              ? `Sostituito oggi con "${alt.name}".`
+                              : lang === 'en-US'
+                                ? `Swapped today to "${alt.name}".`
+                                : `Trocado hoje para "${alt.name}".`,
+                          );
                         }}
                         className="shrink-0 guto-cyan-cta px-3 py-1.5 rounded-full text-[10px] font-extrabold cursor-pointer"
                       >
-                        Usar
+                        {lang === 'it-IT' ? 'Usa' : lang === 'en-US' ? 'Use' : 'Usar'}
                       </button>
                     </div>
                   ))
@@ -529,10 +656,10 @@ export default function MissionView({
                         onChange={(e) =>
                           handleUpdateSetField(focusedExercise.id, setItem.id, 'reps', e.target.value)
                         }
-                        aria-label={`Repetições série ${idx + 1}`}
+                        aria-label={`${p2.missionSetPrefix} ${idx + 1} ${p2.missionRepsSuffix}`}
                         className="w-12 rounded-lg bg-white dark:bg-slate-800 border border-cyan-200/80 dark:border-slate-700 px-1.5 py-1 text-center font-mono text-xs font-bold text-[#0D2235] dark:text-white tabular-nums"
                       />
-                      reps
+                      {p2.missionRepsSuffix}
                     </label>
                     <label className="inline-flex items-center gap-1 text-[11px] text-slate-500">
                       <input
@@ -547,7 +674,7 @@ export default function MissionView({
                             e.target.value,
                           )
                         }
-                        aria-label={`Carga kg série ${idx + 1}`}
+                        aria-label={`${p2.missionSetPrefix} ${idx + 1} kg`}
                         className="w-14 rounded-lg bg-white dark:bg-slate-800 border border-cyan-200/80 dark:border-slate-700 px-1.5 py-1 text-center font-mono text-xs font-bold text-[#0D2235] dark:text-white tabular-nums"
                       />
                       kg
@@ -557,7 +684,7 @@ export default function MissionView({
                   <button
                     type="button"
                     onClick={() => handleToggleSet(focusedExercise.id, setItem.id)}
-                    aria-label={`Marcar série ${idx + 1} de ${focusedExercise.name}`}
+                    aria-label={`${p2.missionSetPrefix} ${idx + 1} ${focusedExercise.name}`}
                     className={`w-8 h-8 rounded-full flex items-center justify-center transition-all cursor-pointer ${
                       setItem.completed
                         ? 'bg-cyan-500 text-white shadow-[0_0_12px_rgba(34,211,238,0.6)]'
@@ -579,27 +706,35 @@ export default function MissionView({
             }}
             className="shrink-0 w-full guto-cyan-cta rounded-full py-2.5 text-xs font-extrabold uppercase tracking-[0.14em] cursor-pointer"
           >
-            Voltar à Missão
+            {lang === 'it-IT'
+              ? 'Torna alla Sessione'
+              : lang === 'en-US'
+                ? 'Back to Mission'
+                : 'Voltar à Missão'}
           </button>
         </div>
       )}
 
-      {/* In-Chamber Time Adaptation Sheet ("Só a sessão de hoje") */}
+      {/* In-Chamber Time Adaptation Sheet */}
       {timeSheetOpen && (
         <div className="absolute inset-0 z-20 rounded-[20px] bg-[#f4f9fd]/98 dark:bg-[#09172b]/98 backdrop-blur-xl p-4 flex flex-col justify-between border border-cyan-200/80 dark:border-cyan-500/30">
           <div className="flex items-start justify-between gap-2">
             <div>
               <p className="text-[10px] font-extrabold uppercase tracking-[0.16em] text-cyan-600 dark:text-cyan-400">
-                ADAPTAÇÃO PONTUAL
+                {p2.missionAdaptTimeTitle}
               </p>
               <h2 className="font-display text-lg font-extrabold text-[#0D2235] dark:text-white mt-0.5">
-                Só a sessão de hoje
+                {lang === 'it-IT'
+                  ? 'Solo la sessione di oggi'
+                  : lang === 'en-US'
+                    ? 'Today’s session only'
+                    : 'Só a sessão de hoje'}
               </h2>
             </div>
             <button
               type="button"
               onClick={() => setTimeSheetOpen(false)}
-              aria-label="Fechar ajuste de tempo"
+              aria-label={p2.missionCancelSwapBtn}
               className="guto-orb-btn w-8 h-8 rounded-full flex items-center justify-center text-slate-600 dark:text-slate-200 cursor-pointer"
             >
               <X className="w-4 h-4" />
@@ -608,8 +743,8 @@ export default function MissionView({
 
           <form onSubmit={handleAdaptSubmit} className="space-y-4 my-auto">
             <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-              Ajuste o treino de hoje ao tempo real disponível. A prescrição base (
-              <strong className="font-mono">{workout.baseDurationMin} min</strong>) continua intacta.
+              {p2.missionAdaptTimeHint}{' '}
+              <strong className="font-mono">({workout.baseDurationMin} min)</strong>
             </p>
 
             <div className="grid grid-cols-3 gap-2">
@@ -631,7 +766,11 @@ export default function MissionView({
 
             <label className="block guto-card rounded-2xl p-3">
               <span className="block text-[10px] font-extrabold uppercase tracking-wider text-cyan-700 dark:text-cyan-400">
-                MINUTOS DISPONÍVEIS HOJE
+                {lang === 'it-IT'
+                  ? 'MINUTI DISPONIBILI OGGI'
+                  : lang === 'en-US'
+                    ? 'MINUTES AVAILABLE TODAY'
+                    : 'MINUTOS DISPONÍVEIS HOJE'}
               </span>
               <input
                 type="number"
@@ -650,7 +789,13 @@ export default function MissionView({
                   onClick={() => {
                     onResetAdaptation();
                     setTimeSheetOpen(false);
-                    setFeedback('Prescrição base restaurada.');
+                    setFeedback(
+                      lang === 'it-IT'
+                        ? 'Piano base ripristinato.'
+                        : lang === 'en-US'
+                          ? 'Base prescription restored.'
+                          : 'Prescrição base restaurada.',
+                    );
                   }}
                   className="guto-cyan-outline rounded-full px-4 py-3 text-xs font-extrabold inline-flex items-center gap-1.5 text-[#0D2235] dark:text-cyan-100 cursor-pointer"
                 >
@@ -662,7 +807,11 @@ export default function MissionView({
                 type="submit"
                 className="flex-1 guto-cyan-cta rounded-full py-3 text-xs font-extrabold uppercase tracking-[0.14em] cursor-pointer"
               >
-                AJUSTAR SÓ HOJE
+                {lang === 'it-IT'
+                  ? 'ADATTA SOLO OGGI'
+                  : lang === 'en-US'
+                    ? 'ADAPT TODAY ONLY'
+                    : 'AJUSTAR SÓ HOJE'}
               </button>
             </div>
           </form>

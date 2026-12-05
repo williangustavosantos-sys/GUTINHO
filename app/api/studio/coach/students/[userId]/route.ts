@@ -7,6 +7,7 @@ import {
 import {
   acknowledgeCoachAlert,
   getCoachStudentView,
+  getStudioDirectory,
   updateStudentOfficialWeeklyPlanByCoach,
 } from '@/lib/guto-studio';
 import type { WeeklyPlanDay } from '@/lib/guto-types';
@@ -15,6 +16,28 @@ export const runtime = 'nodejs';
 
 function sanitizeUserIdParam(raw: string): string {
   return raw.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
+}
+
+async function assertStudentOrgAccess(
+  session: Awaited<ReturnType<typeof resolveRequestSession>>,
+  studentUserId: string,
+): Promise<{ ok: true } | { ok: false; status: number; reason: string }> {
+  if (!session || session.role === 'admin' || !session.orgId) {
+    return { ok: true };
+  }
+  const directory = await getStudioDirectory();
+  const student = directory.students.find((s) => s.userId === studentUserId);
+  if (!student) {
+    return { ok: false, status: 404, reason: 'Aluno não encontrado.' };
+  }
+  if (student.orgId !== session.orgId) {
+    return {
+      ok: false,
+      status: 403,
+      reason: 'Isolamento multi-empresa: este aluno pertence a outra organização.',
+    };
+  }
+  return { ok: true };
 }
 
 export async function GET(
@@ -30,6 +53,11 @@ export async function GET(
 
     const { userId } = await context.params;
     const cleanId = sanitizeUserIdParam(userId);
+    const orgCheck = await assertStudentOrgAccess(session, cleanId);
+    if (!orgCheck.ok) {
+      return NextResponse.json({ ok: false, error: orgCheck.reason }, { status: orgCheck.status });
+    }
+
     const view = await getCoachStudentView(cleanId);
     if (!view) {
       return NextResponse.json({ ok: false, error: 'Aluno não encontrado.' }, { status: 404 });
@@ -60,6 +88,11 @@ export async function PUT(
 
     const { userId } = await context.params;
     const cleanId = sanitizeUserIdParam(userId);
+    const orgCheck = await assertStudentOrgAccess(session, cleanId);
+    if (!orgCheck.ok) {
+      return NextResponse.json({ ok: false, error: orgCheck.reason }, { status: orgCheck.status });
+    }
+
     const body = (await req.json()) as Record<string, unknown>;
     const action = typeof body.action === 'string' ? body.action : '';
 

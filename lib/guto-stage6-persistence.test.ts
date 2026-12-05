@@ -21,11 +21,20 @@ import {
   verifySessionToken,
 } from './guto-auth';
 
+import {
+  auditDuoPostgresIntegrity,
+  deleteDuoFromPostgres,
+  isCloudSqlConfigured,
+} from '../src/db/guto-pg-repository.ts';
+
 const DATA_DIR = path.join(process.cwd(), '.guto-data');
 const DUPLAS_DIR = path.join(DATA_DIR, 'duplas');
 
 async function removeDuoDirSafe(userId: string): Promise<void> {
-  await fs.rm(path.join(DUPLAS_DIR, userId), { recursive: true, force: true });
+  await Promise.all([
+    fs.rm(path.join(DUPLAS_DIR, userId), { recursive: true, force: true }),
+    deleteDuoFromPostgres(userId).catch(() => undefined),
+  ]);
 }
 
 test('Beta 1.1: Persistência isolada por Dupla + gravações simultâneas de 2 Duplas sem perda nem colisão', async () => {
@@ -53,7 +62,7 @@ test('Beta 1.1: Persistência isolada por Dupla + gravações simultâneas de 2 
       source: 'chat',
     });
 
-    // Save both Duos concurrently across 5 rapid waves
+    // Save both Duos concurrently across rapid waves
     const [savedA1, savedB1] = await Promise.all([
       serverFileGutoRepository.save(userA, capA.nextState),
       serverFileGutoRepository.save(userB, capB.nextState),
@@ -90,12 +99,25 @@ test('Beta 1.1: Persistência isolada por Dupla + gravações simultâneas de 2 
       (err: unknown) => err instanceof RevisionConflictError && err.serverState.revision === 2,
     );
 
-    // Verify physical isolation into core.json + episodes.json + learnings.json + relations.json
-    const filesA = await fs.readdir(path.join(DUPLAS_DIR, userA));
-    assert.ok(filesA.includes('core.json'));
-    assert.ok(filesA.includes('episodes.json'));
-    assert.ok(filesA.includes('learnings.json'));
-    assert.ok(filesA.includes('relations.json'));
+    // Verify isolation on active backend (Cloud SQL PostgreSQL in production, or per-Duo JSON offline)
+    if (isCloudSqlConfigured()) {
+      const [auditA, auditB] = await Promise.all([
+        auditDuoPostgresIntegrity(userA),
+        auditDuoPostgresIntegrity(userB),
+      ]);
+      assert.equal(auditA.exists, true);
+      assert.equal(auditA.episodesCount, 1);
+      assert.equal(auditA.evidenceIntegrityOk, true);
+      assert.equal(auditB.exists, true);
+      assert.equal(auditB.episodesCount, 1);
+      assert.equal(auditB.evidenceIntegrityOk, true);
+    } else {
+      const filesA = await fs.readdir(path.join(DUPLAS_DIR, userA));
+      assert.ok(filesA.includes('core.json'));
+      assert.ok(filesA.includes('episodes.json'));
+      assert.ok(filesA.includes('learnings.json'));
+      assert.ok(filesA.includes('relations.json'));
+    }
 
     // Reload both Duos and verify zero cross-contamination
     const [loadedA, loadedB] = await Promise.all([

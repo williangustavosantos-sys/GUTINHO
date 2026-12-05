@@ -407,3 +407,823 @@ export function getProposalRejectionLine(language: AppLanguage, title: string): 
   if (language === 'en-US') return `Got it, I didn't save "${title}". Keeping everything as is.`;
   return `Beleza, não salvei "${title}". Seguimos sem alterar nada.`;
 }
+
+export interface Phase2Copy {
+  // Common & App shell
+  dayPrefix: string;
+  streakDaysSuffix: string;
+  settingsAria: string;
+  syncTooltipPending: string;
+  syncTooltipSaved: string;
+  syncTooltipOffline: string;
+  evolutionReachedEyebrow: string;
+  evolutionReachedBodyPrefix: string;
+  evolutionReachedBodySuffix: string;
+  avatarTapLines: [string, string, string];
+  monthsUpper: readonly string[];
+  weekdaysInitials: readonly string[];
+  objectiveLabels: Record<FitnessObjective, string>;
+  // GutoHubView
+  hubBadgeTitle: string;
+  hubTapHint: string;
+  hubStagePrefix: string;
+  hubNextLevelPrefix: string;
+  hubMaxLevel: string;
+  hubKpiWorkout: string;
+  hubKpiDiet: string;
+  hubKpiRoutine: string;
+  hubDone: string;
+  hubOpen: string;
+  hubRest: string;
+  hubConversationTitle: string;
+  hubProactivePrefix: string;
+  hubPendingProposals: string;
+  hubConfirmBtn: string;
+  hubRejectBtn: string;
+  hubThinking: string;
+  hubComposerPlaceholder: string;
+  hubSendAria: string;
+  hubVoiceStartAria: string;
+  hubVoiceStopAria: string;
+  hubVoiceListening: string;
+  hubVoiceUnsupported: string;
+  hubQuickActions: readonly { label: string; prompt: string }[];
+  // MissionView
+  missionEyebrow: string;
+  missionDefaultFocus: string;
+  missionRestEyebrow: string;
+  missionRestTitle: string;
+  missionRestBody: string;
+  missionRestTip: string;
+  missionRestAskGutoBtn: string;
+  missionStatusDone: string;
+  missionStatusAdapted: string;
+  missionStatusReady: string;
+  missionSafetyActive: string;
+  missionSetsLabel: string;
+  missionVolumeLabel: string;
+  missionTimeLabel: string;
+  missionStartBtn: string;
+  missionFocusActiveBtn: string;
+  missionFocusTimerLabel: string;
+  missionStopTimerBtn: string;
+  missionFinishBtn: string;
+  missionFinishedBadge: string;
+  missionAdaptTimeTitle: string;
+  missionAdaptTimeHint: string;
+  missionSwapBtn: string;
+  missionCancelSwapBtn: string;
+  missionSafeAlternativesTitle: string;
+  missionNoAlternatives: string;
+  missionAdaptedFromPrefix: string;
+  missionRestSecondsSuffix: string;
+  missionSetPrefix: string;
+  missionRepsSuffix: string;
+  // DietView
+  dietEyebrow: string;
+  dietCaloriesLabel: string;
+  dietProteinLabel: string;
+  dietCarbsLabel: string;
+  dietFatLabel: string;
+  dietWaterTitle: string;
+  dietWaterGoalPrefix: string;
+  dietWaterAddBtn: string;
+  dietObservationsTitle: string;
+  dietNoObservations: string;
+  dietOfficialPlanTitle: string;
+  dietLoggedTag: string;
+  dietLogMealBtn: string;
+  dietSubToggleBtn: string;
+  dietSubCloseBtn: string;
+  dietSubTitle: string;
+  dietSubOriginalLabel: string;
+  dietSubGramsLabel: string;
+  dietSubTargetLabel: string;
+  dietSubCalcBtn: string;
+  dietSubResultEquiv: string;
+  dietSubApplyHint: string;
+  dietQuickLogTitle: string;
+  dietQuickLogPlaceholder: string;
+  dietQuickLogBtn: string;
+  dietTodayLogTitle: string;
+  dietNoMealsToday: string;
+  dietCategories: Record<'cafe' | 'almoco' | 'lanche' | 'jantar' | 'pos_treino', string>;
+  // ArenaView
+  arenaEyebrow: string;
+  arenaTitle: string;
+  arenaXpLabel: string;
+  arenaStreakLabel: string;
+  arenaStageLabel: string;
+  arenaChallengeEyebrow: string;
+  arenaChallengeTitle: string;
+  arenaChallengeBody: string;
+  arenaChallengeCompleted: string;
+  arenaChallengeReward: string;
+  arenaChallengeUnit: string;
+  arenaLeaderboardTitle: string;
+  arenaLeaderboardHint: string;
+  arenaYouBadge: string;
+  arenaPactoActive: string;
+  arenaPactoProtected: string;
+  arenaNextMilestoneTitle: string;
+  arenaNextMilestoneDone: string;
+  // EvolveView
+  evolveEyebrow: string;
+  evolveTitle: string;
+  evolveCurrentStage: string;
+  evolveProgressPrefix: string;
+  evolveMaxReached: string;
+  evolveTapToReact: string;
+  evolveStagesTitle: string;
+  evolveUnlocked: string;
+  evolveLocked: string;
+  evolveXpGuideTitle: string;
+  evolveXpWorkout: string;
+  evolveXpMeal: string;
+  evolveXpCommitment: string;
+  evolveXpWater: string;
+  evolveXpWeekly: string;
+  // JourneyView
+  journeyEyebrow: string;
+  journeyTitle: string;
+  journeyTabCalendar: string;
+  journeyTabCommitments: string;
+  journeyTabMemory: string;
+  journeyCalendarSummary: string;
+  journeyTrainedDays: string;
+  journeyRestDays: string;
+  journeySelectedDay: string;
+  journeyDayValidated: string;
+  journeyDayPending: string;
+  journeyAdvanceDayBtn: string;
+  journeyCommitmentsTitle: string;
+  journeyAddCommitmentPlaceholder: string;
+  journeyAddCommitmentBtn: string;
+  journeyNoCommitments: string;
+  journeyCategoryLabels: Record<'treino' | 'trabalho' | 'pessoal' | 'saude', string>;
+  journeyMemoryTitle: string;
+  journeyMemoryPlaceholder: string;
+  journeyMemoryAddBtn: string;
+  journeyActiveFactsTitle: string;
+  journeyCognitiveLearningsTitle: string;
+  journeyManualMemoriesTitle: string;
+  journeyNoMemories: string;
+  journeyPinLabel: string;
+  journeyArchiveLabel: string;
+  journeyAuditTitle: string;
+  journeyNoAudit: string;
+  // SettingsModal
+  settingsTitle: string;
+  settingsCloseAria: string;
+  settingsSectionProfile: string;
+  settingsLanguageLabel: string;
+  settingsObjectiveLabel: string;
+  settingsEnvironmentLabel: string;
+  settingsSectionGoals: string;
+  settingsCaloriesLabel: string;
+  settingsProteinLabel: string;
+  settingsWaterLabel: string;
+  settingsSectionProtection: string;
+  settingsProtectionTitle: string;
+  settingsProtectionDesc: string;
+  settingsProtectionActive: string;
+  settingsProtectionInactive: string;
+  settingsSectionDrive: string;
+  settingsDriveDesc: string;
+  settingsDriveBackupBtn: string;
+  settingsDriveRestoreBtn: string;
+  settingsDriveBusy: string;
+  settingsSectionExport: string;
+  settingsExportJsonBtn: string;
+  settingsSaveBtn: string;
+  settingsSavedToast: string;
+  settingsNewDuoLink: string;
+}
+
+const PHASE2_COPY: Record<AppLanguage, Phase2Copy> = {
+  'pt-BR': {
+    dayPrefix: 'DIA',
+    streakDaysSuffix: 'd',
+    settingsAria: 'Abrir configurações',
+    syncTooltipPending: 'Sincronizando com o servidor...',
+    syncTooltipSaved: 'Salvo no servidor',
+    syncTooltipOffline: 'Modo local (aguardando conexão)',
+    evolutionReachedEyebrow: 'EVOLUÇÃO DESBLOQUEADA',
+    evolutionReachedBodyPrefix: 'A Dupla subiu para o estágio',
+    evolutionReachedBodySuffix: 'Consistência real gera evolução real.',
+    avatarTapLines: [
+      'Tô aqui com você. O plano de hoje está na mesa — vamos fechar sem enrolação.',
+      'Cada treino real conta na nossa reserva. Me chama se precisar adaptar algo.',
+      'Sem desculpa hoje: se o tempo apertou, eu ajusto a sessão e a gente entrega do mesmo jeito.',
+    ],
+    monthsUpper: ['JAN', 'FEV', 'MAR', 'ABR', 'MAI', 'JUN', 'JUL', 'AGO', 'SET', 'OUT', 'NOV', 'DEZ'],
+    weekdaysInitials: ['D', 'S', 'T', 'Q', 'Q', 'S', 'S'],
+    objectiveLabels: {
+      hipertrofia: 'Hipertrofia',
+      recomposicao: 'Recomposição',
+      definicao: 'Definição',
+      performance: 'Performance',
+    },
+    hubBadgeTitle: 'CENTRAL DA DUPLA',
+    hubTapHint: 'Toque no GUTO',
+    hubStagePrefix: 'Nível',
+    hubNextLevelPrefix: 'Faltam',
+    hubMaxLevel: 'Estágio máximo atingido',
+    hubKpiWorkout: 'Treino',
+    hubKpiDiet: 'Dieta',
+    hubKpiRoutine: 'Rotina',
+    hubDone: 'Feito',
+    hubOpen: 'Aberto',
+    hubRest: 'Descanso',
+    hubConversationTitle: 'CONVERSA COM O GUTO',
+    hubProactivePrefix: 'GUTO CHAMOU',
+    hubPendingProposals: 'CONFIRMAÇÃO NECESSÁRIA',
+    hubConfirmBtn: 'Confirmar',
+    hubRejectBtn: 'Recusar',
+    hubThinking: 'GUTO está analisando seu contexto...',
+    hubComposerPlaceholder: 'Fale com o GUTO sobre treino, dieta ou rotina...',
+    hubSendAria: 'Enviar mensagem',
+    hubVoiceStartAria: 'Falar por voz',
+    hubVoiceStopAria: 'Parar gravação de voz',
+    hubVoiceListening: 'Ouvindo você... toque novamente para parar.',
+    hubVoiceUnsupported: 'Entrada por voz indisponível neste navegador.',
+    hubQuickActions: [
+      { label: 'Só tenho 25 min hoje', prompt: 'Só tenho 25 minutos para treinar hoje. Adapta minha sessão sem perder o foco.' },
+      { label: 'Trocar comida hoje', prompt: 'Quero ajustar minha próxima refeição mantendo as metas do plano.' },
+      { label: 'Como estou na semana?', prompt: 'Faz um resumo direto do meu momento na semana e do que mais importa hoje.' },
+    ],
+    missionEyebrow: 'MISSÃO DE HOJE',
+    missionDefaultFocus: 'Execução focada',
+    missionRestEyebrow: 'DIA DE RECUPERAÇÃO',
+    missionRestTitle: 'Descanso Programado',
+    missionRestBody: 'Hoje não há sessão de força programada. Recuperar bem, dormir direito e bater proteína faz parte da evolução da Dupla.',
+    missionRestTip: 'Se quiser fazer mobilidade leve ou antecipar um treino, converse com o GUTO.',
+    missionRestAskGutoBtn: 'Falar com o GUTO',
+    missionStatusDone: 'VALIDADO',
+    missionStatusAdapted: 'ADAPTADO',
+    missionStatusReady: 'PRONTO',
+    missionSafetyActive: 'Proteção ativa:',
+    missionSetsLabel: 'Séries',
+    missionVolumeLabel: 'Volume',
+    missionTimeLabel: 'Duração',
+    missionStartBtn: 'INICIAR TREINO',
+    missionFocusActiveBtn: 'EM EXECUÇÃO',
+    missionFocusTimerLabel: 'Descanso',
+    missionStopTimerBtn: 'Zerar',
+    missionFinishBtn: 'FINALIZAR (+80 XP)',
+    missionFinishedBadge: 'TREINO VALIDADO (+80 XP)',
+    missionAdaptTimeTitle: 'Tempo apertou hoje?',
+    missionAdaptTimeHint: 'Ajuste rápido para caber na sua janela real (não altera o plano do Coach).',
+    missionSwapBtn: 'Trocar',
+    missionCancelSwapBtn: 'Fechar',
+    missionSafeAlternativesTitle: 'Alternativas seguras para hoje',
+    missionNoAlternatives: 'Nenhuma alternativa segura cadastrada para este padrão. Peça ao GUTO no chat.',
+    missionAdaptedFromPrefix: 'Substituiu:',
+    missionRestSecondsSuffix: 's descanso',
+    missionSetPrefix: 'Série',
+    missionRepsSuffix: 'reps',
+    dietEyebrow: 'PLANO ALIMENTAR',
+    dietCaloriesLabel: 'Calorias',
+    dietProteinLabel: 'Proteína',
+    dietCarbsLabel: 'Carbos',
+    dietFatLabel: 'Gorduras',
+    dietWaterTitle: 'Hidratação de hoje',
+    dietWaterGoalPrefix: 'Meta:',
+    dietWaterAddBtn: '+250 ml',
+    dietObservationsTitle: 'Observações & Restrições da Dieta',
+    dietNoObservations: 'Sem restrições ativas registradas.',
+    dietOfficialPlanTitle: 'Refeições do Plano Oficial',
+    dietLoggedTag: 'Registrada',
+    dietLogMealBtn: 'Registrar (+10 XP)',
+    dietSubToggleBtn: 'Substituir alimento',
+    dietSubCloseBtn: 'Fechar calculadora',
+    dietSubTitle: 'Calculadora de Equivalência',
+    dietSubOriginalLabel: 'Alimento do plano',
+    dietSubGramsLabel: 'Gramas',
+    dietSubTargetLabel: 'Trocar por',
+    dietSubCalcBtn: 'Calcular equivalência',
+    dietSubResultEquiv: 'Equivalência sugerida:',
+    dietSubApplyHint: 'Para gravar uma mudança permanente na dieta oficial, peça confirmação ao GUTO no chat.',
+    dietQuickLogTitle: 'Registro rápido fora do plano',
+    dietQuickLogPlaceholder: 'Ex: 2 ovos mexidos + 1 pão francês',
+    dietQuickLogBtn: 'Registrar (+10 XP)',
+    dietTodayLogTitle: 'Consumo registrado hoje',
+    dietNoMealsToday: 'Nenhuma refeição registrada hoje ainda.',
+    dietCategories: {
+      cafe: 'Café da Manhã',
+      almoco: 'Almoço',
+      lanche: 'Lanche',
+      jantar: 'Jantar',
+      pos_treino: 'Pós-Treino',
+    },
+    arenaEyebrow: 'ARENA DA DUPLA',
+    arenaTitle: 'Ritmo & Desafios',
+    arenaXpLabel: 'XP Total',
+    arenaStreakLabel: 'Sequência',
+    arenaStageLabel: 'Estágio',
+    arenaChallengeEyebrow: 'DESAFIO SEMANAL',
+    arenaChallengeTitle: '4 Treinos na Semana',
+    arenaChallengeBody: 'Valide 4 sessões reais nesta semana (segunda a domingo) para liberar o bônus idempotente na reserva.',
+    arenaChallengeCompleted: 'Bônus semanal conquistado (+100 XP)',
+    arenaChallengeReward: '+100 XP',
+    arenaChallengeUnit: 'treinos nesta semana',
+    arenaLeaderboardTitle: 'Referência de Consistência',
+    arenaLeaderboardHint: 'Comparativo ilustrativo de ritmo semanal — apenas seus dados reais contam na sua reserva.',
+    arenaYouBadge: 'SUA DUPLA',
+    arenaPactoActive: 'Pacto Ativo',
+    arenaPactoProtected: 'Modo Proteção de XP Ativo',
+    arenaNextMilestoneTitle: 'Próximo marco da Dupla',
+    arenaNextMilestoneDone: 'Nível máximo de evolução alcançado!',
+    evolveEyebrow: 'EVOLUÇÃO DO AVATAR',
+    evolveTitle: 'Forma da Dupla',
+    evolveCurrentStage: 'Estágio Atual',
+    evolveProgressPrefix: 'Faltam',
+    evolveMaxReached: 'Forma máxima desbloqueada',
+    evolveTapToReact: 'Toque no GUTO para interagir',
+    evolveStagesTitle: 'Jornada de Estágios',
+    evolveUnlocked: 'Desbloqueado',
+    evolveLocked: 'Bloqueado',
+    evolveXpGuideTitle: 'Como sua reserva real cresce',
+    evolveXpWorkout: 'Validar treino do dia: +80 XP (1x/dia)',
+    evolveXpMeal: 'Registrar refeição por categoria: +10 XP (1x/categoria)',
+    evolveXpCommitment: 'Concluir compromisso da rotina: +15 XP (1x/item)',
+    evolveXpWater: 'Registrar hidratação diária: +5 XP (1x/dia)',
+    evolveXpWeekly: 'Fechar 4 treinos na semana: +100 XP (1x/semana)',
+    journeyEyebrow: 'PERCURSO & MEMÓRIA',
+    journeyTitle: 'Histórico Vivo',
+    journeyTabCalendar: 'Calendário',
+    journeyTabCommitments: 'Rotina',
+    journeyTabMemory: 'Memória',
+    journeyCalendarSummary: 'Resumo do mês',
+    journeyTrainedDays: 'Treinos validados',
+    journeyRestDays: 'Dias registrados',
+    journeySelectedDay: 'Dia selecionado',
+    journeyDayValidated: 'Treino validado',
+    journeyDayPending: 'Sem treino validado',
+    journeyAdvanceDayBtn: 'Avançar 1 dia (simular)',
+    journeyCommitmentsTitle: 'Compromissos de hoje',
+    journeyAddCommitmentPlaceholder: 'Ex: Reunião às 14h ou treino às 18h',
+    journeyAddCommitmentBtn: 'Adicionar',
+    journeyNoCommitments: 'Nenhum compromisso cadastrado para hoje.',
+    journeyCategoryLabels: {
+      treino: 'Treino',
+      trabalho: 'Trabalho',
+      pessoal: 'Pessoal',
+      saude: 'Saúde',
+    },
+    journeyMemoryTitle: 'O que o GUTO sabe sobre você',
+    journeyMemoryPlaceholder: 'Ex: Tenho alergia a amendoim / Prefiro treinar às 7h',
+    journeyMemoryAddBtn: 'Salvar memória',
+    journeyActiveFactsTitle: 'Fatos Operacionais Ativos',
+    journeyCognitiveLearningsTitle: 'Aprendizados Consolidados',
+    journeyManualMemoriesTitle: 'Memórias da Dupla',
+    journeyNoMemories: 'Nenhuma memória registrada ainda.',
+    journeyPinLabel: 'Fixar',
+    journeyArchiveLabel: 'Arquivar',
+    journeyAuditTitle: 'Decisões recentes do GUTO',
+    journeyNoAudit: 'Nenhuma ação registrada ainda.',
+    settingsTitle: 'Configurações da Dupla',
+    settingsCloseAria: 'Fechar configurações',
+    settingsSectionProfile: 'Perfil & Idioma',
+    settingsLanguageLabel: 'Idioma do aplicativo',
+    settingsObjectiveLabel: 'Objetivo principal',
+    settingsEnvironmentLabel: 'Local de treino',
+    settingsSectionGoals: 'Metas Diárias',
+    settingsCaloriesLabel: 'Calorias (kcal)',
+    settingsProteinLabel: 'Proteína (g)',
+    settingsWaterLabel: 'Água (ml)',
+    settingsSectionProtection: 'Proteção de XP',
+    settingsProtectionTitle: 'Modo Viagem / Recuperação',
+    settingsProtectionDesc: 'Congela ganhos e perdas de XP quando você está doente ou viajando sem culpa.',
+    settingsProtectionActive: 'Proteção ativa',
+    settingsProtectionInactive: 'Proteção desativada',
+    settingsSectionDrive: 'Backup no Google Drive',
+    settingsDriveDesc: 'Salve ou restaure o backup criptografado da sua Dupla diretamente na sua conta Google Drive.',
+    settingsDriveBackupBtn: 'Salvar no Drive',
+    settingsDriveRestoreBtn: 'Restaurar do Drive',
+    settingsDriveBusy: 'Sincronizando Drive...',
+    settingsSectionExport: 'Portabilidade de Dados',
+    settingsExportJsonBtn: 'Exportar JSON da Dupla',
+    settingsSaveBtn: 'Salvar alterações',
+    settingsSavedToast: 'Configurações salvas.',
+    settingsNewDuoLink: 'Trocar conta / Novo convite',
+  },
+  'it-IT': {
+    dayPrefix: 'GIORNO',
+    streakDaysSuffix: 'g',
+    settingsAria: 'Apri impostazioni',
+    syncTooltipPending: 'Sincronizzazione con il server...',
+    syncTooltipSaved: 'Salvato sul server',
+    syncTooltipOffline: 'Modalità locale (in attesa di rete)',
+    evolutionReachedEyebrow: 'EVOLUZIONE SBLOCCATA',
+    evolutionReachedBodyPrefix: 'La Coppia è salita allo stadio',
+    evolutionReachedBodySuffix: 'La costanza reale genera evoluzione reale.',
+    avatarTapLines: [
+      'Sono qui con te. Il piano di oggi è pronto — chiudiamolo senza scuse.',
+      'Ogni allenamento reale conta nella nostra riserva. Chiamami se serve adattare qualcosa.',
+      'Niente scuse oggi: se hai poco tempo, adatto la sessione e portiamo comunque a casa il risultato.',
+    ],
+    monthsUpper: ['GEN', 'FEB', 'MAR', 'APR', 'MAG', 'GIU', 'LUG', 'AGO', 'SET', 'OTT', 'NOV', 'DIC'],
+    weekdaysInitials: ['D', 'L', 'M', 'M', 'G', 'V', 'S'],
+    objectiveLabels: {
+      hipertrofia: 'Ipertrofia',
+      recomposicao: 'Ricomposizione',
+      definicao: 'Definizione',
+      performance: 'Performance',
+    },
+    hubBadgeTitle: 'CENTRALE DELLA COPPIA',
+    hubTapHint: 'Tocca GUTO',
+    hubStagePrefix: 'Livello',
+    hubNextLevelPrefix: 'Mancano',
+    hubMaxLevel: 'Stadio massimo raggiunto',
+    hubKpiWorkout: 'Sessione',
+    hubKpiDiet: 'Dieta',
+    hubKpiRoutine: 'Routine',
+    hubDone: 'Fatto',
+    hubOpen: 'Aperto',
+    hubRest: 'Riposo',
+    hubConversationTitle: 'CONVERSAZIONE CON GUTO',
+    hubProactivePrefix: 'GUTO TI SCRIVE',
+    hubPendingProposals: 'CONFERMA RICHIESTA',
+    hubConfirmBtn: 'Conferma',
+    hubRejectBtn: 'Rifiuta',
+    hubThinking: 'GUTO sta analizzando il tuo contesto...',
+    hubComposerPlaceholder: 'Scrivi a GUTO su allenamento, dieta o routine...',
+    hubSendAria: 'Invia messaggio',
+    hubVoiceStartAria: 'Parla con la voce',
+    hubVoiceStopAria: 'Ferma registrazione vocale',
+    hubVoiceListening: 'Ti sto ascoltando... tocca di nuovo per fermare.',
+    hubVoiceUnsupported: 'Input vocale non disponibile su questo browser.',
+    hubQuickActions: [
+      { label: 'Ho solo 25 min oggi', prompt: 'Ho solo 25 minuti per allenarmi oggi. Adatta la sessione senza perdere il focus.' },
+      { label: 'Sostituisci un pasto', prompt: 'Voglio adattare il mio prossimo pasto restando nei macro del piano.' },
+      { label: 'Come sta andando la settimana?', prompt: 'Fammi un riepilogo diretto della mia settimana e di cosa conta di più oggi.' },
+    ],
+    missionEyebrow: 'SESSIONE DI OGGI',
+    missionDefaultFocus: 'Esecuzione mirata',
+    missionRestEyebrow: 'GIORNO DI RECUPERO',
+    missionRestTitle: 'Riposo Programmato',
+    missionRestBody: 'Oggi non c’è nessuna seduta di forza in programma. Recuperare bene, dormire e centrare le proteine fa parte del percorso.',
+    missionRestTip: 'Se vuoi fare mobilità leggera o anticipare una sessione, parlane con GUTO.',
+    missionRestAskGutoBtn: 'Parla con GUTO',
+    missionStatusDone: 'VALIDATO',
+    missionStatusAdapted: 'ADATTATO',
+    missionStatusReady: 'PRONTO',
+    missionSafetyActive: 'Protezione attiva:',
+    missionSetsLabel: 'Serie',
+    missionVolumeLabel: 'Volume',
+    missionTimeLabel: 'Durata',
+    missionStartBtn: 'INIZIA SESSIONE',
+    missionFocusActiveBtn: 'IN CORSO',
+    missionFocusTimerLabel: 'Recupero',
+    missionStopTimerBtn: 'Azzera',
+    missionFinishBtn: 'COMPLETA (+80 XP)',
+    missionFinishedBadge: 'SESSIONE VALIDATA (+80 XP)',
+    missionAdaptTimeTitle: 'Poco tempo oggi?',
+    missionAdaptTimeHint: 'Adattamento rapido per la tua finestra reale (non modifica il piano del Coach).',
+    missionSwapBtn: 'Cambia',
+    missionCancelSwapBtn: 'Chiudi',
+    missionSafeAlternativesTitle: 'Alternative sicure per oggi',
+    missionNoAlternatives: 'Nessuna alternativa sicura in elenco. Chiedi a GUTO in chat.',
+    missionAdaptedFromPrefix: 'Sostituisce:',
+    missionRestSecondsSuffix: 's recupero',
+    missionSetPrefix: 'Serie',
+    missionRepsSuffix: 'rip',
+    dietEyebrow: 'PIANO ALIMENTARE',
+    dietCaloriesLabel: 'Calorie',
+    dietProteinLabel: 'Proteine',
+    dietCarbsLabel: 'Carbo',
+    dietFatLabel: 'Grassi',
+    dietWaterTitle: 'Idratazione di oggi',
+    dietWaterGoalPrefix: 'Target:',
+    dietWaterAddBtn: '+250 ml',
+    dietObservationsTitle: 'Note & Restrizioni Alimentari',
+    dietNoObservations: 'Nessuna restrizione attiva registrata.',
+    dietOfficialPlanTitle: 'Pasti del Piano Ufficiale',
+    dietLoggedTag: 'Registrato',
+    dietLogMealBtn: 'Registra (+10 XP)',
+    dietSubToggleBtn: 'Sostituisci alimento',
+    dietSubCloseBtn: 'Chiudi calcolatore',
+    dietSubTitle: 'Calcolatore di Equivalenza',
+    dietSubOriginalLabel: 'Alimento del piano',
+    dietSubGramsLabel: 'Grammi',
+    dietSubTargetLabel: 'Sostituisci con',
+    dietSubCalcBtn: 'Calcola equivalenza',
+    dietSubResultEquiv: 'Equivalenza suggerita:',
+    dietSubApplyHint: 'Per salvare una modifica permanente alla dieta ufficiale, chiedi conferma a GUTO in chat.',
+    dietQuickLogTitle: 'Registrazione rapida fuori piano',
+    dietQuickLogPlaceholder: 'Es: 2 uova strapazzate + pane integrale',
+    dietQuickLogBtn: 'Registra (+10 XP)',
+    dietTodayLogTitle: 'Consumo registrato oggi',
+    dietNoMealsToday: 'Nessun pasto registrato oggi.',
+    dietCategories: {
+      cafe: 'Colazione',
+      almoco: 'Pranzo',
+      lanche: 'Spuntino',
+      jantar: 'Cena',
+      pos_treino: 'Post-Workout',
+    },
+    arenaEyebrow: 'ARENA DELLA COPPIA',
+    arenaTitle: 'Ritmo & Sfide',
+    arenaXpLabel: 'XP Totali',
+    arenaStreakLabel: 'Serie',
+    arenaStageLabel: 'Stadio',
+    arenaChallengeEyebrow: 'SFIDA SETTIMANALE',
+    arenaChallengeTitle: '4 Sessioni a Settimana',
+    arenaChallengeBody: 'Valida 4 sessioni reali questa settimana (lunedì–domenica) per sbloccare il bonus idempotente nella riserva.',
+    arenaChallengeCompleted: 'Bonus settimanale conquistato (+100 XP)',
+    arenaChallengeReward: '+100 XP',
+    arenaChallengeUnit: 'sessioni questa settimana',
+    arenaLeaderboardTitle: 'Riferimento di Costanza',
+    arenaLeaderboardHint: 'Confronto illustrativo di ritmo — nella tua riserva contano solo i tuoi dati reali.',
+    arenaYouBadge: 'LA TUA COPPIA',
+    arenaPactoActive: 'Patto Attivo',
+    arenaPactoProtected: 'Protezione XP Attiva',
+    arenaNextMilestoneTitle: 'Prossimo traguardo della Coppia',
+    arenaNextMilestoneDone: 'Livello massimo di evoluzione raggiunto!',
+    evolveEyebrow: 'EVOLUZIONE AVATAR',
+    evolveTitle: 'Forma della Coppia',
+    evolveCurrentStage: 'Stadio Attuale',
+    evolveProgressPrefix: 'Mancano',
+    evolveMaxReached: 'Forma massima sbloccata',
+    evolveTapToReact: 'Tocca GUTO per interagire',
+    evolveStagesTitle: 'Percorso degli Stadi',
+    evolveUnlocked: 'Sbloccato',
+    evolveLocked: 'Bloccato',
+    evolveXpGuideTitle: 'Come cresce la tua riserva reale',
+    evolveXpWorkout: 'Validare la sessione del giorno: +80 XP (1x/giorno)',
+    evolveXpMeal: 'Registrare un pasto per fascia: +10 XP (1x/fascia)',
+    evolveXpCommitment: 'Completare un impegno di routine: +15 XP (1x/voce)',
+    evolveXpWater: 'Registrare l’idratazione giornaliera: +5 XP (1x/giorno)',
+    evolveXpWeekly: 'Chiudere 4 sessioni nella settimana: +100 XP (1x/settimana)',
+    journeyEyebrow: 'PERCORSO & MEMORIA',
+    journeyTitle: 'Storico Vivo',
+    journeyTabCalendar: 'Calendario',
+    journeyTabCommitments: 'Routine',
+    journeyTabMemory: 'Memoria',
+    journeyCalendarSummary: 'Riepilogo del mese',
+    journeyTrainedDays: 'Sessioni validate',
+    journeyRestDays: 'Giorni registrati',
+    journeySelectedDay: 'Giorno selezionato',
+    journeyDayValidated: 'Sessione validata',
+    journeyDayPending: 'Nessuna sessione validata',
+    journeyAdvanceDayBtn: 'Avanza 1 giorno (simula)',
+    journeyCommitmentsTitle: 'Impegni di oggi',
+    journeyAddCommitmentPlaceholder: 'Es: Riunione alle 14 o palestra alle 18',
+    journeyAddCommitmentBtn: 'Aggiungi',
+    journeyNoCommitments: 'Nessun impegno registrato per oggi.',
+    journeyCategoryLabels: {
+      treino: 'Allenamento',
+      trabalho: 'Lavoro',
+      pessoal: 'Personale',
+      saude: 'Salute',
+    },
+    journeyMemoryTitle: 'Cosa sa GUTO di te',
+    journeyMemoryPlaceholder: 'Es: Allergia alle arachidi / Preferisco allenarmi alle 7',
+    journeyMemoryAddBtn: 'Salva memoria',
+    journeyActiveFactsTitle: 'Fatti Operativi Attivi',
+    journeyCognitiveLearningsTitle: 'Apprendimenti Consolidati',
+    journeyManualMemoriesTitle: 'Memorie della Coppia',
+    journeyNoMemories: 'Nessuna memoria registrata finora.',
+    journeyPinLabel: 'Fissa',
+    journeyArchiveLabel: 'Archivia',
+    journeyAuditTitle: 'Decisioni recenti di GUTO',
+    journeyNoAudit: 'Nessuna azione registrata finora.',
+    settingsTitle: 'Impostazioni della Coppia',
+    settingsCloseAria: 'Chiudi impostazioni',
+    settingsSectionProfile: 'Profilo & Lingua',
+    settingsLanguageLabel: 'Lingua dell’app',
+    settingsObjectiveLabel: 'Obiettivo principale',
+    settingsEnvironmentLabel: 'Ambiente di allenamento',
+    settingsSectionGoals: 'Target Giornalieri',
+    settingsCaloriesLabel: 'Calorie (kcal)',
+    settingsProteinLabel: 'Proteine (g)',
+    settingsWaterLabel: 'Acqua (ml)',
+    settingsSectionProtection: 'Protezione XP',
+    settingsProtectionTitle: 'Modalità Viaggio / Recupero',
+    settingsProtectionDesc: 'Congela guadagni e perdite XP quando sei in viaggio o in recupero senza sensi di colpa.',
+    settingsProtectionActive: 'Protezione attiva',
+    settingsProtectionInactive: 'Protezione disattivata',
+    settingsSectionDrive: 'Backup su Google Drive',
+    settingsDriveDesc: 'Salva o ripristina il backup della tua Coppia direttamente sul tuo account Google Drive.',
+    settingsDriveBackupBtn: 'Salva su Drive',
+    settingsDriveRestoreBtn: 'Ripristina da Drive',
+    settingsDriveBusy: 'Sincronizzazione Drive...',
+    settingsSectionExport: 'Portabilità dei Dati',
+    settingsExportJsonBtn: 'Esporta JSON della Coppia',
+    settingsSaveBtn: 'Salva modifiche',
+    settingsSavedToast: 'Impostazioni salvate.',
+    settingsNewDuoLink: 'Cambia account / Nuovo invito',
+  },
+  'en-US': {
+    dayPrefix: 'DAY',
+    streakDaysSuffix: 'd',
+    settingsAria: 'Open settings',
+    syncTooltipPending: 'Syncing with server...',
+    syncTooltipSaved: 'Saved on server',
+    syncTooltipOffline: 'Local mode (waiting for connection)',
+    evolutionReachedEyebrow: 'EVOLUTION UNLOCKED',
+    evolutionReachedBodyPrefix: 'Your Duo reached stage',
+    evolutionReachedBodySuffix: 'Real consistency drives real evolution.',
+    avatarTapLines: [
+      'I’m right here with you. Today’s plan is on the table — let’s get it done.',
+      'Every real workout counts in our reserve. Call me if we need to adapt.',
+      'No excuses today: if your schedule tightened up, I’ll adapt the session and we still deliver.',
+    ],
+    monthsUpper: ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'],
+    weekdaysInitials: ['S', 'M', 'T', 'W', 'T', 'F', 'S'],
+    objectiveLabels: {
+      hipertrofia: 'Hypertrophy',
+      recomposicao: 'Recomposition',
+      definicao: 'Fat Loss',
+      performance: 'Performance',
+    },
+    hubBadgeTitle: 'DUO COMMAND',
+    hubTapHint: 'Tap GUTO',
+    hubStagePrefix: 'Level',
+    hubNextLevelPrefix: 'Need',
+    hubMaxLevel: 'Max stage reached',
+    hubKpiWorkout: 'Workout',
+    hubKpiDiet: 'Diet',
+    hubKpiRoutine: 'Routine',
+    hubDone: 'Done',
+    hubOpen: 'Open',
+    hubRest: 'Rest',
+    hubConversationTitle: 'CONVERSATION WITH GUTO',
+    hubProactivePrefix: 'GUTO REACHED OUT',
+    hubPendingProposals: 'CONFIRMATION REQUIRED',
+    hubConfirmBtn: 'Confirm',
+    hubRejectBtn: 'Decline',
+    hubThinking: 'GUTO is analyzing your context...',
+    hubComposerPlaceholder: 'Talk to GUTO about training, diet, or routine...',
+    hubSendAria: 'Send message',
+    hubVoiceStartAria: 'Start voice input',
+    hubVoiceStopAria: 'Stop voice input',
+    hubVoiceListening: 'Listening... tap again to stop.',
+    hubVoiceUnsupported: 'Voice input is unavailable in this browser.',
+    hubQuickActions: [
+      { label: 'Only 25 min today', prompt: 'I only have 25 minutes to train today. Adapt my session without losing focus.' },
+      { label: 'Swap a meal today', prompt: 'I want to adjust my next meal while keeping my daily macro targets.' },
+      { label: 'How is my week going?', prompt: 'Give me an honest summary of my week and what matters most today.' },
+    ],
+    missionEyebrow: 'TODAY’S MISSION',
+    missionDefaultFocus: 'Focused execution',
+    missionRestEyebrow: 'RECOVERY DAY',
+    missionRestTitle: 'Scheduled Rest Day',
+    missionRestBody: 'No strength session is scheduled today. Proper recovery, sleep, and hitting protein are part of the Duo’s evolution.',
+    missionRestTip: 'If you want light mobility or to shift a workout forward, talk to GUTO.',
+    missionRestAskGutoBtn: 'Talk to GUTO',
+    missionStatusDone: 'VALIDATED',
+    missionStatusAdapted: 'ADAPTED',
+    missionStatusReady: 'READY',
+    missionSafetyActive: 'Safety guard:',
+    missionSetsLabel: 'Sets',
+    missionVolumeLabel: 'Volume',
+    missionTimeLabel: 'Duration',
+    missionStartBtn: 'START WORKOUT',
+    missionFocusActiveBtn: 'IN PROGRESS',
+    missionFocusTimerLabel: 'Rest',
+    missionStopTimerBtn: 'Reset',
+    missionFinishBtn: 'FINISH (+80 XP)',
+    missionFinishedBadge: 'WORKOUT VALIDATED (+80 XP)',
+    missionAdaptTimeTitle: 'Short on time today?',
+    missionAdaptTimeHint: 'Quick adjustment for your real window (never overwrites your Coach plan).',
+    missionSwapBtn: 'Swap',
+    missionCancelSwapBtn: 'Close',
+    missionSafeAlternativesTitle: 'Safe alternatives for today',
+    missionNoAlternatives: 'No safe catalog alternatives listed. Ask GUTO in chat.',
+    missionAdaptedFromPrefix: 'Replaced:',
+    missionRestSecondsSuffix: 's rest',
+    missionSetPrefix: 'Set',
+    missionRepsSuffix: 'reps',
+    dietEyebrow: 'NUTRITION PLAN',
+    dietCaloriesLabel: 'Calories',
+    dietProteinLabel: 'Protein',
+    dietCarbsLabel: 'Carbs',
+    dietFatLabel: 'Fat',
+    dietWaterTitle: 'Today’s Hydration',
+    dietWaterGoalPrefix: 'Goal:',
+    dietWaterAddBtn: '+250 ml',
+    dietObservationsTitle: 'Diet Notes & Restrictions',
+    dietNoObservations: 'No active restrictions recorded.',
+    dietOfficialPlanTitle: 'Official Plan Meals',
+    dietLoggedTag: 'Logged',
+    dietLogMealBtn: 'Log Meal (+10 XP)',
+    dietSubToggleBtn: 'Swap food',
+    dietSubCloseBtn: 'Close calculator',
+    dietSubTitle: 'Equivalence Calculator',
+    dietSubOriginalLabel: 'Plan food',
+    dietSubGramsLabel: 'Grams',
+    dietSubTargetLabel: 'Swap with',
+    dietSubCalcBtn: 'Calculate equivalence',
+    dietSubResultEquiv: 'Suggested equivalence:',
+    dietSubApplyHint: 'To make a permanent change to your official diet, confirm it with GUTO in chat.',
+    dietQuickLogTitle: 'Quick off-plan log',
+    dietQuickLogPlaceholder: 'e.g. 2 scrambled eggs + whole wheat toast',
+    dietQuickLogBtn: 'Log (+10 XP)',
+    dietTodayLogTitle: 'Logged today',
+    dietNoMealsToday: 'No meals logged today yet.',
+    dietCategories: {
+      cafe: 'Breakfast',
+      almoco: 'Lunch',
+      lanche: 'Snack',
+      jantar: 'Dinner',
+      pos_treino: 'Post-Workout',
+    },
+    arenaEyebrow: 'DUO ARENA',
+    arenaTitle: 'Rhythm & Challenges',
+    arenaXpLabel: 'Total XP',
+    arenaStreakLabel: 'Streak',
+    arenaStageLabel: 'Stage',
+    arenaChallengeEyebrow: 'WEEKLY CHALLENGE',
+    arenaChallengeTitle: '4 Workouts This Week',
+    arenaChallengeBody: 'Validate 4 real workouts this week (Monday–Sunday) to unlock the idempotent weekly bonus.',
+    arenaChallengeCompleted: 'Weekly bonus earned (+100 XP)',
+    arenaChallengeReward: '+100 XP',
+    arenaChallengeUnit: 'workouts this week',
+    arenaLeaderboardTitle: 'Consistency Benchmark',
+    arenaLeaderboardHint: 'Illustrative pace benchmark — only your real logged data counts in your reserve.',
+    arenaYouBadge: 'YOUR DUO',
+    arenaPactoActive: 'Pact Active',
+    arenaPactoProtected: 'XP Protection Mode Active',
+    arenaNextMilestoneTitle: 'Next Duo Milestone',
+    arenaNextMilestoneDone: 'Maximum evolution stage reached!',
+    evolveEyebrow: 'AVATAR EVOLUTION',
+    evolveTitle: 'Duo Form',
+    evolveCurrentStage: 'Current Stage',
+    evolveProgressPrefix: 'Need',
+    evolveMaxReached: 'Max form unlocked',
+    evolveTapToReact: 'Tap GUTO to interact',
+    evolveStagesTitle: 'Evolution Stages',
+    evolveUnlocked: 'Unlocked',
+    evolveLocked: 'Locked',
+    evolveXpGuideTitle: 'How your real reserve grows',
+    evolveXpWorkout: 'Validate today’s workout: +80 XP (1x/day)',
+    evolveXpMeal: 'Log a meal per category: +10 XP (1x/category)',
+    evolveXpCommitment: 'Complete a routine commitment: +15 XP (1x/item)',
+    evolveXpWater: 'Log daily hydration: +5 XP (1x/day)',
+    evolveXpWeekly: 'Complete 4 workouts in a week: +100 XP (1x/week)',
+    journeyEyebrow: 'JOURNEY & MEMORY',
+    journeyTitle: 'Living History',
+    journeyTabCalendar: 'Calendar',
+    journeyTabCommitments: 'Routine',
+    journeyTabMemory: 'Memory',
+    journeyCalendarSummary: 'Month summary',
+    journeyTrainedDays: 'Validated workouts',
+    journeyRestDays: 'Logged days',
+    journeySelectedDay: 'Selected day',
+    journeyDayValidated: 'Workout validated',
+    journeyDayPending: 'No workout validated',
+    journeyAdvanceDayBtn: 'Advance 1 day (simulate)',
+    journeyCommitmentsTitle: 'Today’s Commitments',
+    journeyAddCommitmentPlaceholder: 'e.g. Meeting at 2 PM or gym at 6 PM',
+    journeyAddCommitmentBtn: 'Add',
+    journeyNoCommitments: 'No commitments scheduled for today.',
+    journeyCategoryLabels: {
+      treino: 'Workout',
+      trabalho: 'Work',
+      pessoal: 'Personal',
+      saude: 'Health',
+    },
+    journeyMemoryTitle: 'What GUTO knows about you',
+    journeyMemoryPlaceholder: 'e.g. Peanut allergy / Prefer training at 7 AM',
+    journeyMemoryAddBtn: 'Save memory',
+    journeyActiveFactsTitle: 'Active Operational Facts',
+    journeyCognitiveLearningsTitle: 'Consolidated Learnings',
+    journeyManualMemoriesTitle: 'Duo Memories',
+    journeyNoMemories: 'No memories recorded yet.',
+    journeyPinLabel: 'Pin',
+    journeyArchiveLabel: 'Archive',
+    journeyAuditTitle: 'Recent GUTO Decisions',
+    journeyNoAudit: 'No actions recorded yet.',
+    settingsTitle: 'Duo Settings',
+    settingsCloseAria: 'Close settings',
+    settingsSectionProfile: 'Profile & Language',
+    settingsLanguageLabel: 'App language',
+    settingsObjectiveLabel: 'Main goal',
+    settingsEnvironmentLabel: 'Training location',
+    settingsSectionGoals: 'Daily Targets',
+    settingsCaloriesLabel: 'Calories (kcal)',
+    settingsProteinLabel: 'Protein (g)',
+    settingsWaterLabel: 'Water (ml)',
+    settingsSectionProtection: 'XP Protection',
+    settingsProtectionTitle: 'Travel / Recovery Mode',
+    settingsProtectionDesc: 'Freezes XP gains and losses while traveling or recovering, guilt-free.',
+    settingsProtectionActive: 'Protection active',
+    settingsProtectionInactive: 'Protection off',
+    settingsSectionDrive: 'Google Drive Backup',
+    settingsDriveDesc: 'Save or restore your Duo backup directly in your Google Drive account.',
+    settingsDriveBackupBtn: 'Save to Drive',
+    settingsDriveRestoreBtn: 'Restore from Drive',
+    settingsDriveBusy: 'Syncing Drive...',
+    settingsSectionExport: 'Data Portability',
+    settingsExportJsonBtn: 'Export Duo JSON',
+    settingsSaveBtn: 'Save changes',
+    settingsSavedToast: 'Settings saved.',
+    settingsNewDuoLink: 'Switch account / New invite',
+  },
+};
+
+export function getPhase2Copy(language: AppLanguage): Phase2Copy {
+  return PHASE2_COPY[language] ?? PHASE2_COPY['pt-BR'];
+}

@@ -26,6 +26,8 @@ import {
   parseTimeToMinutes,
   sortCommitmentsChronologically,
 } from '@/lib/guto-engine';
+import { getPhase2Copy } from '@/lib/guto-i18n';
+import { getActiveOperationalFacts } from '@/lib/guto-memory';
 import { shiftIsoDate } from '@/lib/guto-seed';
 import type {
   Commitment,
@@ -46,23 +48,6 @@ interface JourneyViewProps {
   onTogglePinMemory: (memoryId: string) => void;
   onDeleteMemory: (memoryId: string) => void;
 }
-
-const MONTH_NAMES_PT = [
-  'JAN',
-  'FEV',
-  'MAR',
-  'ABR',
-  'MAI',
-  'JUN',
-  'JUL',
-  'AGO',
-  'SET',
-  'OUT',
-  'NOV',
-  'DEZ',
-] as const;
-
-const WEEKDAYS_PT = ['D', 'S', 'T', 'Q', 'Q', 'S', 'S'] as const;
 
 function formatShortDate(iso: string): string {
   const [, m, d] = iso.split('-');
@@ -129,13 +114,26 @@ export default function JourneyView({
   const streakDays = calculateStreakDays(state.xpByDate, state.activeDate);
   const todayXp = state.xpByDate[state.activeDate] ?? 0;
 
+  const lang = state.settings.language;
+  const p2 = getPhase2Copy(lang);
+  const activeFacts = getActiveOperationalFacts(state.operationalFacts, state.activeDate);
+  const consolidatedLearnings = (state.cognitiveMap?.learnings ?? []).filter(
+    (l) =>
+      l.status === 'consolidated' ||
+      l.status === 'revised' ||
+      l.status === 'emerging_hypothesis',
+  );
+  const livingProfileSummary = state.cognitiveMap?.livingProfileSummary;
+
   const normalizedMemories = normalizeMemoriesForDate(state.memories, state.activeDate);
   const activeMemories = normalizedMemories.filter((m) => m.status === 'active');
   const archivedMemories = normalizedMemories.filter((m) => m.status !== 'active');
   const visibleMemories = showArchivedMemories ? normalizedMemories : activeMemories;
+  const totalActiveKnowledgeCount =
+    activeFacts.length + consolidatedLearnings.length + activeMemories.length;
 
   const monthPrefix = `${calYear}-${String(calMonthIdx + 1).padStart(2, '0')}`;
-  const monthTitle = `${MONTH_NAMES_PT[calMonthIdx]} ${calYear}`;
+  const monthTitle = `${p2.monthsUpper[calMonthIdx]} ${calYear}`;
   const calendarCells = buildMonthGrid(calYear, calMonthIdx);
 
   const monthWorkoutsCount = state.validatedWorkoutDates.filter((d) =>
@@ -176,13 +174,25 @@ export default function JourneyView({
     setCmtError(null);
     const title = cmtTitle.trim();
     if (!title) {
-      setCmtError('Informe o título.');
+      setCmtError(
+        lang === 'it-IT'
+          ? 'Inserisci il titolo.'
+          : lang === 'en-US'
+            ? 'Enter a title.'
+            : 'Informe o título.',
+      );
       return;
     }
     const startMin = parseTimeToMinutes(cmtStart);
     const endMin = parseTimeToMinutes(cmtEnd);
     if (startMin === null || endMin === null || endMin <= startMin) {
-      setCmtError('Término deve ser após o início.');
+      setCmtError(
+        lang === 'it-IT'
+          ? 'La fine deve essere dopo l’inizio.'
+          : lang === 'en-US'
+            ? 'End time must be after start time.'
+            : 'Término deve ser após o início.',
+      );
       return;
     }
 
@@ -230,10 +240,12 @@ export default function JourneyView({
         <div className="flex items-center justify-between px-1">
           <div>
             <h1 className="font-display text-lg font-extrabold tracking-tight text-[#0D2235] dark:text-white leading-none">
-              PERCURSO
+              {p2.journeyEyebrow}
             </h1>
             <p className="font-mono text-[10px] font-bold text-cyan-700 dark:text-cyan-400 mt-0.5 tabular-nums">
-              {streakDays}d sequência · {todayXp} XP hoje
+              {streakDays}
+              {p2.streakDaysSuffix} · {todayXp} XP{' '}
+              {lang === 'it-IT' ? 'oggi' : lang === 'en-US' ? 'today' : 'hoje'}
             </p>
           </div>
 
@@ -244,7 +256,7 @@ export default function JourneyView({
               className="guto-cyan-cta rounded-full px-3 py-1.5 inline-flex items-center gap-1 text-[10.5px] font-extrabold cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" />
-              Novo
+              {p2.journeyAddCommitmentBtn}
             </button>
           )}
           {sectionTab === 'historico' && historyTab === 'memoria' && (
@@ -254,7 +266,7 @@ export default function JourneyView({
               className="guto-cyan-cta rounded-full px-3 py-1.5 inline-flex items-center gap-1 text-[10.5px] font-extrabold cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" />
-              Memória
+              {p2.journeyTabMemory}
             </button>
           )}
         </div>
@@ -270,7 +282,7 @@ export default function JourneyView({
             }`}
           >
             <Calendar className="w-3 h-3" />
-            Calendário
+            {p2.journeyTabCalendar}
           </button>
           <button
             type="button"
@@ -282,7 +294,7 @@ export default function JourneyView({
             }`}
           >
             <CalendarClock className="w-3 h-3" />
-            Agenda
+            {p2.journeyTabCommitments}
           </button>
           <button
             type="button"
@@ -294,12 +306,12 @@ export default function JourneyView({
             }`}
           >
             <History className="w-3 h-3" />
-            Histórico
+            {p2.journeyTabMemory}
           </button>
         </div>
       </div>
 
-      {/* SECTION 1: INTERACTIVE MONTHLY CALENDAR (100% fits in one screen!) */}
+      {/* SECTION 1: INTERACTIVE MONTHLY CALENDAR */}
       {sectionTab === 'calendario' && (
         <div className="flex-1 min-h-0 guto-card rounded-[20px] p-3 flex flex-col justify-between gap-1.5 overflow-hidden">
           {/* Month Navigation */}
@@ -307,7 +319,7 @@ export default function JourneyView({
             <button
               type="button"
               onClick={handlePrevMonth}
-              aria-label="Mês anterior"
+              aria-label="Previous month"
               className="guto-orb-btn w-7 h-7 rounded-full flex items-center justify-center text-cyan-600 dark:text-cyan-400 cursor-pointer"
             >
               <ChevronLeft className="w-4 h-4" />
@@ -318,7 +330,7 @@ export default function JourneyView({
             <button
               type="button"
               onClick={handleNextMonth}
-              aria-label="Próximo mês"
+              aria-label="Next month"
               className="guto-orb-btn w-7 h-7 rounded-full flex items-center justify-center text-cyan-600 dark:text-cyan-400 cursor-pointer"
             >
               <ChevronRight className="w-4 h-4" />
@@ -327,7 +339,7 @@ export default function JourneyView({
 
           {/* Weekday Headers */}
           <div className="shrink-0 grid grid-cols-7 gap-1 text-center">
-            {WEEKDAYS_PT.map((wd, idx) => (
+            {p2.weekdaysInitials.map((wd, idx) => (
               <span
                 key={`${wd}-${idx}`}
                 className="text-[9.5px] font-extrabold tracking-wider text-slate-400"
@@ -404,15 +416,15 @@ export default function JourneyView({
           <div className="shrink-0 flex items-center justify-center gap-3 text-[9.5px] font-semibold text-slate-500">
             <span className="inline-flex items-center gap-1">
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-              Treino
+              {p2.hubKpiWorkout}
             </span>
             <span className="inline-flex items-center gap-1">
               <span className="w-1.5 h-1.5 rounded-full bg-cyan-500" />
-              Dieta
+              {p2.hubKpiDiet}
             </span>
             <span className="inline-flex items-center gap-1">
               <span className="w-1.5 h-1.5 rounded-full bg-indigo-500" />
-              Agenda
+              {p2.hubKpiRoutine}
             </span>
           </div>
 
@@ -420,16 +432,23 @@ export default function JourneyView({
           <div className="shrink-0 rounded-2xl bg-cyan-50/75 dark:bg-slate-900/65 border border-cyan-200/70 dark:border-cyan-500/25 px-3 py-2">
             <div className="flex items-center justify-between gap-2">
               <span className="font-display text-[11px] font-extrabold text-[#0D2235] dark:text-white">
-                Dia {formatShortDate(selectedDate)}
-                {selectedDate === state.activeDate ? ' (Hoje)' : ''}
+                {p2.dayPrefix} {formatShortDate(selectedDate)}
+                {selectedDate === state.activeDate
+                  ? lang === 'it-IT'
+                    ? ' (Oggi)'
+                    : lang === 'en-US'
+                      ? ' (Today)'
+                      : ' (Hoje)'
+                  : ''}
               </span>
               <span className="font-mono text-[10.5px] font-bold text-cyan-700 dark:text-cyan-300 tabular-nums">
                 {selectedDayXp > 0 ? `+${selectedDayXp} XP` : '0 XP'}
               </span>
             </div>
             <p className="text-[10.5px] text-slate-600 dark:text-slate-300 truncate mt-0.5">
-              {selectedDayWorkout ? 'Treino validado · ' : 'Treino pendente · '}
-              {selectedDayMeals.length} refeições · {selectedDayCommitments.length} agenda
+              {selectedDayWorkout ? `${p2.journeyDayValidated} · ` : `${p2.journeyDayPending} · `}
+              {selectedDayMeals.length} {lang === 'it-IT' ? 'pasti' : lang === 'en-US' ? 'meals' : 'refeições'} ·{' '}
+              {selectedDayCommitments.length} {p2.hubKpiRoutine.toLowerCase()}
             </p>
           </div>
 
@@ -439,32 +458,41 @@ export default function JourneyView({
               <p className="font-mono text-sm font-extrabold text-[#0D2235] dark:text-white tabular-nums leading-none">
                 {monthWorkoutsCount}
               </p>
-              <p className="text-[9px] font-bold uppercase text-slate-500 mt-0.5">Treinos</p>
+              <p className="text-[9px] font-bold uppercase text-slate-500 mt-0.5">
+                {p2.hubKpiWorkout}
+              </p>
             </div>
             <div className="rounded-xl bg-white/85 dark:bg-slate-900/60 border border-slate-200/70 dark:border-slate-800 py-1.5 px-1 text-center">
               <p className="font-mono text-sm font-extrabold text-[#0D2235] dark:text-white tabular-nums leading-none">
                 {monthMealsCount}
               </p>
-              <p className="text-[9px] font-bold uppercase text-slate-500 mt-0.5">Refeições</p>
+              <p className="text-[9px] font-bold uppercase text-slate-500 mt-0.5">
+                {lang === 'it-IT' ? 'Pasti' : lang === 'en-US' ? 'Meals' : 'Refeições'}
+              </p>
             </div>
             <div className="rounded-xl bg-white/85 dark:bg-slate-900/60 border border-slate-200/70 dark:border-slate-800 py-1.5 px-1 text-center">
               <p className="font-mono text-sm font-extrabold text-[#0D2235] dark:text-white tabular-nums leading-none">
                 {monthDoneCommitments}
               </p>
-              <p className="text-[9px] font-bold uppercase text-slate-500 mt-0.5">Agenda ok</p>
+              <p className="text-[9px] font-bold uppercase text-slate-500 mt-0.5">
+                {p2.hubKpiRoutine} ok
+              </p>
             </div>
           </div>
         </div>
       )}
 
-      {/* SECTION 2: AGENDA & COMPROMISSOS */}
+      {/* SECTION 2: AGENDA & COMMITMENTS */}
       {sectionTab === 'agenda' && (
         <div className="flex-1 min-h-0 flex flex-col gap-2 overflow-hidden">
           {conflicts.length > 0 && (
             <div className="shrink-0 rounded-2xl bg-amber-50/95 dark:bg-amber-950/40 border border-amber-300/80 px-3 py-2 flex items-start gap-2 text-[11px] text-amber-900 dark:text-amber-200">
               <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-600" />
               <span className="leading-snug">
-                <strong>Conflito {conflicts[0].overlapStart}–{conflicts[0].overlapEnd}:</strong>{' '}
+                <strong>
+                  {lang === 'it-IT' ? 'Conflitto' : lang === 'en-US' ? 'Conflict' : 'Conflito'}{' '}
+                  {conflicts[0].overlapStart}–{conflicts[0].overlapEnd}:
+                </strong>{' '}
                 {conflicts[0].commitmentATitle} × {conflicts[0].commitmentBTitle}
               </span>
             </div>
@@ -474,7 +502,7 @@ export default function JourneyView({
             <div className="shrink-0 flex items-center gap-1.5 overflow-x-auto pb-0.5">
               <span className="inline-flex items-center gap-1 text-[9.5px] font-bold uppercase text-slate-500 shrink-0">
                 <Clock className="w-3 h-3 text-cyan-600" />
-                Livres:
+                {lang === 'it-IT' ? 'Liberi:' : lang === 'en-US' ? 'Free:' : 'Livres:'}
               </span>
               {freeWindows.slice(0, 3).map((w) => (
                 <span
@@ -488,6 +516,9 @@ export default function JourneyView({
           )}
 
           <div className="flex-1 min-h-0 overflow-y-auto space-y-1.5 pr-0.5">
+            {todayCommitments.length === 0 && upcomingCommitments.length === 0 && (
+              <p className="text-xs text-slate-500 p-2">{p2.journeyNoCommitments}</p>
+            )}
             {todayCommitments.map((item) => {
               const done = item.status === 'concluido';
               return (
@@ -503,7 +534,7 @@ export default function JourneyView({
                     <button
                       type="button"
                       onClick={() => onToggleCommitment(item.id)}
-                      aria-label={`Alternar status de ${item.title}`}
+                      aria-label={`Toggle ${item.title}`}
                       className="mt-0.5 text-cyan-600 dark:text-cyan-400 cursor-pointer shrink-0"
                     >
                       {done ? <CheckCircle2 className="w-4 h-4" /> : <Circle className="w-4 h-4" />}
@@ -517,14 +548,15 @@ export default function JourneyView({
                         {item.title}
                       </p>
                       <p className="font-mono text-[10px] text-slate-500 tabular-nums">
-                        Hoje · {item.startTime}–{item.endTime} · {item.category}
+                        {lang === 'it-IT' ? 'Oggi' : lang === 'en-US' ? 'Today' : 'Hoje'} ·{' '}
+                        {item.startTime}–{item.endTime} · {item.category}
                       </p>
                     </div>
                   </div>
                   <button
                     type="button"
                     onClick={() => onDeleteCommitment(item.id)}
-                    aria-label={`Remover ${item.title}`}
+                    aria-label={`Remove ${item.title}`}
                     className="text-slate-400 hover:text-rose-600 p-1 cursor-pointer shrink-0"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
@@ -536,7 +568,11 @@ export default function JourneyView({
             {upcomingCommitments.length > 0 && (
               <div className="pt-1.5 space-y-1.5">
                 <p className="text-[9.5px] font-extrabold uppercase tracking-[0.14em] text-cyan-700 dark:text-cyan-400 px-1">
-                  PRÓXIMOS DIAS
+                  {lang === 'it-IT'
+                    ? 'PROSSIMI GIORNI'
+                    : lang === 'en-US'
+                      ? 'UPCOMING DAYS'
+                      : 'PRÓXIMOS DIAS'}
                 </p>
                 {upcomingCommitments.map((item) => (
                   <div
@@ -555,7 +591,7 @@ export default function JourneyView({
                     <button
                       type="button"
                       onClick={() => onDeleteCommitment(item.id)}
-                      aria-label={`Remover ${item.title}`}
+                      aria-label={`Remove ${item.title}`}
                       className="text-slate-400 hover:text-rose-600 p-1 cursor-pointer shrink-0"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
@@ -568,7 +604,7 @@ export default function JourneyView({
         </div>
       )}
 
-      {/* SECTION 3: HISTÓRICO & MEMÓRIA */}
+      {/* SECTION 3: DECISIONS & UNIFIED MEMORY */}
       {sectionTab === 'historico' && (
         <div className="flex-1 min-h-0 flex flex-col gap-2 overflow-hidden">
           <div className="shrink-0 flex items-center justify-between gap-2">
@@ -582,7 +618,8 @@ export default function JourneyView({
                     : 'text-slate-500 dark:text-slate-400'
                 }`}
               >
-                Decisões ({state.decisionLog.length})
+                {lang === 'it-IT' ? 'Decisioni' : lang === 'en-US' ? 'Decisions' : 'Decisões'} (
+                {state.decisionLog.length})
               </button>
               <button
                 type="button"
@@ -593,7 +630,7 @@ export default function JourneyView({
                     : 'text-slate-500 dark:text-slate-400'
                 }`}
               >
-                Memória ({activeMemories.length})
+                {p2.journeyTabMemory} ({totalActiveKnowledgeCount})
               </button>
             </div>
 
@@ -603,17 +640,21 @@ export default function JourneyView({
                 onClick={() => setShowArchivedMemories((prev) => !prev)}
                 className="text-[10px] font-bold text-cyan-700 dark:text-cyan-400 cursor-pointer"
               >
-                {showArchivedMemories ? 'Só ativas' : `+ Arquivadas (${archivedMemories.length})`}
+                {showArchivedMemories
+                  ? lang === 'it-IT'
+                    ? 'Solo attive'
+                    : lang === 'en-US'
+                      ? 'Active only'
+                      : 'Só ativas'
+                  : `+ ${p2.journeyArchiveLabel} (${archivedMemories.length})`}
               </button>
             )}
           </div>
 
-          <div className="flex-1 min-h-0 overflow-y-auto space-y-1.5 pr-0.5">
+          <div className="flex-1 min-h-0 overflow-y-auto space-y-2 pr-0.5">
             {historyTab === 'decisoes' ? (
               state.decisionLog.length === 0 ? (
-                <p className="text-xs text-slate-500 p-2">
-                  Nenhuma decisão registrada ainda. Cada ação real da Dupla aparece aqui.
-                </p>
+                <p className="text-xs text-slate-500 p-2">{p2.journeyNoAudit}</p>
               ) : (
                 state.decisionLog.slice(0, 15).map((entry, idx) => (
                   <div
@@ -640,56 +681,138 @@ export default function JourneyView({
                 ))
               )
             ) : (
-              visibleMemories.map((mem) => {
-                const inactive = mem.status !== 'active';
-                return (
-                  <div
-                    key={mem.id}
-                    className={`flex items-start justify-between gap-2 rounded-2xl border px-3 py-2 ${
-                      inactive
-                        ? 'bg-slate-100/70 dark:bg-slate-900/35 border-slate-200/60 opacity-70'
-                        : 'guto-card'
-                    }`}
-                  >
-                    <div className="flex items-start gap-2 min-w-0">
-                      <Brain className="w-3.5 h-3.5 text-cyan-600 shrink-0 mt-0.5" />
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-1.5 flex-wrap">
-                          <span className="font-mono text-[9.5px] font-bold uppercase text-cyan-700 dark:text-cyan-400">
-                            {mem.category}
-                          </span>
-                          <span className="text-[9.5px] font-semibold px-1.5 py-0.5 rounded-full bg-white dark:bg-slate-800 border border-slate-200/80 text-slate-500">
-                            {mem.scope === 'temporary' ? 'Temporária' : 'Permanente'}
-                          </span>
-                        </div>
-                        <p className="text-[11.5px] text-[#0D2235] dark:text-slate-100 leading-snug mt-0.5">
-                          {mem.content}
-                        </p>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-0.5 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => onTogglePinMemory(mem.id)}
-                        aria-label={`Fixar memória`}
-                        className={`p-1 cursor-pointer ${
-                          mem.pinned ? 'text-cyan-600' : 'text-slate-400'
-                        }`}
-                      >
-                        <Pin className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onDeleteMemory(mem.id)}
-                        aria-label={`Excluir memória`}
-                        className="p-1 text-slate-400 hover:text-rose-600 cursor-pointer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
+              <>
+                {livingProfileSummary && (
+                  <div className="rounded-2xl bg-cyan-50/75 dark:bg-cyan-950/35 border border-cyan-200/80 dark:border-cyan-500/30 px-3 py-2 text-[11.5px] text-[#0D2235] dark:text-cyan-100 leading-snug">
+                    {livingProfileSummary}
                   </div>
-                );
-              })
+                )}
+
+                {activeFacts.length > 0 && (
+                  <div className="space-y-1.5">
+                    <p className="text-[9.5px] font-extrabold uppercase tracking-[0.14em] text-cyan-700 dark:text-cyan-400 px-1">
+                      {p2.journeyActiveFactsTitle} ({activeFacts.length})
+                    </p>
+                    {activeFacts.map((fact) => (
+                      <div
+                        key={fact.id}
+                        className="flex items-start gap-2 rounded-2xl border guto-card px-3 py-2"
+                      >
+                        <Brain className="w-3.5 h-3.5 text-cyan-600 shrink-0 mt-0.5" />
+                        <div className="min-w-0">
+                          <span className="font-mono text-[9px] font-bold uppercase text-cyan-700 dark:text-cyan-400">
+                            {fact.factType}
+                          </span>
+                          <p className="text-[11.5px] text-[#0D2235] dark:text-slate-100 leading-snug mt-0.5">
+                            {fact.summary || fact.canonicalKey}
+                          </p>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {consolidatedLearnings.length > 0 && (
+                  <div className="space-y-1.5">
+                    <p className="text-[9.5px] font-extrabold uppercase tracking-[0.14em] text-cyan-700 dark:text-cyan-400 px-1">
+                      {p2.journeyCognitiveLearningsTitle} ({consolidatedLearnings.length})
+                    </p>
+                    {consolidatedLearnings.slice(0, 8).map((learning) => (
+                      <div
+                        key={learning.id}
+                        className="flex items-start gap-2 rounded-2xl border guto-card px-3 py-2"
+                      >
+                        <Brain className="w-3.5 h-3.5 text-indigo-500 shrink-0 mt-0.5" />
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="font-mono text-[9px] font-bold uppercase text-indigo-600 dark:text-indigo-400">
+                              {learning.domain}
+                            </span>
+                            <span className="text-[9px] font-mono text-slate-400">
+                              {learning.status}
+                            </span>
+                          </div>
+                          <p className="text-[11.5px] text-[#0D2235] dark:text-slate-100 leading-snug mt-0.5">
+                            {learning.statement}
+                          </p>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {visibleMemories.length > 0 && (
+                  <div className="space-y-1.5">
+                    <p className="text-[9.5px] font-extrabold uppercase tracking-[0.14em] text-slate-500 dark:text-slate-400 px-1">
+                      {p2.journeyManualMemoriesTitle} ({visibleMemories.length})
+                    </p>
+                    {visibleMemories.map((mem) => {
+                      const inactive = mem.status !== 'active';
+                      return (
+                        <div
+                          key={mem.id}
+                          className={`flex items-start justify-between gap-2 rounded-2xl border px-3 py-2 ${
+                            inactive
+                              ? 'bg-slate-100/70 dark:bg-slate-900/35 border-slate-200/60 opacity-70'
+                              : 'guto-card'
+                          }`}
+                        >
+                          <div className="flex items-start gap-2 min-w-0">
+                            <Brain className="w-3.5 h-3.5 text-cyan-600 shrink-0 mt-0.5" />
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <span className="font-mono text-[9.5px] font-bold uppercase text-cyan-700 dark:text-cyan-400">
+                                  {mem.category}
+                                </span>
+                                <span className="text-[9.5px] font-semibold px-1.5 py-0.5 rounded-full bg-white dark:bg-slate-800 border border-slate-200/80 text-slate-500">
+                                  {mem.scope === 'temporary'
+                                    ? lang === 'it-IT'
+                                      ? 'Temporanea'
+                                      : lang === 'en-US'
+                                        ? 'Temporary'
+                                        : 'Temporária'
+                                    : lang === 'it-IT'
+                                      ? 'Permanente'
+                                      : lang === 'en-US'
+                                        ? 'Permanent'
+                                        : 'Permanente'}
+                                </span>
+                              </div>
+                              <p className="text-[11.5px] text-[#0D2235] dark:text-slate-100 leading-snug mt-0.5">
+                                {mem.content}
+                              </p>
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-0.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => onTogglePinMemory(mem.id)}
+                              aria-label={p2.journeyPinLabel}
+                              className={`p-1 cursor-pointer ${
+                                mem.pinned ? 'text-cyan-600' : 'text-slate-400'
+                              }`}
+                            >
+                              <Pin className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onDeleteMemory(mem.id)}
+                              aria-label="Delete"
+                              className="p-1 text-slate-400 hover:text-rose-600 cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {totalActiveKnowledgeCount === 0 && (
+                  <p className="text-xs text-slate-500 p-2">{p2.journeyNoMemories}</p>
+                )}
+              </>
             )}
           </div>
         </div>
@@ -700,12 +823,12 @@ export default function JourneyView({
         <div className="absolute inset-0 z-20 rounded-[20px] bg-[#f4f9fd]/98 dark:bg-[#09172b]/98 backdrop-blur-xl p-4 flex flex-col justify-between border border-cyan-200/80 dark:border-cyan-500/30">
           <div className="flex items-center justify-between">
             <h2 className="font-display text-sm font-extrabold uppercase tracking-[0.1em] text-[#0D2235] dark:text-white">
-              Novo Compromisso
+              {p2.journeyCommitmentsTitle}
             </h2>
             <button
               type="button"
               onClick={() => setShowAddCmt(false)}
-              aria-label="Fechar novo compromisso"
+              aria-label="Close"
               className="guto-orb-btn w-8 h-8 rounded-full flex items-center justify-center text-slate-600 cursor-pointer"
             >
               <X className="w-4 h-4" />
@@ -717,13 +840,13 @@ export default function JourneyView({
               type="text"
               value={cmtTitle}
               onChange={(e) => setCmtTitle(e.target.value)}
-              placeholder="Título do compromisso"
+              placeholder={p2.journeyAddCommitmentPlaceholder}
               required
               className="w-full rounded-xl bg-white dark:bg-slate-800 border border-cyan-200 dark:border-slate-700 px-3 py-2 text-xs text-[#0D2235] dark:text-white"
             />
             <div className="grid grid-cols-3 gap-2">
               <label className="text-[9.5px] font-bold uppercase text-slate-500">
-                Data
+                {lang === 'it-IT' ? 'Data' : lang === 'en-US' ? 'Date' : 'Data'}
                 <input
                   type="date"
                   value={cmtDate}
@@ -732,7 +855,7 @@ export default function JourneyView({
                 />
               </label>
               <label className="text-[9.5px] font-bold uppercase text-slate-500">
-                Início
+                {lang === 'it-IT' ? 'Inizio' : lang === 'en-US' ? 'Start' : 'Início'}
                 <input
                   type="time"
                   value={cmtStart}
@@ -741,7 +864,7 @@ export default function JourneyView({
                 />
               </label>
               <label className="text-[9.5px] font-bold uppercase text-slate-500">
-                Término
+                {lang === 'it-IT' ? 'Fine' : lang === 'en-US' ? 'End' : 'Término'}
                 <input
                   type="time"
                   value={cmtEnd}
@@ -756,20 +879,30 @@ export default function JourneyView({
                 onChange={(e) => setCmtCategory(e.target.value as CommitmentCategory)}
                 className="rounded-xl bg-white dark:bg-slate-800 border border-cyan-200 px-2.5 py-2 text-xs text-[#0D2235] dark:text-white"
               >
-                <option value="trabalho">Trabalho</option>
-                <option value="viagem">Viagem</option>
-                <option value="saude">Saúde</option>
-                <option value="pessoal">Pessoal</option>
-                <option value="estudo">Estudo</option>
+                <option value="trabalho">{p2.journeyCategoryLabels.trabalho}</option>
+                <option value="viagem">
+                  {lang === 'it-IT' ? 'Viaggio' : lang === 'en-US' ? 'Travel' : 'Viagem'}
+                </option>
+                <option value="saude">{p2.journeyCategoryLabels.saude}</option>
+                <option value="pessoal">{p2.journeyCategoryLabels.pessoal}</option>
+                <option value="estudo">
+                  {lang === 'it-IT' ? 'Studio' : lang === 'en-US' ? 'Study' : 'Estudo'}
+                </option>
               </select>
               <select
                 value={cmtPriority}
                 onChange={(e) => setCmtPriority(e.target.value as CommitmentPriority)}
                 className="rounded-xl bg-white dark:bg-slate-800 border border-cyan-200 px-2.5 py-2 text-xs text-[#0D2235] dark:text-white"
               >
-                <option value="alta">Prioridade Alta</option>
-                <option value="media">Prioridade Média</option>
-                <option value="baixa">Prioridade Baixa</option>
+                <option value="alta">
+                  {lang === 'it-IT' ? 'Alta' : lang === 'en-US' ? 'High' : 'Prioridade Alta'}
+                </option>
+                <option value="media">
+                  {lang === 'it-IT' ? 'Media' : lang === 'en-US' ? 'Medium' : 'Prioridade Média'}
+                </option>
+                <option value="baixa">
+                  {lang === 'it-IT' ? 'Bassa' : lang === 'en-US' ? 'Low' : 'Prioridade Baixa'}
+                </option>
               </select>
             </div>
             {cmtError && <p className="text-xs text-rose-600">{cmtError}</p>}
@@ -777,7 +910,7 @@ export default function JourneyView({
               type="submit"
               className="w-full guto-cyan-cta py-3 rounded-full text-xs font-extrabold uppercase tracking-[0.12em] cursor-pointer"
             >
-              Adicionar à Agenda
+              {p2.journeyAddCommitmentBtn}
             </button>
           </form>
           <span />
@@ -789,12 +922,12 @@ export default function JourneyView({
         <div className="absolute inset-0 z-20 rounded-[20px] bg-[#f4f9fd]/98 dark:bg-[#09172b]/98 backdrop-blur-xl p-4 flex flex-col justify-between border border-cyan-200/80 dark:border-cyan-500/30">
           <div className="flex items-center justify-between">
             <h2 className="font-display text-sm font-extrabold uppercase tracking-[0.1em] text-[#0D2235] dark:text-white">
-              Nova Memória da Dupla
+              {p2.journeyMemoryTitle}
             </h2>
             <button
               type="button"
               onClick={() => setShowAddMem(false)}
-              aria-label="Fechar nova memória"
+              aria-label="Close"
               className="guto-orb-btn w-8 h-8 rounded-full flex items-center justify-center text-slate-600 cursor-pointer"
             >
               <X className="w-4 h-4" />
@@ -808,28 +941,50 @@ export default function JourneyView({
                 onChange={(e) => setMemCategory(e.target.value as MemoryCategory)}
                 className="rounded-xl bg-white dark:bg-slate-800 border border-cyan-200 px-2.5 py-2 text-xs text-[#0D2235] dark:text-white"
               >
-                <option value="decisao">Decisão</option>
-                <option value="preferencia">Preferência</option>
-                <option value="restricao">Restrição</option>
-                <option value="limitacao">Limitação física</option>
-                <option value="ambiente">Ambiente</option>
-                <option value="objetivo">Objetivo</option>
-                <option value="rotina">Rotina</option>
+                <option value="decisao">
+                  {lang === 'it-IT' ? 'Decisione' : lang === 'en-US' ? 'Decision' : 'Decisão'}
+                </option>
+                <option value="preferencia">
+                  {lang === 'it-IT' ? 'Preferenza' : lang === 'en-US' ? 'Preference' : 'Preferência'}
+                </option>
+                <option value="restricao">
+                  {lang === 'it-IT' ? 'Restrizione' : lang === 'en-US' ? 'Restriction' : 'Restrição'}
+                </option>
+                <option value="limitacao">
+                  {lang === 'it-IT' ? 'Limitazione fisica' : lang === 'en-US' ? 'Physical limit' : 'Limitação física'}
+                </option>
+                <option value="ambiente">
+                  {lang === 'it-IT' ? 'Ambiente' : lang === 'en-US' ? 'Environment' : 'Ambiente'}
+                </option>
+                <option value="objetivo">
+                  {lang === 'it-IT' ? 'Obiettivo' : lang === 'en-US' ? 'Goal' : 'Objetivo'}
+                </option>
+                <option value="rotina">
+                  {lang === 'it-IT' ? 'Routine' : lang === 'en-US' ? 'Routine' : 'Rotina'}
+                </option>
               </select>
               <select
                 value={memScope}
                 onChange={(e) => setMemScope(e.target.value as MemoryScope)}
                 className="rounded-xl bg-white dark:bg-slate-800 border border-cyan-200 px-2.5 py-2 text-xs text-[#0D2235] dark:text-white"
               >
-                <option value="permanent">Permanente</option>
-                <option value="temporary">Temporária (2 dias)</option>
+                <option value="permanent">
+                  {lang === 'it-IT' ? 'Permanente' : lang === 'en-US' ? 'Permanent' : 'Permanente'}
+                </option>
+                <option value="temporary">
+                  {lang === 'it-IT'
+                    ? 'Temporanea (2 giorni)'
+                    : lang === 'en-US'
+                      ? 'Temporary (2 days)'
+                      : 'Temporária (2 dias)'}
+                </option>
               </select>
             </div>
             <input
               type="text"
               value={memContent}
               onChange={(e) => setMemContent(e.target.value)}
-              placeholder="Ex: Evitar cafeína após 16h"
+              placeholder={p2.journeyMemoryPlaceholder}
               required
               className="w-full rounded-xl bg-white dark:bg-slate-800 border border-cyan-200 px-3 py-2.5 text-xs text-[#0D2235] dark:text-white"
             />
@@ -837,7 +992,7 @@ export default function JourneyView({
               type="submit"
               className="w-full guto-cyan-cta py-3 rounded-full text-xs font-extrabold uppercase tracking-[0.12em] cursor-pointer"
             >
-              Salvar Memória
+              {p2.journeyMemoryAddBtn}
             </button>
           </form>
           <span />

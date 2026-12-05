@@ -230,13 +230,69 @@ export default function GoogleDrivePanel({
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')}-${state.activeDate}.json`;
 
+  const lang = state.settings.language;
+  const gCopy =
+    lang === 'it-IT'
+      ? {
+          title: 'Google Drive · Cartella esclusiva GUTO',
+          signOut: 'Disconnetti',
+          notConfigured: 'Connessione Google Drive pronta per essere attivata quando il progetto è sincronizzato.',
+          scopeDesc: 'Ambito minimo (drive.file): GUTO accede esclusivamente ai backup creati nella cartella GUTO — non legge né elenca mai altri file del tuo Drive.',
+          refresh: 'Aggiorna',
+          saveBtn: 'Salva backup nella cartella GUTO',
+          emptyFiles: 'Nessun backup trovato nella cartella esclusiva GUTO.',
+          restore: 'Ripristina',
+          cancel: 'Annulla',
+          confirmUploadTitle: 'Confermare il salvataggio nella cartella GUTO?',
+          confirmRestoreTitle: 'Confermare il ripristino di questo backup?',
+          confirmDeleteTitle: 'Confermare l’eliminazione di questo backup?',
+          confirmUploadBtn: 'Conferma salvataggio',
+          confirmRestoreBtn: 'Conferma ripristino',
+          confirmDeleteBtn: 'Conferma eliminazione',
+        }
+      : lang === 'en-US'
+        ? {
+            title: 'Google Drive · Exclusive GUTO Folder',
+            signOut: 'Disconnect',
+            notConfigured: 'Google Drive connection ready to activate once project configuration is synced.',
+            scopeDesc: 'Least-privilege scope (drive.file): GUTO only accesses backups created inside the GUTO folder — it never reads or lists other Drive files.',
+            refresh: 'Refresh',
+            saveBtn: 'Save backup to GUTO folder',
+            emptyFiles: 'No backups found yet inside the exclusive GUTO folder.',
+            restore: 'Restore',
+            cancel: 'Cancel',
+            confirmUploadTitle: 'Confirm save to GUTO folder?',
+            confirmRestoreTitle: 'Confirm restoring this backup?',
+            confirmDeleteTitle: 'Confirm deleting this backup?',
+            confirmUploadBtn: 'Confirm save',
+            confirmRestoreBtn: 'Confirm restore',
+            confirmDeleteBtn: 'Confirm delete',
+          }
+        : {
+            title: 'Google Drive · Pasta exclusiva GUTO',
+            signOut: 'Desconectar',
+            notConfigured: 'Conexão Google Drive pronta para ser ativada assim que a configuração do projeto estiver sincronizada.',
+            scopeDesc: 'Escopo mínimo (drive.file): o GUTO acessa exclusivamente os backups criados por ele dentro da pasta GUTO — nunca lê nem lista outros arquivos do seu Drive.',
+            refresh: 'Atualizar',
+            saveBtn: 'Salvar backup na pasta GUTO',
+            emptyFiles: 'Nenhum backup encontrado ainda dentro da pasta exclusiva GUTO.',
+            restore: 'Restaurar',
+            cancel: 'Cancelar',
+            confirmUploadTitle: 'Confirmar gravação na pasta GUTO?',
+            confirmRestoreTitle: 'Confirmar restauração deste backup?',
+            confirmDeleteTitle: 'Confirmar exclusão deste backup?',
+            confirmUploadBtn: 'Confirmar gravação',
+            confirmRestoreBtn: 'Confirmar restauração',
+            confirmDeleteBtn: 'Confirmar exclusão',
+          };
+
   return (
     <div className="guto-card rounded-[20px] p-3 space-y-2.5">
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5">
           <FolderLock className="w-3.5 h-3.5 text-cyan-600" />
           <span className="text-[10.5px] font-extrabold uppercase tracking-[0.12em] text-cyan-700 dark:text-cyan-400">
-            Google Drive · Pasta exclusiva GUTO
+            {gCopy.title}
           </span>
         </div>
         {!needsAuth && user && (
@@ -246,24 +302,21 @@ export default function GoogleDrivePanel({
             className="text-[10.5px] font-bold text-slate-500 hover:text-rose-600 inline-flex items-center gap-1 cursor-pointer"
           >
             <LogOut className="w-3 h-3" />
-            Desconectar
+            {gCopy.signOut}
           </button>
         )}
       </div>
 
       {configured === false && (
         <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
-          Conexão Google Drive pronta para ser ativada assim que a configuração do projeto estiver
-          sincronizada.
+          {gCopy.notConfigured}
         </p>
       )}
 
       {needsAuth ? (
         <div className="space-y-2">
           <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
-            Escopo mínimo (<code>drive.file</code>): o GUTO acessa exclusivamente os backups criados
-            por ele dentro da pasta <strong>GUTO</strong> — nunca lê nem lista outros arquivos do seu
-            Drive.
+            {gCopy.scopeDesc}
           </p>
           <button
             type="button"
@@ -313,7 +366,7 @@ export default function GoogleDrivePanel({
               className="guto-cyan-outline rounded-full px-2 py-0.5 text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer"
             >
               <RefreshCw className={`w-3 h-3 ${loadingFiles ? 'animate-spin' : ''}`} />
-              Atualizar
+              {gCopy.refresh}
             </button>
           </div>
 
@@ -325,12 +378,12 @@ export default function GoogleDrivePanel({
             className="w-full guto-cyan-cta rounded-full py-2 px-3 text-[11px] font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer"
           >
             <CloudUpload className="w-3.5 h-3.5" />
-            Salvar backup na pasta GUTO
+            {gCopy.saveBtn}
           </button>
 
           {files.length === 0 && !loadingFiles && (
             <p className="text-[10.5px] text-slate-500 dark:text-slate-400">
-              Nenhum backup encontrado ainda dentro da pasta exclusiva <strong>GUTO</strong>.
+              {gCopy.emptyFiles}
             </p>
           )}
 
@@ -354,11 +407,11 @@ export default function GoogleDrivePanel({
                       className="text-[10px] font-bold text-cyan-700 dark:text-cyan-300 underline inline-flex items-center gap-0.5 cursor-pointer"
                     >
                       <RotateCcw className="w-2.5 h-2.5" />
-                      Restaurar
+                      {gCopy.restore}
                     </button>
                     <button
                       type="button"
-                      aria-label={`Excluir ${file.name}`}
+                      aria-label={`Delete ${file.name}`}
                       onClick={() => setPendingAction({ kind: 'delete_file', file })}
                       className="text-rose-500 hover:text-rose-700 p-0.5 cursor-pointer"
                     >
@@ -386,22 +439,20 @@ export default function GoogleDrivePanel({
         <div
           role="alertdialog"
           aria-modal="true"
-          aria-label="Confirmar ação no Google Drive"
+          aria-label="Confirm Google Drive action"
           className="rounded-2xl border-2 border-cyan-400 bg-white dark:bg-slate-900 p-3 space-y-2 shadow-lg"
         >
           <p className="text-xs font-extrabold text-[#0D2235] dark:text-white">
             {pendingAction.kind === 'upload_backup'
-              ? 'Confirmar gravação na pasta GUTO?'
+              ? gCopy.confirmUploadTitle
               : pendingAction.kind === 'restore_backup'
-                ? 'Confirmar restauração deste backup?'
-                : 'Confirmar exclusão deste backup?'}
+                ? gCopy.confirmRestoreTitle
+                : gCopy.confirmDeleteTitle}
           </p>
           <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
             {pendingAction.kind === 'upload_backup'
-              ? `Será criado o arquivo "${pendingAction.fileName}" dentro da pasta exclusiva GUTO no seu Google Drive contendo a Dupla completa (Mapa Cognitivo, cargas aprendidas, treinos, dieta, agenda e XP).`
-              : pendingAction.kind === 'restore_backup'
-                ? `O estado atual da Dupla será substituído pelo backup "${pendingAction.file.name}" verificado na pasta GUTO.`
-                : `O backup "${pendingAction.file.name}" será removido permanentemente da pasta GUTO no Google Drive. Esta ação não pode ser desfeita.`}
+              ? pendingAction.fileName
+              : pendingAction.file.name}
           </p>
           <div className="flex items-center justify-end gap-2">
             <button
@@ -410,7 +461,7 @@ export default function GoogleDrivePanel({
               onClick={() => setPendingAction(null)}
               className="rounded-full px-3 py-1 text-[11px] font-bold text-slate-600 dark:text-slate-300 border border-slate-300 dark:border-slate-700 cursor-pointer"
             >
-              Cancelar
+              {gCopy.cancel}
             </button>
             <button
               type="button"
@@ -424,10 +475,10 @@ export default function GoogleDrivePanel({
             >
               {executingAction && <Loader2 className="w-3 h-3 animate-spin" />}
               {pendingAction.kind === 'delete_file'
-                ? 'Confirmar exclusão'
+                ? gCopy.confirmDeleteBtn
                 : pendingAction.kind === 'restore_backup'
-                  ? 'Confirmar restauração'
-                  : 'Confirmar gravação'}
+                  ? gCopy.confirmRestoreBtn
+                  : gCopy.confirmUploadBtn}
             </button>
           </div>
         </div>

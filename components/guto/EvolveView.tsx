@@ -18,6 +18,7 @@ import {
   calculateStreakDays,
   calculateWorkoutSummary,
 } from '@/lib/guto-engine';
+import { getPhase2Copy } from '@/lib/guto-i18n';
 import type { AppTab, EvolutionStageId, GutoState } from '@/lib/guto-types';
 
 interface EvolveViewProps {
@@ -37,6 +38,8 @@ export default function EvolveView({
   onToggleXpProtection,
   onNavigate,
 }: EvolveViewProps) {
+  const lang = state.settings.language;
+  const p2 = getPhase2Copy(lang);
   const currentStage = calculateEvolutionStage(state.xpTotal);
   const streakDays = calculateStreakDays(state.xpByDate, state.activeDate);
   const workoutSummary = calculateWorkoutSummary(state.workout);
@@ -59,7 +62,12 @@ export default function EvolveView({
   const handleActivateProtection = (e: React.FormEvent) => {
     e.preventDefault();
     const reason =
-      protectionReasonInput.trim() || 'Pausa consciente para preservar a reserva da Dupla.';
+      protectionReasonInput.trim() ||
+      (lang === 'it-IT'
+        ? 'Pausa consapevole per proteggere la riserva della Coppia.'
+        : lang === 'en-US'
+          ? 'Mindful pause to protect the Duo reserve.'
+          : 'Pausa consciente para preservar a reserva da Dupla.');
     onToggleXpProtection(true, reason);
     setProtectionReasonInput('');
     setActiveSheet(null);
@@ -70,10 +78,10 @@ export default function EvolveView({
       {/* Compact Header */}
       <div className="shrink-0 text-center">
         <p className="text-[9.5px] font-extrabold uppercase tracking-[0.2em] text-cyan-600 dark:text-cyan-400">
-          CASA DO GUTO
+          {p2.evolveEyebrow}
         </p>
         <h1 className="font-display text-lg font-extrabold tracking-tight text-[#0D2235] dark:text-white leading-tight">
-          EVOLUÇÕES DO GUTO
+          {p2.evolveTitle.toUpperCase()}
         </h1>
       </div>
 
@@ -141,7 +149,7 @@ export default function EvolveView({
         })}
       </div>
 
-      {/* Main Interactive Centerpiece Showcase (100% visible above the dock!) */}
+      {/* Main Interactive Centerpiece Showcase */}
       <div className="flex-1 min-h-0 guto-card rounded-[22px] p-3 relative overflow-hidden flex flex-col justify-between">
         <div
           aria-hidden="true"
@@ -156,7 +164,11 @@ export default function EvolveView({
         <div className="relative z-10 flex items-center justify-between gap-2">
           <div>
             <p className="text-[9px] font-extrabold uppercase tracking-[0.16em] text-cyan-600 dark:text-cyan-400">
-              {isCurrent ? 'ESTÁGIO ATUAL' : isUnlocked ? 'DESBLOQUEADO' : 'PRÓXIMA FORMA'}
+              {isCurrent
+                ? p2.evolveCurrentStage.toUpperCase()
+                : isUnlocked
+                  ? p2.evolveUnlocked.toUpperCase()
+                  : p2.evolveLocked.toUpperCase()}
             </p>
             <h2 className="font-display text-lg font-extrabold tracking-[0.12em] text-[#0D2235] dark:text-white leading-tight">
               {displayStage.label}
@@ -172,7 +184,15 @@ export default function EvolveView({
                   : 'bg-slate-100 text-slate-600 border border-slate-200 dark:bg-slate-800 dark:text-slate-300'
             }`}
           >
-            {isCurrent ? 'ATIVO' : isUnlocked ? 'OK' : `${displayStage.minXp} XP`}
+            {isCurrent
+              ? lang === 'it-IT'
+                ? 'ATTIVO'
+                : lang === 'en-US'
+                  ? 'ACTIVE'
+                  : 'ATIVO'
+              : isUnlocked
+                ? 'OK'
+                : `${displayStage.minXp} XP`}
           </span>
         </div>
 
@@ -187,7 +207,7 @@ export default function EvolveView({
             className="w-36 h-40 sm:w-44 sm:h-48"
           />
           <p className="text-[10.5px] font-semibold text-cyan-700 dark:text-cyan-400 -mt-1 text-center line-clamp-1">
-            {avatarReaction ?? 'Toque no GUTO para interagir'}
+            {avatarReaction ?? p2.evolveTapToReact}
           </p>
         </div>
 
@@ -200,11 +220,14 @@ export default function EvolveView({
             />
           </div>
           <div className="flex items-center justify-between font-mono text-[10.5px] font-bold text-slate-600 dark:text-slate-300 tabular-nums px-0.5">
-            <span>Reserva: {state.xpTotal} XP</span>
+            <span>
+              {lang === 'it-IT' ? 'Riserva' : lang === 'en-US' ? 'Reserve' : 'Reserva'}:{' '}
+              {state.xpTotal} XP
+            </span>
             <span>
               {currentStage.nextMinXp !== null
-                ? `Faltam ${currentStage.xpNeededForNext} XP`
-                : 'Forma máxima'}
+                ? `${p2.evolveProgressPrefix} ${currentStage.xpNeededForNext} XP`
+                : p2.evolveMaxReached}
             </span>
           </div>
         </div>
@@ -218,7 +241,13 @@ export default function EvolveView({
           className="guto-card rounded-full py-2.5 px-3 inline-flex items-center justify-center gap-1.5 text-[10.5px] font-extrabold text-[#0D2235] dark:text-white hover:border-cyan-300 cursor-pointer"
         >
           <Handshake className="w-3.5 h-3.5 text-cyan-500 shrink-0" />
-          <span>Pacto &amp; Ganhar XP</span>
+          <span>
+            {lang === 'it-IT'
+              ? 'Patto & Guadagna XP'
+              : lang === 'en-US'
+                ? 'Pact & Earn XP'
+                : 'Pacto & Ganhar XP'}
+          </span>
         </button>
 
         <button
@@ -235,7 +264,19 @@ export default function EvolveView({
           ) : (
             <Shield className="w-3.5 h-3.5 text-cyan-600 shrink-0" />
           )}
-          <span>{xpProtected ? 'XP Protegido' : 'Proteger XP'}</span>
+          <span>
+            {xpProtected
+              ? lang === 'it-IT'
+                ? 'XP Protetto'
+                : lang === 'en-US'
+                  ? 'XP Protected'
+                  : 'XP Protegido'
+              : lang === 'it-IT'
+                ? 'Proteggi XP'
+                : lang === 'en-US'
+                  ? 'Protect XP'
+                  : 'Proteger XP'}
+          </span>
         </button>
       </div>
 
@@ -245,7 +286,11 @@ export default function EvolveView({
           <div className="flex items-center justify-between">
             <div>
               <p className="text-[10px] font-extrabold uppercase tracking-[0.16em] text-cyan-600 dark:text-cyan-400">
-                PACTO DESDE {pactoDateLabel}
+                {lang === 'it-IT'
+                  ? `PATTO DAL ${pactoDateLabel}`
+                  : lang === 'en-US'
+                    ? `PACT SINCE ${pactoDateLabel}`
+                    : `PACTO DESDE ${pactoDateLabel}`}
               </p>
               <h2 className="font-display text-base font-extrabold text-[#0D2235] dark:text-white">
                 GUTO &amp; {state.settings.userName.toUpperCase()}
@@ -254,7 +299,7 @@ export default function EvolveView({
             <button
               type="button"
               onClick={() => setActiveSheet(null)}
-              aria-label="Fechar Pacto"
+              aria-label="Close"
               className="guto-orb-btn w-8 h-8 rounded-full flex items-center justify-center text-slate-600 dark:text-slate-200 cursor-pointer"
             >
               <X className="w-4 h-4" />
@@ -266,13 +311,14 @@ export default function EvolveView({
               &ldquo;{state.pacto.statement}&rdquo;
             </p>
             <p className="text-[10.5px] text-slate-500">
-              {streakDays} {streakDays === 1 ? 'dia ativo' : 'dias ativos'} · {displayStage.visualUpgrade}
+              {streakDays}
+              {p2.streakDaysSuffix} · {displayStage.visualUpgrade}
             </p>
           </div>
 
           <div className="space-y-2">
             <p className="text-[10px] font-extrabold uppercase tracking-[0.14em] text-cyan-700 dark:text-cyan-400">
-              Ações reais que evoluem o GUTO
+              {p2.evolveXpGuideTitle}
             </p>
             <button
               type="button"
@@ -282,8 +328,10 @@ export default function EvolveView({
               }}
               className="w-full guto-card rounded-xl px-3 py-2.5 flex items-center justify-between text-xs font-bold text-[#0D2235] dark:text-white cursor-pointer"
             >
-              <span>Validar Treino (+80 XP · {workoutSummary.completionPct}%)</span>
-              <ArrowRight className="w-4 h-4 text-cyan-500" />
+              <span>
+                {p2.evolveXpWorkout} ({workoutSummary.completionPct}%)
+              </span>
+              <ArrowRight className="w-4 h-4 text-cyan-500 shrink-0" />
             </button>
             <button
               type="button"
@@ -293,8 +341,8 @@ export default function EvolveView({
               }}
               className="w-full guto-card rounded-xl px-3 py-2.5 flex items-center justify-between text-xs font-bold text-[#0D2235] dark:text-white cursor-pointer"
             >
-              <span>Registrar Dieta (+15 XP/refeição)</span>
-              <ArrowRight className="w-4 h-4 text-cyan-500" />
+              <span>{p2.evolveXpMeal}</span>
+              <ArrowRight className="w-4 h-4 text-cyan-500 shrink-0" />
             </button>
             <button
               type="button"
@@ -304,8 +352,8 @@ export default function EvolveView({
               }}
               className="w-full guto-card rounded-xl px-3 py-2.5 flex items-center justify-between text-xs font-bold text-[#0D2235] dark:text-white cursor-pointer"
             >
-              <span>Concluir Compromisso (+20 XP)</span>
-              <ArrowRight className="w-4 h-4 text-cyan-500" />
+              <span>{p2.evolveXpCommitment}</span>
+              <ArrowRight className="w-4 h-4 text-cyan-500 shrink-0" />
             </button>
           </div>
         </div>
@@ -317,16 +365,16 @@ export default function EvolveView({
           <div className="flex items-center justify-between">
             <div>
               <p className="text-[10px] font-extrabold uppercase tracking-[0.16em] text-cyan-600 dark:text-cyan-400">
-                RESERVA DE VIDA DA DUPLA
+                {p2.settingsSectionProtection.toUpperCase()}
               </p>
               <h2 className="font-display text-base font-extrabold text-[#0D2235] dark:text-white">
-                Proteção de XP ({xpProtected ? 'Ativa' : 'Inativa'})
+                {p2.settingsProtectionTitle} ({xpProtected ? p2.settingsProtectionActive : p2.settingsProtectionInactive})
               </h2>
             </div>
             <button
               type="button"
               onClick={() => setActiveSheet(null)}
-              aria-label="Fechar proteção de XP"
+              aria-label="Close"
               className="guto-orb-btn w-8 h-8 rounded-full flex items-center justify-center text-slate-600 dark:text-slate-200 cursor-pointer"
             >
               <X className="w-4 h-4" />
@@ -334,10 +382,7 @@ export default function EvolveView({
           </div>
 
           <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-            {xpProtected
-              ? state.xpProtection.reason ||
-                'Reserva congelada: sem ganho e sem perda de XP enquanto a proteção estiver ativa.'
-              : 'Em viagem intensa, dor ou recuperação, congele a reserva da Dupla: sem ganho e sem perda de XP até você retornar.'}
+            {xpProtected ? state.xpProtection.reason || p2.settingsProtectionDesc : p2.settingsProtectionDesc}
           </p>
 
           {xpProtected ? (
@@ -349,7 +394,11 @@ export default function EvolveView({
               }}
               className="w-full guto-cyan-cta rounded-full py-3 text-xs font-extrabold uppercase tracking-[0.12em] cursor-pointer"
             >
-              Encerrar proteção de XP
+              {lang === 'it-IT'
+                ? 'Disattiva protezione XP'
+                : lang === 'en-US'
+                  ? 'Disable XP protection'
+                  : 'Encerrar proteção de XP'}
             </button>
           ) : (
             <form onSubmit={handleActivateProtection} className="space-y-3">
@@ -357,14 +406,24 @@ export default function EvolveView({
                 type="text"
                 value={protectionReasonInput}
                 onChange={(e) => setProtectionReasonInput(e.target.value)}
-                placeholder="Motivo (ex: viagem, recuperação, dor)"
+                placeholder={
+                  lang === 'it-IT'
+                    ? 'Motivo (es: viaggio, recupero, dolore)'
+                    : lang === 'en-US'
+                      ? 'Reason (e.g. travel, recovery, pain)'
+                      : 'Motivo (ex: viagem, recuperação, dor)'
+                }
                 className="w-full rounded-xl bg-white dark:bg-slate-900 border border-cyan-200 dark:border-slate-700 px-3 py-2.5 text-xs text-[#0D2235] dark:text-white"
               />
               <button
                 type="submit"
                 className="w-full guto-cyan-cta rounded-full py-3 text-xs font-extrabold uppercase tracking-[0.12em] cursor-pointer"
               >
-                Ativar proteção de XP
+                {lang === 'it-IT'
+                  ? 'Attiva protezione XP'
+                  : lang === 'en-US'
+                    ? 'Activate XP protection'
+                    : 'Ativar proteção de XP'}
               </button>
             </form>
           )}

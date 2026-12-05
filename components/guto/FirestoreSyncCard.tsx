@@ -80,27 +80,53 @@ export default function FirestoreSyncCard({
     }
   };
 
+  const lang = state.settings.language;
+  const copy =
+    lang === 'it-IT'
+      ? {
+          title: 'CLOUD MULTI-DISPOSITIVO (FIRESTORE)',
+          signInHint:
+            'Accedi con il tuo account Google qui sotto per attivare la sincronizzazione cloud della Coppia e della memoria cognitiva tra dispositivi.',
+          activeAccount: 'Account attivo:',
+          syncBtn: 'Sincronizza',
+          loadBtn: 'Ripristina',
+        }
+      : lang === 'en-US'
+        ? {
+            title: 'MULTI-DEVICE CLOUD (FIRESTORE)',
+            signInHint:
+              'Sign in with your Google account below to enable cloud sync of your Duo and cognitive memory across devices.',
+            activeAccount: 'Active account:',
+            syncBtn: 'Sync',
+            loadBtn: 'Load',
+          }
+        : {
+            title: 'NUVEM MULTI-DISPOSITIVO (FIRESTORE)',
+            signInHint:
+              'Entre com sua conta Google abaixo para habilitar sincronização transacional da Dupla e subcoleções cognitivas entre dispositivos.',
+            activeAccount: 'Conta ativa:',
+            syncBtn: 'Sincronizar',
+            loadBtn: 'Carregar',
+          };
+
   return (
     <div className="guto-card rounded-[20px] p-3 space-y-2">
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5 text-[10px] font-extrabold uppercase tracking-[0.12em] text-cyan-700 dark:text-cyan-400">
           <Cloud className="w-3.5 h-3.5" />
-          NUVEM MULTI-DISPOSITIVO (FIRESTORE)
+          {copy.title}
         </div>
       </div>
 
       {!user ? (
         <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-snug">
-          Entre com sua conta Google abaixo para habilitar sincronização transacional da Dupla e subcoleções cognitivas entre dispositivos.
+          {copy.signInHint}
         </p>
       ) : (
         <>
           <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-snug">
-            Conta ativa:{' '}
+            {copy.activeAccount}{' '}
             <strong className="text-[#0D2235] dark:text-white">{user.email}</strong>.
-            Gravação isolada por dono com subcoleções <code className="text-[10px]">episodes</code>,{' '}
-            <code className="text-[10px]">learnings</code> e{' '}
-            <code className="text-[10px]">relations</code>.
           </p>
           <div className="grid grid-cols-2 gap-2">
             <button
@@ -114,7 +140,7 @@ export default function FirestoreSyncCard({
               ) : (
                 <CloudUpload className="w-3.5 h-3.5" />
               )}
-              Sincronizar
+              {copy.syncBtn}
             </button>
             <button
               type="button"
@@ -127,7 +153,7 @@ export default function FirestoreSyncCard({
               ) : (
                 <CloudDownload className="w-3.5 h-3.5" />
               )}
-              Carregar
+              {copy.loadBtn}
             </button>
           </div>
         </>

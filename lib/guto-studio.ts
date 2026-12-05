@@ -361,14 +361,34 @@ export async function redeemInviteCode(params: {
   return withStudioLock(async () => {
     const dir = await readStudioDirectory();
 
-    // 1. Real Studio invite code lookup
-    const student = dir.students.find((s) => s.inviteCode.toUpperCase() === code);
+    const SHARED_INDIVIDUAL_CODES = new Set([
+      'GUTO-BETA',
+      'GUTO-PILOTO',
+      'GUTO-INDIVIDUAL',
+    ]);
+
+    // 1. Real Studio invite code lookup (never match shared individual pilot codes here!)
+    const student = SHARED_INDIVIDUAL_CODES.has(code)
+      ? undefined
+      : dir.students.find(
+          (s) => s.orgId !== 'org-guto-individual' && s.inviteCode.toUpperCase() === code,
+        );
     if (student) {
+      const assignedEmail = (student.email || '').trim().toLowerCase();
+      if (assignedEmail && assignedEmail !== email) {
+        return {
+          ok: false,
+          error: 'Este código de convite pertence a outro e-mail cadastrado no Estúdio.',
+        };
+      }
       const org = dir.organizations.find((o) => o.id === student.orgId);
       const coach = dir.coaches.find((c) => c.id === student.coachId);
 
       student.activated = true;
       student.activatedAt = student.activatedAt ?? new Date().toISOString();
+      if (!assignedEmail) {
+        student.email = email;
+      }
       await writeStudioDirectory(dir);
 
       const loaded = await serverFileGutoRepository.load(student.userId);
@@ -412,10 +432,12 @@ export async function redeemInviteCode(params: {
       };
     }
 
-    // 2. Individual pilot invite code ("GUTO-BETA") -> creates clean Duo under "GUTO Individual" (ZERO Lucas demo data!)
-    if (code === 'GUTO-BETA' || code === 'GUTO-PILOTO' || code === 'GUTO-INDIVIDUAL') {
+    // 2. Individual pilot invite code ("GUTO-BETA") -> creates isolated Duo per email under "GUTO Individual"
+    if (SHARED_INDIVIDUAL_CODES.has(code)) {
       const existingInd = dir.students.find(
-        (s) => s.orgId === 'org-guto-individual' && s.email === email,
+        (s) =>
+          s.orgId === 'org-guto-individual' &&
+          (s.email || '').trim().toLowerCase() === email,
       );
 
       if (existingInd) {

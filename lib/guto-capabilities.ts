@@ -1279,10 +1279,17 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
       const replaceExerciseName = asString(args.replaceExerciseName) ?? undefined;
       const suggestedWeightKg = asNumber(args.suggestedWeightKg) ?? undefined;
 
-      const activeLimitations = getActiveMemories(state, {
-        category: 'limitacao',
-        includeNeedsFollowUp: true,
-      }).map((m) => m.content);
+      const activeLimitations = Array.from(
+        new Set([
+          ...getActiveMemories(state, {
+            category: 'limitacao',
+            includeNeedsFollowUp: true,
+          }).map((m) => m.content),
+          ...getActiveOperationalFacts(state.operationalFacts, state.activeDate, {
+            factType: 'PHYSICAL_CONSTRAINT',
+          }).map((f) => f.summary || f.canonicalKey),
+        ]),
+      );
 
       let nextWorkout = state.workout;
       const changes: string[] = [];
@@ -1620,7 +1627,16 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
       const slots = cat
         ? state.dietPlan.slots.filter((s) => s.category === cat)
         : state.dietPlan.slots;
-      const restrictions = getActiveMemories(state, { category: 'restricao' }).map((m) => m.content);
+      const restrictions = Array.from(
+        new Set([
+          ...getActiveMemories(state, { category: 'restricao' }).map((m) => m.content),
+          ...getActiveOperationalFacts(state.operationalFacts, state.activeDate)
+            .filter(
+              (f) => f.factType === 'FOOD_CONSTRAINT' || f.factType === 'FOOD_EXCLUSION',
+            )
+            .map((f) => f.summary || f.canonicalKey),
+        ]),
+      );
 
       return {
         nextState: state,
@@ -1718,9 +1734,22 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
         };
       }
 
-      const lactoseRestricted = getActiveMemories(state, { category: 'restricao' }).some((m) =>
-        normalizeText(m.content).includes('lactose'),
+      const activeFoodRestrictions = [
+        ...getActiveMemories(state, { category: 'restricao' }).map((m) => m.content),
+        ...getActiveOperationalFacts(state.operationalFacts, state.activeDate)
+          .filter(
+            (f) => f.factType === 'FOOD_CONSTRAINT' || f.factType === 'FOOD_EXCLUSION',
+          )
+          .map((f) => `${f.canonicalKey} ${f.summary ?? ''}`.trim()),
+      ];
+      const lactoseRestricted = activeFoodRestrictions.some((text) =>
+        normalizeText(text).includes('lactose'),
       );
+      const normalizedSub = normalizeText(substituteFood);
+      const matchedExclusion = activeFoodRestrictions.find((text) => {
+        const norm = normalizeText(text);
+        return normalizedSub.length >= 3 && (norm.includes(normalizedSub) || normalizedSub.split(/\s+/).some((tok) => tok.length >= 4 && norm.includes(tok)));
+      });
 
       const calc = calculateFoodSubstitution({
         originalFoodQuery: officialItem?.name ?? originalFood,
@@ -1743,6 +1772,11 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
             ...calc,
             sourceOfGrams,
             officialSlotCategory: officialItem?.slotCategory,
+            ...(matchedExclusion
+              ? {
+                  restrictionConflictWarning: `Atenção: o perfil ativo registra restrição/exclusão relacionada ("${matchedExclusion}"). Avise o usuário antes de confirmar esta troca.`,
+                }
+              : {}),
             ...(officialItem &&
             modelProvidedGrams !== null &&
             Math.round(modelProvidedGrams) !== officialItem.grams

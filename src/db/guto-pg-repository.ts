@@ -1280,3 +1280,13 @@ export async function migrateSqliteToPostgresNonDestructive(
     failedUserIds,
   };
 }
+
+/**
+ * Deletes an isolated Duo (and cascades child cognitive rows) from PostgreSQL.
+ * Used for clean automated test teardown and explicit account deletion.
+ */
+export async function deleteDuoFromPostgres(userId: string): Promise<void> {
+  if (!isCloudSqlConfigured() || !userId) return;
+  await db.delete(duplas).where(eq(duplas.userId, userId));
+}
+

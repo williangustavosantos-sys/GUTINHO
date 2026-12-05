@@ -3,6 +3,7 @@ import {
   authorizeStudioRole,
   isTrustedOrigin,
   resolveRequestSession,
+  type AuthSessionPayload,
 } from '@/lib/guto-auth';
 import {
   createStudioCoach,
@@ -10,9 +11,25 @@ import {
   createStudioStudent,
   getStudioDirectory,
 } from '@/lib/guto-studio';
-import type { AppLanguage } from '@/lib/guto-types';
+import type { AppLanguage, StudioDirectoryState } from '@/lib/guto-types';
 
 export const runtime = 'nodejs';
+
+function scopeDirectoryForSession(
+  directory: StudioDirectoryState,
+  session: AuthSessionPayload | null,
+): StudioDirectoryState {
+  if (!session || session.role === 'admin' || !session.orgId) {
+    return directory;
+  }
+  const orgId = session.orgId;
+  return {
+    ...directory,
+    organizations: directory.organizations.filter((o) => o.id === orgId),
+    coaches: directory.coaches.filter((c) => c.orgId === orgId),
+    students: directory.students.filter((s) => s.orgId === orgId),
+  };
+}
 
 export async function GET(req: NextRequest) {
   try {
@@ -22,7 +39,8 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ ok: false, error: access.reason }, { status: access.status });
     }
 
-    const directory = await getStudioDirectory();
+    const fullDirectory = await getStudioDirectory();
+    const directory = scopeDirectoryForSession(fullDirectory, session);
     return NextResponse.json({ ok: true, directory });
   } catch (err) {
     return NextResponse.json(
@@ -51,7 +69,7 @@ export async function POST(req: NextRequest) {
       const city = typeof body.city === 'string' ? body.city : '';
       const country = typeof body.country === 'string' ? body.country : '';
       const organization = await createStudioOrganization({ name, city, country });
-      const directory = await getStudioDirectory();
+      const directory = scopeDirectoryForSession(await getStudioDirectory(), session);
       return NextResponse.json({ ok: true, organization, directory }, { status: 201 });
     }
 
@@ -60,12 +78,19 @@ export async function POST(req: NextRequest) {
       if (!access.allowed) {
         return NextResponse.json({ ok: false, error: access.reason }, { status: access.status });
       }
-      const organizationId = typeof body.organizationId === 'string' ? body.organizationId : '';
+      const requestedOrgId = typeof body.organizationId === 'string' ? body.organizationId : '';
+      if (session?.role === 'empresa' && session.orgId && requestedOrgId && requestedOrgId !== session.orgId) {
+        return NextResponse.json(
+          { ok: false, error: 'Isolamento multi-empresa: você só pode cadastrar Coaches na sua organização.' },
+          { status: 403 },
+        );
+      }
+      const organizationId = session?.role === 'empresa' && session.orgId ? session.orgId : requestedOrgId;
       const name = typeof body.name === 'string' ? body.name : '';
       const email = typeof body.email === 'string' ? body.email : '';
       const specialty = typeof body.specialty === 'string' ? body.specialty : undefined;
       const coach = await createStudioCoach({ organizationId, name, email, specialty });
-      const directory = await getStudioDirectory();
+      const directory = scopeDirectoryForSession(await getStudioDirectory(), session);
       return NextResponse.json({ ok: true, coach, directory }, { status: 201 });
     }
 
@@ -74,7 +99,22 @@ export async function POST(req: NextRequest) {
       if (!access.allowed) {
         return NextResponse.json({ ok: false, error: access.reason }, { status: access.status });
       }
-      const organizationId = typeof body.organizationId === 'string' ? body.organizationId : '';
+      const requestedOrgId = typeof body.organizationId === 'string' ? body.organizationId : '';
+      if (
+        (session?.role === 'empresa' || session?.role === 'coach') &&
+        session.orgId &&
+        requestedOrgId &&
+        requestedOrgId !== session.orgId
+      ) {
+        return NextResponse.json(
+          { ok: false, error: 'Isolamento multi-empresa: você só pode convidar alunos na sua organização.' },
+          { status: 403 },
+        );
+      }
+      const organizationId =
+        (session?.role === 'empresa' || session?.role === 'coach') && session.orgId
+          ? session.orgId
+          : requestedOrgId;
       const coachId = typeof body.coachId === 'string' ? body.coachId : '';
       const name = typeof body.name === 'string' ? body.name : '';
       const email = typeof body.email === 'string' ? body.email : '';
@@ -94,7 +134,7 @@ export async function POST(req: NextRequest) {
         language,
         activeDate,
       });
-      const directory = await getStudioDirectory();
+      const directory = scopeDirectoryForSession(await getStudioDirectory(), session);
       return NextResponse.json(
         {
           ok: true,

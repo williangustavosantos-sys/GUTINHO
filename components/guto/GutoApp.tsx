@@ -26,16 +26,18 @@ import SettingsModal from './SettingsModal';
 import { createInitialGutoState, getLocalIsoDate } from '@/lib/guto-seed';
 import {
   getNavLabels,
+  getPhase2Copy,
   getProposalConfirmationLine,
   getProposalRejectionLine,
 } from '@/lib/guto-i18n';
+import { getActiveOperationalFacts } from '@/lib/guto-memory';
 import { buildWorkoutSessionForDate } from '@/lib/guto-plans';
 import {
   adaptWorkoutForMinutes,
-  adjustXpReserve,
   advanceStateToDate,
   appendDecisionAudit,
   applyInitialCalibration,
+  awardIdempotentXp,
   calculateEvolutionStage,
   calculateNutritionSummary,
   calculateStreakDays,
@@ -45,6 +47,7 @@ import {
   detectScheduleConflicts,
   finalizeWorkoutSession,
   generateDeterministicId,
+  getActiveMemories,
   rejectProposal,
   sortCommitmentsChronologically,
   swapWorkoutExercise,
@@ -123,10 +126,21 @@ export default function GutoApp({
   const proactiveCheckedRef = useRef(false);
   const skipNextServerSyncRef = useRef(false);
   const latestStateRef = useRef<GutoState>(state);
+  const serverRevisionByUserRef = useRef<Map<string, number>>(
+    new Map([[initialState.access.userId, initialState.revision]]),
+  );
+  const syncInFlightRef = useRef(false);
+  const syncPendingRef = useRef(false);
+  const syncTimerRef = useRef<number | null>(null);
   const isPhase2Active = state.activation.completed || autoStart;
 
   useEffect(() => {
     latestStateRef.current = state;
+    const uid = state.access.userId;
+    const known = serverRevisionByUserRef.current.get(uid) ?? 0;
+    if (state.revision > known) {
+      serverRevisionByUserRef.current.set(uid, state.revision);
+    }
   }, [state]);
 
   useEffect(() => {
@@ -207,7 +221,7 @@ export default function GutoApp({
     };
   }, [loadedFromServer]);
 
-  // Persist unified operational reality to localStorage and debounced server store after hydration
+  // Persist unified operational reality to localStorage and race-free serialized server sync
   useEffect(() => {
     if (!hasHydratedServer) return;
     if (state.access.userId === 'pending-onboarding') return;
@@ -222,15 +236,33 @@ export default function GutoApp({
       return;
     }
 
-    let cancelled = false;
-    const timer = window.setTimeout(() => {
+    const flushServerSync = () => {
+      if (syncInFlightRef.current) {
+        syncPendingRef.current = true;
+        return;
+      }
+      const snapshot = latestStateRef.current;
+      const uid = snapshot.access.userId;
+      if (!uid || uid === 'pending-onboarding') return;
+
+      const effectiveRevision = Math.max(
+        snapshot.revision,
+        serverRevisionByUserRef.current.get(uid) ?? 0,
+      );
+      const payloadState: GutoState =
+        effectiveRevision !== snapshot.revision
+          ? { ...snapshot, revision: effectiveRevision }
+          : snapshot;
+
+      syncInFlightRef.current = true;
+      syncPendingRef.current = false;
+
       void fetch('/api/state', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ state }),
+        body: JSON.stringify({ state: payloadState }),
       })
         .then(async (res) => {
-          if (cancelled) return;
           const payload = (await res.json()) as {
             ok?: boolean;
             conflict?: boolean;
@@ -240,31 +272,63 @@ export default function GutoApp({
           if (res.status === 409 && payload.serverState) {
             const validated = validateGutoStateSnapshot(payload.serverState);
             if (validated) {
-              skipNextServerSyncRef.current = true;
-              setState(validated);
+              serverRevisionByUserRef.current.set(validated.access.userId, validated.revision);
+              // Only replace local state if user is not mid-onboarding step progression
+              if (latestStateRef.current.activation.completed || !validated.activation.completed) {
+                skipNextServerSyncRef.current = true;
+                setState(validated);
+              }
             }
             return;
           }
-          if (res.ok && payload.state && payload.state.revision !== latestStateRef.current.revision) {
-            skipNextServerSyncRef.current = true;
-            setState((prev) => ({
-              ...prev,
-              revision: payload.state!.revision,
-              xpTotal: payload.state!.xpTotal,
-              xpByDate: payload.state!.xpByDate,
-              xpEventKeys: payload.state!.xpEventKeys,
-              validatedWorkoutDates: payload.state!.validatedWorkoutDates,
-            }));
+          if (res.ok && payload.state) {
+            serverRevisionByUserRef.current.set(
+              payload.state.access.userId,
+              payload.state.revision,
+            );
+            const cur = latestStateRef.current;
+            if (
+              cur.access.userId === payload.state.access.userId &&
+              (payload.state.revision !== cur.revision ||
+                payload.state.xpTotal !== cur.xpTotal)
+            ) {
+              skipNextServerSyncRef.current = true;
+              setState((prev) => ({
+                ...prev,
+                revision: Math.max(prev.revision, payload.state!.revision),
+                xpTotal: payload.state!.xpTotal,
+                xpByDate: payload.state!.xpByDate,
+                xpEventKeys: payload.state!.xpEventKeys,
+                validatedWorkoutDates: payload.state!.validatedWorkoutDates,
+              }));
+            }
           }
         })
         .catch(() => {
           // Local persistence still preserves continuity
+        })
+        .finally(() => {
+          syncInFlightRef.current = false;
+          if (syncPendingRef.current) {
+            syncPendingRef.current = false;
+            flushServerSync();
+          }
         });
-    }, 550);
+    };
+
+    if (syncTimerRef.current !== null) {
+      window.clearTimeout(syncTimerRef.current);
+    }
+    syncTimerRef.current = window.setTimeout(() => {
+      syncTimerRef.current = null;
+      flushServerSync();
+    }, 450);
 
     return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
+      if (syncTimerRef.current !== null) {
+        window.clearTimeout(syncTimerRef.current);
+        syncTimerRef.current = null;
+      }
     };
   }, [state, hasHydratedServer]);
 
@@ -342,9 +406,14 @@ export default function GutoApp({
       const next = updater(prev);
       const nextStage = calculateEvolutionStage(next.xpTotal);
       if (nextStage.level > prevStage.level) {
+        const lang = next.settings.language;
         setAvatarMood('celebrating');
         setEvolutionBanner(
-          `GUTO evoluiu para o estágio ${nextStage.label} (${next.xpTotal} XP na reserva)!`,
+          lang === 'it-IT'
+            ? `GUTO è salito allo stadio ${nextStage.label} (${next.xpTotal} XP nella riserva)!`
+            : lang === 'en-US'
+              ? `GUTO evolved to stage ${nextStage.label} (${next.xpTotal} XP in reserve)!`
+              : `GUTO evoluiu para o estágio ${nextStage.label} (${next.xpTotal} XP na reserva)!`,
         );
         setTimeout(() => setAvatarMood('idle'), 3200);
       }
@@ -353,25 +422,64 @@ export default function GutoApp({
   };
 
   const handleAvatarInteract = () => {
+    const lang = state.settings.language;
     const nutrition = calculateNutritionSummary(state);
     const workout = calculateWorkoutSummary(state.workout);
     const conflicts = detectScheduleConflicts(state.commitments, state.activeDate);
     const stage = calculateEvolutionStage(state.xpTotal);
     const pendingCount = state.proposals.filter((p) => p.status === 'pending').length;
+    const streak = calculateStreakDays(state.xpByDate, state.activeDate);
+    const remainingSets = Math.max(0, workout.totalSets - workout.completedSets);
 
-    let line = `Estágio ${stage.label} ativo (${state.xpTotal} XP na reserva).`;
-    if (pendingCount > 0) {
-      line = `Tenho ${pendingCount} ${pendingCount === 1 ? 'proposta aguardando' : 'propostas aguardando'} seu aval na conversa.`;
-    } else if (state.xpProtection.active) {
-      line = `Reserva de XP protegida agora (${state.xpTotal} XP congelados, sem ganho nem perda).`;
-    } else if (conflicts.length > 0) {
-      line = `Atenção na agenda: conflito entre ${conflicts[0].overlapStart} e ${conflicts[0].overlapEnd}.`;
-    } else if (!state.validatedWorkoutDates.includes(state.activeDate)) {
-      line = `Faltam ${Math.max(0, workout.totalSets - workout.completedSets)} séries na Missão de hoje.`;
-    } else if (nutrition.remainingProtein > 20) {
-      line = `Treino validado. Ainda faltam ${nutrition.remainingProtein} g de proteína hoje.`;
+    let line: string;
+    if (lang === 'it-IT') {
+      if (pendingCount > 0) {
+        line = `Ho ${pendingCount} ${pendingCount === 1 ? 'proposta in attesa' : 'proposte in attesa'} della tua conferma in chat.`;
+      } else if (state.xpProtection.active) {
+        line = `Riserva XP protetta (${state.xpTotal} XP congelati, nessun guadagno o perdita).`;
+      } else if (conflicts.length > 0) {
+        line = `Attenzione in agenda: conflitto tra ${conflicts[0].overlapStart} e ${conflicts[0].overlapEnd}.`;
+      } else if (state.workout.status === 'descanso' || state.workout.exercises.length === 0) {
+        line = `Oggi è giorno di recupero programmato. Stadio ${stage.label} (${state.xpTotal} XP).`;
+      } else if (!state.validatedWorkoutDates.includes(state.activeDate)) {
+        line = `Mancano ${remainingSets} serie nella sessione di oggi.`;
+      } else if (nutrition.remainingProtein > 20) {
+        line = `Sessione validata. Mancano ancora ${nutrition.remainingProtein} g di proteine oggi.`;
+      } else {
+        line = `Coppia in carreggiata: sessione validata, dieta seguita e ${streak} giorni di serie.`;
+      }
+    } else if (lang === 'en-US') {
+      if (pendingCount > 0) {
+        line = `I have ${pendingCount} pending ${pendingCount === 1 ? 'proposal' : 'proposals'} waiting for your confirmation in chat.`;
+      } else if (state.xpProtection.active) {
+        line = `XP reserve protected (${state.xpTotal} XP frozen, no gain or loss).`;
+      } else if (conflicts.length > 0) {
+        line = `Schedule alert: conflict between ${conflicts[0].overlapStart} and ${conflicts[0].overlapEnd}.`;
+      } else if (state.workout.status === 'descanso' || state.workout.exercises.length === 0) {
+        line = `Scheduled rest day today. Stage ${stage.label} (${state.xpTotal} XP).`;
+      } else if (!state.validatedWorkoutDates.includes(state.activeDate)) {
+        line = `${remainingSets} sets left in today's mission.`;
+      } else if (nutrition.remainingProtein > 20) {
+        line = `Workout validated. ${nutrition.remainingProtein}g of protein left today.`;
+      } else {
+        line = `Duo on track: workout validated, diet logged, and ${streak}-day streak.`;
+      }
     } else {
-      line = `Dupla no trilho: treino validado, dieta acompanhada e ${calculateStreakDays(state.xpByDate, state.activeDate)} dias de sequência.`;
+      if (pendingCount > 0) {
+        line = `Tenho ${pendingCount} ${pendingCount === 1 ? 'proposta aguardando' : 'propostas aguardando'} seu aval na conversa.`;
+      } else if (state.xpProtection.active) {
+        line = `Reserva de XP protegida agora (${state.xpTotal} XP congelados, sem ganho nem perda).`;
+      } else if (conflicts.length > 0) {
+        line = `Atenção na agenda: conflito entre ${conflicts[0].overlapStart} e ${conflicts[0].overlapEnd}.`;
+      } else if (state.workout.status === 'descanso' || state.workout.exercises.length === 0) {
+        line = `Hoje é dia de descanso programado. Estágio ${stage.label} (${state.xpTotal} XP).`;
+      } else if (!state.validatedWorkoutDates.includes(state.activeDate)) {
+        line = `Faltam ${remainingSets} séries na Missão de hoje.`;
+      } else if (nutrition.remainingProtein > 20) {
+        line = `Treino validado. Ainda faltam ${nutrition.remainingProtein} g de proteína hoje.`;
+      } else {
+        line = `Dupla no trilho: treino validado, dieta acompanhada e ${streak} dias de sequência.`;
+      }
     }
 
     setAvatarReaction(line);
@@ -712,29 +820,24 @@ export default function GutoApp({
     });
   };
 
-  // Deterministic mutation handlers
-  const handleUpdateWorkout = (nextWorkout: WorkoutSession, xpDelta: number = 0) => {
-    applyStateWithEvolutionCheck((prev) => {
-      let next: GutoState = { ...prev, workout: nextWorkout };
-      if (xpDelta > 0) {
-        next = adjustXpReserve(next, xpDelta, prev.activeDate).nextState;
-      }
-      return next;
-    });
+  // Deterministic mutation handlers (100% aligned with server-authoritative idempotent XP)
+  const handleUpdateWorkout = (nextWorkout: WorkoutSession) => {
+    setState((prev) => ({ ...prev, workout: nextWorkout }));
   };
 
   const handleAdaptWorkoutMinutes = (minutes: number) => {
-    applyStateWithEvolutionCheck((prev) => {
+    setState((prev) => {
       const adapted = adaptWorkoutForMinutes(prev.workout, minutes);
-      const xpRes = adjustXpReserve({ ...prev, workout: adapted }, 15, prev.activeDate);
-      return appendDecisionAudit(xpRes.nextState, {
-        toolName: 'adapt_today_workout',
-        humanLabel: 'Treino adaptado',
-        summary: `Sessão de hoje ajustada para ${adapted.durationMin} min (base ${adapted.baseDurationMin} min preservada).`,
-        ok: true,
-        timestamp: new Date().toISOString(),
-        xpAwarded: xpRes.appliedDelta,
-      });
+      return appendDecisionAudit(
+        { ...prev, workout: adapted },
+        {
+          toolName: 'adapt_today_workout',
+          humanLabel: 'Treino adaptado',
+          summary: `Sessão de hoje ajustada para ${adapted.durationMin} min (base ${adapted.baseDurationMin} min preservada).`,
+          ok: true,
+          timestamp: new Date().toISOString(),
+        },
+      );
     });
   };
 
@@ -743,22 +846,29 @@ export default function GutoApp({
     replacementKbId: string,
     suggestedWeightKg?: number,
   ) => {
-    applyStateWithEvolutionCheck((prev) => {
+    setState((prev) => {
+      const hasPain =
+        getActiveMemories(prev, { category: 'limitacao', includeNeedsFollowUp: true }).length > 0 ||
+        getActiveOperationalFacts(prev.operationalFacts, prev.activeDate, {
+          factType: 'PHYSICAL_CONSTRAINT',
+        }).length > 0;
       const swapped = swapWorkoutExercise(prev.workout, {
         targetExerciseQuery: targetExerciseName,
         replacementKbIdOrName: replacementKbId,
         suggestedWeightKg,
+        hasPain,
       });
       if (!swapped.ok) return prev;
-      const xpRes = adjustXpReserve({ ...prev, workout: swapped.nextWorkout }, 10, prev.activeDate);
-      return appendDecisionAudit(xpRes.nextState, {
-        toolName: 'adapt_today_workout',
-        humanLabel: 'Exercício adaptado',
-        summary: `"${swapped.replacedName}" trocado por "${swapped.replacementName}" na sessão de hoje.`,
-        ok: true,
-        timestamp: new Date().toISOString(),
-        xpAwarded: xpRes.appliedDelta,
-      });
+      return appendDecisionAudit(
+        { ...prev, workout: swapped.nextWorkout },
+        {
+          toolName: 'adapt_today_workout',
+          humanLabel: 'Exercício adaptado',
+          summary: `"${swapped.replacedName}" trocado por "${swapped.replacementName}" na sessão de hoje.`,
+          ok: true,
+          timestamp: new Date().toISOString(),
+        },
+      );
     });
   };
 
@@ -781,6 +891,9 @@ export default function GutoApp({
 
   const handleFinalizeWorkout = () => {
     applyStateWithEvolutionCheck((prev) => {
+      if (prev.workout.status === 'descanso' || prev.workout.exercises.length === 0) {
+        return prev;
+      }
       const { nextState } = finalizeWorkoutSession(prev);
       return nextState;
     });
@@ -790,9 +903,10 @@ export default function GutoApp({
 
   const handleAddMeal = (meal: MealEntry) => {
     applyStateWithEvolutionCheck((prev) => {
-      const xpRes = adjustXpReserve(
+      const xpRes = awardIdempotentXp(
         { ...prev, meals: [...prev.meals, meal] },
-        15,
+        `meal:${prev.activeDate}:${meal.category}`,
+        10,
         prev.activeDate,
       );
       return appendDecisionAudit(xpRes.nextState, {
@@ -801,7 +915,7 @@ export default function GutoApp({
         summary: `${meal.name} (${meal.calories} kcal · ${meal.proteinGrams}g P)`,
         ok: true,
         timestamp: new Date().toISOString(),
-        xpAwarded: xpRes.appliedDelta,
+        xpAwarded: xpRes.appliedDelta || undefined,
       });
     });
   };
@@ -820,24 +934,22 @@ export default function GutoApp({
         ...prev,
         waterByDate: { ...prev.waterByDate, [prev.activeDate]: current + amountMl },
       };
-      return adjustXpReserve(withWater, 5, prev.activeDate).nextState;
+      return awardIdempotentXp(withWater, `water:${prev.activeDate}`, 5, prev.activeDate).nextState;
     });
   };
 
   const handleAddCommitment = (commitment: Commitment) => {
-    applyStateWithEvolutionCheck((prev) => {
+    setState((prev) => {
       const withCmt: GutoState = {
         ...prev,
         commitments: sortCommitmentsChronologically([...prev.commitments, commitment]),
       };
-      const xpRes = adjustXpReserve(withCmt, 10, prev.activeDate);
-      return appendDecisionAudit(xpRes.nextState, {
+      return appendDecisionAudit(withCmt, {
         toolName: 'schedule_commitment',
         humanLabel: 'Agenda atualizada',
         summary: `${commitment.title} (${commitment.date} · ${commitment.startTime}–${commitment.endTime})`,
         ok: true,
         timestamp: new Date().toISOString(),
-        xpAwarded: xpRes.appliedDelta,
       });
     });
   };
@@ -847,22 +959,21 @@ export default function GutoApp({
       const target = prev.commitments.find((c) => c.id === commitmentId);
       if (!target) return prev;
       const nextStatus = target.status === 'concluido' ? 'pendente' : 'concluido';
-      const xpGain = nextStatus === 'concluido' ? 20 : 0;
       let next: GutoState = {
         ...prev,
         commitments: prev.commitments.map((c) =>
           c.id === commitmentId ? { ...c, status: nextStatus } : c,
         ),
       };
-      if (xpGain > 0) {
-        const xpRes = adjustXpReserve(next, xpGain, prev.activeDate);
+      if (nextStatus === 'concluido') {
+        const xpRes = awardIdempotentXp(next, `commitment:${commitmentId}`, 15, prev.activeDate);
         next = appendDecisionAudit(xpRes.nextState, {
           toolName: 'update_commitment_status',
           humanLabel: 'Compromisso concluído',
           summary: target.title,
           ok: true,
           timestamp: new Date().toISOString(),
-          xpAwarded: xpRes.appliedDelta,
+          xpAwarded: xpRes.appliedDelta || undefined,
         });
       }
       return next;
@@ -877,16 +988,14 @@ export default function GutoApp({
   };
 
   const handleAddMemory = (memory: MemoryEntry) => {
-    applyStateWithEvolutionCheck((prev) => {
+    setState((prev) => {
       const withMem: GutoState = { ...prev, memories: [memory, ...prev.memories] };
-      const xpRes = adjustXpReserve(withMem, 10, prev.activeDate);
-      return appendDecisionAudit(xpRes.nextState, {
+      return appendDecisionAudit(withMem, {
         toolName: 'save_memory',
         humanLabel: memory.scope === 'temporary' ? 'Contexto temporário' : 'Memória salva',
         summary: memory.content,
         ok: true,
         timestamp: new Date().toISOString(),
-        xpAwarded: xpRes.appliedDelta,
       });
     });
   };
@@ -1075,6 +1184,8 @@ export default function GutoApp({
 
   const evolution = calculateEvolutionStage(state.xpTotal);
   const pendingProposalsCount = state.proposals.filter((p) => p.status === 'pending').length;
+  const lang = state.settings.language;
+  const p2 = getPhase2Copy(lang);
 
   return (
     <div className="h-dvh w-full overflow-hidden flex items-center justify-center md:p-3 relative">
@@ -1118,7 +1229,7 @@ export default function GutoApp({
             <button
               type="button"
               onClick={() => setActiveTab('evoluir')}
-              title={`Estágio ${evolution.label} · ${state.xpTotal} XP`}
+              title={`${p2.hubStagePrefix} ${evolution.label} · ${state.xpTotal} XP`}
               className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 bg-white/90 dark:bg-slate-900/85 border border-cyan-200/80 dark:border-cyan-500/30 text-[10.5px] font-mono font-extrabold text-[#0D2235] dark:text-cyan-100 cursor-pointer hover:border-cyan-400 transition-colors tabular-nums"
             >
               {state.xpProtection.active && <Shield className="w-3 h-3 text-cyan-600" />}
@@ -1130,8 +1241,32 @@ export default function GutoApp({
             <button
               type="button"
               onClick={handleToggleVoice}
-              aria-label={state.settings.voiceEnabled ? 'Desativar voz' : 'Ativar voz'}
-              title={state.settings.voiceEnabled ? 'Voz ativa' : 'Ativar leitura por voz'}
+              aria-label={
+                state.settings.voiceEnabled
+                  ? lang === 'it-IT'
+                    ? 'Disattiva voce'
+                    : lang === 'en-US'
+                      ? 'Disable voice'
+                      : 'Desativar voz'
+                  : lang === 'it-IT'
+                    ? 'Attiva voce'
+                    : lang === 'en-US'
+                      ? 'Enable voice'
+                      : 'Ativar voz'
+              }
+              title={
+                state.settings.voiceEnabled
+                  ? lang === 'it-IT'
+                    ? 'Voce attiva'
+                    : lang === 'en-US'
+                      ? 'Voice active'
+                      : 'Voz ativa'
+                  : lang === 'it-IT'
+                    ? 'Attiva lettura vocale'
+                    : lang === 'en-US'
+                      ? 'Enable voice playback'
+                      : 'Ativar leitura por voz'
+              }
               className={`w-8 h-8 rounded-full flex items-center justify-center transition-all cursor-pointer ${
                 state.settings.voiceEnabled
                   ? 'guto-orb-btn-active text-cyan-800'
@@ -1148,7 +1283,7 @@ export default function GutoApp({
             <button
               type="button"
               onClick={() => setSettingsOpen(true)}
-              aria-label="Abrir configurações"
+              aria-label={p2.settingsAria}
               className="guto-orb-btn w-8 h-8 rounded-full flex items-center justify-center text-slate-600 dark:text-slate-200 hover:text-cyan-700 dark:hover:text-cyan-300 transition-colors cursor-pointer"
             >
               <Settings className="w-3.5 h-3.5" />
@@ -1175,7 +1310,7 @@ export default function GutoApp({
                   }}
                   className="underline cursor-pointer shrink-0"
                 >
-                  Ver
+                  {lang === 'it-IT' ? 'Vedi' : lang === 'en-US' ? 'View' : 'Ver'}
                 </button>
               </div>
             </motion.div>
@@ -1214,6 +1349,7 @@ export default function GutoApp({
                   onSwapExercise={handleSwapExercise}
                   onResetAdaptation={handleResetWorkoutAdaptation}
                   onFinalizeWorkout={handleFinalizeWorkout}
+                  onNavigate={setActiveTab}
                 />
               )}
               {activeTab === 'dieta' && (
