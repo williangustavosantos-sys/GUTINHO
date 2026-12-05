@@ -2446,16 +2446,67 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
             normalizeText(f.summary).includes(normalizeText(painRegion)),
         );
 
+      // Lookup prescribed working set count in today's session or weekly plan so incomplete volume NEVER falsely progresses
+      const normExName = normalizeText(exerciseName);
+      const matchingSessionEx =
+        state.workout.exercises.find(
+          (e) =>
+            normalizeText(e.name) === normExName ||
+            normalizeText(e.name).includes(normExName) ||
+            normExName.includes(normalizeText(e.name)),
+        ) ??
+        state.weeklyPlan.days
+          .flatMap((d) => d.exercises)
+          .find(
+            (e) =>
+              normalizeText(e.name) === normExName ||
+              normalizeText(e.name).includes(normExName) ||
+              normExName.includes(normalizeText(e.name)),
+          );
+      const prescribedWorkingSetsCount = matchingSessionEx
+        ? matchingSessionEx.sets.length
+        : sets.filter((s) => s.techniqueType !== 'DROP_SET' && s.techniqueType !== 'REST_PAUSE').length;
+
       const evaluation = evaluateDoubleProgression({
         latest: feedback,
         priorHistoryForExercise: priorForExercise,
         isLowerBody,
         userDeclaredActivePain: hasDeclaredPain,
+        prescribedWorkingSetsCount,
       });
+
+      const canonicalLearnedKey =
+        matchingSessionEx?.catalogId
+          ? normalizeText(matchingSessionEx.catalogId).replace(/[^a-z0-9]+/g, '_')
+          : matchingSessionEx?.kbId
+            ? normalizeText(matchingSessionEx.kbId).replace(/[^a-z0-9]+/g, '_')
+            : exerciseId;
+
+      const nextLearnedLoads = {
+        ...(state.learnedLoadsByExercise ?? {}),
+      };
+      if (
+        evaluation.decision === 'PROGRESS' ||
+        evaluation.decision === 'REGRESS' ||
+        evaluation.decision === 'PAIN_SAFETY_HOLD'
+      ) {
+        nextLearnedLoads[canonicalLearnedKey] = {
+          exerciseKey: canonicalLearnedKey,
+          exerciseName: matchingSessionEx?.name ?? exerciseName,
+          previousLoadKg: evaluation.currentWorkingLoadKg,
+          nextLoadKg: evaluation.recommendedNextLoadKg,
+          decision: evaluation.decision,
+          reasonCode: evaluation.reasonCode,
+          repTarget: evaluation.recommendedRepTarget,
+          updatedOnDate: state.activeDate,
+          updatedAt: new Date().toISOString(),
+        };
+      }
 
       let nextState: GutoState = {
         ...state,
         exerciseFeedbackHistory: [...existingHistory, feedback].slice(-120),
+        learnedLoadsByExercise: nextLearnedLoads,
       };
 
       if (pain) {
@@ -2486,6 +2537,9 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
           data: {
             exerciseName,
             ...evaluation,
+            appliedToNextSession:
+              evaluation.decision === 'PROGRESS' || evaluation.decision === 'REGRESS',
+            preservesCoachBasePlan: true,
             priorSessionsConsidered: priorForExercise.length,
           },
         },

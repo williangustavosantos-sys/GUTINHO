@@ -238,11 +238,83 @@ export function appendCoachAdaptationAlert(
 }
 
 /**
+ * Aplica cargas aprendidas por progressão dupla na próxima sessão aplicável
+ * SEM alterar o `weeklyPlan` (prescrição-base do Coach).
+ */
+export function applyLearnedLoadsToWorkoutSession(
+  workout: WorkoutSession,
+  learnedLoads?: GutoState['learnedLoadsByExercise'],
+): WorkoutSession {
+  if (!learnedLoads || Object.keys(learnedLoads).length === 0 || workout.status === 'descanso') {
+    return workout;
+  }
+
+  const normalizeKey = (raw: string) =>
+    raw
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-z0-9]+/g, '_')
+      .replace(/^_|_$/g, '');
+
+  let changed = false;
+  const exercises = workout.exercises.map((ex) => {
+    const candidates = [
+      ex.catalogId ? normalizeKey(ex.catalogId) : null,
+      ex.kbId ? normalizeKey(ex.kbId) : null,
+      normalizeKey(ex.name),
+    ].filter((k): k is string => Boolean(k));
+
+    let match = null as NonNullable<GutoState['learnedLoadsByExercise']>[string] | null;
+    for (const key of candidates) {
+      if (learnedLoads[key]) {
+        match = learnedLoads[key];
+        break;
+      }
+    }
+    if (!match) {
+      const normName = normalizeKey(ex.name);
+      for (const entry of Object.values(learnedLoads)) {
+        const entryKey = normalizeKey(entry.exerciseName);
+        if (entryKey && (normName.includes(entryKey) || entryKey.includes(normName))) {
+          match = entry;
+          break;
+        }
+      }
+    }
+
+    if (!match || match.decision === 'PAIN_SAFETY_HOLD' || match.nextLoadKg <= 0) {
+      return ex;
+    }
+
+    const baseLoad = ex.sets[0]?.weightKg ?? 0;
+    if (baseLoad === match.nextLoadKg) return ex;
+
+    changed = true;
+    const noteSuffix = `Carga ajustada por progressão (${match.previousLoadKg}kg → ${match.nextLoadKg}kg; prescrição-base preservada).`;
+    return {
+      ...ex,
+      notes: ex.notes ? `${ex.notes} · ${noteSuffix}` : noteSuffix,
+      sets: ex.sets.map((s) => ({
+        ...s,
+        weightKg: match!.nextLoadKg,
+      })),
+    };
+  });
+
+  if (!changed) return workout;
+  return {
+    ...workout,
+    exercises,
+  };
+}
+
+/**
  * Avança a linha do tempo da Dupla para uma nova data (ex: dia seguinte numa jornada de 7 dias):
  * - Arquiva a sessão anterior no histórico se houve treino ou conclusão;
  * - Registra alerta técnico de sessão perdida se havia treino planejado e não foi concluído sem proteção;
  * - Carrega a sessão FRESCA do `weeklyPlan` para `targetDate` (preservando a prescrição original —
- *   adaptações temporárias de ontem NUNCA vazam para amanhã!);
+ *   adaptações temporárias de ontem NUNCA vazam para amanhã!) e aplica cargas aprendidas na próxima sessão;
  * - Atualiza o ciclo de vida da memória (`needs_followup` para limitações).
  */
 export function advanceStateToDate(state: GutoState, targetDate: string): GutoState {
@@ -303,10 +375,14 @@ export function advanceStateToDate(state: GutoState, targetDate: string): GutoSt
     }
   }
 
-  const nextWorkout = buildWorkoutSessionForDate(
+  const rawNextWorkout = buildWorkoutSessionForDate(
     state.weeklyPlan,
     targetDate,
     state.settings.objective,
+  );
+  const nextWorkout = applyLearnedLoadsToWorkoutSession(
+    rawNextWorkout,
+    state.learnedLoadsByExercise,
   );
   const nextMemories = normalizeMemoriesForDate(state.memories, targetDate);
 

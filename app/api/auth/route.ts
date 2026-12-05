@@ -1,17 +1,18 @@
 import { NextRequest, NextResponse } from 'next/server';
 import {
   authenticateLocalUser,
+  buildSessionCookieOptions,
+  isTrustedOrigin,
   registerLocalUser,
+  resolveRequestSession,
   SESSION_COOKIE_NAME,
-  verifySessionToken,
   type LocalAuthRole,
 } from '@/lib/guto-auth';
 
 export const runtime = 'nodejs';
 
 export async function GET(req: NextRequest) {
-  const token = req.cookies.get(SESSION_COOKIE_NAME)?.value;
-  const session = await verifySessionToken(token);
+  const session = await resolveRequestSession(req);
   if (!session) {
     return NextResponse.json({ authenticated: false, session: null });
   }
@@ -20,6 +21,10 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
+    if (!isTrustedOrigin(req)) {
+      return NextResponse.json({ ok: false, error: 'Origem não autorizada.' }, { status: 403 });
+    }
+
     const body = (await req.json()) as {
       action?: 'login' | 'register';
       email?: string;
@@ -34,22 +39,19 @@ export async function POST(req: NextRequest) {
     const password = typeof body.password === 'string' ? body.password : '';
 
     if (body.action === 'register') {
+      // Self-registration only creates individual/aluno accounts (never escalates to admin/empresa/coach)
+      const safeRole: LocalAuthRole = body.role === 'aluno' ? 'aluno' : 'individual';
       const created = await registerLocalUser({
         email,
         password,
         name: typeof body.name === 'string' ? body.name : email.split('@')[0] || 'Usuário',
-        role: body.role ?? 'individual',
-        orgId: body.orgId ?? null,
+        role: safeRole,
+        orgId: safeRole === 'aluno' ? (body.orgId ?? null) : null,
         linkedUserId: body.linkedUserId,
       });
 
-      const res = NextResponse.json({ ok: true, user: created.user });
-      res.cookies.set(SESSION_COOKIE_NAME, created.token, {
-        httpOnly: true,
-        sameSite: 'lax',
-        path: '/',
-        maxAge: 7 * 24 * 60 * 60,
-      });
+      const res = NextResponse.json({ ok: true, user: created.user, token: created.token });
+      res.cookies.set(SESSION_COOKIE_NAME, created.token, buildSessionCookieOptions());
       return res;
     }
 
@@ -61,13 +63,8 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const res = NextResponse.json({ ok: true, user: auth.user });
-    res.cookies.set(SESSION_COOKIE_NAME, auth.token, {
-      httpOnly: true,
-      sameSite: 'lax',
-      path: '/',
-      maxAge: 7 * 24 * 60 * 60,
-    });
+    const res = NextResponse.json({ ok: true, user: auth.user, token: auth.token });
+    res.cookies.set(SESSION_COOKIE_NAME, auth.token, buildSessionCookieOptions());
     return res;
   } catch (err) {
     return NextResponse.json(
@@ -77,13 +74,11 @@ export async function POST(req: NextRequest) {
   }
 }
 
-export async function DELETE() {
+export async function DELETE(req: NextRequest) {
+  if (!isTrustedOrigin(req)) {
+    return NextResponse.json({ ok: false, error: 'Origem não autorizada.' }, { status: 403 });
+  }
   const res = NextResponse.json({ ok: true });
-  res.cookies.set(SESSION_COOKIE_NAME, '', {
-    httpOnly: true,
-    sameSite: 'lax',
-    path: '/',
-    maxAge: 0,
-  });
+  res.cookies.set(SESSION_COOKIE_NAME, '', buildSessionCookieOptions(0));
   return res;
 }

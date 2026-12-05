@@ -1,5 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import {
+  authorizeStudioRole,
+  isTrustedOrigin,
+  resolveRequestSession,
+} from '@/lib/guto-auth';
+import {
   acknowledgeCoachAlert,
   getCoachStudentView,
   updateStudentOfficialWeeklyPlanByCoach,
@@ -13,10 +18,16 @@ function sanitizeUserIdParam(raw: string): string {
 }
 
 export async function GET(
-  _req: NextRequest,
+  req: NextRequest,
   context: { params: Promise<{ userId: string }> },
 ) {
   try {
+    const session = await resolveRequestSession(req);
+    const access = authorizeStudioRole(session, ['coach', 'empresa', 'admin']);
+    if (!access.allowed) {
+      return NextResponse.json({ ok: false, error: access.reason }, { status: access.status });
+    }
+
     const { userId } = await context.params;
     const cleanId = sanitizeUserIdParam(userId);
     const view = await getCoachStudentView(cleanId);
@@ -37,6 +48,16 @@ export async function PUT(
   context: { params: Promise<{ userId: string }> },
 ) {
   try {
+    if (!isTrustedOrigin(req)) {
+      return NextResponse.json({ ok: false, error: 'Origem não autorizada.' }, { status: 403 });
+    }
+
+    const session = await resolveRequestSession(req);
+    const access = authorizeStudioRole(session, ['coach', 'empresa', 'admin']);
+    if (!access.allowed) {
+      return NextResponse.json({ ok: false, error: access.reason }, { status: access.status });
+    }
+
     const { userId } = await context.params;
     const cleanId = sanitizeUserIdParam(userId);
     const body = (await req.json()) as Record<string, unknown>;
@@ -67,7 +88,10 @@ export async function PUT(
     }
 
     if (action === 'update_weekly_plan') {
-      const coachName = typeof body.coachName === 'string' ? body.coachName : 'Coach';
+      const coachName =
+        typeof body.coachName === 'string' && body.coachName.trim()
+          ? body.coachName
+          : session?.name || 'Coach';
       const planName = typeof body.planName === 'string' ? body.planName : 'Plano Oficial do Coach';
       const note = typeof body.note === 'string' ? body.note : undefined;
       const rawDays = body.days;

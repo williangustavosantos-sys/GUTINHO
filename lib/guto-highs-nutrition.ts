@@ -775,6 +775,64 @@ function buildLpProblem(input: HighsSolveInput): string {
   return lines.join('\n');
 }
 
+export interface RelaxedMacroNote {
+  macro: 'calories' | 'proteinGrams' | 'carbsGrams' | 'fatGrams';
+  target: number;
+  minAllowed: number;
+  maxAllowed: number;
+  achieved: number;
+  reason: string;
+}
+
+function auditPostRoundingMacros(
+  target: HighsSolveInput['target'],
+  totals: HighsSolveResult['totals'],
+): { relaxedMacros: RelaxedMacroNote[]; withinStrictEnvelope: boolean; calorieErrorPct: number } {
+  const relaxedMacros: RelaxedMacroNote[] = [];
+  const check = (
+    macro: RelaxedMacroNote['macro'],
+    bounds: { min: number; target: number; max: number },
+    achieved: number,
+    label: string,
+  ) => {
+    if (achieved < bounds.min) {
+      relaxedMacros.push({
+        macro,
+        target: bounds.target,
+        minAllowed: bounds.min,
+        maxAllowed: bounds.max,
+        achieved,
+        reason: `${label} após arredondamento de 5g ficou abaixo do mínimo estrito (${achieved} vs mín ${bounds.min}).`,
+      });
+    } else if (achieved > bounds.max) {
+      relaxedMacros.push({
+        macro,
+        target: bounds.target,
+        minAllowed: bounds.min,
+        maxAllowed: bounds.max,
+        achieved,
+        reason: `${label} flexibilizada acima do teto estrito (${achieved} vs máx ${bounds.max}) para manter viabilidade real dos demais macros.`,
+      });
+    }
+  };
+
+  check('calories', target.calories, totals.calories, 'Calorias (kcal)');
+  check('proteinGrams', target.proteinGrams, totals.proteinGrams, 'Proteína (g)');
+  check('carbsGrams', target.carbsGrams, totals.carbsGrams, 'Carboidratos (g)');
+  check('fatGrams', target.fatGrams, totals.fatGrams, 'Gordura (g)');
+
+  const calorieErrorPct =
+    target.calories.target > 0
+      ? Math.abs(totals.calories - target.calories.target) / target.calories.target
+      : 0;
+
+  return {
+    relaxedMacros,
+    withinStrictEnvelope: relaxedMacros.length === 0,
+    calorieErrorPct: Number((calorieErrorPct * 100).toFixed(1)),
+  };
+}
+
 function buildSoftSlackLpProblem(input: HighsSolveInput): string {
   const unavailable = new Set(input.unavailableFoodIds ?? []);
   const active = input.foods.filter((f) => !unavailable.has(f.id));
@@ -782,13 +840,14 @@ function buildSoftSlackLpProblem(input: HighsSolveInput): string {
   const { target } = input;
 
   const lines: string[] = ['Minimize'];
-  const calW = 8 / Math.max(100, target.calories.target);
-  const proW = 10 / Math.max(20, target.proteinGrams.target);
-  const carW = 4 / Math.max(25, target.carbsGrams.target);
-  const fatLoW = 2 / Math.max(8, target.fatGrams.target);
-  // Keep fat overflow penalized strongly enough to choose the leanest real foods,
-  // while still allowing feasibility when an off-plan meal already consumed almost all fat budget.
-  const fatHiW = 3.5 / Math.max(8, target.fatGrams.target);
+  // Normalized percentage-deviation weights:
+  // Calories and protein are strongly protected so a tight fat budget (after a high-fat off-plan meal)
+  // NEVER starves the user of 500+ kcal just to save 3g of fat.
+  const calW = 24 / Math.max(200, target.calories.target);
+  const proW = 28 / Math.max(25, target.proteinGrams.target);
+  const carW = 10 / Math.max(30, target.carbsGrams.target);
+  const fatLoW = 2 / Math.max(25, target.fatGrams.target);
+  const fatHiW = 4 / Math.max(30, target.fatGrams.target);
 
   const terms = [
     `${fmt(calW)} s_cal_lo`,
@@ -801,7 +860,7 @@ function buildSoftSlackLpProblem(input: HighsSolveInput): string {
     `${fmt(fatHiW)} s_fat_hi`,
   ];
   for (const f of active) {
-    terms.push(`${fmt(0.0005)} p_${f.id}`);
+    terms.push(`${fmt(0.0002)} p_${f.id}`);
   }
   lines.push(`  obj: ${terms.join(' + ')}`);
 
@@ -847,9 +906,15 @@ function buildSoftSlackLpProblem(input: HighsSolveInput): string {
 
 /**
  * Solves the nutrition LP deterministically using HiGHS WASM and rounds portions to practical
- * culinary steps (default 5g) while ensuring clean totals.
+ * culinary steps (default 5g) while validating post-rounding totals honestly.
  */
-export async function solveNutritionWithHighs(input: HighsSolveInput): Promise<HighsSolveResult> {
+export async function solveNutritionWithHighs(input: HighsSolveInput): Promise<
+  HighsSolveResult & {
+    relaxedMacros?: RelaxedMacroNote[];
+    calorieErrorPct?: number;
+    solverStage?: 'strict_lp' | 'relaxed_envelope_lp' | 'soft_slack_lp' | 'infeasible';
+  }
+> {
   const t0 = Date.now();
   const step = input.roundingStepGrams ?? 5;
   if (input.foods.length === 0) {
@@ -858,75 +923,115 @@ export async function solveNutritionWithHighs(input: HighsSolveInput): Promise<H
       foods: [],
       totals: { calories: 0, proteinGrams: 0, carbsGrams: 0, fatGrams: 0, fiberGrams: 0 },
       durationMs: Date.now() - t0,
+      solverStage: 'infeasible',
+      relaxedMacros: [],
+      calorieErrorPct: 100,
       message: 'Nenhum alimento elegível após aplicar restrições.',
     };
   }
+
+  const finalize = (
+    columns: Record<string, { Primal?: number }>,
+    status: 'OPTIMAL' | 'FEASIBLE',
+    solverStage: 'strict_lp' | 'relaxed_envelope_lp' | 'soft_slack_lp',
+    extraNote?: string,
+  ) => {
+    const rounded = extractRoundedResult(input.foods, columns, step, Date.now() - t0, status);
+    const audit = auditPostRoundingMacros(input.target, rounded.totals);
+    if (rounded.foods.length === 0 || audit.calorieErrorPct > 25) {
+      return {
+        ...rounded,
+        status: 'INFEASIBLE' as const,
+        solverStage: 'infeasible' as const,
+        relaxedMacros: audit.relaxedMacros,
+        calorieErrorPct: audit.calorieErrorPct,
+        message: `Solução pós-arredondamento inviável: desvio calórico de ${audit.calorieErrorPct}% (${rounded.totals.calories} kcal vs alvo ${input.target.calories.target} kcal).`,
+      };
+    }
+    return {
+      ...rounded,
+      status: audit.withinStrictEnvelope ? status : ('FEASIBLE' as const),
+      solverStage,
+      relaxedMacros: audit.relaxedMacros,
+      calorieErrorPct: audit.calorieErrorPct,
+      message:
+        extraNote ??
+        (audit.relaxedMacros.length > 0
+          ? `Metas flexibilizadas: ${audit.relaxedMacros.map((r) => r.macro).join(', ')}.`
+          : undefined),
+    };
+  };
 
   try {
     const highs = await getHighsInstance();
     const lp = buildLpProblem(input);
     const solution = highs.solve(lp);
 
-    if (solution.Status !== 'Optimal') {
-      // Relax envelope slightly (+/- 15%) if strict bounds were over-constrained for small remaining window
-      const relaxedLp = buildLpProblem({
-        ...input,
-        target: {
-          calories: {
-            min: Math.max(0, Math.round(input.target.calories.min * 0.85)),
-            target: input.target.calories.target,
-            max: Math.round(input.target.calories.max * 1.15),
-          },
-          proteinGrams: {
-            min: Math.max(0, Math.round(input.target.proteinGrams.min * 0.85)),
-            target: input.target.proteinGrams.target,
-            max: Math.round(input.target.proteinGrams.max * 1.18),
-          },
-          fatGrams: {
-            min: Math.max(0, Math.round(input.target.fatGrams.min * 0.7)),
-            target: input.target.fatGrams.target,
-            max: Math.round(input.target.fatGrams.max * 1.25),
-          },
-          carbsGrams: {
-            min: Math.max(0, Math.round(input.target.carbsGrams.min * 0.75)),
-            target: input.target.carbsGrams.target,
-            max: Math.round(input.target.carbsGrams.max * 1.2),
-          },
-          fiberGrams: undefined,
-        },
-      });
-      const relaxedSol = highs.solve(relaxedLp);
-      if (relaxedSol.Status === 'Optimal') {
-        return extractRoundedResult(input.foods, relaxedSol.Columns, step, Date.now() - t0, 'FEASIBLE');
-      }
-
-      // Soft-slack fallback: guarantees an optimal real-food balance even after extreme off-plan meals
-      // (e.g., high-fat lunch leaving tiny fat cap vs high remaining protein/calorie budget).
-      const softLp = buildSoftSlackLpProblem(input);
-      const softSol = highs.solve(softLp);
-      if (softSol.Status === 'Optimal') {
-        return {
-          ...extractRoundedResult(input.foods, softSol.Columns, step, Date.now() - t0, 'FEASIBLE'),
-          message: 'Solução aproximada via HiGHS soft-slack priorizando proteína e calorias com alimentos mais magros.',
-        };
-      }
-
-      return {
-        status: 'INFEASIBLE',
-        foods: [],
-        totals: { calories: 0, proteinGrams: 0, carbsGrams: 0, fatGrams: 0, fiberGrams: 0 },
-        durationMs: Date.now() - t0,
-        message: `HiGHS status: ${softSol.Status}`,
-      };
+    if (solution.Status === 'Optimal') {
+      return finalize(solution.Columns, 'OPTIMAL', 'strict_lp');
     }
 
-    return extractRoundedResult(input.foods, solution.Columns, step, Date.now() - t0, 'OPTIMAL');
+    const relaxedLp = buildLpProblem({
+      ...input,
+      target: {
+        calories: {
+          min: Math.max(0, Math.round(input.target.calories.min * 0.88)),
+          target: input.target.calories.target,
+          max: Math.round(input.target.calories.max * 1.12),
+        },
+        proteinGrams: {
+          min: Math.max(0, Math.round(input.target.proteinGrams.min * 0.88)),
+          target: input.target.proteinGrams.target,
+          max: Math.round(input.target.proteinGrams.max * 1.15),
+        },
+        fatGrams: {
+          min: Math.max(0, Math.round(input.target.fatGrams.min * 0.7)),
+          target: input.target.fatGrams.target,
+          max: Math.round(input.target.fatGrams.max * 1.25),
+        },
+        carbsGrams: {
+          min: Math.max(0, Math.round(input.target.carbsGrams.min * 0.8)),
+          target: input.target.carbsGrams.target,
+          max: Math.round(input.target.carbsGrams.max * 1.18),
+        },
+        fiberGrams: undefined,
+      },
+    });
+    const relaxedSol = highs.solve(relaxedLp);
+    if (relaxedSol.Status === 'Optimal') {
+      return finalize(relaxedSol.Columns, 'FEASIBLE', 'relaxed_envelope_lp');
+    }
+
+    const softLp = buildSoftSlackLpProblem(input);
+    const softSol = highs.solve(softLp);
+    if (softSol.Status === 'Optimal') {
+      return finalize(
+        softSol.Columns,
+        'FEASIBLE',
+        'soft_slack_lp',
+        'Solução via HiGHS soft-slack priorizando calorias e proteína com flexibilização explícita das metas mais restritas.',
+      );
+    }
+
+    return {
+      status: 'INFEASIBLE',
+      foods: [],
+      totals: { calories: 0, proteinGrams: 0, carbsGrams: 0, fatGrams: 0, fiberGrams: 0 },
+      durationMs: Date.now() - t0,
+      solverStage: 'infeasible',
+      relaxedMacros: [],
+      calorieErrorPct: 100,
+      message: `HiGHS status: ${softSol.Status}`,
+    };
   } catch (err) {
     return {
       status: 'ERROR',
       foods: [],
       totals: { calories: 0, proteinGrams: 0, carbsGrams: 0, fatGrams: 0, fiberGrams: 0 },
       durationMs: Date.now() - t0,
+      solverStage: 'infeasible',
+      relaxedMacros: [],
+      calorieErrorPct: 100,
       message: err instanceof Error ? err.message : String(err),
     };
   }
@@ -975,6 +1080,13 @@ export async function rebalanceRemainingDayWithHighs(params: {
 }): Promise<{
   ok: boolean;
   status: HighsSolveResult['status'];
+  solverStage?: string;
+  target: {
+    calories: number;
+    proteinGrams: number;
+    carbsGrams: number;
+    fatGrams: number;
+  };
   suggestedItems: Array<{
     foodId: string;
     name: string;
@@ -986,13 +1098,21 @@ export async function rebalanceRemainingDayWithHighs(params: {
     source: string;
   }>;
   totals: HighsSolveResult['totals'];
+  deltaFromTarget: {
+    calories: number;
+    proteinGrams: number;
+    carbsGrams: number;
+    fatGrams: number;
+  };
+  relaxedMacros: RelaxedMacroNote[];
+  calorieErrorPct: number;
   durationMs: number;
   message?: string;
 }> {
   const remCal = Math.max(250, Math.round(params.remainingCalories));
   const remPro = Math.max(20, Math.round(params.remainingProtein));
   const remCar = Math.max(20, Math.round(params.remainingCarbs));
-  const remFat = Math.max(8, Math.round(params.remainingFat));
+  const remFat = Math.max(6, Math.round(params.remainingFat));
 
   const eligible = filterUnifiedCatalogByFacts(
     UNIFIED_FOOD_CATALOG,
@@ -1008,20 +1128,39 @@ export async function rebalanceRemainingDayWithHighs(params: {
     foods: pool.length > 0 ? pool : eligible,
     unavailableFoodIds: params.unavailableFoodIds,
     target: {
-      calories: { min: Math.round(remCal * 0.9), target: remCal, max: Math.round(remCal * 1.1) },
-      proteinGrams: { min: Math.round(remPro * 0.85), target: remPro, max: Math.round(remPro * 1.15) },
-      carbsGrams: { min: Math.round(remCar * 0.8), target: remCar, max: Math.round(remCar * 1.2) },
-      fatGrams: { min: Math.round(remFat * 0.7), target: remFat, max: Math.round(remFat * 1.25) },
+      calories: { min: Math.round(remCal * 0.92), target: remCal, max: Math.round(remCal * 1.08) },
+      proteinGrams: { min: Math.round(remPro * 0.88), target: remPro, max: Math.round(remPro * 1.12) },
+      carbsGrams: { min: Math.round(remCar * 0.82), target: remCar, max: Math.round(remCar * 1.18) },
+      fatGrams: { min: Math.max(0, Math.round(remFat * 0.7)), target: remFat, max: Math.round(remFat * 1.25) },
     },
     roundingStepGrams: 5,
   });
+
+  const targetSummary = {
+    calories: remCal,
+    proteinGrams: remPro,
+    carbsGrams: remCar,
+    fatGrams: remFat,
+  };
+
+  const deltaFromTarget = {
+    calories: solved.totals.calories - remCal,
+    proteinGrams: solved.totals.proteinGrams - remPro,
+    carbsGrams: solved.totals.carbsGrams - remCar,
+    fatGrams: solved.totals.fatGrams - remFat,
+  };
 
   if (solved.status !== 'OPTIMAL' && solved.status !== 'FEASIBLE') {
     return {
       ok: false,
       status: solved.status,
+      solverStage: solved.solverStage,
+      target: targetSummary,
       suggestedItems: [],
       totals: solved.totals,
+      deltaFromTarget,
+      relaxedMacros: solved.relaxedMacros ?? [],
+      calorieErrorPct: solved.calorieErrorPct ?? 100,
       durationMs: solved.durationMs,
       message: solved.message,
     };
@@ -1030,6 +1169,8 @@ export async function rebalanceRemainingDayWithHighs(params: {
   return {
     ok: true,
     status: solved.status,
+    solverStage: solved.solverStage,
+    target: targetSummary,
     suggestedItems: solved.foods.map(({ foodId, grams, item }) => ({
       foodId,
       name: item.namesByLanguage[params.language] ?? item.namesByLanguage['pt-BR'],
@@ -1041,7 +1182,11 @@ export async function rebalanceRemainingDayWithHighs(params: {
       source: `${item.source}:${item.sourceRecordId}`,
     })),
     totals: solved.totals,
+    deltaFromTarget,
+    relaxedMacros: solved.relaxedMacros ?? [],
+    calorieErrorPct: solved.calorieErrorPct ?? 0,
     durationMs: solved.durationMs,
+    message: solved.message,
   };
 }
 

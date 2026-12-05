@@ -223,3 +223,146 @@ export async function registerLocalUser(params: {
   const { passwordHash: _h, passwordSalt: _s, ...safeUser } = record;
   return { user: safeUser, token };
 }
+
+export function buildSessionCookieOptions(maxAgeSec: number = 7 * 24 * 60 * 60) {
+  return {
+    httpOnly: true,
+    sameSite: 'none' as const,
+    secure: true,
+    partitioned: true,
+    path: '/',
+    maxAge: maxAgeSec,
+  };
+}
+
+/**
+ * Resolves a signed session from either the `guto_session` cookie or `Authorization: Bearer <token>`.
+ */
+export async function resolveRequestSession(req: {
+  cookies?: { get(name: string): { value: string } | undefined };
+  headers?: { get(name: string): string | null };
+}): Promise<AuthSessionPayload | null> {
+  const cookieToken = req.cookies?.get(SESSION_COOKIE_NAME)?.value;
+  if (cookieToken) {
+    const parsed = await verifySessionToken(cookieToken);
+    if (parsed) return parsed;
+  }
+  const authHeader = req.headers?.get('authorization') ?? req.headers?.get('Authorization');
+  if (authHeader && authHeader.toLowerCase().startsWith('bearer ')) {
+    const bearer = authHeader.slice(7).trim();
+    if (bearer) {
+      return verifySessionToken(bearer);
+    }
+  }
+  return null;
+}
+
+/**
+ * Checks that cookie-authenticated state-changing requests come from the same origin (or non-browser server caller).
+ */
+export function isTrustedOrigin(req: {
+  headers: { get(name: string): string | null };
+  nextUrl?: { origin?: string };
+}): boolean {
+  const origin = req.headers.get('origin');
+  if (!origin) return true; // Direct server-to-server / curl / same-origin non-CORS
+  const host = req.headers.get('x-forwarded-host') ?? req.headers.get('host');
+  if (!host) return true;
+  try {
+    const parsed = new URL(origin);
+    if (parsed.host === host) return true;
+    if (req.nextUrl?.origin && parsed.origin === req.nextUrl.origin) return true;
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+export interface AccessDecision {
+  allowed: boolean;
+  status: 200 | 401 | 403;
+  reason?: string;
+}
+
+/**
+ * Enforces basic real session ownership on student routes:
+ * - If a signed session exists:
+ *   - `aluno` / `individual` may ONLY access their own `linkedUserId` (403 on cross-user access!).
+ *   - `admin` may inspect pilot records.
+ *   - `coach` / `empresa` NEVER access private student chat/state routes (403 privacy wall).
+ * - If no session cookie/Bearer is present:
+ *   - Allows `local-demo-lucas` and `pending-onboarding` for initial preview/onboarding,
+ *     and rejects unauthenticated access to any other persisted user record with 401!
+ */
+export function authorizeStudentAccess(
+  session: AuthSessionPayload | null,
+  targetUserId: string,
+  options?: { allowUnauthenticatedIfNoServerRecord?: boolean },
+): AccessDecision {
+  const cleanTarget = targetUserId.trim();
+  if (!cleanTarget) {
+    return { allowed: false, status: 401, reason: 'Identificador de usuário ausente.' };
+  }
+
+  if (session) {
+    if (session.role === 'admin') {
+      return { allowed: true, status: 200 };
+    }
+    if (session.role === 'coach' || session.role === 'empresa') {
+      return {
+        allowed: false,
+        status: 403,
+        reason:
+          'Muralha de privacidade: contas de Coach/Empresa acessam apenas a visão operacional do Portal Estúdio, nunca o estado privado ou conversa da Dupla.',
+      };
+    }
+    if (session.linkedUserId !== cleanTarget) {
+      return {
+        allowed: false,
+        status: 403,
+        reason: `Acesso negado: sua sessão (${session.linkedUserId}) não pode acessar dados de outro usuário (${cleanTarget}).`,
+      };
+    }
+    return { allowed: true, status: 200 };
+  }
+
+  // No session attached: allow public local preview & fresh onboarding only
+  if (
+    cleanTarget === 'local-demo-lucas' ||
+    cleanTarget === 'pending-onboarding' ||
+    options?.allowUnauthenticatedIfNoServerRecord
+  ) {
+    return { allowed: true, status: 200 };
+  }
+
+  return {
+    allowed: false,
+    status: 401,
+    reason: 'Sessão necessária para acessar os dados desta Dupla. Faça login em /api/auth ou conclua o Pacto.',
+  };
+}
+
+/**
+ * Enforces Studio role access on Coach / Empresa / Admin routes.
+ */
+export function authorizeStudioRole(
+  session: AuthSessionPayload | null,
+  allowedRoles: ReadonlyArray<LocalAuthRole>,
+): AccessDecision {
+  if (!session) {
+    return {
+      allowed: false,
+      status: 401,
+      reason: 'Autenticação necessária para esta operação do Portal Estúdio. Entre como Coach, Empresa ou Admin.',
+    };
+  }
+  if (!allowedRoles.includes(session.role)) {
+    return {
+      allowed: false,
+      status: 403,
+      reason: `Permissão insuficiente: perfil "${session.role}" não pode executar esta ação do Portal Estúdio.`,
+    };
+  }
+  return { allowed: true, status: 200 };
+}
+

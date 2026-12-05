@@ -40,6 +40,7 @@ export interface DoubleProgressionResult {
   currentWorkingLoadKg: number;
   recommendedNextLoadKg: number;
   recommendedRepTarget: string;
+  prescribedWorkingSetCount: number;
   evidenceSetCount: number;
   excludedExtensionSets: number;
   explanation: string;
@@ -97,7 +98,8 @@ export function evaluateDifficultyPolicy(input: {
  * Deterministic Double Progression evaluator for an exercise based on real set history.
  * - Extension sets (DROP_SET / REST_PAUSE) are NEVER counted as progression evidence.
  * - Any pain signal (OBSERVED in execution OR USER_DECLARED) immediately locks progression.
- * - Progresses load ONLY when ALL eligible working sets reach >= repRangeHigh cleanly.
+ * - Progresses load ONLY when ALL prescribed working sets are completed AND every one reaches >= repRangeHigh cleanly.
+ * - Incomplete volume (e.g., 1 of 3 prescribed sets completed) ALWAYS returns MAINTAIN (never false progression).
  * - Regresses load ONLY on >= 3 consecutive training-caused PESADA sessions OR repeated failure below repRangeLow.
  */
 export function evaluateDoubleProgression(params: {
@@ -105,11 +107,22 @@ export function evaluateDoubleProgression(params: {
   priorHistoryForExercise?: readonly ExerciseExecutionFeedback[];
   isLowerBody?: boolean;
   userDeclaredActivePain?: boolean;
+  prescribedWorkingSetsCount?: number;
 }): DoubleProgressionResult {
-  const { latest, priorHistoryForExercise = [], isLowerBody = false, userDeclaredActivePain = false } = params;
+  const {
+    latest,
+    priorHistoryForExercise = [],
+    isLowerBody = false,
+    userDeclaredActivePain = false,
+  } = params;
 
-  const eligibleSets = latest.sets.filter(
-    (s) => s.completed && !EXTENSION_TECHNIQUES.has(s.techniqueType),
+  const prescribedWorkingSets = latest.sets.filter(
+    (s) => !EXTENSION_TECHNIQUES.has(s.techniqueType),
+  );
+  const eligibleSets = prescribedWorkingSets.filter((s) => s.completed);
+  const prescribedWorkingSetCount = Math.max(
+    prescribedWorkingSets.length,
+    params.prescribedWorkingSetsCount ?? 0,
   );
   const excludedExtensionSets = latest.sets.filter((s) =>
     EXTENSION_TECHNIQUES.has(s.techniqueType),
@@ -128,6 +141,7 @@ export function evaluateDoubleProgression(params: {
       currentWorkingLoadKg: workingLoad,
       recommendedNextLoadKg: workingLoad,
       recommendedRepTarget: `${latest.repRangeLow}-${latest.repRangeHigh}`,
+      prescribedWorkingSetCount,
       evidenceSetCount: eligibleSets.length,
       excludedExtensionSets,
       explanation:
@@ -142,6 +156,7 @@ export function evaluateDoubleProgression(params: {
       currentWorkingLoadKg: workingLoad,
       recommendedNextLoadKg: workingLoad,
       recommendedRepTarget: `${latest.repRangeLow}-${latest.repRangeHigh}`,
+      prescribedWorkingSetCount,
       evidenceSetCount: 0,
       excludedExtensionSets,
       explanation: 'Nenhuma série regular concluída para basear progressão; manter carga atual.',
@@ -173,13 +188,29 @@ export function evaluateDoubleProgression(params: {
       currentWorkingLoadKg: workingLoad,
       recommendedNextLoadKg: nextLoad,
       recommendedRepTarget: `${latest.repRangeLow}-${latest.repRangeHigh}`,
+      prescribedWorkingSetCount,
       evidenceSetCount: eligibleSets.length,
       excludedExtensionSets,
       explanation: `3 sessões consecutivas pesadas por causa do treino (${workingLoad} kg). Redução determinística de ~10% para ${nextLoad} kg para recuperar qualidade técnica.`,
     };
   }
 
-  // Check if all eligible straight/superset working sets hit the top of the rep range
+  // Guard: Incomplete prescribed volume NEVER triggers progression!
+  if (prescribedWorkingSetCount > 0 && eligibleSets.length < prescribedWorkingSetCount) {
+    return {
+      decision: 'MAINTAIN',
+      reasonCode: 'INCOMPLETE_PRESCRIBED_VOLUME',
+      currentWorkingLoadKg: workingLoad,
+      recommendedNextLoadKg: workingLoad,
+      recommendedRepTarget: `${latest.repRangeLow}-${latest.repRangeHigh}`,
+      prescribedWorkingSetCount,
+      evidenceSetCount: eligibleSets.length,
+      excludedExtensionSets,
+      explanation: `Execução incompleta: apenas ${eligibleSets.length} de ${prescribedWorkingSetCount} séries prescritas foram concluídas. Carga mantida em ${workingLoad} kg até completar todo o volume prescrito.`,
+    };
+  }
+
+  // Check if ALL prescribed working sets were completed AND hit the top of the rep range
   const allHitTop = eligibleSets.every((s) => s.reps >= latest.repRangeHigh);
   const anyBelowFloor = eligibleSets.some((s) => s.reps < latest.repRangeLow);
 
@@ -191,9 +222,10 @@ export function evaluateDoubleProgression(params: {
       currentWorkingLoadKg: workingLoad,
       recommendedNextLoadKg: nextLoad,
       recommendedRepTarget: `${latest.repRangeLow}-${latest.repRangeHigh}`,
+      prescribedWorkingSetCount,
       evidenceSetCount: eligibleSets.length,
       excludedExtensionSets,
-      explanation: `Todas as ${eligibleSets.length} séries válidas atingiram ${latest.repRangeHigh}+ reps com percepção ${latest.difficulty}. Progressão dupla de ${workingLoad} kg para ${nextLoad} kg buscando ${latest.repRangeLow} reps na próxima sessão.`,
+      explanation: `Todas as ${eligibleSets.length}/${prescribedWorkingSetCount} séries prescritas atingiram ${latest.repRangeHigh}+ reps com percepção ${latest.difficulty}. Progressão dupla de ${workingLoad} kg para ${nextLoad} kg buscando ${latest.repRangeLow} reps na próxima sessão.`,
     };
   }
 
@@ -213,6 +245,7 @@ export function evaluateDoubleProgression(params: {
         currentWorkingLoadKg: workingLoad,
         recommendedNextLoadKg: nextLoad,
         recommendedRepTarget: `${latest.repRangeLow}-${latest.repRangeHigh}`,
+        prescribedWorkingSetCount,
         evidenceSetCount: eligibleSets.length,
         excludedExtensionSets,
         explanation: `Duas sessões seguidas abaixo do piso de ${latest.repRangeLow} reps. Ajuste técnico de ${workingLoad} kg para ${nextLoad} kg.`,
@@ -229,6 +262,7 @@ export function evaluateDoubleProgression(params: {
     currentWorkingLoadKg: workingLoad,
     recommendedNextLoadKg: workingLoad,
     recommendedRepTarget: `${latest.repRangeLow}-${latest.repRangeHigh}`,
+    prescribedWorkingSetCount,
     evidenceSetCount: eligibleSets.length,
     excludedExtensionSets,
     explanation:

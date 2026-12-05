@@ -1,10 +1,18 @@
 import { buildPersonalizedDietPlan, buildPersonalizedWeeklyPlan, buildWorkoutSessionForDate } from './guto-plans';
+import { operationalDayKey } from './guto-time-and-bond';
 import type { AppLanguage, GutoState } from './guto-types';
 
-export function getLocalIsoDate(date: Date = new Date()): string {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, '0');
-  const day = String(date.getDate()).padStart(2, '0');
+export function getLocalIsoDate(date: Date = new Date(), timeZone?: string): string {
+  if (timeZone) {
+    return operationalDayKey(date, timeZone);
+  }
+  const shifted = new Date(date.getTime());
+  if (shifted.getHours() < 4) {
+    shifted.setDate(shifted.getDate() - 1);
+  }
+  const year = shifted.getFullYear();
+  const month = String(shifted.getMonth() + 1).padStart(2, '0');
+  const day = String(shifted.getDate()).padStart(2, '0');
   return `${year}-${month}-${day}`;
 }
 

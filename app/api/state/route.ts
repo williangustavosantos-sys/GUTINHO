@@ -1,5 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import {
+  authorizeStudentAccess,
+  isTrustedOrigin,
+  resolveRequestSession,
+} from '@/lib/guto-auth';
+import {
   reconcileClientStateWithServer,
   validateGutoStateSnapshot,
 } from '@/lib/guto-engine';
@@ -8,6 +13,15 @@ import { RevisionConflictError, serverFileGutoRepository } from '@/lib/guto-stor
 export async function GET(req: NextRequest) {
   try {
     const userId = req.nextUrl.searchParams.get('userId') ?? 'local-demo-lucas';
+    const session = await resolveRequestSession(req);
+    const access = authorizeStudentAccess(session, userId);
+    if (!access.allowed) {
+      return NextResponse.json(
+        { state: null, error: access.reason },
+        { status: access.status },
+      );
+    }
+
     const loaded = await serverFileGutoRepository.load(userId);
     return NextResponse.json({ state: loaded });
   } catch (err: unknown) {
@@ -18,6 +32,10 @@ export async function GET(req: NextRequest) {
 
 export async function PUT(req: NextRequest) {
   try {
+    if (!isTrustedOrigin(req)) {
+      return NextResponse.json({ ok: false, error: 'Origem não autorizada.' }, { status: 403 });
+    }
+
     const body = (await req.json()) as { state?: unknown };
     const validated = validateGutoStateSnapshot(body.state);
     if (!validated) {
@@ -25,6 +43,15 @@ export async function PUT(req: NextRequest) {
     }
 
     const userId = validated.access.userId;
+    const session = await resolveRequestSession(req);
+    const access = authorizeStudentAccess(session, userId);
+    if (!access.allowed) {
+      return NextResponse.json(
+        { ok: false, persisted: false, error: access.reason },
+        { status: access.status },
+      );
+    }
+
     const serverState = await serverFileGutoRepository.load(userId);
     const reconciled = reconcileClientStateWithServer(serverState, validated);
 

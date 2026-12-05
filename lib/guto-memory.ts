@@ -249,6 +249,52 @@ function lexicalScore(query: string, candidate: string): number {
   return hits / qTokens.length;
 }
 
+const LOW_SIGNAL_GREETINGS = new Set([
+  'oi',
+  'ola',
+  'opa',
+  'eai',
+  'e ai',
+  'fala',
+  'salve',
+  'bom dia',
+  'boa tarde',
+  'boa noite',
+  'tudo bem',
+  'tudo certo',
+  'hi',
+  'hey',
+  'hello',
+  'sup',
+  'good morning',
+  'good afternoon',
+  'good evening',
+  'ciao',
+  'ehi',
+  'buongiorno',
+  'buonasera',
+  'come va',
+  'tutto bene',
+  'ok',
+  'blz',
+  'beleza',
+  'valeu',
+  'obrigado',
+  'obrigada',
+  'grazie',
+  'thanks',
+]);
+
+function isLowSignalQuery(query: string): boolean {
+  const norm = normalizeText(query).replace(/[!?.:,;]+/g, '').trim();
+  if (norm.length < 3) return true;
+  if (LOW_SIGNAL_GREETINGS.has(norm)) return true;
+  // Also catch simple greetings addressing GUTO directly (e.g. "oi guto", "ciao guto")
+  const withoutGuto = norm.replace(/\bguto\b/g, '').trim();
+  if (withoutGuto.length < 3 || LOW_SIGNAL_GREETINGS.has(withoutGuto)) return true;
+  return false;
+}
+
 export interface RetrievedMemoryMatch {
   memory: MemoryEntry;
   score: number;
@@ -256,9 +302,10 @@ export interface RetrievedMemoryMatch {
 }
 
 /**
- * Retrieves the most relevant active relational memories for the user's current message.
- * Permanent memories NEVER decay arbitrarily at 30/60/90 days — they stay eligible forever
- * until explicitly superseded or resolved.
+ * Retrieves ONLY genuinely relevant active relational memories for the user's current message.
+ * - Permanent memories NEVER decay arbitrarily at 30/60/90 days — they remain eligible indefinitely.
+ * - Zero-relevance queries (e.g. "Oi", "Tudo bem?") return 0 memories instead of flooding context.
+ * - Memories must pass a real semantic (>= 0.50) or lexical (>= 0.25) threshold to enter the prompt.
  */
 export async function retrieveRelevantMemories(params: {
   memories: readonly MemoryEntry[];
@@ -287,8 +334,13 @@ export async function retrieveRelevantMemories(params: {
   }
 
   const query = params.queryText.trim();
+  if (isLowSignalQuery(query)) {
+    return { matches: [], mode: 'lexical_fallback' };
+  }
+
   let usedSemantic = false;
-  let scores: number[] = eligible.map((m) => lexicalScore(query, `${m.category} ${m.content}`));
+  const lexicalScores = eligible.map((m) => lexicalScore(query, `${m.category} ${m.content}`));
+  let semanticScores: number[] = eligible.map(() => 0);
 
   if (params.ai && query.length >= 3) {
     const vectors = await embedTextsWithGemini(params.ai, [
@@ -298,34 +350,47 @@ export async function retrieveRelevantMemories(params: {
     const queryVec = vectors[0];
     if (queryVec) {
       usedSemantic = true;
-      scores = eligible.map((m, idx) => {
+      semanticScores = eligible.map((_m, idx) => {
         const memVec = vectors[idx + 1];
-        const sem = memVec ? cosineSimilarity(queryVec, memVec) : 0;
-        const lex = lexicalScore(query, m.content);
-        return Math.max(sem, lex * 0.85);
+        return memVec ? cosineSimilarity(queryVec, memVec) : 0;
       });
     }
   }
 
-  const scored: RetrievedMemoryMatch[] = eligible.map((memory, idx) => {
-    const rawScore = scores[idx] ?? 0;
-    const pinnedBoost = memory.pinned ? 0.12 : 0;
+  const MIN_SEMANTIC = 0.5;
+  const MIN_LEXICAL = 0.25;
+
+  const scored: RetrievedMemoryMatch[] = [];
+  for (let idx = 0; idx < eligible.length; idx += 1) {
+    const memory = eligible[idx];
+    const sem = semanticScores[idx] ?? 0;
+    const lex = lexicalScores[idx] ?? 0;
+
+    const passesRelevance = usedSemantic
+      ? sem >= MIN_SEMANTIC || lex >= MIN_LEXICAL
+      : lex >= MIN_LEXICAL;
+
+    if (!passesRelevance) continue;
+
+    const baseRelevance = usedSemantic ? Math.max(sem, lex * 0.85) : lex;
+    const pinnedBoost = memory.pinned ? 0.08 : 0;
     const followUpBoost =
       memory.status === 'needs_followup' ||
       (memory.followUpAfter && memory.followUpAfter <= params.activeDate)
-        ? 0.15
+        ? 0.1
         : 0;
-    return {
+
+    scored.push({
       memory,
-      score: Number((rawScore + pinnedBoost + followUpBoost).toFixed(4)),
+      score: Number((baseRelevance + pinnedBoost + followUpBoost).toFixed(4)),
       retrievalMode:
-        usedSemantic && rawScore >= 0.45
+        usedSemantic && sem >= MIN_SEMANTIC
           ? 'semantic_gemini'
           : memory.pinned
             ? 'pinned_active'
             : 'lexical_fallback',
-    };
-  });
+    });
+  }
 
   scored.sort((a, b) => b.score - a.score);
   return {

@@ -2,6 +2,11 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getGeminiServerClient } from '@/lib/gemini-server';
 import { createGeminiModelRunner, runProactiveCheck } from '@/lib/guto-agent';
 import {
+  authorizeStudentAccess,
+  isTrustedOrigin,
+  resolveRequestSession,
+} from '@/lib/guto-auth';
+import {
   reconcileClientStateWithServer,
   validateGutoStateSnapshot,
 } from '@/lib/guto-engine';
@@ -10,6 +15,10 @@ import { fetchLocalWeatherForCity } from '@/lib/guto-weather';
 
 export async function POST(req: NextRequest) {
   try {
+    if (!isTrustedOrigin(req)) {
+      return NextResponse.json({ error: 'Origem não autorizada.' }, { status: 403 });
+    }
+
     const body = (await req.json()) as { state?: unknown };
     const validatedClientState = validateGutoStateSnapshot(body.state);
     if (!validatedClientState) {
@@ -17,6 +26,12 @@ export async function POST(req: NextRequest) {
     }
 
     const userId = validatedClientState.access.userId;
+    const session = await resolveRequestSession(req);
+    const access = authorizeStudentAccess(session, userId);
+    if (!access.allowed) {
+      return NextResponse.json({ error: access.reason }, { status: access.status });
+    }
+
     const serverState = await serverFileGutoRepository.load(userId);
     const reconciled = reconcileClientStateWithServer(serverState, validatedClientState);
     if (reconciled.conflict) {

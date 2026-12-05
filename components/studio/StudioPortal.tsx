@@ -33,6 +33,16 @@ const WEEKDAY_SHORT = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
 
 export default function StudioPortal() {
   const [roleTab, setRoleTab] = useState<StudioRoleTab>('coach');
+  const [authSession, setAuthSession] = useState<{
+    email: string;
+    name: string;
+    role: string;
+  } | null>(null);
+  const [authChecked, setAuthChecked] = useState(false);
+  const [loginEmail, setLoginEmail] = useState('coach@studio-milano.guto');
+  const [loginPassword, setLoginPassword] = useState('guto-pilot-2026');
+  const [authSubmitting, setAuthSubmitting] = useState(false);
+
   const [directory, setDirectory] = useState<StudioDirectoryState | null>(null);
   const [loading, setLoading] = useState(true);
   const [statusBanner, setStatusBanner] = useState<string | null>(null);
@@ -78,6 +88,9 @@ export default function StudioPortal() {
         error?: string;
       };
       if (!res.ok || !data.directory) {
+        if (res.status === 401 || res.status === 403) {
+          setDirectory(null);
+        }
         setErrorBanner(data.error ?? 'Falha ao carregar o diretório do estúdio.');
         return;
       }
@@ -97,10 +110,74 @@ export default function StudioPortal() {
     }
   };
 
+  const handleStudioLogin = async (email: string, password: string) => {
+    setAuthSubmitting(true);
+    setErrorBanner(null);
+    setStatusBanner(null);
+    try {
+      const res = await fetch('/api/auth', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'login', email, password }),
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        user?: { email: string; name: string; role: string };
+        error?: string;
+      };
+      if (!res.ok || !data.user) {
+        setErrorBanner(data.error ?? 'Credenciais inválidas.');
+        return;
+      }
+      if (!['admin', 'empresa', 'coach'].includes(data.user.role)) {
+        setErrorBanner('Esta conta não pertence ao Portal Estúdio (Admin/Empresa/Coach).');
+        return;
+      }
+      setAuthSession(data.user);
+      if (data.user.role === 'admin' || data.user.role === 'empresa' || data.user.role === 'coach') {
+        setRoleTab(data.user.role);
+      }
+      setStatusBanner(`Sessão autenticada: ${data.user.name} (${data.user.role.toUpperCase()}).`);
+      await loadDirectory();
+    } finally {
+      setAuthSubmitting(false);
+    }
+  };
+
+  const handleStudioLogout = async () => {
+    await fetch('/api/auth', { method: 'DELETE' });
+    setAuthSession(null);
+    setDirectory(null);
+    setStudentView(null);
+    setStatusBanner('Sessão encerrada.');
+  };
+
   useEffect(() => {
     let cancelled = false;
-    async function initDirectory() {
+    async function initSessionAndDirectory() {
       try {
+        const authRes = await fetch('/api/auth', { cache: 'no-store' });
+        const authData = (await authRes.json()) as {
+          authenticated?: boolean;
+          session?: { email: string; name: string; role: string } | null;
+        };
+        if (cancelled) return;
+        const sess =
+          authData.authenticated &&
+          authData.session &&
+          ['admin', 'empresa', 'coach'].includes(authData.session.role)
+            ? authData.session
+            : null;
+        setAuthSession(sess);
+        setAuthChecked(true);
+        if (!sess) {
+          setLoading(false);
+          return;
+        }
+        if (sess.role === 'admin' || sess.role === 'empresa' || sess.role === 'coach') {
+          setRoleTab(sess.role);
+        }
+
         const res = await fetch('/api/studio/directory', { cache: 'no-store' });
         const data = (await res.json()) as {
           ok?: boolean;
@@ -124,17 +201,18 @@ export default function StudioPortal() {
       } finally {
         if (!cancelled) {
           setLoading(false);
+          setAuthChecked(true);
         }
       }
     }
-    void initDirectory();
+    void initSessionAndDirectory();
     return () => {
       cancelled = true;
     };
   }, []);
 
   useEffect(() => {
-    if (!selectedStudentId) {
+    if (!selectedStudentId || !authSession) {
       return;
     }
     let cancelled = false;
@@ -174,7 +252,7 @@ export default function StudioPortal() {
     return () => {
       cancelled = true;
     };
-  }, [selectedStudentId]);
+  }, [selectedStudentId, authSession]);
 
   const handleCreateOrg = async (e: React.FormEvent) => {
     e.preventDefault();

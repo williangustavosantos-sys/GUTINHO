@@ -142,6 +142,8 @@ export function operationalDayKey(
   return new Date(utcDate).toISOString().slice(0, 10);
 }
 
+export const getOperationalDateForTimezone = operationalDayKey;
+
 // =========================================================================
 // RELATIONSHIP LIFECYCLE (DETERMINISTIC — NEVER DECIDED BY LLM)
 // Definitive death is intentionally NOT enacted before human validation.

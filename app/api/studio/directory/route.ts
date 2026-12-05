@@ -1,5 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import {
+  authorizeStudioRole,
+  isTrustedOrigin,
+  resolveRequestSession,
+} from '@/lib/guto-auth';
+import {
   createStudioCoach,
   createStudioOrganization,
   createStudioStudent,
@@ -9,8 +14,14 @@ import type { AppLanguage } from '@/lib/guto-types';
 
 export const runtime = 'nodejs';
 
-export async function GET() {
+export async function GET(req: NextRequest) {
   try {
+    const session = await resolveRequestSession(req);
+    const access = authorizeStudioRole(session, ['admin', 'empresa', 'coach']);
+    if (!access.allowed) {
+      return NextResponse.json({ ok: false, error: access.reason }, { status: access.status });
+    }
+
     const directory = await getStudioDirectory();
     return NextResponse.json({ ok: true, directory });
   } catch (err) {
@@ -23,10 +34,19 @@ export async function GET() {
 
 export async function POST(req: NextRequest) {
   try {
+    if (!isTrustedOrigin(req)) {
+      return NextResponse.json({ ok: false, error: 'Origem não autorizada.' }, { status: 403 });
+    }
+
+    const session = await resolveRequestSession(req);
     const body = (await req.json()) as Record<string, unknown>;
     const action = typeof body.action === 'string' ? body.action : '';
 
     if (action === 'create_organization') {
+      const access = authorizeStudioRole(session, ['admin']);
+      if (!access.allowed) {
+        return NextResponse.json({ ok: false, error: access.reason }, { status: access.status });
+      }
       const name = typeof body.name === 'string' ? body.name : '';
       const city = typeof body.city === 'string' ? body.city : '';
       const country = typeof body.country === 'string' ? body.country : '';
@@ -36,6 +56,10 @@ export async function POST(req: NextRequest) {
     }
 
     if (action === 'create_coach') {
+      const access = authorizeStudioRole(session, ['admin', 'empresa']);
+      if (!access.allowed) {
+        return NextResponse.json({ ok: false, error: access.reason }, { status: access.status });
+      }
       const organizationId = typeof body.organizationId === 'string' ? body.organizationId : '';
       const name = typeof body.name === 'string' ? body.name : '';
       const email = typeof body.email === 'string' ? body.email : '';
@@ -46,6 +70,10 @@ export async function POST(req: NextRequest) {
     }
 
     if (action === 'create_student') {
+      const access = authorizeStudioRole(session, ['admin', 'empresa', 'coach']);
+      if (!access.allowed) {
+        return NextResponse.json({ ok: false, error: access.reason }, { status: access.status });
+      }
       const organizationId = typeof body.organizationId === 'string' ? body.organizationId : '';
       const coachId = typeof body.coachId === 'string' ? body.coachId : '';
       const name = typeof body.name === 'string' ? body.name : '';

@@ -382,6 +382,86 @@ export interface OperationalFact {
   supersededBy: string | null;
 }
 
+export interface LearnedExerciseLoad {
+  exerciseKey: string;
+  exerciseName: string;
+  previousLoadKg: number;
+  nextLoadKg: number;
+  decision: 'PROGRESS' | 'MAINTAIN' | 'REGRESS' | 'PAIN_SAFETY_HOLD';
+  reasonCode: string;
+  repTarget: string;
+  updatedOnDate: string; // YYYY-MM-DD
+  updatedAt: string; // ISO
+}
+
+export type CognitiveDomain =
+  | 'training'
+  | 'nutrition'
+  | 'routine'
+  | 'work'
+  | 'relationships'
+  | 'wellbeing'
+  | 'general';
+
+export interface CognitiveEpisode {
+  id: string;
+  operationalDate: string; // YYYY-MM-DD
+  recordedAt: string; // ISO
+  domain: CognitiveDomain;
+  source: 'chat' | 'workout' | 'nutrition' | 'proactive' | 'calendar';
+  summary: string;
+  userUtterance?: string;
+  outcome?: string;
+  /** 0..1 novelty estimate vs already-known patterns (Honcho surprisal concept) */
+  surprisalScore: number;
+  consolidatedAt?: string | null;
+  retractedAt?: string | null;
+  retractionReason?: string | null;
+}
+
+export type CognitiveLearningStatus =
+  | 'emerging_hypothesis'
+  | 'consolidated'
+  | 'contested'
+  | 'retracted';
+
+export interface CognitiveLearning {
+  id: string;
+  statement: string;
+  domain: CognitiveDomain;
+  contextScope?: string;
+  status: CognitiveLearningStatus;
+  origin: 'inferred_from_episodes' | 'user_declared';
+  evidenceIds: string[];
+  contradictingEvidenceIds: string[];
+  validFrom: string; // YYYY-MM-DD
+  validUntil: string | null;
+  supersededById?: string | null;
+  retractionReason?: string | null;
+  createdAt: string; // ISO
+  lastReviewedAt: string; // ISO
+}
+
+export interface CognitiveTemporalEdge {
+  id: string;
+  from: string;
+  relation: string;
+  to: string;
+  validFrom: string; // YYYY-MM-DD
+  validUntil: string | null;
+  recordedAt: string; // ISO
+  evidenceIds: string[];
+}
+
+export interface CognitiveMapState {
+  episodes: CognitiveEpisode[];
+  learnings: CognitiveLearning[];
+  relations: CognitiveTemporalEdge[];
+  lastConsolidatedAt?: string | null;
+  lastConsolidatedEpisodeId?: string | null;
+  consolidationRuns: number;
+}
+
 export interface GutoState {
   version: 2;
   revision: number; // Monotonic optimistic-concurrency revision owned by server persistence
@@ -411,6 +491,7 @@ export interface GutoState {
   workout: WorkoutSession;
   weeklyPlan: WeeklyTrainingPlan;
   workoutHistory: WorkoutHistoryEntry[];
+  learnedLoadsByExercise?: Record<string, LearnedExerciseLoad>;
   exerciseFeedbackHistory?: Array<{
     date: string;
     exerciseId: string;
@@ -436,6 +517,7 @@ export interface GutoState {
   commitments: Commitment[];
   operationalFacts?: OperationalFact[];
   memories: MemoryEntry[];
+  cognitiveMap?: CognitiveMapState;
   proposals: PendingProposal[];
   messages: DuplaMessage[];
   proactive: ProactiveRuntimeState;
