@@ -13,7 +13,6 @@ import {
 
 export const GOOGLE_DRIVE_SCOPES = [
   'https://www.googleapis.com/auth/drive.file',
-  'https://www.googleapis.com/auth/drive.readonly',
 ] as const;
 
 let firebaseApp: FirebaseApp | null = null;

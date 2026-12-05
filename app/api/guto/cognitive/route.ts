@@ -8,6 +8,7 @@ import {
 import {
   buildHierarchicalFloorplan,
   captureCognitiveEpisode,
+  recoverInterruptedAssimilations,
   retractEpisodeAndCascade,
   runCognitiveConsolidationWithGemini,
 } from '@/lib/guto-cognitive-map';
@@ -47,13 +48,15 @@ export async function POST(req: NextRequest) {
     }
 
     const body = (await req.json()) as {
-      action?: 'consolidate' | 'capture_episode' | 'retract_episode';
+      action?: 'consolidate' | 'rem_review' | 'capture_episode' | 'retract_episode' | 'recover';
       userId?: string;
       rawExcerpt?: string;
       date?: string;
       episodeId?: string;
       reason?: string;
       force?: boolean;
+      mode?: 'incremental' | 'rem_review';
+      maxBatchSize?: number;
     };
 
     const userId = body.userId?.trim() || 'local-demo-lucas';
@@ -66,6 +69,19 @@ export async function POST(req: NextRequest) {
     const state = await serverFileGutoRepository.load(userId);
     if (!state) {
       return NextResponse.json({ ok: false, error: 'Dupla não encontrada.' }, { status: 404 });
+    }
+
+    if (body.action === 'recover') {
+      const recovered = recoverInterruptedAssimilations(state, { staleThresholdMs: 0 });
+      const saved =
+        recovered.recoveredIds.length > 0
+          ? await serverFileGutoRepository.save(userId, recovered.nextState)
+          : state;
+      return NextResponse.json({
+        ok: true,
+        recoveredEpisodeIds: recovered.recoveredIds,
+        cognitiveMap: saved.cognitiveMap ?? null,
+      });
     }
 
     if (body.action === 'capture_episode') {
@@ -109,21 +125,37 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    const mode = body.action === 'rem_review' || body.mode === 'rem_review' ? 'rem_review' : 'incremental';
     const result = await runCognitiveConsolidationWithGemini({
       state,
       ai,
       force: Boolean(body.force),
+      mode,
+      maxBatchSize: typeof body.maxBatchSize === 'number' ? body.maxBatchSize : undefined,
     });
-    const saved =
-      result.ran && result.episodesProcessed > 0
-        ? await serverFileGutoRepository.save(userId, result.nextState)
-        : state;
+    const shouldSave =
+      result.ran &&
+      (result.episodesProcessed > 0 ||
+        result.recoveredEpisodeIds.length > 0 ||
+        result.createdLearnings.length > 0 ||
+        result.updatedLearnings.length > 0 ||
+        result.retractedLearnings.length > 0 ||
+        result.livingProfileUpdated);
+    const saved = shouldSave
+      ? await serverFileGutoRepository.save(userId, result.nextState)
+      : state;
 
     return NextResponse.json({
       ok: true,
       ran: result.ran,
+      mode: result.mode,
       reason: result.reason,
       episodesProcessed: result.episodesProcessed,
+      refusedEpisodeIds: result.refusedEpisodeIds,
+      recoveredEpisodeIds: result.recoveredEpisodeIds,
+      remainingOwedCount: result.remainingOwedCount,
+      rejectedOperationsCount: result.rejectedOperationsCount,
+      livingProfileUpdated: result.livingProfileUpdated,
       modelUsed: result.modelUsed,
       reflectionNote: result.reflectionNote,
       createdLearnings: result.createdLearnings,

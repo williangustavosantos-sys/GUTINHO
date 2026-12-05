@@ -982,13 +982,14 @@ export default function GutoApp({
     });
   };
 
-  const handleConfirmPacto = () => {
+  const prefetchedPactoStateRef = useRef<GutoState | null>(null);
+  const pactoFetchInFlightRef = useRef<boolean>(false);
+
+  const startFirstContactPrefetch = () => {
+    if (pactoFetchInFlightRef.current) return;
+    pactoFetchInFlightRef.current = true;
+    prefetchedPactoStateRef.current = null;
     const snapshotBeforePacto = latestStateRef.current;
-    // Instant local transition so user feels zero lag, followed by real Gemini birth greeting!
-    setState((prev) => completeActivationPacto(prev));
-    setActiveTab('guto');
-    setAvatarMood('celebrating');
-    setTimeout(() => setAvatarMood('idle'), 2600);
 
     void fetch('/api/guto/first-contact', {
       method: 'POST',
@@ -1001,23 +1002,46 @@ export default function GutoApp({
         if (data.ok && data.nextState) {
           const validated = validateGutoStateSnapshot(data.nextState);
           if (validated) {
-            skipNextServerSyncRef.current = true;
-            setState((curr) => {
-              // Só substitui se o usuário ainda não enviou novas mensagens enquanto o primeiro contato carregava
-              const userHasSpoken = curr.messages.some((m) => m.role === 'user');
-              if (userHasSpoken) return curr;
-              return validated;
-            });
+            prefetchedPactoStateRef.current = validated;
+            // If user already tapped "Começar Jornada" and entered Phase 2, apply seamlessly now
+            if (latestStateRef.current.activation.completed) {
+              skipNextServerSyncRef.current = true;
+              setState((curr) => {
+                const userHasSpoken = curr.messages.some((m) => m.role === 'user');
+                if (userHasSpoken) return curr;
+                return validated;
+              });
+            }
           }
         }
       })
       .catch(() => {
         // Localized deterministic birth message already displayed
+      })
+      .finally(() => {
+        pactoFetchInFlightRef.current = false;
       });
+  };
+
+  const handleConfirmPacto = () => {
+    const readyState = prefetchedPactoStateRef.current;
+    if (readyState) {
+      skipNextServerSyncRef.current = true;
+      setState(readyState);
+      prefetchedPactoStateRef.current = null;
+    } else {
+      setState((prev) => completeActivationPacto(prev));
+      startFirstContactPrefetch();
+    }
+    setActiveTab('guto');
+    setAvatarMood('celebrating');
+    setTimeout(() => setAvatarMood('idle'), 2600);
   };
 
   const handleReplayActivation = () => {
     setSettingsOpen(false);
+    prefetchedPactoStateRef.current = null;
+    pactoFetchInFlightRef.current = false;
     setState((prev) => ({
       ...prev,
       activation: {
@@ -1039,6 +1063,7 @@ export default function GutoApp({
         onConfirmConsent={handleConfirmConsent}
         onSetPartnerName={handleSetPartnerName}
         onSaveCalibration={handleSaveCalibration}
+        onPactoSealedStart={startFirstContactPrefetch}
         onConfirmPacto={handleConfirmPacto}
       />
     );

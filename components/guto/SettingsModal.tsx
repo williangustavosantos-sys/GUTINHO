@@ -243,8 +243,9 @@ export default function SettingsModal({
                     Seu nome
                     <input
                       type="text"
+                      maxLength={12}
                       value={settings.userName}
-                      onChange={(e) => updateField('userName', e.target.value)}
+                      onChange={(e) => updateField('userName', e.target.value.slice(0, 12))}
                       className="mt-1 w-full rounded-xl bg-white dark:bg-slate-900 border border-cyan-200 dark:border-slate-700 px-2.5 py-1.5 text-xs text-[#0D2235] dark:text-white"
                     />
                   </label>

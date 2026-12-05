@@ -2,13 +2,14 @@
 
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { motion } from 'motion/react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   AlertTriangle,
   ArrowLeft,
   ArrowRight,
   Building2,
   Calendar,
+  Check,
   Dumbbell,
   Eye,
   EyeOff,
@@ -26,6 +27,7 @@ import {
   Send,
   Target,
   User,
+  Zap,
 } from 'lucide-react';
 import GutoAvatar from './GutoAvatar';
 import { getActivationCopy } from '@/lib/guto-i18n';
@@ -46,8 +48,12 @@ interface ActivationFlowProps {
   onConfirmConsent: () => void;
   onSetPartnerName: (name: string) => void;
   onSaveCalibration: (calibration: BodyCalibration, objective: FitnessObjective) => void;
+  onPactoSealedStart?: () => void;
   onConfirmPacto: () => void;
 }
+
+const MAX_DUO_NAME_LENGTH = 12;
+const MIN_DUO_NAME_LENGTH = 2;
 
 const LANGUAGES: ReadonlyArray<{
   id: AppLanguage;
@@ -59,12 +65,6 @@ const LANGUAGES: ReadonlyArray<{
   { id: 'en-US', label: 'English', region: 'UNITED STATES', flagType: 'us' },
   { id: 'it-IT', label: 'Italiano', region: 'ITALIA', flagType: 'it' },
 ];
-
-const NAME_SUGGESTIONS: Record<AppLanguage, readonly string[]> = {
-  'pt-BR': ['ANA', 'MATHEUS', 'ALINE', 'LUCAS', 'MARIA'],
-  'it-IT': ['GIULIA', 'MATTEO', 'SOFIA', 'MARCO', 'CHIARA'],
-  'en-US': ['ALEX', 'MAYA', 'LIAM', 'CHLOE', 'SAM'],
-};
 
 function FlagOrb({ type }: { type: 'br' | 'us' | 'it' }) {
   return (
@@ -99,66 +99,253 @@ function FlagOrb({ type }: { type: 'br' | 'us' | 'it' }) {
 
 function HolographicBodyScan({ sex }: { sex: BiologicalSex }) {
   const isFemale = sex === 'feminino';
+  const bodyPath = isFemale
+    ? 'M60 17 C65.8 17 69.5 21.8 69.2 28.4 C68.9 33.4 66.2 37.5 64.2 39.2 L64.5 44.2 C70.5 45.2 77.6 47.4 81.8 52.8 C85.8 58 88.2 73 90.2 91.5 C91.2 99.6 92.2 106.8 89.2 108.4 C86.4 109.8 84.4 104.2 83.2 96.4 L78.8 67.5 L75.2 66.8 C74.4 76.2 71.2 84.5 71.6 91.2 C72.2 98.2 77.8 106.2 78 117.5 C78.2 128 74.6 144.2 73.2 162.5 L71.2 195.8 C70.9 199.8 67.8 201.5 65.2 200.6 C62.8 199.8 62.6 196.2 62.5 190.5 L61.6 135.2 C61.2 132.2 58.8 132.2 58.4 135.2 L57.5 190.5 C57.4 196.2 57.2 199.8 54.8 200.6 C52.2 201.5 49.1 199.8 48.8 195.8 L46.8 162.5 C45.4 144.2 41.8 128 42 117.5 C42.2 106.2 47.8 98.2 48.4 91.2 C48.8 84.5 45.6 76.2 44.8 66.8 L41.2 67.5 L36.8 96.4 C35.6 104.2 33.6 109.8 30.8 108.4 C27.8 106.8 28.8 99.6 29.8 91.5 C31.8 73 34.2 58 38.2 52.8 C42.4 47.4 49.5 45.2 55.5 44.2 L55.8 39.2 C53.8 37.5 51.1 33.4 50.8 28.4 C50.5 21.8 54.2 17 60 17 Z'
+    : 'M60 16 C66.2 16 70.4 20.8 70.1 27.8 C69.8 33.2 66.8 37.6 64.8 39.5 L65.2 44.4 C73.2 45.4 82.2 47.6 86.2 53.6 C90.2 59.6 91.8 76.2 93.4 94.6 C94.2 103.2 94.8 109.6 91.2 110.8 C88 111.8 86 106 84.8 97.6 L80.6 67.2 L77.4 67.4 C76.6 78.4 74.6 90.2 74.2 101.2 C75.2 109.2 76.8 119.5 76.2 131.5 L73.6 163.8 L71.8 196.2 C71.5 200.2 68.2 201.8 65.4 200.8 C63 200 62.6 196.2 62.5 190.2 L61.6 131.8 C61.2 128.6 58.8 128.6 58.4 131.8 L57.5 190.2 C57.4 196.2 57 200 54.6 200.8 C51.8 201.8 48.5 200.2 48.2 196.2 L46.4 163.8 L43.8 131.5 C43.2 119.5 44.8 109.2 45.8 101.2 C45.4 90.2 43.4 78.4 42.6 67.4 L39.4 67.2 L35.2 97.6 C34 106 32 111.8 28.8 110.8 C25.2 109.6 25.8 103.2 26.6 94.6 C28.2 76.2 29.8 59.6 33.8 53.6 C37.8 47.6 46.8 45.4 54.8 44.4 L55.2 39.5 C53.2 37.6 50.2 33.2 49.9 27.8 C49.6 20.8 53.8 16 60 16 Z';
+
   return (
-    <div className="relative flex flex-col items-center justify-center select-none">
+    <div className="relative flex flex-col items-center justify-center select-none py-1">
+      {/* Soft biometric volumetric glow behind figure */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-0 rounded-full blur-xl opacity-65"
+        className="pointer-events-none absolute inset-x-1 inset-y-2 rounded-full blur-2xl opacity-65"
         style={{
           background:
-            'radial-gradient(circle at 50% 45%, rgba(0, 223, 249, 0.42) 0%, rgba(56, 189, 248, 0.14) 55%, transparent 75%)',
+            'radial-gradient(ellipse at 50% 48%, rgba(0, 216, 245, 0.34) 0%, rgba(14, 165, 233, 0.14) 52%, transparent 78%)',
         }}
       />
 
       <svg
-        viewBox="0 0 120 220"
-        className="w-24 h-40 relative z-10 drop-shadow-[0_0_12px_rgba(0,216,245,0.65)]"
+        viewBox="0 0 120 226"
+        className="w-[104px] h-[176px] relative z-10 drop-shadow-[0_0_14px_rgba(0,216,245,0.45)]"
         aria-hidden="true"
       >
         <defs>
-          <linearGradient id="guto-holo-body" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="#67e8f9" />
-            <stop offset="45%" stopColor="#00b8dc" />
-            <stop offset="100%" stopColor="#0284c7" />
+          <linearGradient id="guto-cyber-shell" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="#67e8f9" stopOpacity="0.92" />
+            <stop offset="38%" stopColor="#06b6d4" stopOpacity="0.72" />
+            <stop offset="78%" stopColor="#0284c7" stopOpacity="0.65" />
+            <stop offset="100%" stopColor="#0369a1" stopOpacity="0.32" />
           </linearGradient>
-          <linearGradient id="guto-scan-beam" x1="0" y1="0" x2="1" y2="0">
+          <linearGradient id="guto-cyber-rim" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stopColor="#ecfeff" stopOpacity="0.95" />
+            <stop offset="50%" stopColor="#22d3ee" stopOpacity="0.9" />
+            <stop offset="100%" stopColor="#0ea5e9" stopOpacity="0.75" />
+          </linearGradient>
+          <linearGradient id="guto-scan-plane" x1="0" y1="0" x2="1" y2="0">
             <stop offset="0%" stopColor="#22d3ee" stopOpacity="0" />
-            <stop offset="50%" stopColor="#a5f3fc" stopOpacity="0.95" />
+            <stop offset="22%" stopColor="#67e8f9" stopOpacity="0.85" />
+            <stop offset="50%" stopColor="#ffffff" stopOpacity="1" />
+            <stop offset="78%" stopColor="#67e8f9" stopOpacity="0.85" />
             <stop offset="100%" stopColor="#22d3ee" stopOpacity="0" />
           </linearGradient>
+          <linearGradient id="guto-scan-trail" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="#22d3ee" stopOpacity="0" />
+            <stop offset="100%" stopColor="#22d3ee" stopOpacity="0.28" />
+          </linearGradient>
+          <pattern id="guto-holo-mesh" width="6" height="6" patternUnits="userSpaceOnUse">
+            <path
+              d="M 6 0 L 0 0 0 6"
+              fill="none"
+              stroke="#cffafe"
+              strokeWidth="0.45"
+              strokeOpacity="0.34"
+            />
+          </pattern>
+          <clipPath id="guto-body-clip">
+            <path d={bodyPath} />
+          </clipPath>
         </defs>
 
-        <ellipse cx="60" cy="204" rx="44" ry="8" fill="none" stroke="#22d3ee" strokeWidth="1.8" opacity="0.65" />
-        <ellipse cx="60" cy="204" rx="28" ry="4.5" fill="none" stroke="#67e8f9" strokeWidth="1.5" opacity="0.85" />
-
-        <g fill="url(#guto-holo-body)" opacity="0.88" stroke="#a5f3fc" strokeWidth="1.1">
-          <circle cx="60" cy="24" r="12" />
-          <rect x="55" y="35" width="10" height="7" rx="3" />
-          {isFemale ? (
-            <path d="M 42 44 Q 60 40 78 44 L 74 72 Q 70 84 76 102 L 44 102 Q 50 84 46 72 Z" />
-          ) : (
-            <path d="M 38 44 Q 60 40 82 44 L 76 98 Q 60 104 44 98 Z" />
-          )}
-          <path d="M 38 46 Q 28 64 26 98 Q 25 104 31 104 Q 35 104 37 96 L 42 62 Z" />
-          <path d="M 82 46 Q 92 64 94 98 Q 95 104 89 104 Q 85 104 83 96 L 78 62 Z" />
-          <path d="M 45 100 L 58 100 L 55 196 Q 51 200 46 196 L 43 145 Z" />
-          <path d="M 62 100 L 75 100 L 77 145 L 74 196 Q 69 200 65 196 Z" />
+        {/* Precision side calibration ticks */}
+        <g stroke="#06b6d4" strokeWidth="0.9" opacity="0.45">
+          {[32, 54, 76, 98, 120, 142, 164, 186].map((tickY, i) => (
+            <g key={tickY}>
+              <line x1="6" y1={tickY} x2={i % 2 === 0 ? 12 : 9.5} y2={tickY} />
+              <line x1={i % 2 === 0 ? 108 : 110.5} y1={tickY} x2="114" y2={tickY} />
+            </g>
+          ))}
         </g>
 
-        <line x1="60" y1="42" x2="60" y2="96" stroke="#e0faff" strokeWidth="1.2" strokeDasharray="3 3" opacity="0.8" />
-        <circle cx="60" cy="64" r="5" fill="#e0faff" opacity="0.7" />
+        {/* Corner targeting brackets */}
+        <g stroke="#22d3ee" strokeWidth="1.2" fill="none" opacity="0.65">
+          <path d="M12 22 L12 13 L21 13" />
+          <path d="M108 22 L108 13 L99 13" />
+          <path d="M12 198 L12 207 L21 207" />
+          <path d="M108 198 L108 207 L99 207" />
+        </g>
 
-        <motion.rect
-          x="16"
-          width="88"
-          height="3"
-          rx="1.5"
-          fill="url(#guto-scan-beam)"
-          animate={{ y: [18, 192, 18] }}
-          transition={{ duration: 3.6, repeat: Infinity, ease: 'easeInOut' }}
+        {/* Holographic emitter base rings */}
+        <ellipse cx="60" cy="208" rx="46" ry="9" fill="rgba(6,182,212,0.08)" stroke="#22d3ee" strokeWidth="1.2" strokeDasharray="6 4" opacity="0.7" />
+        <ellipse cx="60" cy="208" rx="32" ry="5.5" fill="rgba(103,232,249,0.14)" stroke="#67e8f9" strokeWidth="1.4" opacity="0.88" />
+        <ellipse cx="60" cy="208" rx="16" ry="2.6" fill="#a5f3fc" opacity="0.5" />
+
+        {/* Sculpted futuristic biometric body fill + cyber wireframe overlay */}
+        <path
+          d={bodyPath}
+          fill="url(#guto-cyber-shell)"
+          stroke="url(#guto-cyber-rim)"
+          strokeWidth="1.35"
+          strokeLinejoin="round"
         />
+
+        {/* Internal holographic mesh + anatomical telemetry lines clipped cleanly inside silhouette */}
+        <g clipPath="url(#guto-body-clip)">
+          <rect x="20" y="14" width="80" height="190" fill="url(#guto-holo-mesh)" />
+          {/* Central spine axis */}
+          <line x1="60" y1="22" x2="60" y2="132" stroke="#ecfeff" strokeWidth="0.9" strokeDasharray="2.5 2.5" opacity="0.72" />
+          {/* Clavicle, thoracic, waist & pelvic contour arcs */}
+          <path d="M34 54 Q60 61 86 54" fill="none" stroke="#cffafe" strokeWidth="0.9" opacity="0.72" />
+          <path d="M40 72 Q60 79 80 72" fill="none" stroke="#a5f3fc" strokeWidth="0.8" opacity="0.6" />
+          <path d="M44 92 Q60 97 76 92" fill="none" stroke="#a5f3fc" strokeWidth="0.8" opacity="0.6" />
+          <path d="M42 112 Q60 118 78 112" fill="none" stroke="#a5f3fc" strokeWidth="0.8" opacity="0.55" />
+          {/* Joint biometric nodes */}
+          {[
+            [60, 27],
+            [44, 53],
+            [76, 53],
+            [60, 66],
+            [52, 114],
+            [68, 114],
+            [52, 158],
+            [68, 158],
+          ].map(([cx, cy], idx) => (
+            <circle key={idx} cx={cx} cy={cy} r={idx === 3 ? 2.6 : 1.6} fill="#ffffff" opacity={idx === 3 ? 0.95 : 0.72} />
+          ))}
+        </g>
+
+        {/* Pulsing kinetic core ring at sternum */}
+        <motion.circle
+          cx="60"
+          cy="66"
+          r="6.5"
+          fill="none"
+          stroke="#ecfeff"
+          strokeWidth="1.2"
+          animate={{ r: [5.5, 9.5, 5.5], opacity: [0.85, 0.2, 0.85] }}
+          transition={{ duration: 2.4, repeat: Infinity, ease: 'easeInOut' }}
+        />
+
+        {/* Volumetric laser scan sweep with soft trail */}
+        <motion.g
+          animate={{ y: [0, 178, 0] }}
+          transition={{ duration: 3.4, repeat: Infinity, ease: 'easeInOut' }}
+        >
+          <rect x="16" y="10" width="88" height="14" fill="url(#guto-scan-trail)" opacity="0.8" />
+          <rect x="14" y="23" width="92" height="2.4" rx="1.2" fill="url(#guto-scan-plane)" />
+        </motion.g>
       </svg>
     </div>
+  );
+}
+
+interface ConfettiPiece {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  size: number;
+  height: number;
+  rotation: number;
+  vRot: number;
+  color: string;
+  alpha: number;
+  drag: number;
+}
+
+function PactoConfettiCanvas({ burstKey }: { burstKey: number }) {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const piecesRef = useRef<ConfettiPiece[]>([]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    if (reduced) return;
+
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const resize = () => {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      canvas.width = window.innerWidth * dpr;
+      canvas.height = window.innerHeight * dpr;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    };
+    resize();
+    window.addEventListener('resize', resize);
+
+    const palette = ['#ffffff', '#a5f3fc', '#fde047', '#38bdf8', '#facc15', '#e0f2fe', '#67e8f9'];
+    const spawnBurst = (originX: number, originY: number, count: number, spreadSpeed: number) => {
+      for (let i = 0; i < count; i += 1) {
+        const angle = -Math.PI / 2 + (Math.random() - 0.5) * Math.PI * 1.45;
+        const speed = (0.35 + Math.random() * 0.85) * spreadSpeed;
+        piecesRef.current.push({
+          x: originX + (Math.random() - 0.5) * 40,
+          y: originY + (Math.random() - 0.5) * 20,
+          vx: Math.cos(angle) * speed,
+          vy: Math.sin(angle) * speed - 2.2,
+          size: 6 + Math.random() * 6,
+          height: 3.5 + Math.random() * 4.5,
+          rotation: Math.random() * Math.PI * 2,
+          vRot: (Math.random() - 0.5) * 0.24,
+          color: palette[Math.floor(Math.random() * palette.length)],
+          alpha: 1,
+          drag: 0.985 + Math.random() * 0.01,
+        });
+      }
+    };
+
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    spawnBurst(w * 0.5, h * 0.46, 95, 13.5);
+    spawnBurst(w * 0.18, h * 0.24, 40, 9.5);
+    spawnBurst(w * 0.82, h * 0.24, 40, 9.5);
+
+    let rafId = 0;
+    const render = () => {
+      ctx.clearRect(0, 0, window.innerWidth, window.innerHeight);
+      const next: ConfettiPiece[] = [];
+      for (const p of piecesRef.current) {
+        p.vx *= p.drag;
+        p.vy = p.vy * p.drag + 0.22;
+        p.x += p.vx;
+        p.y += p.vy;
+        p.rotation += p.vRot;
+        if (p.y > window.innerHeight * 0.86) {
+          p.alpha -= 0.025;
+        }
+        if (p.alpha > 0.02 && p.y < window.innerHeight + 40) {
+          ctx.save();
+          ctx.globalAlpha = Math.max(0, p.alpha);
+          ctx.translate(p.x, p.y);
+          ctx.rotate(p.rotation);
+          ctx.fillStyle = p.color;
+          ctx.fillRect(-p.size / 2, -p.height / 2, p.size, p.height);
+          ctx.restore();
+          next.push(p);
+        }
+      }
+      piecesRef.current = next;
+      if (piecesRef.current.length > 0) {
+        rafId = requestAnimationFrame(render);
+      }
+    };
+    rafId = requestAnimationFrame(render);
+
+    return () => {
+      cancelAnimationFrame(rafId);
+      window.removeEventListener('resize', resize);
+    };
+  }, [burstKey]);
+
+  return (
+    <canvas
+      ref={canvasRef}
+      aria-hidden="true"
+      className="pointer-events-none fixed inset-0 z-[60] w-full h-full"
+    />
   );
 }
 
@@ -170,12 +357,12 @@ export default function ActivationFlow({
   onConfirmConsent,
   onSetPartnerName,
   onSaveCalibration,
+  onPactoSealedStart,
   onConfirmPacto,
 }: ActivationFlowProps) {
   const step = state.activation.currentStep;
   const lang = state.settings.language;
   const copy = getActivationCopy(lang);
-  const nameSuggestions = NAME_SUGGESTIONS[lang] ?? NAME_SUGGESTIONS['pt-BR'];
 
   // Step 02: Login state (no hardcoded Lucas identity on clean activation)
   const [email, setEmail] = useState(state.activation.inviteEmail || '');
@@ -210,23 +397,59 @@ export default function ActivationFlow({
     }
   }, [state.access.userId, state.settings.userName, state.activation.calibration]);
 
-  // Step 06: Pacto Press-and-Hold state
+  // Step 06: Pacto Press-and-Hold + Memorable Blue Celebration + Initial 100 XP Reward state
   const [holdProgress, setHoldProgress] = useState(0);
   const [isHolding, setIsHolding] = useState(false);
   const [holdHint, setHoldHint] = useState<string | null>(null);
+  const [pactoStage, setPactoStage] = useState<'idle' | 'sealed' | 'reward'>('idle');
+  const [confettiBurstKey, setConfettiBurstKey] = useState(0);
+  const [rewardXpDisplay, setRewardXpDisplay] = useState(0);
   const holdRafRef = useRef<number | null>(null);
   const holdStartRef = useRef<number | null>(null);
   const completedHoldRef = useRef(false);
+  const ceremonyTimerRef = useRef<number | null>(null);
+  const xpRafRef = useRef<number | null>(null);
 
   const HOLD_DURATION_MS = 1350;
 
   useEffect(() => {
     return () => {
-      if (holdRafRef.current !== null) {
-        cancelAnimationFrame(holdRafRef.current);
-      }
+      if (holdRafRef.current !== null) cancelAnimationFrame(holdRafRef.current);
+      if (xpRafRef.current !== null) cancelAnimationFrame(xpRafRef.current);
+      if (ceremonyTimerRef.current !== null) window.clearTimeout(ceremonyTimerRef.current);
     };
   }, []);
+
+  const triggerPactoCeremony = () => {
+    setPactoStage('sealed');
+    setConfettiBurstKey(1);
+    setRewardXpDisplay(0);
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      navigator.vibrate([30, 45, 75]);
+    }
+    // Warm up real Gemini first-contact + HiGHS initial diet in background during celebration
+    onPactoSealedStart?.();
+
+    ceremonyTimerRef.current = window.setTimeout(() => {
+      setPactoStage('reward');
+      const xpStart = performance.now();
+      const xpDuration = 950;
+      const animateXp = (now: number) => {
+        const t = Math.min(1, (now - xpStart) / xpDuration);
+        const eased = 1 - Math.pow(1 - t, 3);
+        setRewardXpDisplay(Math.round(eased * 100));
+        if (t < 1) {
+          xpRafRef.current = requestAnimationFrame(animateXp);
+        } else {
+          setConfettiBurstKey(2);
+          if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+            navigator.vibrate([25, 30, 50]);
+          }
+        }
+      };
+      xpRafRef.current = requestAnimationFrame(animateXp);
+    }, 1050);
+  };
 
   const stopHold = (didComplete: boolean) => {
     if (holdRafRef.current !== null) {
@@ -241,10 +464,20 @@ export default function ActivationFlow({
     }
   };
 
-  const startHold = () => {
-    if (completedHoldRef.current) return;
+  const startHold = (pointerTarget?: HTMLButtonElement, pointerId?: number) => {
+    if (completedHoldRef.current || pactoStage !== 'idle') return;
+    if (pointerTarget && typeof pointerId === 'number') {
+      try {
+        pointerTarget.setPointerCapture(pointerId);
+      } catch {
+        // Ignore capture failure on synthetic events
+      }
+    }
     setHoldHint(null);
     setIsHolding(true);
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      navigator.vibrate(14);
+    }
     holdStartRef.current = performance.now();
 
     const tick = (now: number) => {
@@ -256,7 +489,7 @@ export default function ActivationFlow({
       if (pct >= 100) {
         completedHoldRef.current = true;
         stopHold(true);
-        onConfirmPacto();
+        triggerPactoCeremony();
         return;
       }
       holdRafRef.current = requestAnimationFrame(tick);
@@ -322,11 +555,26 @@ export default function ActivationFlow({
     }
   };
 
+  const handleNameChange = (raw: string) => {
+    // Allow letters (with accents), numbers, single spaces, and hyphens; cap at 12 chars so GUTO & NAME never breaks logo layout
+    const sanitized = raw.replace(/\s{2,}/g, ' ').slice(0, MAX_DUO_NAME_LENGTH);
+    setPartnerName(sanitized);
+    if (nameError) setNameError(null);
+  };
+
   const handleNameSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const clean = partnerName.trim();
+    const clean = partnerName.trim().replace(/\s+/g, ' ');
     if (!clean) {
       setNameError(copy.nameErrEmpty);
+      return;
+    }
+    if (clean.length < MIN_DUO_NAME_LENGTH) {
+      setNameError(copy.nameErrTooShort);
+      return;
+    }
+    if (clean.length > MAX_DUO_NAME_LENGTH) {
+      setNameError(copy.nameErrTooLong);
       return;
     }
     setNameError(null);
@@ -746,7 +994,7 @@ export default function ActivationFlow({
           )}
 
           {/* ============================================================== */}
-          {/* TELA 04 — NOME DA DUPLA                                        */}
+          {/* TELA 04 — NOME DA DUPLA (SEM EXEMPLOS · REGRAS DE LOGO)        */}
           {/* ============================================================== */}
           {step === 4 && (
             <motion.form
@@ -755,7 +1003,7 @@ export default function ActivationFlow({
               initial={{ opacity: 0, x: 14 }}
               animate={{ opacity: 1, x: 0 }}
               transition={{ duration: 0.18 }}
-              className="flex-1 min-h-0 flex flex-col justify-between py-1"
+              className="flex-1 min-h-0 flex flex-col justify-between py-2"
             >
               <div className="text-center">
                 <p className="text-[10.5px] font-extrabold uppercase tracking-[0.18em] text-cyan-700 dark:text-cyan-400">
@@ -771,12 +1019,12 @@ export default function ActivationFlow({
                 )}
               </div>
 
-              <div className="flex flex-col items-center space-y-3">
+              <div className="flex flex-col items-center space-y-4 my-auto">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
                   src="/assets/aistudio/GUTO-logo-HD_317e43bc.png"
                   alt="GUTO"
-                  className="h-10 w-auto object-contain"
+                  className="h-11 w-auto object-contain"
                 />
 
                 <div className="flex items-center justify-center gap-3 w-full">
@@ -787,65 +1035,68 @@ export default function ActivationFlow({
                   <span className="h-px flex-1 bg-gradient-to-l from-transparent to-cyan-400/80" />
                 </div>
 
-                <div className="w-full guto-cyan-outline rounded-[24px] pl-4 pr-1.5 py-1.5 flex items-center gap-2">
-                  <input
-                    type="text"
-                    value={partnerName}
-                    onChange={(e) => setPartnerName(e.target.value)}
-                    placeholder={copy.yourNamePlaceholder}
-                    aria-label={copy.duoNameEyebrow}
-                    className="flex-1 bg-transparent font-display text-base font-extrabold uppercase tracking-wider text-[#0D2235] dark:text-white focus:outline-none min-w-0"
-                  />
-                  <button
-                    type="submit"
-                    aria-label={copy.continueBtn}
-                    className="w-9 h-9 rounded-full guto-orb-btn-active flex items-center justify-center text-cyan-700 shrink-0 cursor-pointer"
-                  >
-                    <Send className="w-4 h-4" />
-                  </button>
+                <div className="w-full space-y-1.5">
+                  <div className="w-full guto-cyan-outline rounded-[24px] pl-4 pr-1.5 py-1.5 flex items-center gap-2">
+                    <input
+                      type="text"
+                      value={partnerName}
+                      maxLength={MAX_DUO_NAME_LENGTH}
+                      onChange={(e) => handleNameChange(e.target.value)}
+                      placeholder={copy.yourNamePlaceholder}
+                      aria-label={copy.duoNameEyebrow}
+                      className="flex-1 bg-transparent font-display text-base font-extrabold uppercase tracking-wider text-[#0D2235] dark:text-white focus:outline-none min-w-0"
+                    />
+                    <span
+                      className={`font-mono text-[10.5px] font-bold tabular-nums px-1.5 shrink-0 ${
+                        partnerName.trim().length >= MAX_DUO_NAME_LENGTH
+                          ? 'text-amber-600 dark:text-amber-400'
+                          : 'text-slate-400 dark:text-slate-500'
+                      }`}
+                    >
+                      {partnerName.trim().length}/{MAX_DUO_NAME_LENGTH}
+                    </span>
+                    <button
+                      type="submit"
+                      aria-label={copy.continueBtn}
+                      className="w-9 h-9 rounded-full guto-orb-btn-active flex items-center justify-center text-cyan-700 shrink-0 cursor-pointer"
+                    >
+                      <Send className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  {nameError ? (
+                    <p className="text-xs font-semibold text-rose-600 text-center">{nameError}</p>
+                  ) : (
+                    <p className="text-[11px] leading-snug text-slate-500 dark:text-slate-400 text-center px-2">
+                      {copy.nameRuleHint}
+                    </p>
+                  )}
                 </div>
 
-                {nameError && <p className="text-xs font-semibold text-rose-600">{nameError}</p>}
+                {/* Live Brand Lockup Preview so the user sees how their name fits the top logo */}
+                <div className="w-full guto-card rounded-[20px] px-4 py-3 flex flex-col items-center gap-2">
+                  <span className="text-[9.5px] font-extrabold uppercase tracking-[0.16em] text-slate-500 dark:text-slate-400">
+                    {copy.nameLogoPreviewLabel}
+                  </span>
+                  <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-white/95 dark:bg-slate-900/90 border border-cyan-200/80 dark:border-cyan-500/30 shadow-[0_6px_18px_-8px_rgba(0,184,220,0.35)] max-w-full">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src="/assets/aistudio/GUTO-logo-HD_317e43bc.png"
+                      alt="GUTO"
+                      className="h-5 w-auto object-contain shrink-0"
+                    />
+                    <span className="w-4 h-4 rounded-full bg-cyan-100/90 dark:bg-cyan-500/20 border border-cyan-300/80 text-cyan-700 dark:text-cyan-300 text-[9px] font-extrabold flex items-center justify-center shrink-0">
+                      &amp;
+                    </span>
+                    <span className="font-display text-xs font-extrabold uppercase tracking-[0.06em] text-cyan-700 dark:text-cyan-300 truncate max-w-[130px]">
+                      {partnerName.trim() || copy.yourNamePlaceholder}
+                    </span>
+                  </div>
+                </div>
 
                 <p className="text-[11px] leading-snug text-slate-600 dark:text-slate-300 text-center max-w-xs">
                   {copy.duoNameDesc}
                 </p>
-              </div>
-
-              <div className="space-y-2">
-                <div className="flex items-center gap-2">
-                  <span className="h-px flex-1 bg-cyan-300/60" />
-                  <span className="text-[9.5px] font-extrabold uppercase tracking-[0.16em] text-slate-500">
-                    {copy.suggestionsLabel}
-                  </span>
-                  <span className="h-px flex-1 bg-cyan-300/60" />
-                </div>
-                <div className="grid grid-cols-2 gap-1.5">
-                  {nameSuggestions.map((suggestion) => {
-                    const active = partnerName.trim().toUpperCase() === suggestion;
-                    return (
-                      <button
-                        key={suggestion}
-                        type="button"
-                        onClick={() => setPartnerName(suggestion)}
-                        className={`rounded-full py-2 px-2.5 text-[10.5px] font-extrabold uppercase tracking-wider transition-all cursor-pointer ${
-                          active
-                            ? 'guto-cyan-outline text-[#0D2235] dark:text-cyan-100 bg-cyan-50/90 dark:bg-cyan-500/20'
-                            : 'guto-card text-[#0D2235] dark:text-slate-200 hover:border-cyan-300'
-                        }`}
-                      >
-                        GUTO &amp; {suggestion}
-                      </button>
-                    );
-                  })}
-                  <button
-                    type="button"
-                    onClick={() => setPartnerName('')}
-                    className="guto-card rounded-full py-2 px-2.5 text-[10.5px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 hover:border-cyan-300 cursor-pointer"
-                  >
-                    {copy.otherNameBtn}
-                  </button>
-                </div>
               </div>
 
               <button
@@ -1020,7 +1271,7 @@ export default function ActivationFlow({
                     </div>
                   </div>
 
-                  {/* Dietary Restrictions */}
+                  {/* Dietary Restrictions — ALWAYS directly editable; typing automatically disables "Como de tudo" */}
                   <div className="guto-card rounded-[16px] p-2.5 space-y-1.5">
                     <div className="flex items-center justify-between gap-2">
                       <span className="inline-flex items-center gap-1 text-[9.5px] font-extrabold uppercase tracking-wider text-cyan-700 dark:text-cyan-400">
@@ -1032,26 +1283,38 @@ export default function ActivationFlow({
                         onClick={() =>
                           setCal({
                             ...cal,
-                            eatsEverything: !cal.eatsEverything,
-                            dietaryRestrictions: !cal.eatsEverything ? '' : cal.dietaryRestrictions,
+                            eatsEverything: true,
+                            dietaryRestrictions: '',
                           })
                         }
-                        className={`rounded-full px-2.5 py-0.5 text-[9.5px] font-extrabold uppercase tracking-wider cursor-pointer transition-colors ${
+                        className={`rounded-full px-2.5 py-0.5 text-[9.5px] font-extrabold uppercase tracking-wider cursor-pointer transition-colors inline-flex items-center gap-1 ${
                           cal.eatsEverything
                             ? 'guto-cyan-cta'
-                            : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                            : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200/80'
                         }`}
                       >
+                        {cal.eatsEverything && <Check className="w-2.5 h-2.5" />}
                         {copy.eatEverythingBtn}
                       </button>
                     </div>
                     <input
                       type="text"
-                      disabled={cal.eatsEverything}
-                      value={cal.eatsEverything ? copy.noDietRestrictionsValue : cal.dietaryRestrictions}
-                      onChange={(e) => setCal({ ...cal, dietaryRestrictions: e.target.value })}
-                      placeholder={copy.dietRestrictionsPlaceholder}
-                      className="w-full rounded-xl bg-slate-50/90 dark:bg-slate-900/70 border border-cyan-200/70 dark:border-slate-700 px-2.5 py-1.5 text-xs font-semibold text-[#0D2235] dark:text-white disabled:opacity-60"
+                      value={cal.dietaryRestrictions}
+                      onChange={(e) => {
+                        const nextVal = e.target.value;
+                        setCal({
+                          ...cal,
+                          dietaryRestrictions: nextVal,
+                          eatsEverything: nextVal.trim().length === 0,
+                        });
+                      }}
+                      placeholder={
+                        cal.eatsEverything
+                          ? `${copy.noDietRestrictionsValue} (${copy.dietRestrictionsPlaceholder})`
+                          : copy.dietRestrictionsPlaceholder
+                      }
+                      aria-label={copy.dietRestrictionsLabel}
+                      className="w-full rounded-xl bg-white/95 dark:bg-slate-900/80 border border-cyan-200/80 dark:border-slate-700 px-3 py-2 text-xs font-semibold text-[#0D2235] dark:text-white placeholder:text-slate-400 focus:outline-none focus:border-cyan-500 focus:ring-2 focus:ring-cyan-400/25 transition-all"
                     />
                   </div>
                 </div>
@@ -1153,7 +1416,7 @@ export default function ActivationFlow({
           )}
 
           {/* ============================================================== */}
-          {/* TELA 06 — PACTO (PRESSIONE E SEGURE PARA ATIVAR)               */}
+          {/* TELA 06 — PACTO (CARREGAMENTO + TELA AZUL + CONFETES + 100 XP) */}
           {/* ============================================================== */}
           {step === 6 && (
             <motion.div
@@ -1161,9 +1424,20 @@ export default function ActivationFlow({
               initial={{ opacity: 0, x: 14 }}
               animate={{ opacity: 1, x: 0 }}
               transition={{ duration: 0.18 }}
-              className="flex-1 min-h-0 flex flex-col items-center justify-between text-center py-2"
+              className="flex-1 min-h-0 flex flex-col items-center justify-between text-center py-2 relative"
             >
-              <div className="space-y-2.5 flex flex-col items-center">
+              {/* Rising electric cyan charge wash while pressing the orb */}
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute -inset-6 rounded-[28px] transition-opacity duration-150"
+                style={{
+                  opacity: isHolding ? Math.min(0.5, (holdProgress / 100) * 0.55) : 0,
+                  background:
+                    'radial-gradient(circle at 50% 56%, rgba(0,216,245,0.75) 0%, rgba(2,132,199,0.45) 55%, rgba(3,105,161,0.18) 100%)',
+                }}
+              />
+
+              <div className="space-y-2.5 flex flex-col items-center relative z-10">
                 <div className="w-14 h-14 rounded-full bg-white/95 dark:bg-slate-900 border-2 border-cyan-400 shadow-[0_0_24px_rgba(0,216,245,0.45)] flex items-center justify-center">
                   <Handshake className="w-7 h-7 text-cyan-500" />
                 </div>
@@ -1183,14 +1457,11 @@ export default function ActivationFlow({
               </div>
 
               {/* Interactive Press-and-Hold Fingerprint Orb */}
-              <div className="flex flex-col items-center space-y-2">
+              <div className="flex flex-col items-center space-y-2 relative z-10">
                 <button
                   type="button"
-                  onPointerDown={startHold}
+                  onPointerDown={(e) => startHold(e.currentTarget, e.pointerId)}
                   onPointerUp={() => stopHold(false)}
-                  onPointerLeave={() => {
-                    if (isHolding) stopHold(false);
-                  }}
                   onPointerCancel={() => stopHold(false)}
                   onKeyDown={(e) => {
                     if ((e.key === 'Enter' || e.key === ' ') && !isHolding) {
@@ -1204,17 +1475,37 @@ export default function ActivationFlow({
                     }
                   }}
                   aria-label={copy.holdToActivate}
-                  className={`relative w-40 h-40 rounded-full flex items-center justify-center select-none touch-none transition-transform cursor-pointer focus:outline-none ${
-                    isHolding ? 'scale-95' : 'hover:scale-[1.02]'
+                  className={`relative w-44 h-44 rounded-full flex items-center justify-center select-none touch-none transition-transform cursor-pointer focus:outline-none ${
+                    isHolding ? 'scale-95' : 'hover:scale-[1.03]'
                   }`}
                 >
+                  {/* Expanding pulse rings while charging */}
+                  {isHolding && (
+                    <>
+                      <motion.span
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-0 rounded-full border-2 border-cyan-400/80"
+                        initial={{ scale: 0.92, opacity: 0.9 }}
+                        animate={{ scale: 1.55, opacity: 0 }}
+                        transition={{ duration: 0.85, repeat: Infinity, ease: 'easeOut' }}
+                      />
+                      <motion.span
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-0 rounded-full border-2 border-sky-300/70"
+                        initial={{ scale: 0.92, opacity: 0.85 }}
+                        animate={{ scale: 1.85, opacity: 0 }}
+                        transition={{ duration: 0.85, delay: 0.35, repeat: Infinity, ease: 'easeOut' }}
+                      />
+                    </>
+                  )}
+
                   <span
                     aria-hidden="true"
-                    className="pointer-events-none absolute inset-0 rounded-full blur-xl transition-opacity"
+                    className="pointer-events-none absolute inset-0 rounded-full blur-2xl transition-opacity"
                     style={{
-                      opacity: isHolding ? 0.9 : 0.45,
+                      opacity: isHolding ? 0.95 : 0.45,
                       background:
-                        'radial-gradient(circle, rgba(0,224,255,0.55) 0%, rgba(0,184,220,0.18) 60%, transparent 78%)',
+                        'radial-gradient(circle, rgba(0,224,255,0.65) 0%, rgba(2,132,199,0.28) 60%, transparent 80%)',
                     }}
                   />
 
@@ -1233,20 +1524,20 @@ export default function ActivationFlow({
                       r={ringRadius}
                       fill="none"
                       stroke="#00d8f5"
-                      strokeWidth="7"
+                      strokeWidth="8"
                       strokeLinecap="round"
                       strokeDasharray={ringCircumference}
                       strokeDashoffset={ringDashOffset}
                     />
                   </svg>
 
-                  <span className="relative z-10 w-32 h-32 rounded-full bg-gradient-to-b from-white to-cyan-50/90 dark:from-slate-800 dark:to-slate-900 border-2 border-cyan-300/90 shadow-[0_10px_28px_-8px_rgba(0,216,245,0.5)] flex flex-col items-center justify-center gap-1 px-3">
+                  <span className="relative z-10 w-32 h-32 rounded-full bg-gradient-to-b from-white to-cyan-50/90 dark:from-slate-800 dark:to-slate-900 border-2 border-cyan-300/90 shadow-[0_10px_28px_-8px_rgba(0,216,245,0.55)] flex flex-col items-center justify-center gap-1 px-3">
                     <Fingerprint
                       className={`w-10 h-10 transition-colors ${
                         isHolding ? 'text-cyan-500' : 'text-cyan-600 dark:text-cyan-400'
                       }`}
                     />
-                    <span className="font-display text-[10px] font-extrabold uppercase tracking-[0.14em] text-[#0D2235] dark:text-white leading-tight">
+                    <span className="font-display text-[10px] font-extrabold uppercase tracking-[0.14em] text-[#0D2235] dark:text-white leading-tight tabular-nums">
                       {isHolding ? `${Math.round(holdProgress)}%` : copy.holdToActivate}
                     </span>
                   </span>
@@ -1257,13 +1548,13 @@ export default function ActivationFlow({
                 </p>
               </div>
 
-              <p className="text-[10.5px] text-slate-500 dark:text-slate-400 max-w-xs">
+              <p className="text-[10.5px] text-slate-500 dark:text-slate-400 max-w-xs relative z-10">
                 {copy.pactoCalibratedPrefix}{' '}
-                <strong className="font-mono text-cyan-700 dark:text-cyan-300">
+                <strong className="font-mono text-cyan-700 dark:text-cyan-300 tabular-nums">
                   {state.settings.dailyCalories.toLocaleString(lang)} kcal
                 </strong>{' '}
                 ·{' '}
-                <strong className="font-mono text-cyan-700 dark:text-cyan-300">
+                <strong className="font-mono text-cyan-700 dark:text-cyan-300 tabular-nums">
                   {state.settings.proteinGrams}
                   {copy.pactoProtSuffix}
                 </strong>
@@ -1273,6 +1564,124 @@ export default function ActivationFlow({
           )}
         </section>
       </main>
+
+      {/* =================================================================== */}
+      {/* FULL-SCREEN ELECTRIC BLUE PACTO CEREMONY + CONFETTI + 100 XP REWARD */}
+      {/* =================================================================== */}
+      <AnimatePresence>
+        {pactoStage !== 'idle' && (
+          <motion.div
+            key="pacto-blue-takeover"
+            initial={{ opacity: 0, scale: 0.92 }}
+            animate={{ opacity: 1, scale: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.36, ease: [0.16, 1, 0.3, 1] }}
+            className="fixed inset-0 z-50 flex flex-col items-center justify-center px-6 text-center text-white overflow-hidden"
+            style={{
+              background:
+                'radial-gradient(circle at 50% 35%, #22d3ee 0%, #0284c7 46%, #0369a1 78%, #0c4a6e 100%)',
+            }}
+          >
+            {/* Confetti celebration canvas */}
+            <PactoConfettiCanvas burstKey={confettiBurstKey} />
+
+            {/* Atmospheric radiant blue rings */}
+            <motion.div
+              aria-hidden="true"
+              className="pointer-events-none absolute w-[520px] h-[520px] rounded-full border border-white/25"
+              initial={{ scale: 0.35, opacity: 0.9 }}
+              animate={{ scale: 1.55, opacity: 0 }}
+              transition={{ duration: 1.35, ease: 'easeOut' }}
+            />
+            <motion.div
+              aria-hidden="true"
+              className="pointer-events-none absolute w-[360px] h-[360px] rounded-full border-2 border-cyan-200/35"
+              animate={{ scale: [0.96, 1.06, 0.96], opacity: [0.35, 0.65, 0.35] }}
+              transition={{ duration: 3.2, repeat: Infinity, ease: 'easeInOut' }}
+            />
+
+            <AnimatePresence mode="wait">
+              {pactoStage === 'sealed' ? (
+                <motion.div
+                  key="pacto-sealed-phase"
+                  initial={{ opacity: 0, scale: 0.72 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  exit={{ opacity: 0, scale: 1.08, y: -12 }}
+                  transition={{ duration: 0.38, ease: [0.16, 1, 0.3, 1] }}
+                  className="relative z-10 flex flex-col items-center gap-4 max-w-sm"
+                >
+                  <div className="w-24 h-24 rounded-full bg-white/18 backdrop-blur-md border-2 border-white/80 shadow-[0_0_50px_rgba(255,255,255,0.55)] flex items-center justify-center">
+                    <Handshake className="w-12 h-12 text-white" />
+                  </div>
+
+                  <p className="font-mono text-xs font-extrabold uppercase tracking-[0.28em] text-cyan-100">
+                    {copy.pactoSealedEyebrow}
+                  </p>
+                  <h2 className="font-display text-4xl font-extrabold tracking-tight text-white">
+                    {copy.pactoSealedTitle}
+                  </h2>
+                  <p className="font-display text-sm font-extrabold uppercase tracking-[0.2em] text-white/90">
+                    GUTO &amp; {state.settings.userName.toUpperCase()}
+                  </p>
+                </motion.div>
+              ) : (
+                <motion.div
+                  key="pacto-reward-phase"
+                  initial={{ opacity: 0, y: 24, scale: 0.92 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
+                  className="relative z-10 flex flex-col items-center gap-5 max-w-sm w-full"
+                >
+                  {/* Celebrating GUTO inside luminous halo */}
+                  <div className="relative flex items-center justify-center">
+                    <span
+                      aria-hidden="true"
+                      className="absolute w-32 h-32 rounded-full bg-white/25 blur-xl"
+                    />
+                    <div className="relative w-28 h-28 rounded-full bg-white/15 backdrop-blur-md border-2 border-white/70 shadow-[0_0_45px_rgba(165,243,252,0.6)] flex items-center justify-center">
+                      <GutoAvatar stage="baby" mood="celebrating" size="sm" interactive={false} className="w-22 h-22" />
+                    </div>
+                  </div>
+
+                  <div className="space-y-1">
+                    <p className="font-mono text-[11px] font-extrabold uppercase tracking-[0.24em] text-cyan-100">
+                      {copy.pactoRewardEyebrow}
+                    </p>
+                    <div className="inline-flex items-center justify-center gap-2">
+                      <Zap className="w-8 h-8 text-amber-300 fill-amber-300 drop-shadow-[0_0_16px_rgba(253,224,71,0.8)]" />
+                      <span className="font-mono text-6xl font-black tracking-tight tabular-nums text-white drop-shadow-[0_6px_24px_rgba(12,74,110,0.45)]">
+                        +{rewardXpDisplay}
+                      </span>
+                      <span className="font-display text-2xl font-extrabold uppercase tracking-wider text-cyan-100 self-end pb-1.5">
+                        XP
+                      </span>
+                    </div>
+                    <h2 className="font-display text-xl font-extrabold text-white pt-1">
+                      {copy.pactoRewardTitle}
+                    </h2>
+                  </div>
+
+                  <p className="text-sm leading-relaxed text-cyan-50/95 max-w-xs">
+                    {copy.pactoRewardBody}
+                  </p>
+
+                  <motion.button
+                    type="button"
+                    initial={{ opacity: 0, y: 12 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ delay: 0.55, duration: 0.3 }}
+                    onClick={onConfirmPacto}
+                    className="mt-2 w-full max-w-[290px] rounded-full py-4 px-6 bg-white text-[#0369a1] font-display text-xs font-extrabold uppercase tracking-[0.18em] shadow-[0_18px_40px_-10px_rgba(3,45,78,0.55)] hover:bg-cyan-50 active:scale-[0.98] transition-all inline-flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    {copy.pactoEnterBtn}
+                    <ArrowRight className="w-4 h-4" />
+                  </motion.button>
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }

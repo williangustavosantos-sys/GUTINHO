@@ -1,6 +1,9 @@
 import { getGeminiServerClient } from './gemini-server';
 import { createGeminiModelRunner, runProactiveCheck } from './guto-agent';
-import { runCognitiveConsolidationWithGemini } from './guto-cognitive-map';
+import {
+  getEpisodeAssimilationState,
+  runCognitiveConsolidationWithGemini,
+} from './guto-cognitive-map';
 import { advanceStateToDate } from './guto-engine';
 import { serverFileGutoRepository } from './guto-storage';
 import {
@@ -159,17 +162,35 @@ export async function runServerProactiveSweep(options?: {
       };
     }
 
-    // Novelty-gated incremental cognitive consolidation (runs only if new episodes or revalidations exist)
+    // Assimilation-state & periodic REM cognitive consolidation (OWED -> MEANT -> LIVED / REFUSED + stale MEANT recovery)
     let cognitiveConsolidatedEpisodes = 0;
+    const cogMap = workingState.cognitiveMap;
     const hasPendingCognitive =
-      (workingState.cognitiveMap?.episodes.some((e) => !e.retracted && !e.consolidated) ?? false) ||
-      (workingState.cognitiveMap?.learnings.some((l) => l.needsRevalidation && l.status !== 'retracted') ?? false);
-    if (options?.runCognitiveConsolidation !== false && ai && hasPendingCognitive) {
+      (cogMap?.episodes.some(
+        (e) =>
+          !e.retracted &&
+          (getEpisodeAssimilationState(e) === 'OWED' || getEpisodeAssimilationState(e) === 'MEANT'),
+      ) ??
+        false) ||
+      (cogMap?.learnings.some((l) => l.needsRevalidation && l.status !== 'retracted') ?? false);
+    const lastRemMs = cogMap?.lastRemSynthesisAt ? Date.parse(cogMap.lastRemSynthesisAt) : 0;
+    const remDue =
+      (cogMap?.learnings.some((l) => l.status !== 'retracted') ?? false) &&
+      (!lastRemMs || now.getTime() - lastRemMs >= 7 * 86_400_000);
+
+    if (options?.runCognitiveConsolidation !== false && ai && (hasPendingCognitive || remDue)) {
       const consolidated = await runCognitiveConsolidationWithGemini({
         state: workingState,
         ai,
+        mode: remDue && !hasPendingCognitive ? 'rem_review' : 'incremental',
       }).catch(() => null);
-      if (consolidated?.ran && consolidated.episodesProcessed > 0) {
+      if (
+        consolidated?.ran &&
+        (consolidated.episodesProcessed > 0 ||
+          consolidated.recoveredEpisodeIds.length > 0 ||
+          consolidated.updatedLearnings.length > 0 ||
+          consolidated.livingProfileUpdated)
+      ) {
         workingState = consolidated.nextState;
         cognitiveConsolidatedEpisodes = consolidated.episodesProcessed;
       }

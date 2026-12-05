@@ -23,7 +23,9 @@ import {
 } from './guto-memory';
 import {
   buildCompactCognitiveContext,
+  buildSemanticCognitiveContext,
   captureCognitiveEpisode,
+  type CompactCognitiveContextSlice,
 } from './guto-cognitive-map';
 import { getLocalizedWeekdayName } from './guto-plans';
 import { recordOfficialUserPresence } from './guto-time-and-bond';
@@ -363,6 +365,7 @@ export function buildPromptLayers(
     mountedDomains?: Set<CapabilityDomain>;
     mode?: 'chat' | 'proactive' | 'first_contact';
     dossier?: ReadyContextDossier;
+    cognitiveSlice?: CompactCognitiveContextSlice;
     userMessage?: string;
   },
 ): {
@@ -397,7 +400,8 @@ export function buildPromptLayers(
     adapted: h.adapted,
   }));
 
-  const cognitiveSlice = buildCompactCognitiveContext(state, options?.userMessage ?? '');
+  const cognitiveSlice =
+    options?.cognitiveSlice ?? buildCompactCognitiveContext(state, options?.userMessage ?? '');
 
   const cal = state.activation.calibration;
   const compactPulse: Record<string, unknown> = {
@@ -434,6 +438,9 @@ export function buildPromptLayers(
             : {}),
         }
       : {}),
+    ...(cognitiveSlice.livingProfileSummary
+      ? { livingProfileSummary: cognitiveSlice.livingProfileSummary }
+      : {}),
     ...(cognitiveSlice.activeLearnings.length > 0
       ? { cognitiveLearnings: cognitiveSlice.activeLearnings }
       : {}),
@@ -451,15 +458,22 @@ export function buildPromptLayers(
         ? 'MODO PROATIVO: Você tomou iniciativa sem ser chamado. Só fale se houver ajuda, cuidado ou continuidade real. Se interromper agora não ajudar, chame stay_silent(reason). Nunca altere agenda ou dieta oficial sem Card de Confirmação.'
         : 'MODO CONVERSA: Seja presente, real e natural. Conecte treino, dieta, agenda e vida quando fizer sentido no mesmo turno.';
 
-  const operationalRules = [
-    'REGRAS OPERACIONAIS OBJETIVAS:',
-    '- HONESTIDADE DE EXECUÇÃO: NUNCA diga que anotou, salvou, adaptou ou registrou algo sem realmente executar a ferramenta correspondente neste turno. Quando a pessoa revelar um fato novo relevante (exclusão/restrição alimentar, dor/limitação física, preferência permanente, rotina recorrente ou mudança de hábito), chame record_operational_fact e/ou record_relational_memory antes de responder.',
-    '- Use as ferramentas do aplicativo para consultar e calcular treino, nutrição, agenda, clima e Mapa Cognitivo (query_cognitive_map para detalhar evidências) — nunca invente gramagens, macros ou histórico de treinos que não estejam em recentWorkouts/completedWorkoutsTotal.',
-    '- Memória: use record_operational_fact para fatos estruturados (FOOD_EXCLUSION para alimento que não gosta, FOOD_CONSTRAINT para alergia/intolerância, PHYSICAL_CONSTRAINT somente para dor/lesão física, BEHAVIORAL_PREFERENCE para preferência permanente, GOAL/BODY_WEIGHT/TRAINING_FREQUENCY/LOCATION). Use record_relational_memory para rotina recorrente, histórias e acontecimentos em aberto.',
-    '- Aprendizados cognitivos (`cognitiveLearnings`): trate aprendizados consolidados como conhecimento real sobre a pessoa (usando de forma natural, sem recitar "meu mapa diz"), trate `emerging_hypothesis` e `contested` com humildade e nunca sobrescreva prescrições oficiais.',
-    '- Se o usuário recusar alteração no treino/dieta, respeite sem executar a ferramenta de alteração. Se o Coach prescreveu o treino, adapte só o dia preservando a prescrição oficial.',
-    '- Mudanças oficiais (compromissos, dieta oficial, plano semanal, metas) passam por Card de Confirmação; para revisar um card pendente use propose_commitment_change(mode="revise_proposal", targetProposalId).',
-  ].join('\n');
+  const operationalRules =
+    options?.mode === 'first_contact'
+      ? [
+          'REGRAS DO PRIMEIRO CONTATO:',
+          '- Todas as informações da calibragem já foram salvas pelo aplicativo — NÃO chame ferramentas, NÃO retorne JSON nem blocos de código.',
+          '- Escreva EXCLUSIVAMENTE uma saudação humana e natural em texto corrido (2 a 3 frases), no idioma exato da pessoa, sem recitar números da ficha inteira nem inventar treinos já concluídos.',
+        ].join('\n')
+      : [
+          'REGRAS OPERACIONAIS OBJETIVAS:',
+          '- HONESTIDADE DE EXECUÇÃO: NUNCA diga que anotou, salvou, adaptou ou registrou algo sem realmente executar a ferramenta correspondente neste turno. Quando a pessoa revelar um fato novo relevante (exclusão/restrição alimentar, dor/limitação física, preferência permanente, rotina recorrente ou mudança de hábito), chame record_operational_fact e/ou record_relational_memory antes de responder.',
+          '- Use as ferramentas do aplicativo para consultar e calcular treino, nutrição, agenda, clima e Mapa Cognitivo (query_cognitive_map para detalhar evidências) — nunca invente gramagens, macros ou histórico de treinos que não estejam em recentWorkouts/completedWorkoutsTotal.',
+          '- Memória: use record_operational_fact para fatos estruturados (FOOD_EXCLUSION para alimento que não gosta, FOOD_CONSTRAINT para alergia/intolerância, PHYSICAL_CONSTRAINT somente para dor/lesão física, BEHAVIORAL_PREFERENCE para preferência permanente, GOAL/BODY_WEIGHT/TRAINING_FREQUENCY/LOCATION). Use record_relational_memory para rotina recorrente, histórias e acontecimentos em aberto.',
+          '- Aprendizados cognitivos (`cognitiveLearnings`): trate aprendizados consolidados como conhecimento real sobre a pessoa (usando de forma natural, sem recitar "meu mapa diz"), trate `emerging_hypothesis` e `contested` com humildade e nunca sobrescreva prescrições oficiais.',
+          '- Se o usuário recusar alteração no treino/dieta, respeite sem executar a ferramenta de alteração. Se o Coach prescreveu o treino, adapte só o dia preservando a prescrição oficial.',
+          '- Mudanças oficiais (compromissos, dieta oficial, plano semanal, metas) passam por Card de Confirmação; para revisar um card pendente use propose_commitment_change(mode="revise_proposal", targetProposalId).',
+        ].join('\n');
 
   const fullSystemInstruction = [
     personality,
@@ -483,6 +497,7 @@ export function buildCompactOrientationPrompt(
     mountedDomains?: Set<CapabilityDomain>;
     mode?: 'chat' | 'proactive' | 'first_contact';
     dossier?: ReadyContextDossier;
+    cognitiveSlice?: CompactCognitiveContextSlice;
     userMessage?: string;
   },
 ): string {
@@ -591,8 +606,13 @@ export async function runGutoTurn(params: {
           proactiveTriggerKinds: params.proactiveTriggerKinds,
         });
 
-  // Dossiê contextual pré-montado pelo aplicativo (fatos operacionais + recuperação semântica gemini-embedding-2)
+  // Dossiê contextual + fatia cognitiva pré-montados com recuperação semântica gemini-embedding-2
   let currentDossier = await buildReadyContextDossier({
+    state: workingState,
+    userMessage: params.userMessage,
+    ai: params.embeddingClient,
+  });
+  const initialCognitiveSlice = await buildSemanticCognitiveContext({
     state: workingState,
     userMessage: params.userMessage,
     ai: params.embeddingClient,
@@ -626,6 +646,7 @@ export async function runGutoTurn(params: {
       mountedDomains,
       mode: params.mode ?? 'chat',
       dossier: currentDossier,
+      cognitiveSlice: initialCognitiveSlice,
       userMessage: params.userMessage,
     });
 
@@ -807,23 +828,38 @@ export async function generateFirstContactGreeting(params: {
   state: GutoState;
   modelRunner: AgentModelRunner;
 }): Promise<RunGutoTurnResult> {
-  const weekday = getLocalizedWeekdayName(params.state.activeDate, params.state.settings.language);
-  const weekOverview = params.state.weeklyPlan.days
-    .filter((d) => !d.isRestDay)
-    .map((d) => `dia ${d.dayOfWeek}: ${d.title} (${d.durationMin}m)`)
-    .join('; ');
+  const lang = params.state.settings.language;
+  const weekday = getLocalizedWeekdayName(params.state.activeDate, lang);
+  const name = params.state.settings.userName;
 
-  const prompt = `[NASCIMENTO DA DUPLA — ${params.state.activeDate} (${weekday})]
-Acabamos de selar o Pacto. Plano semanal base: ${weekOverview || 'ainda livre'}.
-Escreva seu primeiro contato real e natural para ${params.state.settings.userName}, no idioma ${params.state.settings.language}, reconhecendo o dia da semana e o contexto calibrado (sem recitar números da ficha inteira nem parecer robô).`;
+  const prompt =
+    lang === 'it-IT'
+      ? `Oggi è ${weekday} (${params.state.activeDate}) e abbiamo appena stretto il Patto. Scrivi il tuo primo saluto naturale e diretto a ${name} in italiano (2-3 frasi di testo semplice, senza JSON né elenchi), sapendo che oggi è il giorno 1.`
+      : lang === 'en-US'
+        ? `Today is ${weekday} (${params.state.activeDate}) and we just sealed the Pact. Write your first natural, direct greeting to ${name} in English (2-3 plain conversational sentences, no JSON or lists), knowing today is Day 1.`
+        : `Hoje é ${weekday} (${params.state.activeDate}) e acabamos de selar o Pacto. Escreva seu primeiro contato natural e direto para ${name} em português brasileiro (2 a 3 frases em texto simples, sem JSON nem listas), sabendo que hoje é o dia 1.`;
 
-  return runGutoTurn({
+  const turn = await runGutoTurn({
     state: params.state,
     userMessage: prompt,
     modelRunner: params.modelRunner,
     mode: 'first_contact',
     maxRounds: 1,
   });
+
+  // Safety guard: never return accidental JSON pseudo-tool output as the Duo's birth greeting
+  const trimmed = turn.reply.trim();
+  if (trimmed.startsWith('{') && /"action"|"tool"|"function"/i.test(trimmed)) {
+    const safeGreeting =
+      lang === 'it-IT'
+        ? `Ciao ${name}, patto stretto. Oggi è ${weekday}, partiamo con calma e costanza: quando vuoi iniziare, dimmelo pure.`
+        : lang === 'en-US'
+          ? `Hey ${name}, pact sealed. It's ${weekday} and Day 1 is officially underway — whenever you're ready to get moving, I'm here.`
+          : `Fala, ${name}. Pacto selado — hoje é ${weekday} e nosso Dia 1 começou. Quando quiser puxar o ritmo ou ajustar qualquer coisa, manda ver.`;
+    return { ...turn, reply: safeGreeting };
+  }
+
+  return turn;
 }
 
 export interface ProactiveCheckResult {

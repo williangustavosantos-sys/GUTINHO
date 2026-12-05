@@ -404,6 +404,8 @@ export type CognitiveDomain =
   | 'personal'
   | 'other';
 
+export type CognitiveAssimilationState = 'OWED' | 'MEANT' | 'LIVED' | 'REFUSED';
+
 export interface CognitiveEpisode {
   id: string;
   date: string; // YYYY-MM-DD (operational day)
@@ -413,6 +415,13 @@ export interface CognitiveEpisode {
   domainHint: CognitiveDomain;
   /** 0..1 novelty estimate vs already-known patterns (Honcho surprisal concept) */
   surprisalScore: number;
+  /** NativeAgent-inspired 4-state assimilation lifecycle: OWED -> MEANT -> LIVED (or REFUSED) */
+  assimilationState?: CognitiveAssimilationState;
+  claimedAt?: string;
+  assimilatedAt?: string;
+  refusalReason?: string;
+  retryCount?: number;
+  /** Backwards-compatible boolean mirror: true iff assimilationState === 'LIVED' */
   consolidated: boolean;
   retracted?: boolean;
   retractedAt?: string;
@@ -441,6 +450,7 @@ export interface CognitiveLearning {
   status: CognitiveLearningStatus;
   supportingEpisodeIds: string[];
   contradictingEpisodeIds: string[];
+  evidenceAnchors?: Array<{ episodeId: string; excerpt: string }>;
   validFrom: string; // YYYY-MM-DD
   validUntil?: string;
   createdAt: string; // ISO
@@ -462,10 +472,14 @@ export interface CognitiveTemporalEdge {
 }
 
 export interface CognitiveMapState {
+  /** Complete historical episode log (no 120-item silent truncation) */
   episodes: CognitiveEpisode[];
   learnings: CognitiveLearning[];
   relations: CognitiveTemporalEdge[];
+  /** Compact living profile summary (NativeAgent UserMDGen concept, strictly about the person, never mutating GUTO personality) */
+  livingProfileSummary?: string;
   lastConsolidatedAt?: string;
+  lastRemSynthesisAt?: string;
   pendingConsolidationCount: number;
 }
 

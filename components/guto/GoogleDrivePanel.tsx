@@ -5,13 +5,14 @@ import type { User } from 'firebase/auth';
 import {
   CloudUpload,
   FileJson,
-  FolderOpen,
+  FolderLock,
   Loader2,
   LogOut,
   RefreshCw,
+  RotateCcw,
   Trash2,
 } from 'lucide-react';
-import { validateGutoStateSnapshot } from '@/lib/guto-engine';
+import { parseAndValidateGutoDriveBackup, serializeGutoDriveBackup } from '@/lib/guto-drive';
 import {
   getGoogleDriveAccessToken,
   initGoogleDriveAuth,
@@ -37,6 +38,7 @@ interface GoogleDrivePanelProps {
 
 type PendingDriveAction =
   | { kind: 'upload_backup'; fileName: string }
+  | { kind: 'restore_backup'; file: DriveFileItem }
   | { kind: 'delete_file'; file: DriveFileItem };
 
 export default function GoogleDrivePanel({
@@ -76,12 +78,12 @@ export default function GoogleDrivePanel({
         return;
       }
       if (!res.ok || !data.ok) {
-        setErrorMessage(data.error ?? 'Could not list Google Drive files.');
+        setErrorMessage(data.error ?? 'Não foi possível listar backups da pasta GUTO.');
         return;
       }
       setFiles(data.files ?? []);
     } catch {
-      setErrorMessage('Network error while reading Google Drive.');
+      setErrorMessage('Erro de rede ao consultar a pasta GUTO no Google Drive.');
     } finally {
       setLoadingFiles(false);
     }
@@ -127,11 +129,11 @@ export default function GoogleDrivePanel({
       const res = await signInWithGoogleDrive();
       setUser(res.user);
       setNeedsAuth(false);
-      setStatusMessage(`Connected as ${res.user.email ?? res.user.displayName ?? 'Google user'}.`);
+      setStatusMessage(`Conectado como ${res.user.email ?? res.user.displayName ?? 'conta Google'}.`);
       await loadFiles(res.accessToken);
     } catch (err) {
       setErrorMessage(
-        err instanceof Error ? err.message : 'Google sign-in was cancelled or failed.',
+        err instanceof Error ? err.message : 'Login Google cancelado ou indisponível.',
       );
     } finally {
       setIsLoggingIn(false);
@@ -143,37 +145,7 @@ export default function GoogleDrivePanel({
     setUser(null);
     setFiles([]);
     setNeedsAuth(true);
-    setStatusMessage('Disconnected from Google Drive.');
-  };
-
-  const handleImportFromDrive = async (file: DriveFileItem) => {
-    const token = getGoogleDriveAccessToken();
-    if (!token) {
-      setNeedsAuth(true);
-      return;
-    }
-    setErrorMessage(null);
-    setStatusMessage(null);
-    try {
-      const res = await fetch(`/api/drive?fileId=${encodeURIComponent(file.id)}`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      const data = (await res.json()) as { ok?: boolean; content?: string; error?: string };
-      if (!res.ok || !data.ok || !data.content) {
-        setErrorMessage(data.error ?? 'Could not read file from Google Drive.');
-        return;
-      }
-      const parsed = JSON.parse(data.content) as unknown;
-      const validated = validateGutoStateSnapshot(parsed);
-      if (!validated) {
-        setErrorMessage(`"${file.name}" is not a valid GUTO Duo backup file.`);
-        return;
-      }
-      onImportState(validated);
-      setStatusMessage(`Backup "${file.name}" restored from Google Drive.`);
-    } catch {
-      setErrorMessage(`Could not parse "${file.name}" as a GUTO backup.`);
-    }
+    setStatusMessage('Desconectado do Google Drive.');
   };
 
   const executeConfirmedAction = async () => {
@@ -198,18 +170,40 @@ export default function GoogleDrivePanel({
           },
           body: JSON.stringify({
             fileName: pendingAction.fileName,
-            mimeType: 'application/json',
-            content: JSON.stringify(state, null, 2),
+            content: serializeGutoDriveBackup(state),
             userConfirmed: true,
           }),
         });
         const data = (await res.json()) as { ok?: boolean; error?: string };
         if (!res.ok || !data.ok) {
-          setErrorMessage(data.error ?? 'Failed to save backup to Google Drive.');
+          setErrorMessage(data.error ?? 'Falha ao salvar backup na pasta GUTO.');
           return;
         }
-        setStatusMessage(`Saved "${pendingAction.fileName}" to Google Drive.`);
+        setStatusMessage(`Backup "${pendingAction.fileName}" salvo na pasta exclusiva GUTO.`);
         await loadFiles(token);
+      } else if (pendingAction.kind === 'restore_backup') {
+        const res = await fetch(
+          `/api/drive?fileId=${encodeURIComponent(pendingAction.file.id)}`,
+          {
+            headers: { Authorization: `Bearer ${token}` },
+          },
+        );
+        const data = (await res.json()) as { ok?: boolean; content?: string; error?: string };
+        if (!res.ok || !data.ok || !data.content) {
+          setErrorMessage(data.error ?? 'Não foi possível ler este backup da pasta GUTO.');
+          return;
+        }
+        const restored = parseAndValidateGutoDriveBackup(data.content);
+        if (!restored.ok) {
+          setErrorMessage(restored.error);
+          return;
+        }
+        onImportState(restored.state);
+        const episodesCount = restored.state.cognitiveMap?.episodes.length ?? 0;
+        const learningsCount = restored.state.cognitiveMap?.learnings.length ?? 0;
+        setStatusMessage(
+          `Dupla "${restored.state.settings.userName}" restaurada (${restored.state.xpTotal} XP · ${episodesCount} episódios · ${learningsCount} aprendizados).`,
+        );
       } else if (pendingAction.kind === 'delete_file') {
         const res = await fetch(
           `/api/drive?fileId=${encodeURIComponent(pendingAction.file.id)}&confirmed=true`,
@@ -220,10 +214,10 @@ export default function GoogleDrivePanel({
         );
         const data = (await res.json()) as { ok?: boolean; error?: string };
         if (!res.ok || !data.ok) {
-          setErrorMessage(data.error ?? 'Failed to delete file from Google Drive.');
+          setErrorMessage(data.error ?? 'Falha ao remover backup da pasta GUTO.');
           return;
         }
-        setStatusMessage(`Deleted "${pendingAction.file.name}" from Google Drive.`);
+        setStatusMessage(`Backup "${pendingAction.file.name}" removido da pasta GUTO.`);
         await loadFiles(token);
       }
     } finally {
@@ -240,9 +234,9 @@ export default function GoogleDrivePanel({
     <div className="guto-card rounded-[20px] p-3 space-y-2.5">
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5">
-          <FolderOpen className="w-3.5 h-3.5 text-cyan-600" />
+          <FolderLock className="w-3.5 h-3.5 text-cyan-600" />
           <span className="text-[10.5px] font-extrabold uppercase tracking-[0.12em] text-cyan-700 dark:text-cyan-400">
-            Google Drive
+            Google Drive · Pasta exclusiva GUTO
           </span>
         </div>
         {!needsAuth && user && (
@@ -267,8 +261,9 @@ export default function GoogleDrivePanel({
       {needsAuth ? (
         <div className="space-y-2">
           <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
-            Conecte sua conta Google para listar arquivos do Drive e salvar ou restaurar backups da
-            Dupla (com sua confirmação antes de qualquer gravação).
+            Escopo mínimo (<code>drive.file</code>): o GUTO acessa exclusivamente os backups criados
+            por ele dentro da pasta <strong>GUTO</strong> — nunca lê nem lista outros arquivos do seu
+            Drive.
           </p>
           <button
             type="button"
@@ -330,8 +325,14 @@ export default function GoogleDrivePanel({
             className="w-full guto-cyan-cta rounded-full py-2 px-3 text-[11px] font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer"
           >
             <CloudUpload className="w-3.5 h-3.5" />
-            Salvar backup da Dupla no Drive
+            Salvar backup na pasta GUTO
           </button>
+
+          {files.length === 0 && !loadingFiles && (
+            <p className="text-[10.5px] text-slate-500 dark:text-slate-400">
+              Nenhum backup encontrado ainda dentro da pasta exclusiva <strong>GUTO</strong>.
+            </p>
+          )}
 
           {files.length > 0 && (
             <div className="max-h-36 overflow-y-auto space-y-1.5 pr-0.5">
@@ -346,16 +347,15 @@ export default function GoogleDrivePanel({
                       {file.name}
                     </span>
                   </div>
-                  <div className="flex items-center gap-1 shrink-0">
-                    {file.name.endsWith('.json') && (
-                      <button
-                        type="button"
-                        onClick={() => void handleImportFromDrive(file)}
-                        className="text-[10px] font-bold text-cyan-700 dark:text-cyan-300 underline cursor-pointer"
-                      >
-                        Importar
-                      </button>
-                    )}
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setPendingAction({ kind: 'restore_backup', file })}
+                      className="text-[10px] font-bold text-cyan-700 dark:text-cyan-300 underline inline-flex items-center gap-0.5 cursor-pointer"
+                    >
+                      <RotateCcw className="w-2.5 h-2.5" />
+                      Restaurar
+                    </button>
                     <button
                       type="button"
                       aria-label={`Excluir ${file.name}`}
@@ -381,7 +381,7 @@ export default function GoogleDrivePanel({
         <p className="text-[11px] font-semibold text-rose-600 dark:text-rose-300">{errorMessage}</p>
       )}
 
-      {/* Mandatory explicit user confirmation modal before any Drive write or delete */}
+      {/* Mandatory explicit confirmation dialog for save, restore, and delete */}
       {pendingAction && (
         <div
           role="alertdialog"
@@ -391,13 +391,17 @@ export default function GoogleDrivePanel({
         >
           <p className="text-xs font-extrabold text-[#0D2235] dark:text-white">
             {pendingAction.kind === 'upload_backup'
-              ? 'Confirmar gravação no Google Drive?'
-              : 'Confirmar exclusão no Google Drive?'}
+              ? 'Confirmar gravação na pasta GUTO?'
+              : pendingAction.kind === 'restore_backup'
+                ? 'Confirmar restauração deste backup?'
+                : 'Confirmar exclusão deste backup?'}
           </p>
           <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
             {pendingAction.kind === 'upload_backup'
-              ? `Será criado o arquivo "${pendingAction.fileName}" no seu Google Drive contendo o snapshot atual da Dupla (treino, dieta e progresso).`
-              : `O arquivo "${pendingAction.file.name}" será removido permanentemente do Google Drive. Esta ação não pode ser desfeita.`}
+              ? `Será criado o arquivo "${pendingAction.fileName}" dentro da pasta exclusiva GUTO no seu Google Drive contendo a Dupla completa (Mapa Cognitivo, cargas aprendidas, treinos, dieta, agenda e XP).`
+              : pendingAction.kind === 'restore_backup'
+                ? `O estado atual da Dupla será substituído pelo backup "${pendingAction.file.name}" verificado na pasta GUTO.`
+                : `O backup "${pendingAction.file.name}" será removido permanentemente da pasta GUTO no Google Drive. Esta ação não pode ser desfeita.`}
           </p>
           <div className="flex items-center justify-end gap-2">
             <button
@@ -419,7 +423,11 @@ export default function GoogleDrivePanel({
               }`}
             >
               {executingAction && <Loader2 className="w-3 h-3 animate-spin" />}
-              {pendingAction.kind === 'delete_file' ? 'Confirmar exclusão' : 'Confirmar gravação'}
+              {pendingAction.kind === 'delete_file'
+                ? 'Confirmar exclusão'
+                : pendingAction.kind === 'restore_backup'
+                  ? 'Confirmar restauração'
+                  : 'Confirmar gravação'}
             </button>
           </div>
         </div>

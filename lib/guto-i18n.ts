@@ -36,9 +36,11 @@ export interface ActivationCopy {
   duoNameEyebrow: string;
   yourNamePlaceholder: string;
   duoNameDesc: string;
-  suggestionsLabel: string;
-  otherNameBtn: string;
+  nameRuleHint: string;
+  nameLogoPreviewLabel: string;
   nameErrEmpty: string;
+  nameErrTooShort: string;
+  nameErrTooLong: string;
   scanEyebrow: string;
   calibrationTitle: string;
   subStep1: string;
@@ -72,6 +74,12 @@ export interface ActivationCopy {
   holdInterrupted: string;
   pactoCalibratedPrefix: string;
   pactoProtSuffix: string;
+  pactoSealedEyebrow: string;
+  pactoSealedTitle: string;
+  pactoRewardEyebrow: string;
+  pactoRewardTitle: string;
+  pactoRewardBody: string;
+  pactoEnterBtn: string;
 }
 
 const ACTIVATION_COPY: Record<AppLanguage, ActivationCopy> = {
@@ -109,11 +117,13 @@ const ACTIVATION_COPY: Record<AppLanguage, ActivationCopy> = {
     andWord: 'e a',
     privacyPolicy: 'Política de Privacidade',
     duoNameEyebrow: 'NOME DA DUPLA',
-    yourNamePlaceholder: 'SEU NOME',
-    duoNameDesc: 'Defina como o GUTO vai chamar você. Esse nome acompanha vocês em toda a jornada.',
-    suggestionsLabel: 'SUGESTÕES',
-    otherNameBtn: 'OUTRO NOME',
-    nameErrEmpty: 'Escolha como o GUTO vai chamar você.',
+    yourNamePlaceholder: 'SEU NOME OU APELIDO',
+    duoNameDesc: 'Defina como o GUTO vai chamar você. Esse nome entra direto na marca oficial da Dupla.',
+    nameRuleHint: 'Use um nome curto ou apelido (2 a 12 caracteres) para não quebrar o logo.',
+    nameLogoPreviewLabel: 'PRÉVIA DA MARCA NO APP',
+    nameErrEmpty: 'Digite como o GUTO vai chamar você.',
+    nameErrTooShort: 'Use pelo menos 2 letras.',
+    nameErrTooLong: 'Use no máximo 12 caracteres para manter o logo equilibrado.',
     scanEyebrow: 'ESCANEAMENTO GUTO',
     calibrationTitle: 'CALIBRAGEM INICIAL',
     subStep1: '1. Corpo & Local',
@@ -158,6 +168,12 @@ const ACTIVATION_COPY: Record<AppLanguage, ActivationCopy> = {
     holdInterrupted: 'Continue pressionando até fechar o anel luminoso.',
     pactoCalibratedPrefix: 'Sua meta diária foi calibrada em',
     pactoProtSuffix: 'g prot',
+    pactoSealedEyebrow: 'PACTO SELADO',
+    pactoSealedTitle: 'A Dupla nasceu.',
+    pactoRewardEyebrow: 'PRÊMIO DE ATIVAÇÃO',
+    pactoRewardTitle: 'Reserva Inicial da Dupla',
+    pactoRewardBody: 'Seus primeiros 100 XP já estão ativos. Treino, dieta e rotina prontos para começar juntos.',
+    pactoEnterBtn: 'COMEÇAR JORNADA',
   },
   'it-IT': {
     selectLanguage: 'SELEZIONA LA TUA LINGUA',
@@ -194,10 +210,12 @@ const ACTIVATION_COPY: Record<AppLanguage, ActivationCopy> = {
     privacyPolicy: 'Privacy Policy',
     duoNameEyebrow: 'NOME DELLA COPPIA',
     yourNamePlaceholder: 'IL TUO NOME',
-    duoNameDesc: 'Scegli come GUTO ti chiamerà. Questo nome vi accompagnerà lungo tutto il percorso.',
-    suggestionsLabel: 'SUGGERIMENTI',
-    otherNameBtn: 'ALTRO NOME',
-    nameErrEmpty: 'Scegli come GUTO deve chiamarti.',
+    duoNameDesc: 'Scegli come GUTO ti chiamerà. Questo nome entra direttamente nel logo della Coppia.',
+    nameRuleHint: 'Usa un nome breve o soprannome (2–12 caratteri) per mantenere il logo pulito.',
+    nameLogoPreviewLabel: 'ANTEPRIMA DEL LOGO',
+    nameErrEmpty: 'Scrivi come GUTO deve chiamarti.',
+    nameErrTooShort: 'Usa almeno 2 lettere.',
+    nameErrTooLong: 'Usa al massimo 12 caratteri per non spezzare il logo.',
     scanEyebrow: 'SCANSIONE GUTO',
     calibrationTitle: 'CALIBRAZIONE INIZIALE',
     subStep1: '1. Corpo & Città',
@@ -242,6 +260,12 @@ const ACTIVATION_COPY: Record<AppLanguage, ActivationCopy> = {
     holdInterrupted: 'Continua a tenere premuto finché il cerchio si chiude.',
     pactoCalibratedPrefix: 'Il tuo target giornaliero è calibrato su',
     pactoProtSuffix: 'g prot',
+    pactoSealedEyebrow: 'PATTO SIGILLATO',
+    pactoSealedTitle: 'La Coppia è nata.',
+    pactoRewardEyebrow: 'PREMIO DI ATTIVAZIONE',
+    pactoRewardTitle: 'Riserva Iniziale della Coppia',
+    pactoRewardBody: 'I tuoi primi 100 XP sono già attivi. Allenamento, dieta e routine pronti per iniziare.',
+    pactoEnterBtn: 'INIZIA IL PERCORSO',
   },
   'en-US': {
     selectLanguage: 'SELECT YOUR LANGUAGE',
@@ -277,11 +301,13 @@ const ACTIVATION_COPY: Record<AppLanguage, ActivationCopy> = {
     andWord: 'and',
     privacyPolicy: 'Privacy Policy',
     duoNameEyebrow: 'DUO NAME',
-    yourNamePlaceholder: 'YOUR NAME',
-    duoNameDesc: 'Choose what GUTO should call you. This stays with you across the whole journey.',
-    suggestionsLabel: 'SUGGESTIONS',
-    otherNameBtn: 'OTHER NAME',
+    yourNamePlaceholder: 'YOUR FIRST NAME',
+    duoNameDesc: 'Choose what GUTO calls you. This becomes part of your Duo brand mark across the app.',
+    nameRuleHint: 'Use a short first name or nickname (2–12 characters) so the logo stays crisp.',
+    nameLogoPreviewLabel: 'LIVE LOGO PREVIEW',
     nameErrEmpty: 'Tell GUTO what to call you.',
+    nameErrTooShort: 'Use at least 2 letters.',
+    nameErrTooLong: 'Keep it under 12 characters so it fits the logo cleanly.',
     scanEyebrow: 'GUTO SCAN',
     calibrationTitle: 'INITIAL CALIBRATION',
     subStep1: '1. Body & Location',
@@ -326,6 +352,12 @@ const ACTIVATION_COPY: Record<AppLanguage, ActivationCopy> = {
     holdInterrupted: 'Keep holding until the light ring closes.',
     pactoCalibratedPrefix: 'Your daily target is calibrated to',
     pactoProtSuffix: 'g prot',
+    pactoSealedEyebrow: 'PACT SEALED',
+    pactoSealedTitle: 'Your Duo is live.',
+    pactoRewardEyebrow: 'ACTIVATION REWARD',
+    pactoRewardTitle: 'Initial Duo Reserve',
+    pactoRewardBody: 'Your first 100 XP reserve is unlocked. Training, nutrition, and rhythm are ready.',
+    pactoEnterBtn: 'START JOURNEY',
   },
 };
 
