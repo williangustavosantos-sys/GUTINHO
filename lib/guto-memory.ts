@@ -236,10 +236,17 @@ export async function embedTextsWithGemini(
   return results;
 }
 
+const LEXICAL_STOPWORDS = new Set([
+  'como', 'para', 'com', 'sem', 'que', 'uma', 'uns', 'umas', 'meu', 'minha', 'meus', 'minhas',
+  'seu', 'sua', 'isso', 'essa', 'esse', 'aqui', 'hoje', 'agora', 'sobre', 'esta', 'este',
+  'the', 'and', 'for', 'with', 'how', 'what', 'when', 'where', 'this', 'that', 'my',
+  'come', 'con', 'per', 'che', 'una', 'mio', 'mia', 'oggi',
+]);
+
 function lexicalScore(query: string, candidate: string): number {
   const qTokens = normalizeText(query)
-    .split(/\s+/)
-    .filter((w) => w.length >= 3);
+    .split(/[^a-z0-9]+/)
+    .filter((w) => w.length >= 3 && !LEXICAL_STOPWORDS.has(w));
   if (qTokens.length === 0) return 0;
   const candNorm = normalizeText(candidate);
   let hits = 0;

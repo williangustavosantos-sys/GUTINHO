@@ -137,7 +137,7 @@ export default function GutoApp({
     async function reconcilePersistence() {
       try {
         if (loadedFromServer) {
-          const today = getLocalIsoDate();
+          const today = getLocalIsoDate(new Date(), latestStateRef.current.timezone);
           if (latestStateRef.current.activation.completed && today > latestStateRef.current.activeDate) {
             setState((prev) => advanceStateToDate(prev, today));
           }
@@ -164,7 +164,7 @@ export default function GutoApp({
           if (data.state) {
             const validated = validateGutoStateSnapshot(data.state);
             if (validated) {
-              const today = getLocalIsoDate();
+              const today = getLocalIsoDate(new Date(), validated.timezone);
               const rolled =
                 validated.activation.completed && today > validated.activeDate
                   ? advanceStateToDate(validated, today)
@@ -176,7 +176,7 @@ export default function GutoApp({
         }
 
         if (!cancelled && localBackup && localBackup.access.userId !== 'pending-onboarding') {
-          const today = getLocalIsoDate();
+          const today = getLocalIsoDate(new Date(), localBackup.timezone);
           const rolled =
             localBackup.activation.completed && today > localBackup.activeDate
               ? advanceStateToDate(localBackup, today)
@@ -397,6 +397,7 @@ export default function GutoApp({
       content: message,
       timestamp: new Date().toISOString(),
     };
+    const streamingMsgId = generateDeterministicId('msg-g');
 
     const historyForApi = state.messages
       .filter((m) => !m.error)
@@ -413,6 +414,151 @@ export default function GutoApp({
     setAvatarMood('thinking');
 
     try {
+      const streamRes = await fetch('/api/guto/stream', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          message,
+          state: snapshotWithUserMsg,
+          history: historyForApi,
+          activeTab,
+        }),
+      });
+
+      if (streamRes.ok && streamRes.body) {
+        const reader = streamRes.body.getReader();
+        const decoder = new TextDecoder();
+        let sseBuffer = '';
+        let accumulatedReply = '';
+        let streamedActions: ExecutedToolAudit[] = [];
+        let streamDonePayload: {
+          reply?: string;
+          nextState?: GutoState;
+          actions?: ExecutedToolAudit[];
+          createdProposals?: PendingProposal[];
+        } | null = null;
+        let streamError: string | null = null;
+
+        const upsertStreamingMessage = (text: string, actions?: ExecutedToolAudit[]) => {
+          setState((prev) => {
+            const exists = prev.messages.some((m) => m.id === streamingMsgId);
+            const updatedMsg: DuplaMessage = {
+              id: streamingMsgId,
+              role: 'guto',
+              content: text,
+              actions: actions && actions.length > 0 ? actions : undefined,
+              timestamp: new Date().toISOString(),
+            };
+            return {
+              ...prev,
+              messages: exists
+                ? prev.messages.map((m) => (m.id === streamingMsgId ? updatedMsg : m))
+                : [...prev.messages, updatedMsg],
+            };
+          });
+        };
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          sseBuffer += decoder.decode(value, { stream: true });
+          const frames = sseBuffer.split('\n\n');
+          sseBuffer = frames.pop() ?? '';
+
+          for (const frame of frames) {
+            const lines = frame.split('\n');
+            let eventName = 'message';
+            let dataLine = '';
+            for (const line of lines) {
+              if (line.startsWith('event:')) eventName = line.slice(6).trim();
+              if (line.startsWith('data:')) dataLine += line.slice(5).trim();
+            }
+            if (!dataLine) continue;
+            try {
+              const parsed = JSON.parse(dataLine) as Record<string, unknown>;
+              if (eventName === 'delta' && typeof parsed.text === 'string') {
+                accumulatedReply += parsed.text;
+                upsertStreamingMessage(accumulatedReply, streamedActions);
+              } else if (eventName === 'action') {
+                streamedActions = [
+                  ...streamedActions,
+                  {
+                    toolName: String(parsed.toolName ?? 'tool'),
+                    humanLabel: String(parsed.humanLabel ?? 'Operação'),
+                    summary: String(parsed.summary ?? ''),
+                    ok: Boolean(parsed.ok),
+                    timestamp: new Date().toISOString(),
+                  },
+                ];
+                if (accumulatedReply) {
+                  upsertStreamingMessage(accumulatedReply, streamedActions);
+                }
+              } else if (eventName === 'done') {
+                streamDonePayload = parsed as {
+                  reply?: string;
+                  nextState?: GutoState;
+                  actions?: ExecutedToolAudit[];
+                  createdProposals?: PendingProposal[];
+                };
+              } else if (eventName === 'error') {
+                streamError =
+                  typeof parsed.message === 'string'
+                    ? parsed.message
+                    : 'Erro durante o streaming da resposta.';
+              }
+            } catch {
+              // Ignore malformed SSE frame
+            }
+          }
+        }
+
+        if (streamDonePayload && (streamDonePayload.reply || accumulatedReply)) {
+          const finalText = streamDonePayload.reply || accumulatedReply;
+          const finalMsg: DuplaMessage = {
+            id: streamingMsgId,
+            role: 'guto',
+            content: finalText,
+            actions: streamDonePayload.actions ?? streamedActions,
+            proposalIds: streamDonePayload.createdProposals?.map((p) => p.id),
+            timestamp: new Date().toISOString(),
+          };
+          skipNextServerSyncRef.current = true;
+          applyStateWithEvolutionCheck((prev) => {
+            const mergedBase = streamDonePayload?.nextState ?? prev;
+            const filtered = prev.messages.filter((m) => m.id !== streamingMsgId);
+            return {
+              ...mergedBase,
+              messages: [...filtered, finalMsg],
+            };
+          });
+          setAvatarMood(
+            (streamDonePayload.actions ?? streamedActions).some((a) => a.ok)
+              ? 'celebrating'
+              : 'happy',
+          );
+          speakIfEnabled(finalText, state.settings.voiceEnabled, state.settings.language);
+          setTimeout(() => setAvatarMood('idle'), 2400);
+          return;
+        }
+
+        if (streamError) {
+          const errMsg: DuplaMessage = {
+            id: generateDeterministicId('msg-e'),
+            role: 'guto',
+            content: '',
+            error: streamError,
+            timestamp: new Date().toISOString(),
+          };
+          setState((prev) => ({
+            ...prev,
+            messages: [...prev.messages.filter((m) => m.id !== streamingMsgId), errMsg],
+          }));
+          setAvatarMood('alert');
+          return;
+        }
+      }
+
+      // Fallback to non-streaming endpoint if SSE failed before starting
       const res = await fetch('/api/guto', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -448,7 +594,7 @@ export default function GutoApp({
       }
 
       const gutoMsg: DuplaMessage = {
-        id: generateDeterministicId('msg-g'),
+        id: streamingMsgId,
         role: 'guto',
         content: data.reply,
         actions: data.actions,
@@ -456,6 +602,7 @@ export default function GutoApp({
         timestamp: new Date().toISOString(),
       };
 
+      skipNextServerSyncRef.current = true;
       applyStateWithEvolutionCheck((prev) => {
         const mergedBase = data.nextState ?? prev;
         return {
@@ -475,7 +622,10 @@ export default function GutoApp({
         error: 'Falha de rede ao consultar o GUTO. As funções locais continuam operando.',
         timestamp: new Date().toISOString(),
       };
-      setState((prev) => ({ ...prev, messages: [...prev.messages, errMsg] }));
+      setState((prev) => ({
+        ...prev,
+        messages: [...prev.messages.filter((m) => m.id !== streamingMsgId), errMsg],
+      }));
       setAvatarMood('alert');
     } finally {
       setIsAiLoading(false);

@@ -1,8 +1,8 @@
 {
   "etapa1-live-mx9jqty7": {
     "version": 2,
-    "revision": 5,
-    "activeDate": "2026-06-01",
+    "revision": 6,
+    "activeDate": "2026-12-04",
     "timezone": "America/Sao_Paulo",
     "duoCreatedAt": "2026-06-01",
     "activation": {
@@ -35,11 +35,11 @@
       "active": false
     },
     "relationshipLifecycle": {
-      "state": "ACTIVE",
+      "state": "DORMANT_PENDING_VALIDATION",
       "lastPresenceDay": "2026-06-01",
-      "consecutiveAbsenceDays": 0,
-      "enteredStateAt": "2026-12-04T22:19:47.365Z",
-      "lastEvaluatedAt": "2026-12-04T22:20:08.597Z",
+      "consecutiveAbsenceDays": 186,
+      "enteredStateAt": "2026-12-05T00:45:43.062Z",
+      "lastEvaluatedAt": "2026-12-05T00:45:43.062Z",
       "returnedFromDormant": false
     },
     "dailyMissions": [],
@@ -58,20 +58,20 @@
       "language": "pt-BR"
     },
     "workout": {
-      "id": "wk-2026-06-01-d1",
-      "date": "2026-06-01",
-      "title": "Full Body A — Base & Empurrar",
-      "focus": "Corpo inteiro equilibrado",
+      "id": "wk-2026-12-04-d5",
+      "date": "2026-12-04",
+      "title": "Full Body C — Força & Estabilidade",
+      "focus": "Consistência e força funcional",
       "objective": "recomposicao",
       "scheduledTime": "07:30",
       "durationMin": 40,
       "baseDurationMin": 40,
       "prescribedBy": "guto_initial",
-      "activeExerciseId": "fbA-1",
+      "activeExerciseId": "fbC-1",
       "status": "pendente",
       "exercises": [
         {
-          "id": "fbA-1",
+          "id": "fbC-1",
           "kbId": "agachamento-goblet",
           "name": "Agachamento Goblet com halter",
           "muscleGroup": "Quadríceps",
@@ -81,19 +81,19 @@
           "notes": "Halter junto ao peito mantendo tronco ereto e cadência limpa.",
           "sets": [
             {
-              "id": "fbA-1-s1",
+              "id": "fbC-1-s1",
               "reps": 10,
               "weightKg": 28,
               "completed": false
             },
             {
-              "id": "fbA-1-s2",
+              "id": "fbC-1-s2",
               "reps": 10,
               "weightKg": 28,
               "completed": false
             },
             {
-              "id": "fbA-1-s3",
+              "id": "fbC-1-s3",
               "reps": 10,
               "weightKg": 28,
               "completed": false
@@ -101,7 +101,37 @@
           ]
         },
         {
-          "id": "fbA-2",
+          "id": "fbC-2",
+          "kbId": "stiff-halteres",
+          "name": "Stiff / Terra Romeno com halteres",
+          "muscleGroup": "Posteriores de coxa",
+          "movementPattern": "hip_hinge",
+          "equipment": "halteres",
+          "restSeconds": 90,
+          "notes": "Quadril para trás mantendo coluna neutra e halteres próximos às coxas.",
+          "sets": [
+            {
+              "id": "fbC-2-s1",
+              "reps": 10,
+              "weightKg": 24,
+              "completed": false
+            },
+            {
+              "id": "fbC-2-s2",
+              "reps": 10,
+              "weightKg": 24,
+              "completed": false
+            },
+            {
+              "id": "fbC-2-s3",
+              "reps": 10,
+              "weightKg": 24,
+              "completed": false
+            }
+          ]
+        },
+        {
+          "id": "fbC-3",
           "kbId": "supino-halteres-neutro",
           "name": "Supino com halteres (pegada neutra)",
           "muscleGroup": "Peitoral",
@@ -111,19 +141,19 @@
           "notes": "Cotovelos em 45° e pegada neutra para reduzir impacto anterior no ombro.",
           "sets": [
             {
-              "id": "fbA-2-s1",
+              "id": "fbC-3-s1",
               "reps": 10,
               "weightKg": 26,
               "completed": false
             },
             {
-              "id": "fbA-2-s2",
+              "id": "fbC-3-s2",
               "reps": 10,
               "weightKg": 26,
               "completed": false
             },
             {
-              "id": "fbA-2-s3",
+              "id": "fbC-3-s3",
               "reps": 10,
               "weightKg": 26,
               "completed": false
@@ -131,7 +161,7 @@
           ]
         },
         {
-          "id": "fbA-3",
+          "id": "fbC-4",
           "kbId": "remada-curvada-barra",
           "name": "Remada curvada pronada",
           "muscleGroup": "Costas",
@@ -141,51 +171,21 @@
           "notes": "Tronco firme sem balanço lombar e retração escapular completa.",
           "sets": [
             {
-              "id": "fbA-3-s1",
+              "id": "fbC-4-s1",
               "reps": 10,
               "weightKg": 24,
               "completed": false
             },
             {
-              "id": "fbA-3-s2",
+              "id": "fbC-4-s2",
               "reps": 10,
               "weightKg": 24,
               "completed": false
             },
             {
-              "id": "fbA-3-s3",
+              "id": "fbC-4-s3",
               "reps": 10,
               "weightKg": 24,
-              "completed": false
-            }
-          ]
-        },
-        {
-          "id": "fbA-4",
-          "kbId": "prancha-isometrica",
-          "name": "Prancha frontal isométrica",
-          "muscleGroup": "Core",
-          "movementPattern": "core_stability",
-          "equipment": "peso_corporal",
-          "restSeconds": 45,
-          "notes": "Costelas encaixadas, glúteos firmes e respiração constante sem afundar o quadril.",
-          "sets": [
-            {
-              "id": "fbA-4-s1",
-              "reps": 40,
-              "weightKg": 0,
-              "completed": false
-            },
-            {
-              "id": "fbA-4-s2",
-              "reps": 40,
-              "weightKg": 0,
-              "completed": false
-            },
-            {
-              "id": "fbA-4-s3",
-              "reps": 40,
-              "weightKg": 0,
               "completed": false
             }
           ]
@@ -626,7 +626,21 @@
       ]
     },
     "workoutHistory": [],
-    "coachAlerts": [],
+    "exerciseFeedbackHistory": [],
+    "coachAlerts": [
+      {
+        "id": "calert-mx9oyhzd-mytr66",
+        "date": "2026-06-01",
+        "createdAt": "2026-12-05T00:45:43.177Z",
+        "kind": "missed_session",
+        "originalTitle": "Full Body A — Base & Empurrar",
+        "summary": "Sessão planejada \"Full Body A — Base & Empurrar\" (2026-06-01) não foi concluída.",
+        "appliedChanges": [
+          "Sessão não concluída na data prevista"
+        ],
+        "preservesOriginalPrescription": true
+      }
+    ],
     "dietPlan": {
       "updatedAt": "2026-12-04T22:19:47.364Z",
       "sourceLabel": "Plano demonstrativo calibrado ao seu perfil (não substitui nutricionista)",
@@ -933,7 +947,10 @@
     ],
     "proactive": {
       "handledTriggerKeys": [],
-      "queuedPushOutbox": []
+      "queuedPushOutbox": [],
+      "lastEvaluatedAt": "2026-12-05T00:45:44.237Z",
+      "lastDecision": "silent",
+      "lastSilenceReason": "Vínculo em pausa prolongada (DORMANT_PENDING_VALIDATION): aguardando retorno oficial da pessoa sem spam."
     },
     "xpTotal": 100,
     "xpByDate": {
@@ -975,8 +992,8 @@
   },
   "probe-1796422824652": {
     "version": 2,
-    "revision": 1,
-    "activeDate": "2026-06-01",
+    "revision": 2,
+    "activeDate": "2026-12-04",
     "timezone": "America/Sao_Paulo",
     "duoCreatedAt": "2026-06-01",
     "activation": {
@@ -1009,11 +1026,11 @@
       "active": false
     },
     "relationshipLifecycle": {
-      "state": "ACTIVE",
+      "state": "DORMANT_PENDING_VALIDATION",
       "lastPresenceDay": "2026-06-01",
-      "consecutiveAbsenceDays": 0,
-      "enteredStateAt": "2026-12-04T22:20:24.656Z",
-      "lastEvaluatedAt": "2026-12-04T22:20:24.783Z",
+      "consecutiveAbsenceDays": 186,
+      "enteredStateAt": "2026-12-05T00:45:43.062Z",
+      "lastEvaluatedAt": "2026-12-05T00:45:43.062Z",
       "returnedFromDormant": false
     },
     "dailyMissions": [],
@@ -1032,20 +1049,20 @@
       "language": "pt-BR"
     },
     "workout": {
-      "id": "wk-2026-06-01-d1",
-      "date": "2026-06-01",
-      "title": "Full Body A — Base & Empurrar",
-      "focus": "Corpo inteiro equilibrado",
+      "id": "wk-2026-12-04-d5",
+      "date": "2026-12-04",
+      "title": "Full Body C — Força & Estabilidade",
+      "focus": "Consistência e força funcional",
       "objective": "recomposicao",
       "scheduledTime": "07:30",
       "durationMin": 40,
       "baseDurationMin": 40,
       "prescribedBy": "guto_initial",
-      "activeExerciseId": "fbA-1",
+      "activeExerciseId": "fbC-1",
       "status": "pendente",
       "exercises": [
         {
-          "id": "fbA-1",
+          "id": "fbC-1",
           "kbId": "agachamento-goblet",
           "name": "Agachamento Goblet com halter",
           "muscleGroup": "Quadríceps",
@@ -1055,19 +1072,19 @@
           "notes": "Halter junto ao peito mantendo tronco ereto e cadência limpa.",
           "sets": [
             {
-              "id": "fbA-1-s1",
+              "id": "fbC-1-s1",
               "reps": 10,
               "weightKg": 28,
               "completed": false
             },
             {
-              "id": "fbA-1-s2",
+              "id": "fbC-1-s2",
               "reps": 10,
               "weightKg": 28,
               "completed": false
             },
             {
-              "id": "fbA-1-s3",
+              "id": "fbC-1-s3",
               "reps": 10,
               "weightKg": 28,
               "completed": false
@@ -1075,7 +1092,37 @@
           ]
         },
         {
-          "id": "fbA-2",
+          "id": "fbC-2",
+          "kbId": "stiff-halteres",
+          "name": "Stiff / Terra Romeno com halteres",
+          "muscleGroup": "Posteriores de coxa",
+          "movementPattern": "hip_hinge",
+          "equipment": "halteres",
+          "restSeconds": 90,
+          "notes": "Quadril para trás mantendo coluna neutra e halteres próximos às coxas.",
+          "sets": [
+            {
+              "id": "fbC-2-s1",
+              "reps": 10,
+              "weightKg": 24,
+              "completed": false
+            },
+            {
+              "id": "fbC-2-s2",
+              "reps": 10,
+              "weightKg": 24,
+              "completed": false
+            },
+            {
+              "id": "fbC-2-s3",
+              "reps": 10,
+              "weightKg": 24,
+              "completed": false
+            }
+          ]
+        },
+        {
+          "id": "fbC-3",
           "kbId": "supino-halteres-neutro",
           "name": "Supino com halteres (pegada neutra)",
           "muscleGroup": "Peitoral",
@@ -1085,19 +1132,19 @@
           "notes": "Cotovelos em 45° e pegada neutra para reduzir impacto anterior no ombro.",
           "sets": [
             {
-              "id": "fbA-2-s1",
+              "id": "fbC-3-s1",
               "reps": 10,
               "weightKg": 26,
               "completed": false
             },
             {
-              "id": "fbA-2-s2",
+              "id": "fbC-3-s2",
               "reps": 10,
               "weightKg": 26,
               "completed": false
             },
             {
-              "id": "fbA-2-s3",
+              "id": "fbC-3-s3",
               "reps": 10,
               "weightKg": 26,
               "completed": false
@@ -1105,7 +1152,7 @@
           ]
         },
         {
-          "id": "fbA-3",
+          "id": "fbC-4",
           "kbId": "remada-curvada-barra",
           "name": "Remada curvada pronada",
           "muscleGroup": "Costas",
@@ -1115,51 +1162,21 @@
           "notes": "Tronco firme sem balanço lombar e retração escapular completa.",
           "sets": [
             {
-              "id": "fbA-3-s1",
+              "id": "fbC-4-s1",
               "reps": 10,
               "weightKg": 24,
               "completed": false
             },
             {
-              "id": "fbA-3-s2",
+              "id": "fbC-4-s2",
               "reps": 10,
               "weightKg": 24,
               "completed": false
             },
             {
-              "id": "fbA-3-s3",
+              "id": "fbC-4-s3",
               "reps": 10,
               "weightKg": 24,
-              "completed": false
-            }
-          ]
-        },
-        {
-          "id": "fbA-4",
-          "kbId": "prancha-isometrica",
-          "name": "Prancha frontal isométrica",
-          "muscleGroup": "Core",
-          "movementPattern": "core_stability",
-          "equipment": "peso_corporal",
-          "restSeconds": 45,
-          "notes": "Costelas encaixadas, glúteos firmes e respiração constante sem afundar o quadril.",
-          "sets": [
-            {
-              "id": "fbA-4-s1",
-              "reps": 40,
-              "weightKg": 0,
-              "completed": false
-            },
-            {
-              "id": "fbA-4-s2",
-              "reps": 40,
-              "weightKg": 0,
-              "completed": false
-            },
-            {
-              "id": "fbA-4-s3",
-              "reps": 40,
-              "weightKg": 0,
               "completed": false
             }
           ]
@@ -1600,7 +1617,21 @@
       ]
     },
     "workoutHistory": [],
-    "coachAlerts": [],
+    "exerciseFeedbackHistory": [],
+    "coachAlerts": [
+      {
+        "id": "calert-mx9oyito-kbebdw",
+        "date": "2026-06-01",
+        "createdAt": "2026-12-05T00:45:44.268Z",
+        "kind": "missed_session",
+        "originalTitle": "Full Body A — Base & Empurrar",
+        "summary": "Sessão planejada \"Full Body A — Base & Empurrar\" (2026-06-01) não foi concluída.",
+        "appliedChanges": [
+          "Sessão não concluída na data prevista"
+        ],
+        "preservesOriginalPrescription": true
+      }
+    ],
     "dietPlan": {
       "updatedAt": "2026-12-04T22:20:24.655Z",
       "sourceLabel": "Plano demonstrativo calibrado ao seu perfil (não substitui nutricionista)",
@@ -1836,7 +1867,10 @@
     ],
     "proactive": {
       "handledTriggerKeys": [],
-      "queuedPushOutbox": []
+      "queuedPushOutbox": [],
+      "lastEvaluatedAt": "2026-12-05T00:45:44.269Z",
+      "lastDecision": "silent",
+      "lastSilenceReason": "Vínculo em pausa prolongada (DORMANT_PENDING_VALIDATION): aguardando retorno oficial da pessoa sem spam."
     },
     "xpTotal": 100,
     "xpByDate": {
@@ -1864,8 +1898,8 @@
   },
   "probe2-1796422841786": {
     "version": 2,
-    "revision": 1,
-    "activeDate": "2026-06-01",
+    "revision": 2,
+    "activeDate": "2026-12-04",
     "timezone": "America/Sao_Paulo",
     "duoCreatedAt": "2026-06-01",
     "activation": {
@@ -1898,11 +1932,11 @@
       "active": false
     },
     "relationshipLifecycle": {
-      "state": "ACTIVE",
+      "state": "DORMANT_PENDING_VALIDATION",
       "lastPresenceDay": "2026-06-01",
-      "consecutiveAbsenceDays": 0,
-      "enteredStateAt": "2026-12-04T22:20:41.790Z",
-      "lastEvaluatedAt": "2026-12-04T22:20:41.903Z",
+      "consecutiveAbsenceDays": 186,
+      "enteredStateAt": "2026-12-05T00:45:43.062Z",
+      "lastEvaluatedAt": "2026-12-05T00:45:43.062Z",
       "returnedFromDormant": false
     },
     "dailyMissions": [],
@@ -1921,20 +1955,20 @@
       "language": "pt-BR"
     },
     "workout": {
-      "id": "wk-2026-06-01-d1",
-      "date": "2026-06-01",
-      "title": "Full Body A — Base & Empurrar",
-      "focus": "Corpo inteiro equilibrado",
+      "id": "wk-2026-12-04-d5",
+      "date": "2026-12-04",
+      "title": "Full Body C — Força & Estabilidade",
+      "focus": "Consistência e força funcional",
       "objective": "recomposicao",
       "scheduledTime": "07:30",
       "durationMin": 40,
       "baseDurationMin": 40,
       "prescribedBy": "guto_initial",
-      "activeExerciseId": "fbA-1",
+      "activeExerciseId": "fbC-1",
       "status": "pendente",
       "exercises": [
         {
-          "id": "fbA-1",
+          "id": "fbC-1",
           "kbId": "agachamento-goblet",
           "name": "Agachamento Goblet com halter",
           "muscleGroup": "Quadríceps",
@@ -1944,19 +1978,19 @@
           "notes": "Halter junto ao peito mantendo tronco ereto e cadência limpa.",
           "sets": [
             {
-              "id": "fbA-1-s1",
+              "id": "fbC-1-s1",
               "reps": 10,
               "weightKg": 28,
               "completed": false
             },
             {
-              "id": "fbA-1-s2",
+              "id": "fbC-1-s2",
               "reps": 10,
               "weightKg": 28,
               "completed": false
             },
             {
-              "id": "fbA-1-s3",
+              "id": "fbC-1-s3",
               "reps": 10,
               "weightKg": 28,
               "completed": false
@@ -1964,7 +1998,37 @@
           ]
         },
         {
-          "id": "fbA-2",
+          "id": "fbC-2",
+          "kbId": "stiff-halteres",
+          "name": "Stiff / Terra Romeno com halteres",
+          "muscleGroup": "Posteriores de coxa",
+          "movementPattern": "hip_hinge",
+          "equipment": "halteres",
+          "restSeconds": 90,
+          "notes": "Quadril para trás mantendo coluna neutra e halteres próximos às coxas.",
+          "sets": [
+            {
+              "id": "fbC-2-s1",
+              "reps": 10,
+              "weightKg": 24,
+              "completed": false
+            },
+            {
+              "id": "fbC-2-s2",
+              "reps": 10,
+              "weightKg": 24,
+              "completed": false
+            },
+            {
+              "id": "fbC-2-s3",
+              "reps": 10,
+              "weightKg": 24,
+              "completed": false
+            }
+          ]
+        },
+        {
+          "id": "fbC-3",
           "kbId": "supino-halteres-neutro",
           "name": "Supino com halteres (pegada neutra)",
           "muscleGroup": "Peitoral",
@@ -1974,19 +2038,19 @@
           "notes": "Cotovelos em 45° e pegada neutra para reduzir impacto anterior no ombro.",
           "sets": [
             {
-              "id": "fbA-2-s1",
+              "id": "fbC-3-s1",
               "reps": 10,
               "weightKg": 26,
               "completed": false
             },
             {
-              "id": "fbA-2-s2",
+              "id": "fbC-3-s2",
               "reps": 10,
               "weightKg": 26,
               "completed": false
             },
             {
-              "id": "fbA-2-s3",
+              "id": "fbC-3-s3",
               "reps": 10,
               "weightKg": 26,
               "completed": false
@@ -1994,7 +2058,7 @@
           ]
         },
         {
-          "id": "fbA-3",
+          "id": "fbC-4",
           "kbId": "remada-curvada-barra",
           "name": "Remada curvada pronada",
           "muscleGroup": "Costas",
@@ -2004,51 +2068,21 @@
           "notes": "Tronco firme sem balanço lombar e retração escapular completa.",
           "sets": [
             {
-              "id": "fbA-3-s1",
+              "id": "fbC-4-s1",
               "reps": 10,
               "weightKg": 24,
               "completed": false
             },
             {
-              "id": "fbA-3-s2",
+              "id": "fbC-4-s2",
               "reps": 10,
               "weightKg": 24,
               "completed": false
             },
             {
-              "id": "fbA-3-s3",
+              "id": "fbC-4-s3",
               "reps": 10,
               "weightKg": 24,
-              "completed": false
-            }
-          ]
-        },
-        {
-          "id": "fbA-4",
-          "kbId": "prancha-isometrica",
-          "name": "Prancha frontal isométrica",
-          "muscleGroup": "Core",
-          "movementPattern": "core_stability",
-          "equipment": "peso_corporal",
-          "restSeconds": 45,
-          "notes": "Costelas encaixadas, glúteos firmes e respiração constante sem afundar o quadril.",
-          "sets": [
-            {
-              "id": "fbA-4-s1",
-              "reps": 40,
-              "weightKg": 0,
-              "completed": false
-            },
-            {
-              "id": "fbA-4-s2",
-              "reps": 40,
-              "weightKg": 0,
-              "completed": false
-            },
-            {
-              "id": "fbA-4-s3",
-              "reps": 40,
-              "weightKg": 0,
               "completed": false
             }
           ]
@@ -2489,7 +2523,21 @@
       ]
     },
     "workoutHistory": [],
-    "coachAlerts": [],
+    "exerciseFeedbackHistory": [],
+    "coachAlerts": [
+      {
+        "id": "calert-mx9oyiud-lazvoj",
+        "date": "2026-06-01",
+        "createdAt": "2026-12-05T00:45:44.293Z",
+        "kind": "missed_session",
+        "originalTitle": "Full Body A — Base & Empurrar",
+        "summary": "Sessão planejada \"Full Body A — Base & Empurrar\" (2026-06-01) não foi concluída.",
+        "appliedChanges": [
+          "Sessão não concluída na data prevista"
+        ],
+        "preservesOriginalPrescription": true
+      }
+    ],
     "dietPlan": {
       "updatedAt": "2026-12-04T22:20:41.789Z",
       "sourceLabel": "Plano demonstrativo calibrado ao seu perfil (não substitui nutricionista)",
@@ -2725,7 +2773,10 @@
     ],
     "proactive": {
       "handledTriggerKeys": [],
-      "queuedPushOutbox": []
+      "queuedPushOutbox": [],
+      "lastEvaluatedAt": "2026-12-05T00:45:44.293Z",
+      "lastDecision": "silent",
+      "lastSilenceReason": "Vínculo em pausa prolongada (DORMANT_PENDING_VALIDATION): aguardando retorno oficial da pessoa sem spam."
     },
     "xpTotal": 100,
     "xpByDate": {

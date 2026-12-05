@@ -21,6 +21,10 @@ import {
   buildReadyContextDossier,
   type ReadyContextDossier,
 } from './guto-memory';
+import {
+  buildCompactCognitiveContext,
+  captureCognitiveEpisode,
+} from './guto-cognitive-map';
 import { getLocalizedWeekdayName } from './guto-plans';
 import { recordOfficialUserPresence } from './guto-time-and-bond';
 import { buildGutoVoiceInstruction } from './guto-voice';
@@ -66,6 +70,13 @@ export interface AgentModelRunner {
     contents: Content[];
     declarations: FunctionDeclaration[];
     allowWebSearch?: boolean;
+  }): Promise<AgentTurnModelResponse>;
+  generateTurnStream?(params: {
+    systemInstruction: string;
+    contents: Content[];
+    declarations: FunctionDeclaration[];
+    allowWebSearch?: boolean;
+    onTextDelta?: (delta: string) => void;
   }): Promise<AgentTurnModelResponse>;
 }
 
@@ -247,6 +258,89 @@ export function createGeminiModelRunner(ai: GoogleGenAI): AgentModelRunner {
         providerAttempts,
       };
     },
+
+    async generateTurnStream({
+      systemInstruction,
+      contents,
+      declarations,
+      allowWebSearch,
+      onTextDelta,
+    }) {
+      const tools = allowWebSearch
+        ? [{ googleSearch: {} }, { functionDeclarations: declarations }]
+        : declarations.length > 0
+          ? [{ functionDeclarations: declarations }]
+          : undefined;
+
+      const { result, modelUsed, providerAttempts } = await runWithModelFallback(async (model) => {
+        const stream = await ai.models.generateContentStream({
+          model,
+          contents,
+          config: {
+            systemInstruction,
+            ...(tools ? { tools } : {}),
+            ...(allowWebSearch ? { toolConfig: { includeServerSideToolInvocations: true } } : {}),
+            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          },
+        });
+
+        let fullText = '';
+        const collectedCalls: FunctionCall[] = [];
+        const collectedParts: Part[] = [];
+        let lastUsage: TokenUsageStats = {
+          promptTokens: 0,
+          outputTokens: 0,
+          thinkingTokens: 0,
+          totalTokens: 0,
+        };
+
+        for await (const chunk of stream) {
+          if (chunk.usageMetadata) {
+            lastUsage = extractTokenUsage(chunk.usageMetadata);
+          }
+
+          const candidateParts = chunk.candidates?.[0]?.content?.parts ?? [];
+          let chunkEmittedText = '';
+          for (const part of candidateParts) {
+            if (part.functionCall) {
+              collectedCalls.push(part.functionCall);
+              collectedParts.push(part);
+            } else if (typeof part.text === 'string' && part.text.length > 0 && !part.thought) {
+              chunkEmittedText += part.text;
+              collectedParts.push({ text: part.text });
+            }
+          }
+
+          if (!chunkEmittedText && typeof chunk.text === 'string' && chunk.text.length > 0 && collectedCalls.length === 0) {
+            chunkEmittedText = chunk.text;
+          }
+
+          if (chunkEmittedText) {
+            fullText += chunkEmittedText;
+            // Only stream text deltas to UI when this round is not a pure function-call round
+            if (collectedCalls.length === 0) {
+              onTextDelta?.(chunkEmittedText);
+            }
+          }
+        }
+
+        const modelContent: Content | undefined =
+          collectedParts.length > 0 ? { role: 'model', parts: collectedParts } : undefined;
+
+        return {
+          text: fullText,
+          functionCalls: collectedCalls.length > 0 ? collectedCalls : undefined,
+          modelContent,
+          usage: lastUsage,
+        };
+      });
+
+      return {
+        ...result,
+        modelUsed,
+        providerAttempts,
+      };
+    },
   };
 }
 
@@ -263,14 +357,21 @@ function computeDaysTogether(duoCreatedAt: string | undefined, activeDate: strin
  * Sem scripts engessados por situação nem prompt inchado: o aplicativo entrega os fatos
  * relevantes, memórias recuperadas semanticamente e a linha do tempo real; a IA compreende e decide.
  */
-export function buildCompactOrientationPrompt(
+export function buildPromptLayers(
   state: GutoState,
   options?: {
     mountedDomains?: Set<CapabilityDomain>;
     mode?: 'chat' | 'proactive' | 'first_contact';
     dossier?: ReadyContextDossier;
+    userMessage?: string;
   },
-): string {
+): {
+  personality: string;
+  operationalRules: string;
+  modeDirective: string;
+  contextDossierJson: Record<string, unknown>;
+  fullSystemInstruction: string;
+} {
   const stage = calculateEvolutionStage(state.xpTotal);
   const streak = calculateStreakDays(state.xpByDate, state.activeDate);
   const daysTogether = computeDaysTogether(state.duoCreatedAt, state.activeDate);
@@ -296,8 +397,10 @@ export function buildCompactOrientationPrompt(
     adapted: h.adapted,
   }));
 
+  const cognitiveSlice = buildCompactCognitiveContext(state, options?.userMessage ?? '');
+
   const cal = state.activation.calibration;
-  const compactPulse = {
+  const compactPulse: Record<string, unknown> = {
     today: `${state.activeDate} (${weekday})`,
     timezone: state.timezone ?? 'America/Sao_Paulo',
     duoCreatedAt: state.duoCreatedAt ?? state.activeDate,
@@ -331,9 +434,16 @@ export function buildCompactOrientationPrompt(
             : {}),
         }
       : {}),
+    ...(cognitiveSlice.activeLearnings.length > 0
+      ? { cognitiveLearnings: cognitiveSlice.activeLearnings }
+      : {}),
+    ...(cognitiveSlice.activeRelations.length > 0
+      ? { cognitiveRelations: cognitiveSlice.activeRelations }
+      : {}),
     ...(pendingProposals.length > 0 ? { pendingProposals } : {}),
   };
 
+  const personality = buildGutoVoiceInstruction(state.settings.language);
   const modeDirective =
     options?.mode === 'first_contact'
       ? 'PRIMEIRO CONTATO REAL APÓS O PACTO: A Dupla acabou de nascer hoje (dia 1, 0 treinos feitos ainda). Cumprimente de forma curta, natural e humana (2 a 3 frases), mostrando que já conhece a calibragem sem recitar a ficha inteira e sabendo o dia da semana.'
@@ -344,18 +454,39 @@ export function buildCompactOrientationPrompt(
   const operationalRules = [
     'REGRAS OPERACIONAIS OBJETIVAS:',
     '- HONESTIDADE DE EXECUÇÃO: NUNCA diga que anotou, salvou, adaptou ou registrou algo sem realmente executar a ferramenta correspondente neste turno. Quando a pessoa revelar um fato novo relevante (exclusão/restrição alimentar, dor/limitação física, preferência permanente, rotina recorrente ou mudança de hábito), chame record_operational_fact e/ou record_relational_memory antes de responder.',
-    '- Use as ferramentas do aplicativo para consultar e calcular treino, nutrição, agenda e clima — nunca invente gramagens, macros ou histórico de treinos que não estejam em recentWorkouts/completedWorkoutsTotal.',
+    '- Use as ferramentas do aplicativo para consultar e calcular treino, nutrição, agenda, clima e Mapa Cognitivo (query_cognitive_map para detalhar evidências) — nunca invente gramagens, macros ou histórico de treinos que não estejam em recentWorkouts/completedWorkoutsTotal.',
     '- Memória: use record_operational_fact para fatos estruturados (FOOD_EXCLUSION para alimento que não gosta, FOOD_CONSTRAINT para alergia/intolerância, PHYSICAL_CONSTRAINT somente para dor/lesão física, BEHAVIORAL_PREFERENCE para preferência permanente, GOAL/BODY_WEIGHT/TRAINING_FREQUENCY/LOCATION). Use record_relational_memory para rotina recorrente, histórias e acontecimentos em aberto.',
+    '- Aprendizados cognitivos (`cognitiveLearnings`): trate aprendizados consolidados como conhecimento real sobre a pessoa (usando de forma natural, sem recitar "meu mapa diz"), trate `emerging_hypothesis` e `contested` com humildade e nunca sobrescreva prescrições oficiais.',
     '- Se o usuário recusar alteração no treino/dieta, respeite sem executar a ferramenta de alteração. Se o Coach prescreveu o treino, adapte só o dia preservando a prescrição oficial.',
     '- Mudanças oficiais (compromissos, dieta oficial, plano semanal, metas) passam por Card de Confirmação; para revisar um card pendente use propose_commitment_change(mode="revise_proposal", targetProposalId).',
   ].join('\n');
 
-  return [
-    buildGutoVoiceInstruction(state.settings.language),
+  const fullSystemInstruction = [
+    personality,
     operationalRules,
     modeDirective,
     `Dossiê pronto da Dupla: ${JSON.stringify(compactPulse)}`,
   ].join('\n\n');
+
+  return {
+    personality,
+    operationalRules,
+    modeDirective,
+    contextDossierJson: compactPulse,
+    fullSystemInstruction,
+  };
+}
+
+export function buildCompactOrientationPrompt(
+  state: GutoState,
+  options?: {
+    mountedDomains?: Set<CapabilityDomain>;
+    mode?: 'chat' | 'proactive' | 'first_contact';
+    dossier?: ReadyContextDossier;
+    userMessage?: string;
+  },
+): string {
+  return buildPromptLayers(state, options).fullSystemInstruction;
 }
 
 export interface ToolCallTrace {
@@ -416,6 +547,8 @@ export async function runGutoTurn(params: {
   liveWeather?: LocalWeatherSnapshot | null;
   resolveLiveWeather?: () => Promise<LocalWeatherSnapshot | null>;
   maxRounds?: number;
+  onTextDelta?: (delta: string) => void;
+  onToolAction?: (action: ExecutedToolAudit) => void;
 }): Promise<RunGutoTurnResult> {
   const startedAt = Date.now();
   let workingState: GutoState =
@@ -428,6 +561,15 @@ export async function runGutoTurn(params: {
             params.state.activeDate,
           ),
         };
+  // Captura espontânea de episódio bruto imutável no Nível 5 (com surprisal gating — ignora saudações vazias)
+  if ((params.mode ?? 'chat') === 'chat') {
+    const epCapture = captureCognitiveEpisode(workingState, {
+      rawExcerpt: params.userMessage,
+      date: workingState.activeDate,
+      source: 'chat',
+    });
+    workingState = epCapture.nextState;
+  }
   const executedActions: ExecutedToolAudit[] = [];
   const toolTraces: ToolCallTrace[] = [];
   const createdProposals: PendingProposal[] = [];
@@ -480,16 +622,28 @@ export async function runGutoTurn(params: {
       params.mode === 'first_contact' ? [] : getFunctionDeclarationsForDomains(mountedDomains);
     lastDeclCount = declarations.length;
 
-    const turn = await params.modelRunner.generateTurn({
-      systemInstruction: buildCompactOrientationPrompt(workingState, {
-        mountedDomains,
-        mode: params.mode ?? 'chat',
-        dossier: currentDossier,
-      }),
-      contents,
-      declarations,
-      allowWebSearch: params.allowWebSearch,
+    const systemInstruction = buildCompactOrientationPrompt(workingState, {
+      mountedDomains,
+      mode: params.mode ?? 'chat',
+      dossier: currentDossier,
+      userMessage: params.userMessage,
     });
+
+    const turn =
+      params.onTextDelta && params.modelRunner.generateTurnStream
+        ? await params.modelRunner.generateTurnStream({
+            systemInstruction,
+            contents,
+            declarations,
+            allowWebSearch: params.allowWebSearch,
+            onTextDelta: params.onTextDelta,
+          })
+        : await params.modelRunner.generateTurn({
+            systemInstruction,
+            contents,
+            declarations,
+            allowWebSearch: params.allowWebSearch,
+          });
 
     usage = addTokenUsage(usage, turn.usage);
     if (turn.modelUsed) modelsUsedSet.add(turn.modelUsed);
@@ -551,7 +705,7 @@ export async function runGutoTurn(params: {
           error: execution.result.error,
         });
 
-        executedActions.push({
+        const actionRecord: ExecutedToolAudit = {
           toolName,
           humanLabel: execution.result.humanLabel ?? 'Operação',
           summary: execution.result.summary,
@@ -559,7 +713,9 @@ export async function runGutoTurn(params: {
           error: execution.result.error,
           xpAwarded: execution.result.xpAwarded,
           timestamp: new Date().toISOString(),
-        });
+        };
+        executedActions.push(actionRecord);
+        params.onToolAction?.(actionRecord);
 
         responseParts.push({
           functionResponse: {
@@ -697,11 +853,15 @@ export async function runProactiveCheck(params: {
   state: GutoState;
   modelRunner: AgentModelRunner | null;
   weather?: LocalWeatherSnapshot | null;
+  now?: Date;
+  enforceQuietHours?: boolean;
 }): Promise<ProactiveCheckResult> {
   const startedAt = Date.now();
   const zeroUsage: TokenUsageStats = { promptTokens: 0, outputTokens: 0, thinkingTokens: 0, totalTokens: 0 };
   const scan = scanDeterministicProactiveTriggers(params.state, {
     weather: params.weather,
+    now: params.now,
+    enforceQuietHours: params.enforceQuietHours,
   });
   const nowIso = new Date().toISOString();
 

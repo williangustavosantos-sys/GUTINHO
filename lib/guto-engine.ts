@@ -1723,6 +1723,12 @@ export function validateGutoStateSnapshot(raw: unknown): GutoState | null {
     exerciseFeedbackHistory: Array.isArray(candidate.exerciseFeedbackHistory)
       ? (candidate.exerciseFeedbackHistory as GutoState['exerciseFeedbackHistory'])
       : [],
+    learnedLoadsByExercise:
+      candidate.learnedLoadsByExercise &&
+      typeof candidate.learnedLoadsByExercise === 'object' &&
+      !Array.isArray(candidate.learnedLoadsByExercise)
+        ? (candidate.learnedLoadsByExercise as GutoState['learnedLoadsByExercise'])
+        : undefined,
     coachAlerts: rawCoachAlerts,
     dietPlan:
       rawDietPlan && Array.isArray(rawDietPlan.slots)
@@ -1735,6 +1741,14 @@ export function validateGutoStateSnapshot(raw: unknown): GutoState | null {
       ? (candidate.operationalFacts as GutoState['operationalFacts'])
       : [],
     memories: normalizedMemories,
+    cognitiveMap:
+      candidate.cognitiveMap &&
+      typeof candidate.cognitiveMap === 'object' &&
+      Array.isArray((candidate.cognitiveMap as Record<string, unknown>).episodes) &&
+      Array.isArray((candidate.cognitiveMap as Record<string, unknown>).learnings) &&
+      Array.isArray((candidate.cognitiveMap as Record<string, unknown>).relations)
+        ? (candidate.cognitiveMap as GutoState['cognitiveMap'])
+        : undefined,
     proposals: Array.isArray(candidate.proposals)
       ? (candidate.proposals as PendingProposal[])
       : [],
@@ -1825,7 +1839,7 @@ export function reconcileClientStateWithServer(
     };
   }
 
-  // Inicia a reconciliação sempre preservando a progressão autoritativa do servidor
+  // Inicia a reconciliação sempre preservando a progressão autoritativa e memória cognitiva do servidor
   let authoritative: GutoState = {
     ...clientState,
     revision: serverState.revision + 1,
@@ -1833,6 +1847,17 @@ export function reconcileClientStateWithServer(
     xpByDate: { ...serverState.xpByDate },
     xpEventKeys: [...serverState.xpEventKeys],
     validatedWorkoutDates: [...serverState.validatedWorkoutDates],
+    cognitiveMap:
+      serverState.cognitiveMap &&
+      (!clientState.cognitiveMap ||
+        (serverState.cognitiveMap.episodes.length >= clientState.cognitiveMap.episodes.length &&
+          serverState.cognitiveMap.learnings.length >= clientState.cognitiveMap.learnings.length))
+        ? serverState.cognitiveMap
+        : clientState.cognitiveMap,
+    learnedLoadsByExercise: {
+      ...(serverState.learnedLoadsByExercise ?? {}),
+      ...(clientState.learnedLoadsByExercise ?? {}),
+    },
   };
 
   // Recalcula ganhos legítimos de XP somente se houve evento real novo no estado do cliente

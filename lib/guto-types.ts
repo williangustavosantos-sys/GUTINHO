@@ -399,67 +399,74 @@ export type CognitiveDomain =
   | 'nutrition'
   | 'routine'
   | 'work'
-  | 'relationships'
-  | 'wellbeing'
-  | 'general';
+  | 'energy'
+  | 'social'
+  | 'personal'
+  | 'other';
 
 export interface CognitiveEpisode {
   id: string;
-  operationalDate: string; // YYYY-MM-DD
+  date: string; // YYYY-MM-DD (operational day)
   recordedAt: string; // ISO
-  domain: CognitiveDomain;
   source: 'chat' | 'workout' | 'nutrition' | 'proactive' | 'calendar';
-  summary: string;
-  userUtterance?: string;
-  outcome?: string;
+  rawExcerpt: string;
+  domainHint: CognitiveDomain;
   /** 0..1 novelty estimate vs already-known patterns (Honcho surprisal concept) */
   surprisalScore: number;
-  consolidatedAt?: string | null;
-  retractedAt?: string | null;
-  retractionReason?: string | null;
+  consolidated: boolean;
+  retracted?: boolean;
+  retractedAt?: string;
+  retractionReason?: string;
 }
 
 export type CognitiveLearningStatus =
   | 'emerging_hypothesis'
   | 'consolidated'
   | 'contested'
+  | 'revised'
   | 'retracted';
+
+export interface CognitiveLearningRevision {
+  at: string;
+  previousStatus: CognitiveLearningStatus;
+  previousStatement: string;
+  reason: string;
+}
 
 export interface CognitiveLearning {
   id: string;
-  statement: string;
   domain: CognitiveDomain;
-  contextScope?: string;
+  statement: string;
+  contextCondition?: string;
   status: CognitiveLearningStatus;
-  origin: 'inferred_from_episodes' | 'user_declared';
-  evidenceIds: string[];
-  contradictingEvidenceIds: string[];
+  supportingEpisodeIds: string[];
+  contradictingEpisodeIds: string[];
   validFrom: string; // YYYY-MM-DD
-  validUntil: string | null;
-  supersededById?: string | null;
-  retractionReason?: string | null;
+  validUntil?: string;
   createdAt: string; // ISO
-  lastReviewedAt: string; // ISO
+  updatedAt: string; // ISO
+  needsRevalidation?: boolean;
+  revisionHistory: CognitiveLearningRevision[];
 }
 
 export interface CognitiveTemporalEdge {
   id: string;
-  from: string;
+  subject: string;
   relation: string;
-  to: string;
+  object: string;
+  evidenceEpisodeIds: string[];
   validFrom: string; // YYYY-MM-DD
-  validUntil: string | null;
+  validUntil?: string;
+  supersededById?: string;
   recordedAt: string; // ISO
-  evidenceIds: string[];
 }
 
 export interface CognitiveMapState {
   episodes: CognitiveEpisode[];
   learnings: CognitiveLearning[];
   relations: CognitiveTemporalEdge[];
-  lastConsolidatedAt?: string | null;
-  lastConsolidatedEpisodeId?: string | null;
-  consolidationRuns: number;
+  lastConsolidatedAt?: string;
+  pendingConsolidationCount: number;
 }
 
 export interface GutoState {

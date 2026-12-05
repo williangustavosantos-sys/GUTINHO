@@ -1,5 +1,6 @@
 import { getGeminiServerClient } from './gemini-server';
 import { createGeminiModelRunner, runProactiveCheck } from './guto-agent';
+import { runCognitiveConsolidationWithGemini } from './guto-cognitive-map';
 import { advanceStateToDate } from './guto-engine';
 import { serverFileGutoRepository } from './guto-storage';
 import {
@@ -17,6 +18,7 @@ export interface ProactiveSweepUserResult {
   decision: 'contacted' | 'silent' | 'skipped';
   triggersCount: number;
   llmCalled: boolean;
+  cognitiveConsolidatedEpisodes?: number;
   messagePreview?: string;
   webPushDelivered: number;
   webPushAttempted: number;
@@ -78,15 +80,17 @@ function getRuntime(): SchedulerRuntimeState {
  * 1) Vira automaticamente o dia operacional (corte 04:00 no fuso local de cada pessoa) via advanceStateToDate,
  *    atualizando Missão, cargas aprendidas, alertas de treino não concluído e ciclo de vida da memória.
  * 2) Atualiza o ciclo de vida relacional (ACTIVE -> AT_RISK -> DECAYING -> DORMANT_PENDING_VALIDATION).
- * 3) Reavalia compromissos, clima, limitações e gatilhos determinísticos ($0).
- * 4) Aciona Gemini apenas quando há gatilho real inédito — decidindo entre falar ou silêncio respeitoso.
- * 5) Tenta entrega real via Web Push VAPID + outbox persistido quando o app está fechado.
+ * 3) Consolida episódios novos do Mapa Cognitivo (Nível 5 -> Nível 6) quando houver novidade real.
+ * 4) Reavalia compromissos, clima, limitações e gatilhos determinísticos ($0).
+ * 5) Aciona Gemini apenas quando há gatilho real inédito — decidindo entre falar ou silêncio respeitoso.
+ * 6) Tenta entrega real via Web Push VAPID + outbox persistido quando o app está fechado.
  */
 export async function runServerProactiveSweep(options?: {
   now?: Date;
   enforceQuietHours?: boolean;
   triggerSource?: 'background_scheduler' | 'manual_api';
   fetchWeather?: boolean;
+  runCognitiveConsolidation?: boolean;
 }): Promise<ProactiveSweepSummary> {
   const now = options?.now ?? new Date();
   const nowIso = now.toISOString();
@@ -155,6 +159,22 @@ export async function runServerProactiveSweep(options?: {
       };
     }
 
+    // Novelty-gated incremental cognitive consolidation (runs only if new episodes or revalidations exist)
+    let cognitiveConsolidatedEpisodes = 0;
+    const hasPendingCognitive =
+      (workingState.cognitiveMap?.episodes.some((e) => !e.retracted && !e.consolidated) ?? false) ||
+      (workingState.cognitiveMap?.learnings.some((l) => l.needsRevalidation && l.status !== 'retracted') ?? false);
+    if (options?.runCognitiveConsolidation !== false && ai && hasPendingCognitive) {
+      const consolidated = await runCognitiveConsolidationWithGemini({
+        state: workingState,
+        ai,
+      }).catch(() => null);
+      if (consolidated?.ran && consolidated.episodesProcessed > 0) {
+        workingState = consolidated.nextState;
+        cognitiveConsolidatedEpisodes = consolidated.episodesProcessed;
+      }
+    }
+
     const city = workingState.activation.calibration.city?.trim() ?? '';
     const weather =
       options?.fetchWeather !== false && city
@@ -193,6 +213,7 @@ export async function runServerProactiveSweep(options?: {
     if (
       rolledDayFrom ||
       lifecycleEval.transitioned ||
+      cognitiveConsolidatedEpisodes > 0 ||
       check.contacted ||
       check.triggersEvaluated.length > 0
     ) {
@@ -214,6 +235,7 @@ export async function runServerProactiveSweep(options?: {
       decision: check.contacted ? 'contacted' : 'silent',
       triggersCount: check.triggersEvaluated.length,
       llmCalled: check.aiCallsCount > 0,
+      cognitiveConsolidatedEpisodes,
       messagePreview: check.proactiveMessage?.content.slice(0, 140),
       webPushDelivered,
       webPushAttempted,

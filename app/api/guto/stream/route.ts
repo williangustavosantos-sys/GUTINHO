@@ -2,6 +2,11 @@ import { NextRequest } from 'next/server';
 import { getGeminiServerClient } from '@/lib/gemini-server';
 import { createGeminiModelRunner, runGutoTurn } from '@/lib/guto-agent';
 import {
+  authorizeStudentAccess,
+  isTrustedOrigin,
+  resolveRequestSession,
+} from '@/lib/guto-auth';
+import {
   reconcileClientStateWithServer,
   validateGutoStateSnapshot,
 } from '@/lib/guto-engine';
@@ -12,8 +17,9 @@ import type { AppTab } from '@/lib/guto-types';
 export const runtime = 'nodejs';
 
 /**
- * SSE Streaming endpoint for instant responsive chat feedback.
- * Emits structured SSE events: `phase`, `action`, `delta`, `done`, `error`.
+ * Real SSE Streaming endpoint powered by Gemini `generateContentStream()`.
+ * Emits genuine token deltas as Gemini generates them (zero artificial post-split chunking).
+ * Events: `phase`, `action`, `delta`, `done`, `error`.
  */
 export async function POST(req: NextRequest) {
   const encoder = new TextEncoder();
@@ -25,6 +31,12 @@ export async function POST(req: NextRequest) {
       };
 
       try {
+        if (!isTrustedOrigin(req)) {
+          emit('error', { status: 403, message: 'Origem não autorizada.' });
+          controller.close();
+          return;
+        }
+
         const body = (await req.json()) as {
           message?: string;
           state?: unknown;
@@ -47,6 +59,15 @@ export async function POST(req: NextRequest) {
           return;
         }
 
+        const userId = validated.access.userId;
+        const session = await resolveRequestSession(req);
+        const access = authorizeStudentAccess(session, userId);
+        if (!access.allowed) {
+          emit('error', { status: access.status, message: access.reason ?? 'Acesso não autorizado.' });
+          controller.close();
+          return;
+        }
+
         const ai = getGeminiServerClient();
         if (!ai) {
           emit('error', { message: 'Chave Gemini indisponível no servidor.' });
@@ -54,9 +75,8 @@ export async function POST(req: NextRequest) {
           return;
         }
 
-        emit('phase', { status: 'thinking' });
+        emit('phase', { status: 'thinking', startedAt: Date.now() });
 
-        const userId = validated.access.userId;
         const serverState = await serverFileGutoRepository.load(userId);
         const reconciled = reconcileClientStateWithServer(serverState, validated);
         if (reconciled.conflict) {
@@ -68,6 +88,9 @@ export async function POST(req: NextRequest) {
         const baseState = reconciled.authoritativeState;
         const city = baseState.activation.calibration.city?.trim() ?? '';
         const runner = createGeminiModelRunner(ai);
+        const streamStartedAt = Date.now();
+        let firstDeltaAt: number | null = null;
+        let streamedChunks = 0;
 
         const result = await runGutoTurn({
           state: baseState,
@@ -80,16 +103,27 @@ export async function POST(req: NextRequest) {
           resolveLiveWeather: city
             ? () => fetchLocalWeatherForCity(city, baseState.activation.calibration.country)
             : undefined,
+          onToolAction: (action) => {
+            emit('action', {
+              toolName: action.toolName,
+              humanLabel: action.humanLabel,
+              ok: action.ok,
+              summary: action.summary,
+            });
+          },
+          onTextDelta: (delta) => {
+            if (!delta) return;
+            if (firstDeltaAt === null) {
+              firstDeltaAt = Date.now();
+              emit('phase', {
+                status: 'streaming',
+                ttftMs: firstDeltaAt - streamStartedAt,
+              });
+            }
+            streamedChunks += 1;
+            emit('delta', { text: delta, chunkIndex: streamedChunks, ts: Date.now() });
+          },
         });
-
-        for (const action of result.actions) {
-          emit('action', {
-            toolName: action.toolName,
-            humanLabel: action.humanLabel,
-            ok: action.ok,
-            summary: action.summary,
-          });
-        }
 
         const persistedState = await serverFileGutoRepository.saveWithRevisionCheck(
           userId,
@@ -97,15 +131,10 @@ export async function POST(req: NextRequest) {
           serverState?.revision,
         );
 
-        // Stream reply chunks smoothly so UI displays progressive text immediately
-        const words = result.reply.split(/(\s+)/);
-        let chunk = '';
-        for (let i = 0; i < words.length; i += 1) {
-          chunk += words[i];
-          if (chunk.length >= 24 || i === words.length - 1) {
-            emit('delta', { text: chunk });
-            chunk = '';
-          }
+        // If the model produced a final fallback summary without streaming text deltas (e.g., pure tool summary)
+        if (streamedChunks === 0 && result.reply) {
+          emit('delta', { text: result.reply, chunkIndex: 1, ts: Date.now() });
+          streamedChunks = 1;
         }
 
         emit('done', {
@@ -115,6 +144,9 @@ export async function POST(req: NextRequest) {
           createdProposals: result.createdProposals,
           modelsUsed: result.modelsUsed,
           latencyMs: result.latencyMs,
+          ttftMs: firstDeltaAt !== null ? firstDeltaAt - streamStartedAt : result.latencyMs,
+          streamedChunks,
+          trueTokenStreaming: true,
           persisted: true,
         });
       } catch (err) {

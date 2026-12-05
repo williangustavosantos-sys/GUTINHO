@@ -39,6 +39,7 @@ import {
   getDayOfWeekIndex,
   getLocalizedWeekdayNameByIndex,
 } from './guto-plans';
+import { queryCognitiveMap } from './guto-cognitive-map';
 import { shiftIsoDate } from './guto-seed';
 import type { LocalWeatherSnapshot } from './guto-weather';
 import type {
@@ -2889,6 +2890,75 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
           summary: `Card de confirmação preparado: ${title}.`,
           proposalCreated: proposal,
           data: { proposalId: proposal.id, requiresUserConfirmation: true },
+        },
+      };
+    },
+  },
+
+  {
+    name: 'query_cognitive_map',
+    domain: 'core',
+    permission: 'read',
+    humanLabel: 'Mapa Cognitivo consultado',
+    declaration: {
+      name: 'query_cognitive_map',
+      description:
+        'Consulta sob demanda (drill-down) o Mapa Cognitivo hierárquico da Dupla (Níveis 1 a 6: identidade, perfil, rotina, contexto atual, episódios brutos imutáveis e aprendizados consolidados com suas evidências). Use quando precisar inspecionar detalhes ou evidências que não estão no resumo compacto.',
+      parameters: {
+        type: Type.OBJECT,
+        properties: {
+          level: {
+            type: Type.STRING,
+            description:
+              'Nível desejado: all, identity, profile, routine, current_context, episodes ou learnings.',
+          },
+          query: {
+            type: Type.STRING,
+            description: 'Termo ou tema para buscar episódios e aprendizados relacionados.',
+          },
+          learningId: {
+            type: Type.STRING,
+            description: 'ID de um aprendizado específico (lrn-...) para ver todas as evidências de suporte e contradição.',
+          },
+        },
+      },
+    },
+    execute: (state, args) => {
+      const rawLevel = asString(args.level);
+      const validLevels = new Set([
+        'all',
+        'identity',
+        'profile',
+        'routine',
+        'current_context',
+        'episodes',
+        'learnings',
+      ]);
+      const level =
+        rawLevel && validLevels.has(rawLevel)
+          ? (rawLevel as
+              | 'all'
+              | 'identity'
+              | 'profile'
+              | 'routine'
+              | 'current_context'
+              | 'episodes'
+              | 'learnings')
+          : undefined;
+      const query = asString(args.query) ?? undefined;
+      const learningId = asString(args.learningId) ?? undefined;
+      const data = queryCognitiveMap(state, { level, query, learningId });
+      return {
+        nextState: state,
+        result: {
+          ok: true,
+          humanLabel: 'Mapa Cognitivo consultado',
+          summary: learningId
+            ? `Evidências do aprendizado ${learningId} consultadas.`
+            : query
+              ? `Mapa Cognitivo pesquisado para "${query}".`
+              : `Nível "${level ?? 'all'}" do Mapa Cognitivo consultado.`,
+          data: data as Record<string, unknown>,
         },
       };
     },

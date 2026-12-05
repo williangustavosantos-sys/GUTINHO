@@ -18,6 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import { validateGutoStateSnapshot } from '@/lib/guto-engine';
+import GoogleDrivePanel from './GoogleDrivePanel';
 import type {
   AppLanguage,
   FitnessObjective,
@@ -451,6 +452,8 @@ export default function SettingsModal({
                   GUTO-BETA, base de exercícios e tabela nutricional de substituição.
                 </p>
               </div>
+
+              <GoogleDrivePanel state={state} onImportState={onImportState} />
 
               <div className="grid grid-cols-2 gap-2">
                 <button
