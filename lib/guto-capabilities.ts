@@ -2660,10 +2660,26 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
           weeklyFrequency: activeTrainingDays,
           objective: state.settings.objective,
         });
+        const routineNotes = [
+          ...getActiveOperationalFacts(state.operationalFacts, state.activeDate)
+            .filter((f) => f.factType === 'BEHAVIORAL_PREFERENCE' || f.factType === 'LOCATION')
+            .map((f) => f.summary),
+          ...(state.cognitiveMap?.learnings ?? [])
+            .filter((l) => l.status !== 'retracted' && (l.domain === 'nutrition' || l.domain === 'routine'))
+            .map((l) => l.statement),
+        ];
+        const rawMeals = asNumber(args.mealsPerDay);
+        const mealsPerDay = rawMeals === 3 || rawMeals === 4 || rawMeals === 5 ? rawMeals : undefined;
+
         const solved = await generateFullDayPlanWithHighs({
           target,
           restrictionsAndExclusions,
           language: state.settings.language,
+          mealPlanOptions: {
+            mealsPerDay,
+            routineNotes,
+            preferredFoodHints: routineNotes,
+          },
         });
 
         return {

@@ -365,10 +365,11 @@ export default function ActivationFlow({
   const lang = state.settings.language;
   const copy = getActivationCopy(lang);
 
-  // Step 02: Login state (no hardcoded Lucas identity on clean activation)
+  // Step 02: Login / Activation state (real password required; zero hardcoded demo password)
+  const [authMode, setAuthMode] = useState<'activate' | 'login'>('activate');
   const [email, setEmail] = useState(state.activation.inviteEmail || '');
-  const [password, setPassword] = useState('••••••••');
-  const [inviteCode, setInviteCode] = useState(state.activation.inviteCode || 'GUTO-BETA');
+  const [password, setPassword] = useState('');
+  const [inviteCode, setInviteCode] = useState(state.activation.inviteCode || '');
   const [showPassword, setShowPassword] = useState(false);
   const [loginError, setLoginError] = useState<string | null>(null);
   const [isRedeeming, setIsRedeeming] = useState(false);
@@ -512,16 +513,72 @@ export default function ActivationFlow({
   const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoginError(null);
-    const cleanEmail = email.trim();
+    const cleanEmail = email.trim().toLowerCase();
     const cleanInvite = inviteCode.trim().toUpperCase();
-    if (!cleanEmail) {
+    if (!cleanEmail || !cleanEmail.includes('@')) {
       setLoginError(copy.loginErrEmail);
       return;
     }
-    if (!password.trim()) {
-      setLoginError(copy.loginErrPassword);
+    if (!password.trim() || password.trim().length < 8) {
+      setLoginError(
+        lang === 'it-IT'
+          ? 'Inserisci una password reale di almeno 8 caratteri.'
+          : lang === 'en-US'
+            ? 'Enter a real password of at least 8 characters.'
+            : 'Informe uma senha real com pelo menos 8 caracteres.',
+      );
       return;
     }
+
+    if (authMode === 'login') {
+      setIsRedeeming(true);
+      try {
+        const res = await fetch('/api/auth', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'login',
+            email: cleanEmail,
+            password,
+          }),
+        });
+        const data = (await res.json()) as {
+          ok?: boolean;
+          user?: { role: string; linkedUserId?: string };
+          error?: string;
+        };
+        if (!res.ok || !data.ok || !data.user) {
+          setLoginError(data.error ?? 'E-mail ou senha inválidos.');
+          return;
+        }
+        if (!['aluno', 'individual'].includes(data.user.role) || !data.user.linkedUserId) {
+          setLoginError(
+            lang === 'it-IT'
+              ? 'Questo account è del Portale Studio. Accedi tramite /studio.'
+              : lang === 'en-US'
+                ? 'This is a Studio staff account. Please sign in via /studio.'
+                : 'Esta conta pertence ao Portal do Estúdio. Acesse por /studio.',
+          );
+          return;
+        }
+        const stateRes = await fetch(
+          `/api/state?userId=${encodeURIComponent(data.user.linkedUserId)}`,
+          { cache: 'no-store' },
+        );
+        const stateData = (await stateRes.json()) as { state?: GutoState | null; error?: string };
+        if (!stateRes.ok || !stateData.state) {
+          setLoginError(stateData.error ?? 'Não foi possível carregar sua Dupla.');
+          return;
+        }
+        onCompleteLogin(stateData.state);
+      } catch {
+        setLoginError('Erro de conexão ao autenticar.');
+      } finally {
+        setIsRedeeming(false);
+      }
+      return;
+    }
+
     if (!cleanInvite) {
       setLoginError(copy.loginErrInvite);
       return;
@@ -535,6 +592,7 @@ export default function ActivationFlow({
         body: JSON.stringify({
           inviteCode: cleanInvite,
           email: cleanEmail,
+          password,
           language: lang,
           activeDate: state.activeDate,
         }),
@@ -774,6 +832,45 @@ export default function ActivationFlow({
               </div>
 
               <div className="space-y-2">
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAuthMode('activate');
+                      setLoginError(null);
+                    }}
+                    className={`rounded-full py-1.5 px-2 text-[10.5px] font-extrabold uppercase tracking-[0.08em] transition-all cursor-pointer ${
+                      authMode === 'activate'
+                        ? 'guto-cyan-cta'
+                        : 'guto-card text-[#0D2235] dark:text-slate-200'
+                    }`}
+                  >
+                    {lang === 'it-IT'
+                      ? 'Attiva invito'
+                      : lang === 'en-US'
+                        ? 'Activate invite'
+                        : 'Ativar convite'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAuthMode('login');
+                      setLoginError(null);
+                    }}
+                    className={`rounded-full py-1.5 px-2 text-[10.5px] font-extrabold uppercase tracking-[0.08em] transition-all cursor-pointer ${
+                      authMode === 'login'
+                        ? 'guto-cyan-cta'
+                        : 'guto-card text-[#0D2235] dark:text-slate-200'
+                    }`}
+                  >
+                    {lang === 'it-IT'
+                      ? 'Ho già un account'
+                      : lang === 'en-US'
+                        ? 'Already have account'
+                        : 'Já tenho conta'}
+                  </button>
+                </div>
+
                 <label className="guto-card rounded-[18px] px-3.5 py-2 flex items-center gap-2.5">
                   <User className="w-4 h-4 text-cyan-500 shrink-0" />
                   <span className="h-6 w-px bg-slate-200 dark:bg-slate-700" />
@@ -782,7 +879,7 @@ export default function ActivationFlow({
                       {copy.emailLabel}
                     </span>
                     <input
-                      type="text"
+                      type="email"
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
                       placeholder={copy.emailPlaceholder}
@@ -796,13 +893,27 @@ export default function ActivationFlow({
                   <span className="h-6 w-px bg-slate-200 dark:bg-slate-700" />
                   <span className="flex-1 min-w-0">
                     <span className="block text-[9.5px] font-extrabold uppercase tracking-[0.14em] text-slate-500">
-                      {copy.passwordLabel}
+                      {authMode === 'activate'
+                        ? lang === 'it-IT'
+                          ? 'CREA PASSWORD (MIN. 8)'
+                          : lang === 'en-US'
+                            ? 'CREATE PASSWORD (MIN. 8)'
+                            : 'CRIAR SENHA (MÍN. 8)'
+                        : copy.passwordLabel}
                     </span>
                     <input
                       type={showPassword ? 'text' : 'password'}
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
-                      placeholder={copy.passwordPlaceholder}
+                      placeholder={
+                        authMode === 'activate'
+                          ? lang === 'it-IT'
+                            ? 'Scegli una password personale'
+                            : lang === 'en-US'
+                              ? 'Choose your personal password'
+                              : 'Crie sua senha pessoal'
+                          : copy.passwordPlaceholder
+                      }
                       className="w-full bg-transparent text-xs font-semibold text-[#0D2235] dark:text-white focus:outline-none mt-0.5"
                     />
                   </span>
@@ -816,22 +927,24 @@ export default function ActivationFlow({
                   </button>
                 </label>
 
-                <label className="guto-card rounded-[18px] px-3.5 py-2 flex items-center gap-2.5">
-                  <KeyRound className="w-4 h-4 text-cyan-500 shrink-0" />
-                  <span className="h-5 w-px bg-slate-200 dark:bg-slate-700" />
-                  <span className="flex-1 min-w-0">
-                    <span className="block text-[9.5px] font-extrabold uppercase tracking-[0.14em] text-slate-500">
-                      {copy.inviteLabel}
+                {authMode === 'activate' && (
+                  <label className="guto-card rounded-[18px] px-3.5 py-2 flex items-center gap-2.5">
+                    <KeyRound className="w-4 h-4 text-cyan-500 shrink-0" />
+                    <span className="h-5 w-px bg-slate-200 dark:bg-slate-700" />
+                    <span className="flex-1 min-w-0">
+                      <span className="block text-[9.5px] font-extrabold uppercase tracking-[0.14em] text-slate-500">
+                        {copy.inviteLabel}
+                      </span>
+                      <input
+                        type="text"
+                        value={inviteCode}
+                        onChange={(e) => setInviteCode(e.target.value.toUpperCase())}
+                        placeholder="MIL-1234 / GUTO-BETA"
+                        className="w-full bg-transparent font-mono text-xs font-bold text-cyan-700 dark:text-cyan-300 focus:outline-none mt-0.5"
+                      />
                     </span>
-                    <input
-                      type="text"
-                      value={inviteCode}
-                      onChange={(e) => setInviteCode(e.target.value.toUpperCase())}
-                      placeholder={copy.invitePlaceholder}
-                      className="w-full bg-transparent font-mono text-xs font-bold text-cyan-700 dark:text-cyan-300 focus:outline-none mt-0.5"
-                    />
-                  </span>
-                </label>
+                  </label>
+                )}
               </div>
 
               {loginError && (

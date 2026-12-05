@@ -10,6 +10,7 @@ import {
   createStudioOrganization,
   createStudioStudent,
   getStudioDirectory,
+  resolveCoachRecordForSession,
 } from '@/lib/guto-studio';
 import type { AppLanguage, StudioDirectoryState } from '@/lib/guto-types';
 
@@ -23,6 +24,17 @@ function scopeDirectoryForSession(
     return directory;
   }
   const orgId = session.orgId;
+  if (session.role === 'coach') {
+    const ownCoach = resolveCoachRecordForSession(directory, session);
+    return {
+      ...directory,
+      organizations: directory.organizations.filter((o) => o.id === orgId),
+      coaches: ownCoach ? [ownCoach] : [],
+      students: ownCoach
+        ? directory.students.filter((s) => s.orgId === orgId && s.coachId === ownCoach.id)
+        : [],
+    };
+  }
   return {
     ...directory,
     organizations: directory.organizations.filter((o) => o.id === orgId),
@@ -115,7 +127,25 @@ export async function POST(req: NextRequest) {
         (session?.role === 'empresa' || session?.role === 'coach') && session.orgId
           ? session.orgId
           : requestedOrgId;
-      const coachId = typeof body.coachId === 'string' ? body.coachId : '';
+      let coachId = typeof body.coachId === 'string' ? body.coachId : '';
+      if (session?.role === 'coach') {
+        const currentDir = await getStudioDirectory();
+        const ownCoach = resolveCoachRecordForSession(currentDir, session);
+        if (!ownCoach) {
+          return NextResponse.json(
+            { ok: false, error: 'Conta de Coach não vinculada a um Coach ativo nesta empresa.' },
+            { status: 403 },
+          );
+        }
+        if (coachId && coachId !== ownCoach.id) {
+          return NextResponse.json(
+            { ok: false, error: 'Isolamento de Coach: você só pode criar alunos vinculados a você.' },
+            { status: 403 },
+          );
+        }
+        coachId = ownCoach.id;
+      }
+
       const name = typeof body.name === 'string' ? body.name : '';
       const email = typeof body.email === 'string' ? body.email : '';
       const rawLang = typeof body.language === 'string' ? body.language : undefined;

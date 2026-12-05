@@ -1,7 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getGeminiServerClient } from '@/lib/gemini-server';
 import { createGeminiModelRunner, generateFirstContactGreeting } from '@/lib/guto-agent';
-import { SESSION_COOKIE_NAME, signSessionToken } from '@/lib/guto-auth';
+import {
+  authorizeStudentAccess,
+  isTrustedOrigin,
+  resolveRequestSession,
+} from '@/lib/guto-auth';
 import { completeActivationPacto, validateGutoStateSnapshot } from '@/lib/guto-engine';
 import {
   calculateNutritionTargetV2,
@@ -42,10 +46,23 @@ async function applyHighsInitialDietToState(state: GutoState): Promise<{
     ]),
   );
 
+  const routineNotes = [
+    ...getActiveOperationalFacts(state.operationalFacts, state.activeDate)
+      .filter((f) => f.factType === 'BEHAVIORAL_PREFERENCE' || f.factType === 'LOCATION')
+      .map((f) => f.summary),
+    ...(state.cognitiveMap?.learnings ?? [])
+      .filter((l) => l.status !== 'retracted' && (l.domain === 'nutrition' || l.domain === 'routine'))
+      .map((l) => l.statement),
+  ];
+
   const solved = await generateFullDayPlanWithHighs({
     target,
     restrictionsAndExclusions,
     language: state.settings.language,
+    mealPlanOptions: {
+      routineNotes,
+      preferredFoodHints: routineNotes,
+    },
   });
 
   if (!solved.ok || solved.slots.length === 0) {
@@ -78,31 +95,12 @@ async function applyHighsInitialDietToState(state: GutoState): Promise<{
   };
 }
 
-async function attachStudentSessionCookie(res: NextResponse, state: GutoState): Promise<void> {
-  const token = await signSessionToken({
-    userId: `sess-${state.access.userId}`,
-    email: state.activation.inviteEmail || `${state.access.userId}@guto.local`,
-    name: state.settings.userName || 'Parceiro',
-    role:
-      state.access.tenantId && state.access.tenantId !== 'org-guto-individual'
-        ? 'aluno'
-        : 'individual',
-    orgId: state.access.tenantId,
-    linkedUserId: state.access.userId,
-    exp: Date.now() + 7 * 24 * 60 * 60 * 1000,
-  });
-  res.cookies.set(SESSION_COOKIE_NAME, token, {
-    httpOnly: true,
-    sameSite: 'none',
-    secure: true,
-    partitioned: true,
-    path: '/',
-    maxAge: 7 * 24 * 60 * 60,
-  });
-}
-
 export async function POST(req: NextRequest) {
   try {
+    if (!isTrustedOrigin(req)) {
+      return NextResponse.json({ ok: false, error: 'Origem não autorizada.' }, { status: 403 });
+    }
+
     const body = (await req.json()) as { state?: unknown };
     const validated = validateGutoStateSnapshot(body.state);
     if (!validated) {
@@ -110,6 +108,12 @@ export async function POST(req: NextRequest) {
         { ok: false, error: 'Estado da Dupla inválido para gerar primeiro contato.' },
         { status: 400 },
       );
+    }
+
+    const session = await resolveRequestSession(req);
+    const access = authorizeStudentAccess(session, validated.access.userId);
+    if (!access.allowed) {
+      return NextResponse.json({ ok: false, error: access.reason }, { status: access.status });
     }
 
     // Anchor Duo birth to the canonical 04:00 operational day for the user's timezone
@@ -131,7 +135,7 @@ export async function POST(req: NextRequest) {
         fallbackState.access.userId,
         fallbackState,
       );
-      const res = NextResponse.json({
+      return NextResponse.json({
         ok: true,
         greeting: fallbackState.messages[0]?.content ?? '',
         usedGemini: false,
@@ -139,8 +143,6 @@ export async function POST(req: NextRequest) {
         highsInitialDietTotals: highsTotals,
         nextState: persisted,
       });
-      await attachStudentSessionCookie(res, persisted);
-      return res;
     }
 
     const runner = createGeminiModelRunner(ai);
@@ -154,7 +156,7 @@ export async function POST(req: NextRequest) {
       finalizedState,
     );
 
-    const res = NextResponse.json({
+    return NextResponse.json({
       ok: true,
       greeting: generated.reply,
       usedGemini: true,
@@ -165,8 +167,6 @@ export async function POST(req: NextRequest) {
       latencyMs: generated.latencyMs,
       nextState: persisted,
     });
-    await attachStudentSessionCookie(res, persisted);
-    return res;
   } catch (err) {
     return NextResponse.json(
       {

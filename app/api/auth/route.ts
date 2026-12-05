@@ -95,20 +95,14 @@ export async function POST(req: NextRequest) {
     }
 
     if (body.action === 'register') {
-      // Self-registration only creates individual/aluno accounts (never escalates to admin/empresa/coach)
-      const safeRole: LocalAuthRole = body.role === 'aluno' ? 'aluno' : 'individual';
-      const created = await registerLocalUser({
-        email,
-        password,
-        name: typeof body.name === 'string' ? body.name : email.split('@')[0] || 'Usuário',
-        role: safeRole,
-        orgId: safeRole === 'aluno' ? (body.orgId ?? null) : null,
-        linkedUserId: body.linkedUserId,
-      });
-
-      const res = NextResponse.json({ ok: true, user: created.user, token: created.token });
-      res.cookies.set(SESSION_COOKIE_NAME, created.token, buildSessionCookieOptions());
-      return res;
+      return NextResponse.json(
+        {
+          ok: false,
+          error:
+            'Cadastro direto desativado. Alunos devem ativar seu convite fornecido pelo Coach em "Ativar convite".',
+        },
+        { status: 403 },
+      );
     }
 
     const auth = await authenticateLocalUser(email, password);

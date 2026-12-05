@@ -4,9 +4,9 @@ import { createGeminiModelRunner, runProactiveCheck } from './guto-agent';
 import {
   getEpisodeAssimilationState,
   runCognitiveConsolidationWithGemini,
+  syncCognitiveEmbeddingsForState,
 } from './guto-cognitive-map';
 import { advanceStateToDate } from './guto-engine';
-import { embedTextsWithGemini } from './guto-memory';
 import { serverFileGutoRepository } from './guto-storage';
 import {
   evaluateRelationshipLifecycle,
@@ -346,37 +346,13 @@ export async function runServerProactiveSweep(options?: {
 
       // After consolidation in PostgreSQL, pre-populate pgvector embeddings for freshly consolidated learnings/relations
       if (usePostgresLease && ai && (cognitiveConsolidatedEpisodes > 0 || remSynthesized)) {
-        const activeLearnings = (check.nextState.cognitiveMap?.learnings ?? []).filter(
-          (l) => l.status !== 'retracted',
-        );
-        const activeRelations = (check.nextState.cognitiveMap?.relations ?? []).filter(
-          (r) => !r.validUntil,
-        );
-        if (activeLearnings.length > 0 || activeRelations.length > 0) {
-          const texts = [
-            ...activeLearnings.map((l) =>
-              `[${l.domain}] ${l.statement} ${l.contextCondition ?? ''}`.trim(),
-            ),
-            ...activeRelations.map((r) => `${r.subject} ${r.relation} ${r.object}`),
-          ];
-          const vectors = await embedTextsWithGemini(ai, texts).catch(() => []);
-          const learnMap = new Map<string, number[]>();
-          const relMap = new Map<string, number[]>();
-          for (let i = 0; i < activeLearnings.length; i += 1) {
-            const v = vectors[i];
-            if (v && v.length === 768) learnMap.set(activeLearnings[i].id, v);
-          }
-          for (let j = 0; j < activeRelations.length; j += 1) {
-            const v = vectors[activeLearnings.length + j];
-            if (v && v.length === 768) relMap.set(activeRelations[j].id, v);
-          }
-          const persistedEmb = await persistCognitiveEmbeddingsInPostgres({
-            userId,
-            learningEmbeddings: learnMap,
-            relationEmbeddings: relMap,
-          });
-          embeddingsBackfilled = persistedEmb.learningsUpdated + persistedEmb.relationsUpdated;
-        }
+        const persistedEmb = await syncCognitiveEmbeddingsForState({
+          ai,
+          userId,
+          state: check.nextState,
+          persistEmbeddings: persistCognitiveEmbeddingsInPostgres,
+        }).catch(() => ({ learningsUpdated: 0, relationsUpdated: 0 }));
+        embeddingsBackfilled = persistedEmb.learningsUpdated + persistedEmb.relationsUpdated;
       }
 
       if (check.contacted) {

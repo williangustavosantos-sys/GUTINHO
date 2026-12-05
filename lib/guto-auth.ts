@@ -279,6 +279,42 @@ export async function authenticateLocalUser(
   return { user: safeUser, token };
 }
 
+export function validateRealPassword(password: string): { ok: true } | { ok: false; error: string } {
+  const raw = typeof password === 'string' ? password : '';
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length < 8) {
+    return { ok: false, error: 'A senha precisa ter pelo menos 8 caracteres.' };
+  }
+  if (/^[•*·.]+$/.test(trimmed)) {
+    return { ok: false, error: 'Defina uma senha real (não utilize máscara de preenchimento).' };
+  }
+  return { ok: true };
+}
+
+export async function findLocalUserByEmail(
+  email: string,
+): Promise<Omit<LocalAuthUserRecord, 'passwordHash' | 'passwordSalt'> | null> {
+  const normalized = email.trim().toLowerCase();
+  if (!normalized) return null;
+  const users = await readAuthUsers();
+  const found = users.find((u) => u.email === normalized);
+  if (!found) return null;
+  const { passwordHash: _h, passwordSalt: _s, ...safeUser } = found;
+  return safeUser;
+}
+
+export async function deleteLocalUserByEmail(email: string): Promise<boolean> {
+  const normalized = email.trim().toLowerCase();
+  if (!normalized) return false;
+  return withAuthLock(async () => {
+    const users = await readAuthUsers();
+    const next = users.filter((u) => u.email !== normalized);
+    if (next.length === users.length) return false;
+    await persistAuthUsers(next);
+    return true;
+  });
+}
+
 export async function registerLocalUser(params: {
   email: string;
   password: string;
@@ -291,8 +327,9 @@ export async function registerLocalUser(params: {
   if (!email || !email.includes('@')) {
     throw new Error('Informe um e-mail válido.');
   }
-  if (!params.password || params.password.length < 8) {
-    throw new Error('A senha precisa ter pelo menos 8 caracteres.');
+  const passCheck = validateRealPassword(params.password);
+  if (!passCheck.ok) {
+    throw new Error(passCheck.error);
   }
 
   return withAuthLock(async () => {

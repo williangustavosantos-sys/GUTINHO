@@ -52,6 +52,36 @@ function renderSlotIcon(category: MealCategory) {
   }
 }
 
+function formatShortFoodLabel(rawName: string): string {
+  const cleaned = rawName
+    .replace(
+      /\b(cozido no vapor|cozido|cozida|grelhado|grelhada|assado|assada|naturais|natural|naturale|fresca|fresco|extravirgem|extravergine di oliva|alla griglia|al vapore|cotti|cotte|bollite|bollito|steamed|grilled|cooked|roasted|raw|extra-virgin)\b/gi,
+      '',
+    )
+    .replace(/\s+/g, ' ')
+    .trim();
+  const words = (cleaned || rawName).split(' ').filter(Boolean);
+  if (words.length <= 2) return words.join(' ');
+  // Keep 3 words when the second word is a short preposition ("Peito de frango", "Petto di pollo", "Fiocchi di avena")
+  if (words[1].length <= 2) return words.slice(0, 3).join(' ');
+  return words.slice(0, 2).join(' ');
+}
+
+function buildSlotPreviewSummary(items: ReadonlyArray<{ name: string }>): string {
+  const uniqueLabels: string[] = [];
+  const seen = new Set<string>();
+  for (const item of items) {
+    const label = formatShortFoodLabel(item.name);
+    const key = label.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      uniqueLabels.push(label);
+    }
+    if (uniqueLabels.length >= 3) break;
+  }
+  return uniqueLabels.join(' · ');
+}
+
 export default function DietView({
   state,
   onAddMeal,
@@ -296,10 +326,7 @@ export default function DietView({
           {state.dietPlan.slots.map((slot) => {
             const plannedKcal = slot.items.reduce((acc, i) => acc + i.calories, 0);
             const loggedItems = todayMeals.filter((m) => m.category === slot.category);
-            const previewSummary = slot.items
-              .map((i) => i.name.split(' ')[0])
-              .slice(0, 3)
-              .join(', ');
+            const previewSummary = buildSlotPreviewSummary(slot.items);
 
             return (
               <button

@@ -1004,6 +1004,71 @@ export async function buildSemanticCognitiveContext(params: {
 }
 
 /**
+ * Gera e persiste embeddings vetoriais (768 dims) para aprendizados e relações ativos
+ * imediatamente após a consolidação cognitiva ou revisão REM, garantindo que o pgvector
+ * já possua vetores prontos antes mesmo do próximo turno de conversa.
+ */
+export async function syncCognitiveEmbeddingsForState(params: {
+  ai: GoogleGenAI | null | undefined;
+  userId: string;
+  state: GutoState;
+  persistEmbeddings: (payload: {
+    userId: string;
+    learningEmbeddings?: ReadonlyMap<string, number[]>;
+    relationEmbeddings?: ReadonlyMap<string, number[]>;
+  }) => Promise<{ learningsUpdated: number; relationsUpdated: number }>;
+}): Promise<{ learningsUpdated: number; relationsUpdated: number }> {
+  if (!params.ai || !params.userId) {
+    return { learningsUpdated: 0, relationsUpdated: 0 };
+  }
+  const activeLearnings = (params.state.cognitiveMap?.learnings ?? []).filter(
+    (l) => l.status !== 'retracted',
+  );
+  const activeRelations = (params.state.cognitiveMap?.relations ?? []).filter(
+    (r) => !r.validUntil,
+  );
+  if (activeLearnings.length === 0 && activeRelations.length === 0) {
+    return { learningsUpdated: 0, relationsUpdated: 0 };
+  }
+
+  const texts = [
+    ...activeLearnings.map((l) =>
+      `[${l.domain}] ${l.statement} ${l.contextCondition ?? ''}`.trim(),
+    ),
+    ...activeRelations.map((r) => `${r.subject} ${r.relation} ${r.object}`),
+  ];
+
+  const vectors = await embedTextsWithGemini(params.ai, texts);
+  const learningEmbeddings = new Map<string, number[]>();
+  const relationEmbeddings = new Map<string, number[]>();
+
+  for (let i = 0; i < activeLearnings.length; i += 1) {
+    const vec = vectors[i];
+    if (vec && vec.length === 768) {
+      learningEmbeddings.set(activeLearnings[i].id, vec);
+    }
+  }
+
+  const relOffset = activeLearnings.length;
+  for (let j = 0; j < activeRelations.length; j += 1) {
+    const vec = vectors[relOffset + j];
+    if (vec && vec.length === 768) {
+      relationEmbeddings.set(activeRelations[j].id, vec);
+    }
+  }
+
+  if (learningEmbeddings.size === 0 && relationEmbeddings.size === 0) {
+    return { learningsUpdated: 0, relationsUpdated: 0 };
+  }
+
+  return params.persistEmbeddings({
+    userId: params.userId,
+    learningEmbeddings,
+    relationEmbeddings,
+  });
+}
+
+/**
  * Ferramenta de drill-down sob demanda (`query_cognitive_map`):
  * Consulta qualquer nível ou inspeciona evidências brutas (inclusive episódios antigos > 120).
  */

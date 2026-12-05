@@ -102,6 +102,18 @@ export default function StudioPortal() {
         return;
       }
       setDirectory(data.directory);
+      if (
+        data.directory.organizations.length > 0 &&
+        !data.directory.organizations.some((o) => o.id === selectedOrgId)
+      ) {
+        setSelectedOrgId(data.directory.organizations[0].id);
+      }
+      if (
+        data.directory.coaches.length > 0 &&
+        !data.directory.coaches.some((c) => c.id === studentCoachId)
+      ) {
+        setStudentCoachId(data.directory.coaches[0].id);
+      }
       const nextStudentId =
         selectUserId ||
         selectedStudentId ||
@@ -209,6 +221,20 @@ export default function StudioPortal() {
           return;
         }
         setDirectory(data.directory);
+        if (data.directory.organizations.length > 0) {
+          setSelectedOrgId((prev) =>
+            data.directory!.organizations.some((o) => o.id === prev)
+              ? prev
+              : data.directory!.organizations[0].id,
+          );
+        }
+        if (data.directory.coaches.length > 0) {
+          setStudentCoachId((prev) =>
+            data.directory!.coaches.some((c) => c.id === prev)
+              ? prev
+              : data.directory!.coaches[0].id,
+          );
+        }
         const firstStudentId = data.directory.students[0]?.userId ?? '';
         if (firstStudentId) {
           setSelectedStudentId(firstStudentId);
@@ -1025,25 +1051,88 @@ export default function StudioPortal() {
         {/* ============================================================== */}
         {roleTab === 'coach' && directory && (
           <div className="grid lg:grid-cols-3 gap-4">
-            {/* Student List */}
+            {/* Student List + Direct Coach Invite Creation */}
             <aside className="guto-chamber rounded-[24px] p-4 space-y-3">
               <div className="flex items-center justify-between">
                 <h2 className="font-display text-xs font-extrabold uppercase tracking-wider text-cyan-800 dark:text-cyan-300">
                   Alunos ({directory.students.length})
                 </h2>
-                <button
-                  type="button"
-                  onClick={() => setRoleTab('empresa')}
-                  className="text-[11px] font-bold text-cyan-700 dark:text-cyan-300 underline cursor-pointer"
-                >
-                  + Convidar
-                </button>
+                {authSession?.role !== 'coach' && (
+                  <button
+                    type="button"
+                    onClick={() => setRoleTab('empresa')}
+                    className="text-[11px] font-bold text-cyan-700 dark:text-cyan-300 underline cursor-pointer"
+                  >
+                    + Gerenciar Empresa
+                  </button>
+                )}
               </div>
+
+              {lastCreatedInvite && (
+                <div className="guto-cyan-outline rounded-[16px] p-3 bg-white/95 dark:bg-slate-900/90 space-y-1.5">
+                  <p className="text-[11px] font-bold text-slate-600 dark:text-slate-300">
+                    Convite de <strong>{lastCreatedInvite.name}</strong>:
+                  </p>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono text-sm font-extrabold text-cyan-700 dark:text-cyan-300">
+                      {lastCreatedInvite.code}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void navigator.clipboard?.writeText(lastCreatedInvite.code)}
+                      className="guto-cyan-cta rounded-full px-2.5 py-1 text-[10px] font-extrabold inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <Copy className="w-3 h-3" />
+                      Copiar
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              <form onSubmit={handleCreateStudent} className="guto-card rounded-[16px] p-3 space-y-2">
+                <p className="text-[10px] font-extrabold uppercase tracking-wider text-cyan-800 dark:text-cyan-300">
+                  Criar acesso de aluno (Convite único)
+                </p>
+                <input
+                  type="text"
+                  required
+                  value={studentName}
+                  onChange={(e) => setStudentName(e.target.value)}
+                  placeholder="Nome do aluno"
+                  className="w-full rounded-xl bg-white dark:bg-slate-900 border border-cyan-200 dark:border-slate-700 px-2.5 py-1.5 text-xs"
+                />
+                <input
+                  type="email"
+                  required
+                  value={studentEmail}
+                  onChange={(e) => setStudentEmail(e.target.value)}
+                  placeholder="E-mail do aluno"
+                  className="w-full rounded-xl bg-white dark:bg-slate-900 border border-cyan-200 dark:border-slate-700 px-2.5 py-1.5 text-xs"
+                />
+                <div className="grid grid-cols-2 gap-1.5">
+                  <select
+                    value={studentLanguage}
+                    onChange={(e) => setStudentLanguage(e.target.value as AppLanguage)}
+                    className="rounded-xl bg-white dark:bg-slate-900 border border-cyan-200 dark:border-slate-700 px-2 py-1.5 text-[11px]"
+                  >
+                    <option value="pt-BR">Português (BR)</option>
+                    <option value="it-IT">Italiano (IT)</option>
+                    <option value="en-US">English (US)</option>
+                  </select>
+                  <button
+                    type="submit"
+                    disabled={directory.coaches.length === 0}
+                    className="guto-cyan-cta rounded-full px-3 py-1.5 text-[11px] font-extrabold inline-flex items-center justify-center gap-1 cursor-pointer disabled:opacity-50"
+                  >
+                    <KeyRound className="w-3 h-3" />
+                    Gerar convite
+                  </button>
+                </div>
+              </form>
 
               {directory.students.length === 0 ? (
                 <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-                  Nenhum aluno cadastrado ainda. Vá na aba <strong>2. Empresa</strong> para gerar o
-                  primeiro código de convite real.
+                  Nenhum aluno vinculado ainda. Gere o primeiro código de convite acima.
                 </p>
               ) : (
                 <div className="space-y-2">

@@ -8,6 +8,7 @@ import {
   acknowledgeCoachAlert,
   getCoachStudentView,
   getStudioDirectory,
+  resolveCoachRecordForSession,
   updateStudentOfficialWeeklyPlanByCoach,
 } from '@/lib/guto-studio';
 import type { WeeklyPlanDay } from '@/lib/guto-types';
@@ -22,8 +23,14 @@ async function assertStudentOrgAccess(
   session: Awaited<ReturnType<typeof resolveRequestSession>>,
   studentUserId: string,
 ): Promise<{ ok: true } | { ok: false; status: number; reason: string }> {
-  if (!session || session.role === 'admin' || !session.orgId) {
+  if (!session) {
+    return { ok: false, status: 401, reason: 'Autenticação obrigatória.' };
+  }
+  if (session.role === 'admin') {
     return { ok: true };
+  }
+  if (!session.orgId) {
+    return { ok: false, status: 403, reason: 'Sessão sem organização vinculada.' };
   }
   const directory = await getStudioDirectory();
   const student = directory.students.find((s) => s.userId === studentUserId);
@@ -36,6 +43,16 @@ async function assertStudentOrgAccess(
       status: 403,
       reason: 'Isolamento multi-empresa: este aluno pertence a outra organização.',
     };
+  }
+  if (session.role === 'coach') {
+    const ownCoach = resolveCoachRecordForSession(directory, session);
+    if (!ownCoach || student.coachId !== ownCoach.id) {
+      return {
+        ok: false,
+        status: 403,
+        reason: 'Isolamento de Coach: você só pode acessar alunos vinculados a você.',
+      };
+    }
   }
   return { ok: true };
 }

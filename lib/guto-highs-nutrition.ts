@@ -1190,118 +1190,507 @@ export async function rebalanceRemainingDayWithHighs(params: {
   };
 }
 
+export interface MealSlotScheduleSpec {
+  category: MealCategory;
+  label?: string;
+  targetTime?: string;
+  calorieShare?: number;
+}
+
+export interface AdaptiveMealPlanOptions {
+  mealsPerDay?: 3 | 4 | 5;
+  customSlots?: readonly MealSlotScheduleSpec[];
+  routineNotes?: readonly string[];
+  preferredFoodHints?: readonly string[];
+}
+
+const FOOD_FAMILY_BY_ID: Record<string, string> = {
+  greek_yogurt: 'yogurt',
+  soy_yogurt: 'yogurt',
+  eggs: 'eggs',
+  whey_isolate: 'whey',
+  chicken_breast: 'poultry',
+  tilapia: 'fish',
+  lean_beef: 'red_meat',
+  tofu: 'tofu',
+  rice: 'rice',
+  potato: 'potato',
+  sweet_potato: 'sweet_potato',
+  tapioca: 'tapioca',
+  oats: 'oats',
+  whole_bread: 'bread',
+  beans: 'legume',
+  lentils: 'legume',
+  chickpeas: 'legume',
+  banana: 'fruit_banana',
+  apple: 'fruit_apple',
+  broccoli: 'vegetable',
+  olive_oil: 'olive_oil',
+  almonds: 'nuts',
+};
+
+const SLOT_LABELS: Record<MealCategory, Record<AppLanguage, string>> = {
+  cafe: { 'pt-BR': 'Café da manhã', 'it-IT': 'Colazione', 'en-US': 'Breakfast' },
+  almoco: { 'pt-BR': 'Almoço', 'it-IT': 'Pranzo', 'en-US': 'Lunch' },
+  lanche: { 'pt-BR': 'Lanche da tarde', 'it-IT': 'Spuntino', 'en-US': 'Afternoon snack' },
+  jantar: { 'pt-BR': 'Jantar', 'it-IT': 'Cena', 'en-US': 'Dinner' },
+  pos_treino: { 'pt-BR': 'Pós-treino', 'it-IT': 'Post-workout', 'en-US': 'Post-workout' },
+};
+
+const DEFAULT_SLOT_TIMES: Record<MealCategory, string> = {
+  cafe: '08:00',
+  almoco: '12:30',
+  lanche: '16:30',
+  pos_treino: '18:30',
+  jantar: '20:00',
+};
+
+interface ResolvedMealSlotSpec {
+  category: MealCategory;
+  label: string;
+  targetTime: string;
+  calorieShare: number;
+}
+
 /**
- * Generates a full 4-slot Official Diet Plan mathematically optimized by HiGHS LP.
+ * Infers an adaptive meal schedule (count, times, and calorie shares) from user preferences,
+ * explicit custom slots, or routine cues — never imposing a single universal rigid distribution.
+ */
+export function resolveAdaptiveMealSchedule(params: {
+  language: AppLanguage;
+  options?: AdaptiveMealPlanOptions;
+}): ResolvedMealSlotSpec[] {
+  const lang = params.language;
+  const opts = params.options;
+  const notesJoined = normalizeText((opts?.routineNotes ?? []).join(' | '));
+
+  if (opts?.customSlots && opts.customSlots.length > 0) {
+    const raw = opts.customSlots.map((slot) => ({
+      category: slot.category,
+      label: slot.label?.trim() || SLOT_LABELS[slot.category][lang],
+      targetTime: slot.targetTime?.trim() || DEFAULT_SLOT_TIMES[slot.category],
+      calorieShare:
+        typeof slot.calorieShare === 'number' && slot.calorieShare > 0
+          ? slot.calorieShare
+          : slot.category === 'almoco'
+            ? 0.34
+            : slot.category === 'jantar'
+              ? 0.28
+              : slot.category === 'cafe'
+                ? 0.22
+                : 0.16,
+    }));
+    const sum = raw.reduce((acc, s) => acc + s.calorieShare, 0) || 1;
+    return raw.map((s) => ({ ...s, calorieShare: s.calorieShare / sum }));
+  }
+
+  const skipsBreakfast =
+    /\b(jejum|intermitente|sem cafe|pulo o cafe|nao tomo cafe|salto la colazione|senza colazione|skip breakfast|intermittent fasting)\b/.test(
+      notesJoined,
+    );
+  const explicit3Meals = /\b(3 refeicoes|tres refeicoes|3 pasti|tre pasti|3 meals|three meals)\b/.test(
+    notesJoined,
+  );
+  const explicit5Meals = /\b(5 refeicoes|cinco refeicoes|5 pasti|cinque pasti|5 meals|five meals|pos treino|post workout)\b/.test(
+    notesJoined,
+  );
+  const mealsPerDay: 3 | 4 | 5 =
+    opts?.mealsPerDay ?? (explicit5Meals ? 5 : explicit3Meals || skipsBreakfast ? 3 : 4);
+
+  let base: Array<{ category: MealCategory; targetTime: string; calorieShare: number }>;
+
+  if (mealsPerDay === 3 && skipsBreakfast) {
+    base = [
+      { category: 'almoco', targetTime: '12:30', calorieShare: 0.42 },
+      { category: 'lanche', targetTime: '16:30', calorieShare: 0.2 },
+      { category: 'jantar', targetTime: '20:00', calorieShare: 0.38 },
+    ];
+  } else if (mealsPerDay === 3) {
+    base = [
+      { category: 'cafe', targetTime: '08:00', calorieShare: 0.24 },
+      { category: 'almoco', targetTime: '13:00', calorieShare: 0.42 },
+      { category: 'jantar', targetTime: '20:00', calorieShare: 0.34 },
+    ];
+  } else if (mealsPerDay === 5) {
+    base = [
+      { category: 'cafe', targetTime: '07:30', calorieShare: 0.19 },
+      { category: 'almoco', targetTime: '12:30', calorieShare: 0.3 },
+      { category: 'lanche', targetTime: '16:00', calorieShare: 0.14 },
+      { category: 'pos_treino', targetTime: '18:30', calorieShare: 0.13 },
+      { category: 'jantar', targetTime: '20:30', calorieShare: 0.24 },
+    ];
+  } else {
+    base = [
+      { category: 'cafe', targetTime: '08:00', calorieShare: 0.22 },
+      { category: 'almoco', targetTime: '12:30', calorieShare: 0.34 },
+      { category: 'lanche', targetTime: '16:30', calorieShare: 0.16 },
+      { category: 'jantar', targetTime: '20:00', calorieShare: 0.28 },
+    ];
+  }
+
+  // Adaptive share adjustments from routine cues
+  const lightBreakfast = /\b(cafe leve|cafe pequeno|colazione leggera|light breakfast)\b/.test(notesJoined);
+  const heartyBreakfast = /\b(cafe reforcado|cafe grande|colazione abbondante|big breakfast)\b/.test(notesJoined);
+  const lightDinner = /\b(jantar leve|jantar pequeno|cena leggera|light dinner)\b/.test(notesJoined);
+  const heartyLunch = /\b(almoco reforcado|almoco principal|pranzo abbondante|big lunch)\b/.test(notesJoined);
+
+  const adjusted = base.map((slot) => {
+    let share = slot.calorieShare;
+    if (slot.category === 'cafe' && lightBreakfast) share *= 0.78;
+    if (slot.category === 'cafe' && heartyBreakfast) share *= 1.22;
+    if (slot.category === 'jantar' && lightDinner) share *= 0.8;
+    if (slot.category === 'almoco' && heartyLunch) share *= 1.15;
+    return {
+      category: slot.category,
+      label: SLOT_LABELS[slot.category][lang],
+      targetTime: slot.targetTime,
+      calorieShare: share,
+    };
+  });
+
+  const totalShare = adjusted.reduce((acc, s) => acc + s.calorieShare, 0) || 1;
+  return adjusted.map((s) => ({ ...s, calorieShare: s.calorieShare / totalShare }));
+}
+
+function buildCuratedSlotFoods(params: {
+  category: MealCategory;
+  eligible: readonly UnifiedFoodItem[];
+  preferredFoodHints?: readonly string[];
+  usedPrimaryProteins: Set<string>;
+  usedPrimaryCarbs: Set<string>;
+}): UnifiedFoodItem[] {
+  const { category, eligible, usedPrimaryProteins, usedPrimaryCarbs } = params;
+  const prefNorm = normalizeText((params.preferredFoodHints ?? []).join(' | '));
+  const isPreferred = (food: UnifiedFoodItem) => {
+    if (!prefNorm) return false;
+    return [food.id.replace(/_/g, ' '), ...food.aliases, ...Object.values(food.namesByLanguage)]
+      .map((t) => normalizeText(t))
+      .some((tok) => tok.length >= 4 && prefNorm.includes(tok));
+  };
+
+  const slotEligible = eligible.filter((f) => f.mealAffinity.includes(category));
+  const pool = slotEligible.length >= 3 ? slotEligible : [...eligible];
+
+  const rankByPreferenceAndVariety = (
+    items: UnifiedFoodItem[],
+    priorityIds: readonly string[],
+    avoidIds?: Set<string>,
+  ): UnifiedFoodItem[] => {
+    return [...items].sort((a, b) => {
+      const aPref = isPreferred(a) ? 1 : 0;
+      const bPref = isPreferred(b) ? 1 : 0;
+      if (aPref !== bPref) return bPref - aPref;
+      const aUsed = avoidIds?.has(a.id) ? 1 : 0;
+      const bUsed = avoidIds?.has(b.id) ? 1 : 0;
+      if (aUsed !== bUsed) return aUsed - bUsed;
+      const aIdx = priorityIds.indexOf(a.id);
+      const bIdx = priorityIds.indexOf(b.id);
+      const aRank = aIdx === -1 ? 99 : aIdx;
+      const bRank = bIdx === -1 ? 99 : bIdx;
+      return aRank - bRank;
+    });
+  };
+
+  const selected: UnifiedFoodItem[] = [];
+  const usedFamilies = new Set<string>();
+  const addFood = (item: UnifiedFoodItem | undefined) => {
+    if (!item) return;
+    const fam = FOOD_FAMILY_BY_ID[item.id] ?? item.id;
+    if (usedFamilies.has(fam)) return;
+    if (selected.some((s) => s.id === item.id)) return;
+    usedFamilies.add(fam);
+    selected.push(item);
+  };
+
+  const byRole = (role: UnifiedFoodItem['role']) => pool.filter((f) => f.role === role);
+
+  if (category === 'cafe') {
+    const pro = rankByPreferenceAndVariety(
+      byRole('protein_primary'),
+      ['eggs', 'greek_yogurt', 'soy_yogurt', 'whey_isolate', 'tofu'],
+    );
+    const carbs = rankByPreferenceAndVariety(
+      byRole('carb_primary'),
+      ['oats', 'whole_bread', 'tapioca'],
+    );
+    const fruits = rankByPreferenceAndVariety(byRole('fruit'), ['banana', 'apple']);
+    const fats = rankByPreferenceAndVariety(byRole('fat'), ['almonds']);
+
+    // One dairy/egg protein + optionally a second distinct protein family only if needed for high protein
+    addFood(pro[0]);
+    if (pro[1] && (FOOD_FAMILY_BY_ID[pro[1].id] ?? pro[1].id) !== (FOOD_FAMILY_BY_ID[pro[0]?.id ?? ''] ?? '')) {
+      // Allow eggs + greek_yogurt, NEVER greek_yogurt + soy_yogurt (same family 'yogurt')
+      addFood(pro[1]);
+    }
+    addFood(carbs[0]);
+    addFood(fruits[0]);
+    addFood(fats[0]);
+  } else if (category === 'lanche' || category === 'pos_treino') {
+    const pro = rankByPreferenceAndVariety(
+      byRole('protein_primary'),
+      category === 'pos_treino'
+        ? ['whey_isolate', 'greek_yogurt', 'soy_yogurt', 'eggs', 'chicken_breast']
+        : ['greek_yogurt', 'soy_yogurt', 'whey_isolate', 'eggs'],
+      usedPrimaryProteins,
+    );
+    const carbs = rankByPreferenceAndVariety(
+      byRole('carb_primary'),
+      category === 'pos_treino' ? ['tapioca', 'oats', 'whole_bread', 'rice'] : ['whole_bread', 'oats', 'tapioca'],
+      usedPrimaryCarbs,
+    );
+    const fruits = rankByPreferenceAndVariety(
+      byRole('fruit'),
+      category === 'pos_treino' ? ['banana', 'apple'] : ['apple', 'banana'],
+    );
+    const fats = rankByPreferenceAndVariety(byRole('fat'), ['almonds']);
+
+    addFood(pro[0]);
+    addFood(carbs[0]);
+    addFood(fruits[0]);
+    if (category === 'lanche') addFood(fats[0]);
+  } else {
+    // almoco or jantar: balanced savory plate (1 protein, 1 starch, 1 legume, 1 vegetable, 1 healthy oil)
+    const proPriority =
+      category === 'almoco'
+        ? ['chicken_breast', 'lean_beef', 'tilapia', 'tofu', 'eggs']
+        : ['tilapia', 'chicken_breast', 'lean_beef', 'tofu', 'eggs'];
+    const carbPriority =
+      category === 'almoco'
+        ? ['rice', 'potato', 'sweet_potato']
+        : ['sweet_potato', 'potato', 'rice'];
+    const legPriority =
+      category === 'almoco' ? ['beans', 'lentils', 'chickpeas'] : ['lentils', 'chickpeas', 'beans'];
+
+    const pro = rankByPreferenceAndVariety(byRole('protein_primary'), proPriority, usedPrimaryProteins);
+    const carbs = rankByPreferenceAndVariety(byRole('carb_primary'), carbPriority, usedPrimaryCarbs);
+    const legumes = rankByPreferenceAndVariety(byRole('legume'), legPriority);
+    const vegs = rankByPreferenceAndVariety(byRole('vegetable'), ['broccoli']);
+    const fats = rankByPreferenceAndVariety(byRole('fat'), ['olive_oil', 'almonds']);
+
+    addFood(pro[0]);
+    addFood(carbs[0]);
+    addFood(legumes[0]);
+    addFood(vegs[0]);
+    addFood(fats[0]);
+  }
+
+  // Record chosen primary protein & carb so subsequent meals naturally vary
+  const primaryPro = selected.find((s) => s.role === 'protein_primary');
+  const primaryCarb = selected.find((s) => s.role === 'carb_primary');
+  if (primaryPro) usedPrimaryProteins.add(primaryPro.id);
+  if (primaryCarb) usedPrimaryCarbs.add(primaryCarb.id);
+
+  // Keep per-meal realistic bounds without starving high-calorie plans (>2600 kcal)
+  return selected.map((item) => {
+    const isMain = category === 'almoco' || category === 'jantar';
+    const scaleCap = isMain ? 1.0 : 0.85;
+    const slotMax = Math.max(
+      item.minGrams + 30,
+      Math.round((item.maxGrams * scaleCap) / 5) * 5,
+    );
+    const slotMin =
+      item.role === 'vegetable'
+        ? Math.min(slotMax, 60)
+        : 0;
+    const slotTypical = Math.min(
+      slotMax,
+      Math.max(slotMin, Math.round((item.typicalGrams * (isMain ? 0.9 : 0.8)) / 5) * 5),
+    );
+    return {
+      ...item,
+      minGrams: slotMin,
+      maxGrams: slotMax,
+      typicalGrams: slotTypical,
+    };
+  });
+}
+
+/**
+ * Generates an adaptive full-day Official Diet Plan mathematically optimized slot-by-slot by HiGHS LP.
+ * Respects user meal count, routine/preferences, realistic meal calorie shares, non-duplicate food families,
+ * and tight daily macro reconciliation.
  */
 export async function generateFullDayPlanWithHighs(params: {
   target: NutritionTargetEnvelope;
   restrictionsAndExclusions: readonly string[];
   language: AppLanguage;
+  mealPlanOptions?: AdaptiveMealPlanOptions;
 }): Promise<{
   ok: boolean;
   slots: PrescribedMealSlot[];
   totals: HighsSolveResult['totals'];
   durationMs: number;
 }> {
+  const t0 = Date.now();
   const eligible = filterUnifiedCatalogByFacts(
     UNIFIED_FOOD_CATALOG,
     params.restrictionsAndExclusions,
   );
-
-  // Pick one curated representative set across roles to keep meals realistic and appetizing
-  const preferredOrder = [
-    'eggs', 'oats', 'banana', 'greek_yogurt', 'soy_yogurt', 'whole_bread', 'tapioca',
-    'chicken_breast', 'tilapia', 'lean_beef', 'tofu', 'rice', 'potato', 'sweet_potato', 'beans', 'lentils',
-    'broccoli', 'olive_oil', 'almonds', 'whey_isolate', 'apple',
-  ];
-  const ordered = preferredOrder
-    .map((id) => eligible.find((f) => f.id === id))
-    .filter((f): f is UnifiedFoodItem => Boolean(f))
-    .slice(0, 12);
-
-  const solved = await solveNutritionWithHighs({
-    mode: 'INITIAL',
-    foods: ordered,
-    target: {
-      calories: params.target.calories,
-      proteinGrams: params.target.proteinGrams,
-      fatGrams: params.target.fatGrams,
-      carbsGrams: params.target.carbsGrams,
-      fiberGrams: { min: Math.max(15, params.target.fiberGrams.min - 4) },
-    },
-    roundingStepGrams: 5,
-  });
-
-  if (solved.status !== 'OPTIMAL' && solved.status !== 'FEASIBLE') {
-    return { ok: false, slots: [], totals: solved.totals, durationMs: solved.durationMs };
+  if (eligible.length === 0) {
+    return {
+      ok: false,
+      slots: [],
+      totals: { calories: 0, proteinGrams: 0, carbsGrams: 0, fatGrams: 0, fiberGrams: 0 },
+      durationMs: Date.now() - t0,
+    };
   }
 
-  const slotLabels: Record<MealCategory, Record<AppLanguage, string>> = {
-    cafe: { 'pt-BR': 'Café da manhã', 'it-IT': 'Colazione', 'en-US': 'Breakfast' },
-    almoco: { 'pt-BR': 'Almoço', 'it-IT': 'Pranzo', 'en-US': 'Lunch' },
-    lanche: { 'pt-BR': 'Lanche da tarde', 'it-IT': 'Spuntino', 'en-US': 'Afternoon snack' },
-    jantar: { 'pt-BR': 'Jantar', 'it-IT': 'Cena', 'en-US': 'Dinner' },
-    pos_treino: { 'pt-BR': 'Pós-treino', 'it-IT': 'Post-workout', 'en-US': 'Post-workout' },
-  };
+  const schedule = resolveAdaptiveMealSchedule({
+    language: params.language,
+    options: params.mealPlanOptions,
+  });
 
-  const buckets: Record<'cafe' | 'almoco' | 'lanche' | 'jantar', PrescribedMealSlot> = {
-    cafe: { category: 'cafe', label: slotLabels.cafe[params.language], targetTime: '08:00', items: [] },
-    almoco: { category: 'almoco', label: slotLabels.almoco[params.language], targetTime: '12:30', items: [] },
-    lanche: { category: 'lanche', label: slotLabels.lanche[params.language], targetTime: '16:30', items: [] },
-    jantar: { category: 'jantar', label: slotLabels.jantar[params.language], targetTime: '20:00', items: [] },
-  };
+  const usedPrimaryProteins = new Set<string>();
+  const usedPrimaryCarbs = new Set<string>();
+  const builtSlots: PrescribedMealSlot[] = [];
 
-  let toggleMain = false;
-  for (const { foodId, grams, item } of solved.foods) {
-    let targetSlot: 'cafe' | 'almoco' | 'lanche' | 'jantar' = 'almoco';
-    if (item.mealAffinity.includes('cafe') && !item.mealAffinity.includes('almoco')) {
-      targetSlot = buckets.cafe.items.length <= 2 ? 'cafe' : 'lanche';
-    } else if (item.mealAffinity.includes('almoco') && item.mealAffinity.includes('jantar')) {
-      // Split large staples across lunch & dinner if >= 180g, otherwise alternate
-      if (grams >= 180) {
-        const halfA = Math.round(grams / 2 / 5) * 5;
-        const halfB = grams - halfA;
-        for (const [slotKey, partG] of [
-          ['almoco', halfA],
-          ['jantar', halfB],
-        ] as const) {
-          if (partG > 0) {
-            buckets[slotKey].items.push({
-              id: `hi-${slotKey}-${foodId}`,
-              foodKey: foodId,
-              name: item.namesByLanguage[params.language] ?? item.namesByLanguage['pt-BR'],
-              grams: partG,
-              calories: Math.round((item.nutritionPer100g.calories * partG) / 100),
-              proteinGrams: Math.round((item.nutritionPer100g.proteinGrams * partG) / 100),
-              carbsGrams: Math.round((item.nutritionPer100g.carbsGrams * partG) / 100),
-              fatGrams: Math.round((item.nutritionPer100g.fatGrams * partG) / 100),
-            });
-          }
-        }
-        continue;
-      }
-      targetSlot = toggleMain ? 'jantar' : 'almoco';
-      toggleMain = !toggleMain;
-    } else if (item.mealAffinity.includes('lanche')) {
-      targetSlot = 'lanche';
+  let accCalories = 0;
+  let accProtein = 0;
+  let accCarbs = 0;
+  let accFat = 0;
+  let accFiber = 0;
+
+  let remainingShare = 1;
+
+  for (let idx = 0; idx < schedule.length; idx += 1) {
+    const spec = schedule[idx];
+    const isLastSlot = idx === schedule.length - 1;
+    const shareWithinRemaining = isLastSlot
+      ? 1
+      : Math.min(0.65, Math.max(0.12, spec.calorieShare / Math.max(0.05, remainingShare)));
+
+    const remCal = Math.max(180, params.target.calories.target - accCalories);
+    const remPro = Math.max(12, params.target.proteinGrams.target - accProtein);
+    const remCar = Math.max(15, params.target.carbsGrams.target - accCarbs);
+    const remFat = Math.max(4, params.target.fatGrams.target - accFat);
+
+    // Keep slot target anchored to its share while gently correcting drift from previous 5g rounding
+    const desiredCal = isLastSlot
+      ? Math.max(220, Math.round(remCal))
+      : Math.round(params.target.calories.target * spec.calorieShare * 0.7 + remCal * shareWithinRemaining * 0.3);
+    const desiredPro = isLastSlot
+      ? Math.max(14, Math.round(remPro))
+      : Math.round(params.target.proteinGrams.target * spec.calorieShare * 0.7 + remPro * shareWithinRemaining * 0.3);
+    const desiredCar = isLastSlot
+      ? Math.max(15, Math.round(remCar))
+      : Math.round(params.target.carbsGrams.target * spec.calorieShare * 0.7 + remCar * shareWithinRemaining * 0.3);
+    const desiredFat = isLastSlot
+      ? Math.max(4, Math.round(remFat))
+      : Math.round(params.target.fatGrams.target * spec.calorieShare * 0.7 + remFat * shareWithinRemaining * 0.3);
+
+    const slotFoods = buildCuratedSlotFoods({
+      category: spec.category,
+      eligible,
+      preferredFoodHints: params.mealPlanOptions?.preferredFoodHints,
+      usedPrimaryProteins,
+      usedPrimaryCarbs,
+    });
+
+    const slotTarget = {
+      calories: {
+        min: Math.max(140, Math.round(desiredCal * 0.92)),
+        target: desiredCal,
+        max: Math.round(desiredCal * 1.08),
+      },
+      proteinGrams: {
+        min: Math.max(8, Math.round(desiredPro * 0.84)),
+        target: desiredPro,
+        max: Math.round(desiredPro * 1.2),
+      },
+      carbsGrams: {
+        min: Math.max(8, Math.round(desiredCar * 0.8)),
+        target: desiredCar,
+        max: Math.round(desiredCar * 1.22),
+      },
+      fatGrams: {
+        min: Math.max(2, Math.round(desiredFat * 0.7)),
+        target: desiredFat,
+        max: Math.round(desiredFat * 1.3),
+      },
+      fiberGrams:
+        spec.category === 'almoco' || spec.category === 'jantar'
+          ? { min: Math.max(3, Math.round(params.target.fiberGrams.min * spec.calorieShare * 0.65)) }
+          : undefined,
+    };
+
+    let solvedSlot = await solveNutritionWithHighs({
+      mode: 'INITIAL',
+      foods: slotFoods.length > 0 ? slotFoods : eligible,
+      target: slotTarget,
+      roundingStepGrams: 5,
+    });
+
+    // If curated pool couldn't fit high-energy slot bounds, expand to all unique-family slot-compatible foods
+    if (solvedSlot.status !== 'OPTIMAL' && solvedSlot.status !== 'FEASIBLE') {
+      const seenFam = new Set<string>();
+      const expandedPool = eligible
+        .filter((f) => f.mealAffinity.includes(spec.category))
+        .filter((f) => {
+          const fam = FOOD_FAMILY_BY_ID[f.id] ?? f.id;
+          if (seenFam.has(fam)) return false;
+          seenFam.add(fam);
+          return true;
+        })
+        .map((f) => ({ ...f, minGrams: 0 }));
+
+      solvedSlot = await solveNutritionWithHighs({
+        mode: 'INITIAL',
+        foods: expandedPool.length > 0 ? expandedPool : eligible.map((f) => ({ ...f, minGrams: 0 })),
+        target: { ...slotTarget, fiberGrams: undefined },
+        roundingStepGrams: 5,
+      });
     }
 
-    buckets[targetSlot].items.push({
-      id: `hi-${targetSlot}-${foodId}`,
-      foodKey: foodId,
-      name: item.namesByLanguage[params.language] ?? item.namesByLanguage['pt-BR'],
-      grams,
-      calories: Math.round((item.nutritionPer100g.calories * grams) / 100),
-      proteinGrams: Math.round((item.nutritionPer100g.proteinGrams * grams) / 100),
-      carbsGrams: Math.round((item.nutritionPer100g.carbsGrams * grams) / 100),
-      fatGrams: Math.round((item.nutritionPer100g.fatGrams * grams) / 100),
-    });
+    if ((solvedSlot.status === 'OPTIMAL' || solvedSlot.status === 'FEASIBLE') && solvedSlot.foods.length > 0) {
+      const items = solvedSlot.foods.map(({ foodId, grams, item }) => ({
+        id: `hi-${spec.category}-${idx}-${foodId}`,
+        foodKey: foodId,
+        name: item.namesByLanguage[params.language] ?? item.namesByLanguage['pt-BR'],
+        grams,
+        calories: Math.round((item.nutritionPer100g.calories * grams) / 100),
+        proteinGrams: Math.round((item.nutritionPer100g.proteinGrams * grams) / 100),
+        carbsGrams: Math.round((item.nutritionPer100g.carbsGrams * grams) / 100),
+        fatGrams: Math.round((item.nutritionPer100g.fatGrams * grams) / 100),
+      }));
+
+      builtSlots.push({
+        category: spec.category,
+        label: spec.label,
+        targetTime: spec.targetTime,
+        items,
+      });
+
+      accCalories += solvedSlot.totals.calories;
+      accProtein += solvedSlot.totals.proteinGrams;
+      accCarbs += solvedSlot.totals.carbsGrams;
+      accFat += solvedSlot.totals.fatGrams;
+      accFiber += solvedSlot.totals.fiberGrams;
+    }
+
+    remainingShare = Math.max(0.05, remainingShare - spec.calorieShare);
+  }
+
+  const totalTotals = {
+    calories: accCalories,
+    proteinGrams: accProtein,
+    carbsGrams: accCarbs,
+    fatGrams: accFat,
+    fiberGrams: accFiber,
+  };
+
+  if (builtSlots.length === 0) {
+    return {
+      ok: false,
+      slots: [],
+      totals: totalTotals,
+      durationMs: Date.now() - t0,
+    };
   }
 
   return {
     ok: true,
-    slots: [buckets.cafe, buckets.almoco, buckets.lanche, buckets.jantar].filter((s) => s.items.length > 0),
-    totals: solved.totals,
-    durationMs: solved.durationMs,
+    slots: builtSlots,
+    totals: totalTotals,
+    durationMs: Date.now() - t0,
   };
 }

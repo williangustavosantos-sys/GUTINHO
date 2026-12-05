@@ -1,6 +1,10 @@
 import { cookies } from 'next/headers';
 import GutoApp from '@/components/guto/GutoApp';
-import { SESSION_COOKIE_NAME, verifySessionToken } from '@/lib/guto-auth';
+import {
+  authorizeStudentAccess,
+  SESSION_COOKIE_NAME,
+  verifySessionToken,
+} from '@/lib/guto-auth';
 import {
   createCleanOnboardingState,
   createInitialGutoState,
@@ -21,7 +25,11 @@ export default async function HomePage({ searchParams }: HomePageProps) {
   const requestedUserId =
     typeof params.userId === 'string' && params.userId.trim() ? params.userId.trim() : null;
 
-  if (requestedUserId) {
+  const cookieStore = await cookies();
+  const rawToken = cookieStore.get(SESSION_COOKIE_NAME)?.value;
+  const session = await verifySessionToken(rawToken);
+
+  if (requestedUserId && authorizeStudentAccess(session, requestedUserId).allowed) {
     const saved = await serverFileGutoRepository.load(requestedUserId);
     if (saved) {
       return <GutoApp initialState={saved} loadedFromServer autoStart={autoStart} />;
@@ -29,9 +37,6 @@ export default async function HomePage({ searchParams }: HomePageProps) {
   }
 
   if (!forceNew && !autoStart) {
-    const cookieStore = await cookies();
-    const rawToken = cookieStore.get(SESSION_COOKIE_NAME)?.value;
-    const session = await verifySessionToken(rawToken);
     if (
       session &&
       (session.role === 'aluno' || session.role === 'individual') &&

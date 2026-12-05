@@ -15,8 +15,14 @@ import {
   recoverInterruptedAssimilations,
   retractEpisodeAndCascade,
   runCognitiveConsolidationWithGemini,
+  syncCognitiveEmbeddingsForState,
 } from '@/lib/guto-cognitive-map';
+import { getResolvedEmbeddingModel } from '@/lib/guto-memory';
 import { serverFileGutoRepository } from '@/lib/guto-storage';
+import {
+  isCloudSqlConfigured,
+  persistCognitiveEmbeddingsInPostgres,
+} from '@/src/db/guto-pg-repository';
 
 export const runtime = 'nodejs';
 
@@ -158,10 +164,21 @@ export async function POST(req: NextRequest) {
         result.createdLearnings.length > 0 ||
         result.updatedLearnings.length > 0 ||
         result.retractedLearnings.length > 0 ||
+        result.upsertedRelations.length > 0 ||
         result.livingProfileUpdated);
     const saved = shouldSave
       ? await serverFileGutoRepository.save(userId, result.nextState)
       : state;
+
+    let embeddingsPersisted = { learningsUpdated: 0, relationsUpdated: 0 };
+    if (isCloudSqlConfigured() && (shouldSave || Boolean(body.force))) {
+      embeddingsPersisted = await syncCognitiveEmbeddingsForState({
+        ai,
+        userId,
+        state: saved,
+        persistEmbeddings: persistCognitiveEmbeddingsInPostgres,
+      });
+    }
 
     return NextResponse.json({
       ok: true,
@@ -175,6 +192,8 @@ export async function POST(req: NextRequest) {
       rejectedOperationsCount: result.rejectedOperationsCount,
       livingProfileUpdated: result.livingProfileUpdated,
       modelUsed: result.modelUsed,
+      embeddingModelUsed: getResolvedEmbeddingModel(),
+      embeddingsPersisted,
       reflectionNote: result.reflectionNote,
       createdLearnings: result.createdLearnings,
       updatedLearnings: result.updatedLearnings,

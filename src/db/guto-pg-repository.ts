@@ -725,6 +725,8 @@ export async function searchCognitivePostgresHybrid(params: {
       .limit(maxRows);
 
     // 3) Selective PostgreSQL pgvector HNSW cosine leg (when queryEmbedding is available)
+    // Never hard-filter pgvector by inferred domain hint so cross-domain paraphrases always match semantically;
+    // Khoj domain scope continues to apply as an RRF boost in Node.
     const vectorLearningPromise = hasValidQueryEmbedding
       ? (() => {
           const distanceExpr = cosineDistance(
@@ -732,18 +734,11 @@ export async function searchCognitivePostgresHybrid(params: {
             params.queryEmbedding!,
           );
           const similarityExpr = sql<number>`1 - (${distanceExpr})`;
-          const vecWhere = domainFilter
-            ? and(
-                eq(cognitiveLearnings.userId, params.userId),
-                ne(cognitiveLearnings.status, 'retracted'),
-                isNotNull(cognitiveLearnings.embedding),
-                inArray(cognitiveLearnings.domain, domainFilter),
-              )
-            : and(
-                eq(cognitiveLearnings.userId, params.userId),
-                ne(cognitiveLearnings.status, 'retracted'),
-                isNotNull(cognitiveLearnings.embedding),
-              );
+          const vecWhere = and(
+            eq(cognitiveLearnings.userId, params.userId),
+            ne(cognitiveLearnings.status, 'retracted'),
+            isNotNull(cognitiveLearnings.embedding),
+          );
           return db
             .select({
               id: cognitiveLearnings.id,

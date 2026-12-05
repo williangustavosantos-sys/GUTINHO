@@ -7,6 +7,12 @@ import {
   generateDeterministicId,
   getActiveMemories,
 } from './guto-engine';
+import {
+  findLocalUserByEmail,
+  registerLocalUser,
+  validateRealPassword,
+  type AuthSessionPayload,
+} from './guto-auth';
 import { redactSensitivePii } from './guto-cognitive-engines';
 import { buildWorkoutSessionForDate } from './guto-plans';
 import { createCleanOnboardingState, getLocalIsoDate } from './guto-seed';
@@ -275,6 +281,21 @@ export async function createStudioCoach(params: {
   });
 }
 
+export function resolveCoachRecordForSession(
+  dir: StudioDirectoryState,
+  session: AuthSessionPayload | null,
+): StudioCoach | null {
+  if (!session || session.role !== 'coach' || !session.orgId) return null;
+  const sessionEmail = session.email.trim().toLowerCase();
+  return (
+    dir.coaches.find(
+      (c) =>
+        c.orgId === session.orgId &&
+        (c.id === session.linkedUserId || c.email.trim().toLowerCase() === sessionEmail),
+    ) ?? null
+  );
+}
+
 export async function createStudioStudent(params: {
   organizationId: string;
   coachId: string;
@@ -285,7 +306,9 @@ export async function createStudioStudent(params: {
 }): Promise<{ student: StudioStudentRecord; initialState: GutoState }> {
   const name = params.name.trim();
   const email = params.email.trim().toLowerCase();
-  if (!name || !email) throw new Error('Nome e e-mail do aluno são obrigatórios.');
+  if (!name || !email || !email.includes('@')) {
+    throw new Error('Nome e e-mail válido do aluno são obrigatórios.');
+  }
 
   return withStudioLock(async () => {
     const dir = await readStudioDirectory();
@@ -293,6 +316,17 @@ export async function createStudioStudent(params: {
     if (!org) throw new Error('Empresa/estúdio não encontrado.');
     const coach = dir.coaches.find((c) => c.id === params.coachId && c.orgId === org.id);
     if (!coach) throw new Error('Coach não encontrado nesta empresa.');
+
+    const existingStudent = dir.students.find(
+      (s) => (s.email || '').trim().toLowerCase() === email,
+    );
+    if (existingStudent) {
+      throw new Error('Já existe um aluno ou convite cadastrado com este e-mail.');
+    }
+    const existingAuth = await findLocalUserByEmail(email);
+    if (existingAuth) {
+      throw new Error('Este e-mail já possui uma conta cadastrada no GUTO.');
+    }
 
     const existingCodes = new Set(dir.students.map((s) => s.inviteCode.toUpperCase()));
     const inviteCode = makeInviteCode(org.name, existingCodes);
@@ -337,25 +371,33 @@ export async function createStudioStudent(params: {
 export async function redeemInviteCode(params: {
   inviteCode: string;
   email: string;
+  password: string;
   language?: AppLanguage;
   activeDate?: string;
 }): Promise<
   | {
       ok: true;
       state: GutoState;
+      sessionToken: string;
       organizationName: string;
       coachName?: string;
       isStudio: boolean;
     }
-  | { ok: false; error: string }
+  | { ok: false; status: number; error: string }
 > {
   const code = params.inviteCode.trim().toUpperCase();
   const email = params.email.trim().toLowerCase();
+  const password = typeof params.password === 'string' ? params.password : '';
   const language: AppLanguage = params.language ?? 'pt-BR';
   const activeDate = params.activeDate ?? getLocalIsoDate();
 
-  if (!code || !email) {
-    return { ok: false, error: 'Informe e-mail e código de convite.' };
+  if (!code || !email || !email.includes('@')) {
+    return { ok: false, status: 400, error: 'Informe um e-mail válido e o código de convite.' };
+  }
+
+  const passCheck = validateRealPassword(password);
+  if (!passCheck.ok) {
+    return { ok: false, status: 400, error: passCheck.error };
   }
 
   return withStudioLock(async () => {
@@ -367,7 +409,19 @@ export async function redeemInviteCode(params: {
       'GUTO-INDIVIDUAL',
     ]);
 
-    // 1. Real Studio invite code lookup (never match shared individual pilot codes here!)
+    // Hard rule: NEVER allow recovering an already-registered account via invite code!
+    // Returning users MUST authenticate via POST /api/auth { action: 'login', email, password }.
+    const existingAuth = await findLocalUserByEmail(email);
+    if (existingAuth) {
+      return {
+        ok: false,
+        status: 409,
+        error:
+          'Já existe uma conta ativa para este e-mail. Use "Já tenho conta" e entre com seu e-mail e senha.',
+      };
+    }
+
+    // 1. Real Studio invite code lookup (strictly single-use first activation)
     const student = SHARED_INDIVIDUAL_CODES.has(code)
       ? undefined
       : dir.students.find(
@@ -378,14 +432,43 @@ export async function redeemInviteCode(params: {
       if (assignedEmail && assignedEmail !== email) {
         return {
           ok: false,
+          status: 403,
           error: 'Este código de convite pertence a outro e-mail cadastrado no Estúdio.',
         };
       }
+      if (student.activated) {
+        return {
+          ok: false,
+          status: 409,
+          error:
+            'Este código de convite já foi ativado. Use "Já tenho conta" com seu e-mail e senha para entrar.',
+        };
+      }
+
       const org = dir.organizations.find((o) => o.id === student.orgId);
       const coach = dir.coaches.find((c) => c.id === student.coachId);
 
+      // Register real scrypt password credential bound to this exact student.userId
+      let registered: Awaited<ReturnType<typeof registerLocalUser>>;
+      try {
+        registered = await registerLocalUser({
+          email,
+          password,
+          name: student.name || email.split('@')[0] || 'Parceiro',
+          role: 'aluno',
+          orgId: student.orgId,
+          linkedUserId: student.userId,
+        });
+      } catch (err) {
+        return {
+          ok: false,
+          status: 409,
+          error: err instanceof Error ? err.message : 'Conta já ativada para este e-mail.',
+        };
+      }
+
       student.activated = true;
-      student.activatedAt = student.activatedAt ?? new Date().toISOString();
+      student.activatedAt = new Date().toISOString();
       if (!assignedEmail) {
         student.email = email;
       }
@@ -426,44 +509,48 @@ export async function redeemInviteCode(params: {
       return {
         ok: true,
         state: persisted,
+        sessionToken: registered.token,
         organizationName: org?.name ?? 'Estúdio GUTO',
         coachName: coach?.name,
         isStudio: true,
       };
     }
 
-    // 2. Individual pilot invite code ("GUTO-BETA") -> creates isolated Duo per email under "GUTO Individual"
+    // 2. Individual pilot invite code ("GUTO-BETA") -> creates isolated NEW Duo under internal "GUTO Individual" + Coach
+    // NEVER recovers an existing Duo without password authentication!
     if (SHARED_INDIVIDUAL_CODES.has(code)) {
-      const existingInd = dir.students.find(
-        (s) =>
-          s.orgId === 'org-guto-individual' &&
-          (s.email || '').trim().toLowerCase() === email,
+      const existingAnyStudent = dir.students.find(
+        (s) => (s.email || '').trim().toLowerCase() === email,
       );
-
-      if (existingInd) {
-        const loaded = await serverFileGutoRepository.load(existingInd.userId);
-        if (loaded) {
-          const resumed: GutoState = {
-            ...loaded,
-            settings: { ...loaded.settings, language },
-            activation: {
-              ...loaded.activation,
-              inviteEmail: email,
-              inviteCode: code,
-              currentStep: loaded.activation.completed ? 6 : 3,
-            },
-          };
-          const persisted = await serverFileGutoRepository.save(existingInd.userId, resumed);
-          return {
-            ok: true,
-            state: persisted,
-            organizationName: 'GUTO Individual',
-            isStudio: false,
-          };
-        }
+      if (existingAnyStudent) {
+        return {
+          ok: false,
+          status: 409,
+          error:
+            'Já existe uma Dupla cadastrada para este e-mail. Use "Já tenho conta" com seu e-mail e senha (ou seu convite do Estúdio).',
+        };
       }
 
       const userId = makeCleanStudentUserId('ind', email.split('@')[0] || 'dupla');
+      let registered: Awaited<ReturnType<typeof registerLocalUser>>;
+      try {
+        registered = await registerLocalUser({
+          email,
+          password,
+          name: email.split('@')[0] || 'Parceiro',
+          role: 'individual',
+          orgId: 'org-guto-individual',
+          linkedUserId: userId,
+        });
+      } catch (err) {
+        return {
+          ok: false,
+          status: 409,
+          error: err instanceof Error ? err.message : 'Conta já cadastrada para este e-mail.',
+        };
+      }
+
+      const internalCoach = dir.coaches.find((c) => c.id === 'coach-guto-individual');
       const cleanState = createCleanOnboardingState({
         dateIso: activeDate,
         userId,
@@ -473,6 +560,10 @@ export async function redeemInviteCode(params: {
         inviteCode: code,
         tenantId: 'org-guto-individual',
         tenantName: 'GUTO Individual',
+        coach: {
+          id: internalCoach?.id ?? 'coach-guto-individual',
+          name: internalCoach?.name ?? 'Acompanhamento Individual GUTO',
+        },
       });
       cleanState.activation.currentStep = 3;
 
@@ -482,7 +573,7 @@ export async function redeemInviteCode(params: {
       dir.students.unshift({
         userId,
         orgId: 'org-guto-individual',
-        coachId: 'coach-guto-individual',
+        coachId: internalCoach?.id ?? 'coach-guto-individual',
         name: email.split('@')[0] || 'Parceiro',
         email,
         language,
@@ -496,14 +587,17 @@ export async function redeemInviteCode(params: {
       return {
         ok: true,
         state: persisted,
+        sessionToken: registered.token,
         organizationName: 'GUTO Individual',
+        coachName: internalCoach?.name ?? 'Acompanhamento Individual GUTO',
         isStudio: false,
       };
     }
 
     return {
       ok: false,
-      error: `Código de convite "${code}" não encontrado. Use um código gerado pelo estúdio ou GUTO-BETA.`,
+      status: 404,
+      error: `Código de convite "${code}" não encontrado. Solicite o convite ao seu Coach ou use GUTO-BETA.`,
     };
   });
 }

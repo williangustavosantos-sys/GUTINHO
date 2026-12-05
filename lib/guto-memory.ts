@@ -165,6 +165,22 @@ export function upsertOperationalFact(params: {
 // =========================================================================
 
 export const GEMINI_EMBEDDING_MODEL = 'gemini-embedding-2';
+const GEMINI_EMBEDDING_CANDIDATES = [
+  'gemini-embedding-2',
+  'gemini-embedding-2-preview',
+  'gemini-embedding-001',
+] as const;
+
+let resolvedEmbeddingModel: string | null = null;
+let lastEmbeddingError: string | null = null;
+
+export function getResolvedEmbeddingModel(): string {
+  return resolvedEmbeddingModel ?? GEMINI_EMBEDDING_MODEL;
+}
+
+export function getLastEmbeddingError(): string | null {
+  return lastEmbeddingError;
+}
 
 const embeddingCache = new Map<string, number[]>();
 const MAX_EMBEDDING_CACHE = 400;
@@ -183,9 +199,53 @@ export function cosineSimilarity(a: readonly number[], b: readonly number[]): nu
   return denom > 0 ? dot / denom : 0;
 }
 
+async function embedSingleTextWithFallback(
+  ai: GoogleGenAI,
+  text: string,
+): Promise<number[] | null> {
+  const candidates = resolvedEmbeddingModel
+    ? [
+        resolvedEmbeddingModel,
+        ...GEMINI_EMBEDDING_CANDIDATES.filter((m) => m !== resolvedEmbeddingModel),
+      ]
+    : [...GEMINI_EMBEDDING_CANDIDATES];
+
+  for (const model of candidates) {
+    try {
+      const response = await ai.models.embedContent({
+        model,
+        contents: text,
+        config: { outputDimensionality: 768 },
+      });
+      const vec = response.embeddings?.[0]?.values;
+      if (Array.isArray(vec) && vec.length === 768) {
+        resolvedEmbeddingModel = model;
+        lastEmbeddingError = null;
+        return vec;
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      lastEmbeddingError = `${model}: ${msg.slice(0, 180)}`;
+      const isModelNotFound =
+        /\b404\b|not found|not supported|unrecognized|invalid model/i.test(msg);
+      if (!isModelNotFound) {
+        console.warn('[GUTO embedding] embedContent failed:', lastEmbeddingError);
+        return null;
+      }
+    }
+  }
+
+  if (lastEmbeddingError) {
+    console.warn('[GUTO embedding] all candidate models failed:', lastEmbeddingError);
+  }
+  return null;
+}
+
 /**
- * Generates and caches normalized text embeddings via server-side `gemini-embedding-2`.
- * Fails gracefully (returns null) if offline or API key is absent, falling back to lexical matching.
+ * Generates and caches normalized 768-dim text embeddings via server-side Gemini embeddings
+ * (`gemini-embedding-2` with automatic fallback to `gemini-embedding-2-preview` / `gemini-embedding-001`).
+ * Embeds each text individually (bounded concurrency) so multimodal embedding models never merge
+ * multiple texts into a single vector.
  */
 export async function embedTextsWithGemini(
   ai: GoogleGenAI | null | undefined,
@@ -211,26 +271,36 @@ export async function embedTextsWithGemini(
 
   if (missingTexts.length === 0) return results;
 
-  try {
-    const response = await ai.models.embedContent({
-      model: GEMINI_EMBEDDING_MODEL,
-      contents: missingTexts,
-      config: { outputDimensionality: 768 },
-    });
-    const embeddings = response.embeddings ?? [];
-    for (let j = 0; j < missingIndices.length; j += 1) {
-      const vec = embeddings[j]?.values;
-      if (Array.isArray(vec) && vec.length > 0) {
-        results[missingIndices[j]] = vec;
-        if (embeddingCache.size >= MAX_EMBEDDING_CACHE) {
-          const oldest = embeddingCache.keys().next().value;
-          if (oldest) embeddingCache.delete(oldest);
-        }
-        embeddingCache.set(missingTexts[j], vec);
-      }
+  // Probe the first missing text serially so resolvedEmbeddingModel is cached before parallelizing
+  const firstVec = await embedSingleTextWithFallback(ai, missingTexts[0]);
+  if (firstVec) {
+    results[missingIndices[0]] = firstVec;
+    if (embeddingCache.size >= MAX_EMBEDDING_CACHE) {
+      const oldest = embeddingCache.keys().next().value;
+      if (oldest) embeddingCache.delete(oldest);
     }
-  } catch {
-    // Graceful degradation to lexical retrieval when embedding API is unavailable
+    embeddingCache.set(missingTexts[0], firstVec);
+  } else {
+    // If the first probe failed (offline / bad key), avoid hammering the API for the remaining items
+    return results;
+  }
+
+  const CONCURRENCY = 4;
+  for (let offset = 1; offset < missingTexts.length; offset += CONCURRENCY) {
+    const slice = missingTexts.slice(offset, offset + CONCURRENCY);
+    const vecs = await Promise.all(slice.map((t) => embedSingleTextWithFallback(ai, t)));
+    for (let k = 0; k < vecs.length; k += 1) {
+      const vec = vecs[k];
+      if (!vec) continue;
+      const idx = missingIndices[offset + k];
+      const key = missingTexts[offset + k];
+      results[idx] = vec;
+      if (embeddingCache.size >= MAX_EMBEDDING_CACHE) {
+        const oldest = embeddingCache.keys().next().value;
+        if (oldest) embeddingCache.delete(oldest);
+      }
+      embeddingCache.set(key, vec);
+    }
   }
 
   return results;
