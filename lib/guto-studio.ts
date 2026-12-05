@@ -7,6 +7,7 @@ import {
   generateDeterministicId,
   getActiveMemories,
 } from './guto-engine';
+import { redactSensitivePii } from './guto-cognitive-engines';
 import { buildWorkoutSessionForDate } from './guto-plans';
 import { createCleanOnboardingState, getLocalIsoDate } from './guto-seed';
 import { serverFileGutoRepository } from './guto-storage';
@@ -517,7 +518,14 @@ export async function getCoachStudentView(userId: string): Promise<CoachStudentS
     category: 'limitacao',
     includeNeedsFollowUp: true,
   }).map((m) => m.content);
-  const physicalLimitations = Array.from(new Set([...physicalFactSummaries, ...physicalMemorySummaries]));
+  const physicalLimitations = Array.from(
+    new Set([...physicalFactSummaries, ...physicalMemorySummaries].map((s) => redactSensitivePii(s))),
+  );
+  const safeCoachAlerts: CoachAdaptationAlert[] = state.coachAlerts.map((alert) => ({
+    ...alert,
+    summary: redactSensitivePii(alert.summary),
+    appliedChanges: alert.appliedChanges.map((change) => redactSensitivePii(change)),
+  }));
 
   const linkedCoachName =
     state.access.linkedProfessionals.find((p) => p.role === 'treinador')?.name ?? 'Coach';
@@ -543,12 +551,14 @@ export async function getCoachStudentView(userId: string): Promise<CoachStudentS
       streakDays: streak,
       validatedWorkoutsCount: state.validatedWorkoutDates.length,
       xpProtectionActive: state.xpProtection.active,
-      xpProtectionReason: state.xpProtection.reason,
+      xpProtectionReason: state.xpProtection.reason
+        ? redactSensitivePii(state.xpProtection.reason)
+        : undefined,
     },
     weeklyPlan: state.weeklyPlan,
     todayWorkout: state.workout,
     workoutHistory: state.workoutHistory,
-    coachAlerts: state.coachAlerts,
+    coachAlerts: safeCoachAlerts,
   };
 }
 

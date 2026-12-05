@@ -1,6 +1,11 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { validateGutoStateSnapshot } from './guto-engine';
+import {
+  listSqliteUserIds,
+  loadDuoFromSqlite,
+  saveDuoToSqliteTransactional,
+} from './guto-sqlite';
 import type {
   CognitiveEpisode,
   CognitiveLearning,
@@ -33,16 +38,16 @@ export interface LegacyMigrationReport {
 /**
  * Abstração de persistência autoritativa da Dupla (Server-Side Repository).
  *
- * Arquitetura isolada por Dupla (espelhando subcoleções do Firestore 1:1):
- *   .guto-data/duplas/<userId>/core.json       (estado operacional compacto + revisão)
- *   .guto-data/duplas/<userId>/episodes.json   (episódios cognitivos ilimitados)
- *   .guto-data/duplas/<userId>/learnings.json  (aprendizados cognitivos contextualizados)
- *   .guto-data/duplas/<userId>/relations.json  (grafo temporal de relações)
+ * Motor primário: SQLite relacional nativo (Node.js `node:sqlite`, WAL + transações ACID + FTS5/BM25)
+ * em `.guto-data/guto.sqlite` com tabelas normalizadas PostgreSQL-compatíveis:
+ *   - `duplas`, `cognitive_episodes`, `cognitive_learnings`, `cognitive_relations`, `cognitive_fts`
  *
- * - Lock independente por `userId` (Duplas simultâneas nunca bloqueiam nem sobrescrevem uma à outra).
- * - Gravação atômica via arquivo temporário + rename.
- * - Controle de revisão otimista (RevisionConflictError).
- * - Migração verificável e não-destrutiva do legado `.guto-data/dupla-store.json` (nunca apaga o legado).
+ * Espelho isolado por Dupla em `.guto-data/duplas/<userId>/`:
+ *   - `core.json`, `episodes.json`, `learnings.json`, `relations.json`
+ *
+ * - Lock independente por `userId` + transação SQL `BEGIN IMMEDIATE ... COMMIT`.
+ * - Controle de revisão otimista (`RevisionConflictError`).
+ * - Migração verificável e não-destrutiva do legado `.guto-data/dupla-store.json` e diretórios por Dupla.
  */
 export interface GutoRepository {
   load(userId: string): Promise<GutoState | null>;
@@ -60,7 +65,6 @@ const DATA_DIR = path.join(process.cwd(), '.guto-data');
 const DUPLAS_DIR = path.join(DATA_DIR, 'duplas');
 const LEGACY_STORE_FILE = path.join(DATA_DIR, 'dupla-store.json');
 
-// Lock independente por Dupla (userId) para gravações simultâneas sem perda nem contenção cruzada
 const duoLocks = new Map<string, Promise<void>>();
 
 function withDuoLock<T>(userId: string, fn: () => Promise<T>): Promise<T> {
@@ -117,7 +121,7 @@ async function readLegacyStoreMap(): Promise<Record<string, unknown> | null> {
   }
 }
 
-async function loadIsolatedDuo(key: string): Promise<GutoState | null> {
+async function loadIsolatedDuoMirror(key: string): Promise<GutoState | null> {
   const dir = getDuoDir(key);
   const core = await readJsonFileOrNull<GutoState>(path.join(dir, 'core.json'));
   if (!core) return null;
@@ -147,7 +151,7 @@ async function loadIsolatedDuo(key: string): Promise<GutoState | null> {
   return validateGutoStateSnapshot(hydrated);
 }
 
-async function writeIsolatedDuo(key: string, persisted: GutoState): Promise<void> {
+async function writeIsolatedDuoMirror(key: string, persisted: GutoState): Promise<void> {
   const dir = getDuoDir(key);
   await fs.mkdir(dir, { recursive: true });
 
@@ -167,7 +171,6 @@ async function writeIsolatedDuo(key: string, persisted: GutoState): Promise<void
       }
     : persisted;
 
-  // Write growing sub-histories first, then commit core snapshot atomically
   await Promise.all([
     atomicWriteJson(path.join(dir, 'episodes.json'), episodes),
     atomicWriteJson(path.join(dir, 'learnings.json'), learnings),
@@ -179,10 +182,16 @@ async function writeIsolatedDuo(key: string, persisted: GutoState): Promise<void
 export const serverFileGutoRepository: GutoRepository = {
   async load(userId: string): Promise<GutoState | null> {
     const key = sanitizeUserId(userId);
-    const isolated = await loadIsolatedDuo(key);
-    if (isolated) return isolated;
 
-    // Non-destructive read fallback to legacy single-file store if present
+    // 1. Primary authority: ACID relational SQLite store
+    const fromSql = await loadDuoFromSqlite(key);
+    if (fromSql) return fromSql;
+
+    // 2. Non-destructive fallback to per-Duo directory mirror
+    const fromMirror = await loadIsolatedDuoMirror(key);
+    if (fromMirror) return fromMirror;
+
+    // 3. Non-destructive fallback to legacy single-file store
     const legacy = await readLegacyStoreMap();
     if (!legacy || !(key in legacy)) return null;
     return validateGutoStateSnapshot(legacy[key]);
@@ -204,38 +213,36 @@ export const serverFileGutoRepository: GutoRepository = {
     }
 
     return withDuoLock(key, async () => {
-      let existing = await loadIsolatedDuo(key);
-      if (!existing) {
-        const legacy = await readLegacyStoreMap();
-        if (legacy && key in legacy) {
-          existing = validateGutoStateSnapshot(legacy[key]);
+      // Ensure pre-existing mirror/legacy revision is respected before first SQLite write
+      const existingSql = await loadDuoFromSqlite(key);
+      if (!existingSql) {
+        const preExisting =
+          (await loadIsolatedDuoMirror(key)) ??
+          (await readLegacyStoreMap().then((m) =>
+            m && key in m ? validateGutoStateSnapshot(m[key]) : null,
+          ));
+        if (
+          preExisting &&
+          typeof expectedRevision === 'number' &&
+          expectedRevision < preExisting.revision
+        ) {
+          throw new RevisionConflictError(expectedRevision, preExisting);
         }
       }
 
-      if (
-        existing &&
-        typeof expectedRevision === 'number' &&
-        expectedRevision < existing.revision
-      ) {
-        throw new RevisionConflictError(expectedRevision, existing);
+      const txResult = await saveDuoToSqliteTransactional(key, validated, expectedRevision);
+      if (!txResult.ok) {
+        throw new RevisionConflictError(expectedRevision ?? 0, txResult.serverState);
       }
 
-      const nextRevision = existing
-        ? Math.max(existing.revision + 1, validated.revision)
-        : Math.max(1, validated.revision);
-
-      const persisted: GutoState = {
-        ...validated,
-        revision: nextRevision,
-      };
-
-      await writeIsolatedDuo(key, persisted);
-      return persisted;
+      await writeIsolatedDuoMirror(key, txResult.state);
+      return txResult.state;
     });
   },
 
   async listAllUserIds(): Promise<string[]> {
-    const ids = new Set<string>();
+    const ids = new Set<string>(await listSqliteUserIds());
+
     try {
       const entries = await fs.readdir(DUPLAS_DIR, { withFileTypes: true });
       for (const entry of entries) {
@@ -275,7 +282,7 @@ export const serverFileGutoRepository: GutoRepository = {
 
     for (const [rawKey, rawVal] of Object.entries(legacy)) {
       const key = sanitizeUserId(rawKey);
-      const existing = await loadIsolatedDuo(key);
+      const existing = (await loadDuoFromSqlite(key)) ?? (await loadIsolatedDuoMirror(key));
       if (existing) {
         skippedUserIds.push(key);
         continue;
@@ -286,7 +293,10 @@ export const serverFileGutoRepository: GutoRepository = {
         continue;
       }
       await withDuoLock(key, async () => {
-        await writeIsolatedDuo(key, validated);
+        const res = await saveDuoToSqliteTransactional(key, validated);
+        if (res.ok) {
+          await writeIsolatedDuoMirror(key, res.state);
+        }
       });
       migratedUserIds.push(key);
     }

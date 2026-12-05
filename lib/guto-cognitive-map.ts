@@ -5,6 +5,14 @@ import {
   embedTextsWithGemini,
   getActiveOperationalFacts,
 } from './guto-memory';
+import {
+  buildBm25RankedIds,
+  canonicalizeEntity,
+  fuseReciprocalRank,
+  inferScopedDomainsHint,
+  traverseKnowledgeGraph1Hop,
+} from './guto-cognitive-engines';
+import type { SqliteFtsMatch } from './guto-sqlite';
 import type {
   CognitiveAssimilationState,
   CognitiveDomain,
@@ -619,6 +627,7 @@ export function buildCompactCognitiveContext(
   options?: {
     semanticLearningScores?: Map<string, number>;
     semanticRelationScores?: Map<string, number>;
+    ftsMatches?: readonly SqliteFtsMatch[];
   },
 ): CompactCognitiveContextSlice {
   const map = ensureCognitiveMap(state);
@@ -658,55 +667,126 @@ export function buildCompactCognitiveContext(
   }
 
   const queryTokens = normalizeTokens(userMessage);
+  const scopedDomains = new Set(inferScopedDomainsHint(userMessage));
 
-  const scoredLearnings = validLearnings
-    .map((l) => {
-      const lTokens = normalizeTokens(`${l.statement} ${l.contextCondition ?? ''} ${l.domain}`);
+  // Relevance-gated candidate filter (blocks unrelated noise even with RRF)
+  const learningById = new Map(validLearnings.map((l) => [l.id, l]));
+  const eligibleLearnings = validLearnings.filter((l) => {
+    const lTokens = normalizeTokens(`${l.statement} ${l.contextCondition ?? ''} ${l.domain}`);
+    const lex = directionalLexicalRelevance(queryTokens, lTokens);
+    const sem = options?.semanticLearningScores?.get(l.id);
+    const hasFts = Boolean(
+      options?.ftsMatches?.some((m) => m.kind === 'learning' && m.itemId === l.id),
+    );
+    return (
+      (sem !== undefined && sem >= MIN_SEMANTIC_RELEVANCE) ||
+      lex >= MIN_LEXICAL_RELEVANCE ||
+      (hasFts && lex >= MIN_LEXICAL_RELEVANCE * 0.65)
+    );
+  });
+
+  // GBrain Reciprocal Rank Fusion (RRF): BM25/FTS5 + Semantic Cosine + Khoj Domain Scope + Consolidation Stability
+  const bm25LearningIds = buildBm25RankedIds({
+    query: userMessage,
+    documents: eligibleLearnings.map((l) => ({
+      id: l.id,
+      text: `${l.statement} ${l.contextCondition ?? ''} ${l.domain}`,
+      domain: l.domain,
+    })),
+    ftsMatches: options?.ftsMatches,
+    kind: 'learning',
+  });
+  const semanticLearningIds = eligibleLearnings
+    .filter((l) => (options?.semanticLearningScores?.get(l.id) ?? 0) >= MIN_SEMANTIC_RELEVANCE)
+    .sort(
+      (a, b) =>
+        (options?.semanticLearningScores?.get(b.id) ?? 0) -
+        (options?.semanticLearningScores?.get(a.id) ?? 0),
+    )
+    .map((l) => l.id);
+  const domainScopedIds =
+    scopedDomains.size > 0
+      ? eligibleLearnings.filter((l) => scopedDomains.has(l.domain)).map((l) => l.id)
+      : [];
+  const stabilityIds = eligibleLearnings
+    .filter((l) => l.status === 'consolidated' || l.status === 'revised')
+    .map((l) => l.id);
+
+  const fusedLearnings = fuseReciprocalRank([
+    { name: 'bm25_fts', weight: 1.0, rankedIds: bm25LearningIds },
+    { name: 'semantic_vector', weight: 1.25, rankedIds: semanticLearningIds },
+    { name: 'domain_scope', weight: 0.45, rankedIds: domainScopedIds },
+    { name: 'stability', weight: 0.35, rankedIds: stabilityIds },
+  ]);
+
+  const scoredLearnings = fusedLearnings
+    .slice(0, 5)
+    .map(({ id, rrfScore }) => {
+      const learning = learningById.get(id)!;
+      const sem = options?.semanticLearningScores?.get(id);
+      const lTokens = normalizeTokens(
+        `${learning.statement} ${learning.contextCondition ?? ''} ${learning.domain}`,
+      );
       const lex = directionalLexicalRelevance(queryTokens, lTokens);
-      const sem = options?.semanticLearningScores?.get(l.id);
-      const passesRelevance =
-        (sem !== undefined && sem >= MIN_SEMANTIC_RELEVANCE) || lex >= MIN_LEXICAL_RELEVANCE;
-      if (!passesRelevance) return null;
-
-      const baseRelevance = sem !== undefined ? Math.max(sem, lex * 0.9) : lex;
-      const statusTieBreak =
-        l.status === 'consolidated' || l.status === 'revised'
-          ? 0.08
-          : l.status === 'contested'
-            ? 0.05
-            : 0.02;
+      const relevanceScore = Number(
+        Math.min(1, Math.max(sem ?? 0, lex, rrfScore * 15)).toFixed(3),
+      );
       return {
-        learning: l,
-        relevanceScore: Number(baseRelevance.toFixed(3)),
-        rankScore: baseRelevance + statusTieBreak,
+        id: learning.id,
+        domain: learning.domain,
+        status: learning.status,
+        statement: learning.statement,
+        ...(learning.contextCondition ? { contextCondition: learning.contextCondition } : {}),
+        evidenceCount: learning.supportingEpisodeIds.length,
+        relevanceScore,
       };
-    })
-    .filter((item): item is NonNullable<typeof item> => item !== null)
-    .sort((a, b) => b.rankScore - a.rankScore)
-    .slice(0, 5)
-    .map(({ learning, relevanceScore }) => ({
-      id: learning.id,
-      domain: learning.domain,
-      status: learning.status,
-      statement: learning.statement,
-      ...(learning.contextCondition ? { contextCondition: learning.contextCondition } : {}),
-      evidenceCount: learning.supportingEpisodeIds.length,
-      relevanceScore,
-    }));
+    });
 
-  const scoredRelations = validRelations
-    .map((r) => {
-      const rTokens = normalizeTokens(`${r.subject} ${r.relation} ${r.object}`);
-      const lex = directionalLexicalRelevance(queryTokens, rTokens);
-      const sem = options?.semanticRelationScores?.get(r.id);
-      const passes = (sem !== undefined && sem >= MIN_SEMANTIC_RELEVANCE - 0.02) || lex >= MIN_LEXICAL_RELEVANCE;
-      if (!passes) return null;
-      return { relation: r, score: sem !== undefined ? Math.max(sem, lex) : lex };
-    })
-    .filter((item): item is NonNullable<typeof item> => item !== null)
-    .sort((a, b) => b.score - a.score)
+  // Relations: fuse BM25/FTS5 + Semantic Vector + Graphiti 1-Hop Canonical Entity Traversal
+  const relationById = new Map(validRelations.map((r) => [r.id, r]));
+  const graphHopHits = traverseKnowledgeGraph1Hop({
+    query: userMessage,
+    relations: validRelations,
+  });
+  const graphHopIdSet = new Set(graphHopHits.map((h) => h.relation.id));
+
+  const eligibleRelations = validRelations.filter((r) => {
+    if (graphHopIdSet.has(r.id)) return true;
+    const rTokens = normalizeTokens(`${r.subject} ${r.relation} ${r.object}`);
+    const lex = directionalLexicalRelevance(queryTokens, rTokens);
+    const sem = options?.semanticRelationScores?.get(r.id);
+    return (sem !== undefined && sem >= MIN_SEMANTIC_RELEVANCE - 0.02) || lex >= MIN_LEXICAL_RELEVANCE;
+  });
+
+  const bm25RelIds = buildBm25RankedIds({
+    query: userMessage,
+    documents: eligibleRelations.map((r) => ({
+      id: r.id,
+      text: `${r.subject} ${r.relation} ${r.object}`,
+    })),
+    ftsMatches: options?.ftsMatches,
+    kind: 'relation',
+  });
+  const semanticRelIds = eligibleRelations
+    .filter((r) => (options?.semanticRelationScores?.get(r.id) ?? 0) >= MIN_SEMANTIC_RELEVANCE - 0.02)
+    .sort(
+      (a, b) =>
+        (options?.semanticRelationScores?.get(b.id) ?? 0) -
+        (options?.semanticRelationScores?.get(a.id) ?? 0),
+    )
+    .map((r) => r.id);
+
+  const fusedRelations = fuseReciprocalRank([
+    { name: 'graph_1hop', weight: 1.2, rankedIds: graphHopHits.map((h) => h.relation.id) },
+    { name: 'bm25_fts', weight: 1.0, rankedIds: bm25RelIds },
+    { name: 'semantic_vector', weight: 1.15, rankedIds: semanticRelIds },
+  ]);
+
+  const scoredRelations = fusedRelations
     .slice(0, 5)
-    .map(({ relation }) => ({
+    .map(({ id }) => relationById.get(id)!)
+    .filter(Boolean)
+    .map((relation) => ({
       subject: relation.subject,
       relation: relation.relation,
       object: relation.object,
@@ -722,14 +802,15 @@ export function buildCompactCognitiveContext(
 }
 
 /**
- * Versão híbrida (semântica via `gemini-embedding-2` + fallback lexical) usada pelo runtime do GUTO.
+ * Versão híbrida RRF (SQLite FTS5 BM25 + semântica via `gemini-embedding-2` + grafo 1-hop) usada pelo runtime do GUTO.
  */
 export async function buildSemanticCognitiveContext(params: {
   state: GutoState;
   userMessage: string;
   ai?: GoogleGenAI | null;
+  ftsSearch?: (query: { userId: string; query: string; limit?: number }) => Promise<SqliteFtsMatch[]>;
 }): Promise<CompactCognitiveContextSlice> {
-  if (isCognitiveLowSignalMessage(params.userMessage) || !params.ai) {
+  if (isCognitiveLowSignalMessage(params.userMessage)) {
     return buildCompactCognitiveContext(params.state, params.userMessage);
   }
 
@@ -747,16 +828,36 @@ export async function buildSemanticCognitiveContext(params: {
     return buildCompactCognitiveContext(params.state, params.userMessage);
   }
 
+  // Run SQLite FTS5 BM25 retrieval in parallel with Gemini embeddings (zero extra latency)
+  const ftsPromise =
+    params.ftsSearch && params.state.access?.userId
+      ? params
+          .ftsSearch({
+            userId: params.state.access.userId,
+            query: params.userMessage,
+            limit: 20,
+          })
+          .catch(() => [] as SqliteFtsMatch[])
+      : Promise.resolve([] as SqliteFtsMatch[]);
+
+  if (!params.ai) {
+    const ftsMatches = await ftsPromise;
+    return buildCompactCognitiveContext(params.state, params.userMessage, { ftsMatches });
+  }
+
   const textsToEmbed = [
     params.userMessage.trim(),
     ...validLearnings.map((l) => `[${l.domain}] ${l.statement} ${l.contextCondition ?? ''}`.trim()),
     ...validRelations.map((r) => `${r.subject} ${r.relation} ${r.object}`),
   ];
 
-  const vectors = await embedTextsWithGemini(params.ai, textsToEmbed);
+  const [vectors, ftsMatches] = await Promise.all([
+    embedTextsWithGemini(params.ai, textsToEmbed),
+    ftsPromise,
+  ]);
   const queryVec = vectors[0];
   if (!queryVec) {
-    return buildCompactCognitiveContext(params.state, params.userMessage);
+    return buildCompactCognitiveContext(params.state, params.userMessage, { ftsMatches });
   }
 
   const semanticLearningScores = new Map<string, number>();
@@ -779,6 +880,7 @@ export async function buildSemanticCognitiveContext(params: {
   return buildCompactCognitiveContext(params.state, params.userMessage, {
     semanticLearningScores,
     semanticRelationScores,
+    ftsMatches,
   });
 }
 
@@ -1611,15 +1713,31 @@ export async function runCognitiveConsolidationWithGemini(params: {
         validFrom: workingState.activeDate,
         recordedAt: nowIso,
       };
-      // Bi-temporal supersede: close any previous open relation with same subject + relation and different object
+      // Graphiti Entity Resolution + Bi-temporal deduplication/invalidation
+      const edgeSubjCanon = canonicalizeEntity(edge.subject);
+      const edgeRelCanon = canonicalizeEntity(edge.relation);
+      const edgeObjCanon = canonicalizeEntity(edge.object);
+      let mergedIntoExisting = false;
+
       for (let i = 0; i < nextRelations.length; i += 1) {
         const prev = nextRelations[i];
-        if (
-          !prev.validUntil &&
-          prev.subject.toLowerCase() === edge.subject.toLowerCase() &&
-          prev.relation.toLowerCase() === edge.relation.toLowerCase() &&
-          prev.object.toLowerCase() !== edge.object.toLowerCase()
-        ) {
+        if (prev.validUntil) continue;
+        const prevSubjCanon = canonicalizeEntity(prev.subject);
+        const prevRelCanon = canonicalizeEntity(prev.relation);
+        const prevObjCanon = canonicalizeEntity(prev.object);
+
+        if (prevSubjCanon === edgeSubjCanon && prevRelCanon === edgeRelCanon) {
+          if (prevObjCanon === edgeObjCanon) {
+            nextRelations[i] = {
+              ...prev,
+              evidenceEpisodeIds: Array.from(
+                new Set([...prev.evidenceEpisodeIds, ...edge.evidenceEpisodeIds]),
+              ),
+            };
+            upsertedRelations.push(nextRelations[i]);
+            mergedIntoExisting = true;
+            break;
+          }
           nextRelations[i] = {
             ...prev,
             validUntil: workingState.activeDate,
@@ -1627,8 +1745,10 @@ export async function runCognitiveConsolidationWithGemini(params: {
           };
         }
       }
-      nextRelations.push(edge);
-      upsertedRelations.push(edge);
+      if (!mergedIntoExisting) {
+        nextRelations.push(edge);
+        upsertedRelations.push(edge);
+      }
     }
   }
 

@@ -6,6 +6,10 @@ import {
   resolveRequestSession,
 } from '@/lib/guto-auth';
 import {
+  compileDuoMarkdownBrain,
+  lintCognitiveMap,
+} from '@/lib/guto-cognitive-engines';
+import {
   buildHierarchicalFloorplan,
   captureCognitiveEpisode,
   recoverInterruptedAssimilations,
@@ -28,9 +32,20 @@ export async function GET(req: NextRequest) {
     if (!state) {
       return NextResponse.json({ ok: false, error: 'Dupla não encontrada.' }, { status: 404 });
     }
+    if (req.nextUrl.searchParams.get('format') === 'markdown') {
+      const markdown = compileDuoMarkdownBrain(state);
+      return new NextResponse(markdown, {
+        status: 200,
+        headers: {
+          'Content-Type': 'text/markdown; charset=utf-8',
+          'Cache-Control': 'no-store',
+        },
+      });
+    }
     return NextResponse.json({
       ok: true,
       floorplan: buildHierarchicalFloorplan(state),
+      lint: lintCognitiveMap(state),
       cognitiveMap: state.cognitiveMap ?? null,
     });
   } catch (err) {

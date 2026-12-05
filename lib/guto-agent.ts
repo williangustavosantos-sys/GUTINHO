@@ -27,6 +27,7 @@ import {
   captureCognitiveEpisode,
   type CompactCognitiveContextSlice,
 } from './guto-cognitive-map';
+import { searchCognitiveFtsBm25 } from './guto-sqlite';
 import { getLocalizedWeekdayName } from './guto-plans';
 import { recordOfficialUserPresence } from './guto-time-and-bond';
 import { buildGutoVoiceInstruction } from './guto-voice';
@@ -616,6 +617,7 @@ export async function runGutoTurn(params: {
     state: workingState,
     userMessage: params.userMessage,
     ai: params.embeddingClient,
+    ftsSearch: searchCognitiveFtsBm25,
   });
 
   const recentHistory = Array.isArray(params.history)
