@@ -80,33 +80,38 @@ export async function POST(req: NextRequest) {
       await serverFileGutoRepository.saveWithRevisionCheck(userId, initialCleanState, undefined);
     }
 
-    // Interpretação semântica via Gemini das declarações alimentares antes do pacto
+    // Interpretação semântica best-effort das declarações alimentares antes do pacto:
+    // falha no provedor de IA (401/402/503) NUNCA pode derrubar o Pacto — cai no parser determinístico.
     const rawDietaryText =
       incomingCalibration && !incomingCalibration.eatsEverything
         ? incomingCalibration.dietaryRestrictions?.trim() ?? ''
         : '';
-    const semanticFood =
-      rawDietaryText.length > 0
-        ? await interpretFoodDeclarationsSemantically(rawDietaryText, {
-            language: incomingLanguage ?? existingServer?.settings.language ?? 'pt-BR',
-            source: 'calibration',
-          })
-        : null;
+    let semanticFood: Awaited<ReturnType<typeof interpretFoodDeclarationsSemantically>> | null = null;
+    if (rawDietaryText.length > 0) {
+      try {
+        semanticFood = await interpretFoodDeclarationsSemantically(rawDietaryText, {
+          language: incomingLanguage ?? existingServer?.settings.language ?? 'pt-BR',
+          source: 'calibration',
+        });
+      } catch {
+        semanticFood = null;
+      }
+    }
 
-    const ai = getGeminiServerClient();
-
-    const outcome = await runWithServerRevisionReevaluation<{
-      greeting: string;
-      usedGemini: boolean;
+    // FASE A (independente do provedor de IA): grava o Pacto + reserva inicial de 100 XP (idempotente)
+    // no banco oficial SEM simular saudação falsa.
+    const pactoOutcome = await runWithServerRevisionReevaluation<{
       highsApplied: boolean;
-      highsTotals?: { calories: number; proteinGrams: number; carbsGrams: number; fatGrams: number; fiberGrams: number };
-      modelsUsed?: string[];
-      usage?: unknown;
-      latencyMs?: number;
+      highsTotals?: {
+        calories: number;
+        proteinGrams: number;
+        carbsGrams: number;
+        fatGrams: number;
+        fiberGrams: number;
+      };
     }>({
       userId,
       execute: async (officialServerState) => {
-        // Parte ESTRITAMENTE do estado oficial no servidor; aplica calibragem declarada de onboarding se fornecida
         let baseState: GutoState = officialServerState;
         if (incomingLanguage) {
           baseState = { ...baseState, settings: { ...baseState.settings, language: incomingLanguage } };
@@ -142,53 +147,86 @@ export async function POST(req: NextRequest) {
         const { state: highsCalibratedState, highsApplied, highsTotals } =
           await applyHighsInitialDietToState(anchoredState);
 
-        if (!ai) {
-          const fallbackState = completeActivationPacto(highsCalibratedState);
-          return {
-            nextState: fallbackState,
-            shouldPersist: true,
-            result: {
-              greeting: fallbackState.messages[0]?.content ?? '',
-              usedGemini: false,
-              highsApplied,
-              highsTotals,
-            },
-          };
-        }
-
-        const runner = createGeminiModelRunner(ai);
-        const generated = await generateFirstContactGreeting({
-          state: highsCalibratedState,
-          modelRunner: runner,
+        const pactoOnlyState = completeActivationPacto(highsCalibratedState, undefined, {
+          omitFallbackMessage: true,
         });
-        const finalizedState = completeActivationPacto(highsCalibratedState, generated.reply);
         return {
-          nextState: finalizedState,
+          nextState: pactoOnlyState,
           shouldPersist: true,
           result: {
-            greeting: generated.reply,
-            usedGemini: true,
             highsApplied,
             highsTotals,
-            modelsUsed: generated.modelsUsed,
-            usage: generated.usage,
-            latencyMs: generated.latencyMs,
           },
         };
       },
     });
 
+    // FASE B (somente após Pacto + 100 XP gravados no banco): tenta saudação real com Gemini.
+    // Se o modelo estiver indisponível (401/402/429/503/sem chave), NÃO simula saudação —
+    // mantém o Pacto salvo e informa claramente que a conversa ainda não está disponível.
+    let finalState = pactoOutcome.state;
+    let greeting = '';
+    let usedGemini = false;
+    let greetingAvailable = false;
+    let providerError: string | undefined;
+    let modelsUsed: string[] | undefined;
+    let usage: unknown;
+    let latencyMs: number | undefined;
+
+    const ai = getGeminiServerClient();
+    if (!ai) {
+      providerError = 'Modelo de conversa indisponível no momento (chave Gemini não configurada).';
+    } else {
+      try {
+        const runner = createGeminiModelRunner(ai);
+        const generated = await generateFirstContactGreeting({
+          state: pactoOutcome.state,
+          modelRunner: runner,
+        });
+        if (generated.reply && generated.reply.trim().length > 0) {
+          const greetingOutcome = await runWithServerRevisionReevaluation<boolean>({
+            userId,
+            execute: async (latestAfterPacto) => {
+              const withGreeting = completeActivationPacto(latestAfterPacto, generated.reply, {
+                omitFallbackMessage: true,
+              });
+              return {
+                nextState: withGreeting,
+                shouldPersist: true,
+                result: true,
+              };
+            },
+          });
+          finalState = greetingOutcome.state;
+          greeting = generated.reply.trim();
+          usedGemini = true;
+          greetingAvailable = true;
+          modelsUsed = generated.modelsUsed;
+          usage = generated.usage;
+          latencyMs = generated.latencyMs;
+        }
+      } catch (aiErr) {
+        providerError =
+          aiErr instanceof Error
+            ? aiErr.message.slice(0, 220)
+            : 'Serviço de conversa do Gemini indisponível no momento.';
+      }
+    }
+
     return NextResponse.json({
       ok: true,
-      persisted: outcome.persisted,
-      greeting: outcome.result.greeting,
-      usedGemini: outcome.result.usedGemini,
-      highsInitialDietApplied: outcome.result.highsApplied,
-      highsInitialDietTotals: outcome.result.highsTotals,
-      modelsUsed: outcome.result.modelsUsed,
-      usage: outcome.result.usage,
-      latencyMs: outcome.result.latencyMs,
-      nextState: outcome.state,
+      persisted: pactoOutcome.persisted,
+      pactoPersisted: pactoOutcome.persisted,
+      greetingAvailable,
+      greeting,
+      usedGemini,
+      ...(providerError ? { providerError } : {}),
+      highsInitialDietApplied: pactoOutcome.result.highsApplied,
+      highsInitialDietTotals: pactoOutcome.result.highsTotals,
+      modelsUsed,
+      usage,
+      latencyMs,
+      nextState: finalState,
     });
   } catch (err) {
     if (err instanceof RevisionConflictError) {

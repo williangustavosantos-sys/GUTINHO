@@ -485,13 +485,14 @@ export default function GutoApp({
   };
 
   const handleSendMessage = async (message: string) => {
+    const clientTurnId = generateDeterministicId('turn');
     const userMsg: DuplaMessage = {
-      id: generateDeterministicId('msg-u'),
+      id: `msg-u-${clientTurnId}`,
       role: 'user',
       content: message,
       timestamp: new Date().toISOString(),
     };
-    const streamingMsgId = generateDeterministicId('msg-g');
+    const streamingMsgId = `msg-g-${clientTurnId}`;
     const prevSnapshot = latestStateRef.current;
 
     const historyForApi = prevSnapshot.messages
@@ -514,6 +515,7 @@ export default function GutoApp({
         body: JSON.stringify({
           userId: prevSnapshot.access.userId,
           expectedRevision: prevSnapshot.revision,
+          clientTurnId,
           message,
           history: historyForApi,
           activeTab,
@@ -627,10 +629,7 @@ export default function GutoApp({
             ? validateGutoStateSnapshot(streamDonePayload.nextState)
             : null;
           if (validatedNext) {
-            const mergedMsgs = validatedNext.messages.some((m) => m.content === finalText && m.role === 'guto')
-              ? validatedNext.messages
-              : [...validatedNext.messages, finalMsg];
-            applyConfirmedServerState({ ...validatedNext, messages: mergedMsgs });
+            applyConfirmedServerState(validatedNext);
           } else {
             setState((prev) => ({
               ...prev,
@@ -671,6 +670,7 @@ export default function GutoApp({
         body: JSON.stringify({
           userId: prevSnapshot.access.userId,
           expectedRevision: prevSnapshot.revision,
+          clientTurnId,
           message,
           history: historyForApi,
           activeTab,
@@ -991,9 +991,23 @@ export default function GutoApp({
   };
 
   const prefetchedPactoStateRef = useRef<GutoState | null>(null);
-  const pactoFetchInFlightRef = useRef<Promise<GutoState | null> | null>(null);
+  const pactoFetchInFlightRef = useRef<
+    Promise<{
+      ok: boolean;
+      persisted: boolean;
+      greetingAvailable?: boolean;
+      error?: string;
+      state?: GutoState;
+    }>
+  | null>(null);
 
-  const startFirstContactPrefetch = (): Promise<GutoState | null> => {
+  const startFirstContactPrefetch = (): Promise<{
+    ok: boolean;
+    persisted: boolean;
+    greetingAvailable?: boolean;
+    error?: string;
+    state?: GutoState;
+  }> => {
     if (pactoFetchInFlightRef.current) return pactoFetchInFlightRef.current;
     prefetchedPactoStateRef.current = null;
     const snapshotBeforePacto = latestStateRef.current;
@@ -1010,22 +1024,36 @@ export default function GutoApp({
       }),
     })
       .then(async (res) => {
-        if (!res.ok) return null;
-        const data = (await res.json()) as {
+        const data = (await res.json().catch(() => ({}))) as {
           ok?: boolean;
           persisted?: boolean;
+          greetingAvailable?: boolean;
+          error?: string;
           nextState?: GutoState;
         };
-        if (data.ok && data.persisted && data.nextState) {
+        if (res.ok && data.ok && data.persisted && data.nextState) {
           const validated = validateGutoStateSnapshot(data.nextState);
           if (validated) {
             prefetchedPactoStateRef.current = validated;
-            return validated;
+            return {
+              ok: true,
+              persisted: true,
+              greetingAvailable: data.greetingAvailable !== false,
+              state: validated,
+            };
           }
         }
-        return null;
+        return {
+          ok: false,
+          persisted: false,
+          error: data.error ?? 'Não foi possível gravar o Pacto no banco oficial.',
+        };
       })
-      .catch(() => null)
+      .catch(() => ({
+        ok: false,
+        persisted: false,
+        error: 'Falha de conexão ao gravar o Pacto no servidor oficial.',
+      }))
       .finally(() => {
         pactoFetchInFlightRef.current = null;
       });
@@ -1037,7 +1065,7 @@ export default function GutoApp({
   const handleConfirmPacto = () => {
     void (async () => {
       const readyState =
-        prefetchedPactoStateRef.current ?? (await startFirstContactPrefetch());
+        prefetchedPactoStateRef.current ?? (await startFirstContactPrefetch()).state ?? null;
       if (!readyState) {
         setEvolutionBanner(
           'Não foi possível gravar o Pacto no servidor oficial. Tente confirmar novamente.',

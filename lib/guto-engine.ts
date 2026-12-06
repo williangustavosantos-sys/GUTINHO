@@ -1789,6 +1789,28 @@ export function cancelOrRescheduleCommitmentWithCascade(
 
   const normTargetTitle = normalizeText(target.title);
   const targetKeyPrefix = normTargetTitle.slice(0, Math.min(14, normTargetTitle.length));
+  const COMMITMENT_STOPWORDS = new Set([
+    'para', 'com', 'sem', 'uma', 'uns', 'umas', 'das', 'dos', 'pelo', 'pela',
+    'this', 'that', 'with', 'from', 'have', 'class', 'event', 'meeting',
+    'della', 'dello', 'delle', 'degli', 'nella', 'nelle', 'con', 'per',
+  ]);
+  const significantTitleTokens = normTargetTitle
+    .split(/[^a-z0-9]+/)
+    .filter((tok) => tok.length >= 4 && !COMMITMENT_STOPWORDS.has(tok));
+  const textReferencesCommitment = (rawText: string | undefined): boolean => {
+    if (!rawText) return false;
+    const norm = normalizeText(rawText);
+    if (!norm) return false;
+    if (targetKeyPrefix.length >= 5 && norm.includes(targetKeyPrefix)) return true;
+    if (significantTitleTokens.length === 1) {
+      return significantTitleTokens[0].length >= 5 && norm.includes(significantTitleTokens[0]);
+    }
+    if (significantTitleTokens.length >= 2) {
+      const matchedCount = significantTitleTokens.filter((tok) => norm.includes(tok)).length;
+      return matchedCount >= Math.min(2, significantTitleTokens.length);
+    }
+    return false;
+  };
 
   // 1) Invalidate dependent proactive planned actions (match by commitmentId OR legacy linkedCommitmentId/summary)
   let invalidatedActionsCount = 0;
@@ -1800,7 +1822,7 @@ export function cancelOrRescheduleCommitmentWithCascade(
     const isLinked =
       act.commitmentId === target.id ||
       legacyLinkedId === target.id ||
-      (targetKeyPrefix.length >= 5 && normalizeText(act.summary).includes(targetKeyPrefix));
+      textReferencesCommitment(act.summary);
     if (isLinked && act.status === 'planned') {
       invalidatedActionsCount += 1;
       return {
@@ -1854,9 +1876,7 @@ export function cancelOrRescheduleCommitmentWithCascade(
     params.action === 'cancel' &&
     state.xpProtection.active &&
     (xpProtWithCommitment.commitmentId === target.id ||
-      (Boolean(state.xpProtection.reason) &&
-        targetKeyPrefix.length >= 4 &&
-        normalizeText(state.xpProtection.reason ?? '').includes(targetKeyPrefix)));
+      textReferencesCommitment(state.xpProtection.reason));
 
   const nextXpProtection = shouldRevertProtection
     ? { active: false, reason: undefined, activatedAt: undefined, reviewAfterDate: undefined }
@@ -1872,16 +1892,15 @@ export function cancelOrRescheduleCommitmentWithCascade(
         )
       : state.dailyMissions;
 
-  // 4) Resolve dependent temporary memories referencing the cancelled/moved commitment
+  // 4) Resolve dependent memories referencing the cancelled/moved commitment —
+  // INCLUDING routine/permanent memories erroneously created for a one-off event!
+  // Never touch safety-critical health/food restriction memories here.
   let resolvedMemoriesCount = 0;
   const nextMemories = state.memories.map((mem) => {
-    if (mem.status !== 'active') return mem;
-    const normMem = normalizeText(mem.content);
-    const mentionsCommitment =
-      targetKeyPrefix.length >= 5 && normMem.includes(targetKeyPrefix);
-    const isAgendaOrTemporary =
-      mem.scope === 'temporary' || Boolean(mem.expiresAt);
-    if (mentionsCommitment && isAgendaOrTemporary) {
+    if (mem.status !== 'active' && mem.status !== 'needs_followup') return mem;
+    if (mem.category === 'restricao' || mem.category === 'limitacao') return mem;
+    const mentionsCommitment = textReferencesCommitment(mem.content);
+    if (mentionsCommitment) {
       resolvedMemoriesCount += 1;
       if (params.action === 'cancel') {
         return {
@@ -1889,6 +1908,7 @@ export function cancelOrRescheduleCommitmentWithCascade(
           status: 'resolved' as const,
           resolvedAt: nowIso,
           expiresAt: state.activeDate,
+          pinned: false,
         };
       }
       const movedDate = params.nextDate ?? target.date;
@@ -1901,14 +1921,21 @@ export function cancelOrRescheduleCommitmentWithCascade(
     return mem;
   });
 
-  // 5) Supersede dependent session-scoped operational facts referencing this commitment
+  // 5) Supersede dependent operational facts referencing this cancelled commitment
+  // (never touches FOOD_CONSTRAINT, FOOD_EXCLUSION, or PHYSICAL_CONSTRAINT)
   const nextFacts = (state.operationalFacts ?? []).map((fact) => {
     if (fact.supersededAt) return fact;
+    if (
+      fact.factType === 'FOOD_CONSTRAINT' ||
+      fact.factType === 'FOOD_EXCLUSION' ||
+      fact.factType === 'PHYSICAL_CONSTRAINT'
+    ) {
+      return fact;
+    }
     const matchesFact =
-      fact.scope === 'session' &&
-      targetKeyPrefix.length >= 5 &&
-      (normalizeText(fact.summary).includes(targetKeyPrefix) ||
-        fact.canonicalKey.includes(target.id));
+      textReferencesCommitment(fact.summary) ||
+      fact.canonicalKey.includes(target.id) ||
+      textReferencesCommitment(fact.canonicalKey.replace(/[_-]+/g, ' '));
     if (matchesFact && params.action === 'cancel') {
       return {
         ...fact,
@@ -1919,7 +1946,37 @@ export function cancelOrRescheduleCommitmentWithCascade(
     return fact;
   });
 
-  // 6) Re-evaluate today's workout adaptation if today's pending workout was adapted specifically for this commitment
+  // 5b) Retract cognitiveMap learnings/relations referencing the cancelled commitment
+  // so a cancelled event NEVER resurfaces as a fixed routine in future sessions (PT/IT/EN).
+  const nextCognitiveMap = state.cognitiveMap
+    ? {
+        ...state.cognitiveMap,
+        learnings: state.cognitiveMap.learnings.map((lrn) => {
+          if (lrn.status === 'retracted' || lrn.domain === 'nutrition') {
+            return lrn;
+          }
+          if (params.action === 'cancel' && textReferencesCommitment(lrn.statement)) {
+            return { ...lrn, status: 'retracted' as const, updatedAt: nowIso };
+          }
+          return lrn;
+        }),
+        relations: state.cognitiveMap.relations.map((rel) => {
+          if (rel.validUntil) return rel;
+          if (
+            params.action === 'cancel' &&
+            (textReferencesCommitment(rel.subject) ||
+              textReferencesCommitment(rel.object) ||
+              textReferencesCommitment(rel.relation))
+          ) {
+            return { ...rel, validUntil: state.activeDate };
+          }
+          return rel;
+        }),
+      }
+    : state.cognitiveMap;
+
+  // 6) Re-evaluate today's workout adaptation ONLY if today's pending workout was adapted specifically for this commitment.
+  // NEVER revert a confirmed weekly-plan workout schedule change (e.g. keeping Thursday's workout).
   let nextWorkout = state.workout;
   let restoredWorkout = false;
   const affectsTodayWorkout =
@@ -1929,10 +1986,9 @@ export function cancelOrRescheduleCommitmentWithCascade(
     (params.action === 'cancel' || (params.nextDate !== undefined && params.nextDate !== state.activeDate));
 
   if (affectsTodayWorkout) {
-    const reasonNorm = normalizeText(state.workout.adaptationReason ?? '');
     const adaptedDueToCommitment =
       state.workout.adaptedForCommitmentId === target.id ||
-      (targetKeyPrefix.length >= 4 && reasonNorm.includes(targetKeyPrefix));
+      textReferencesCommitment(state.workout.adaptationReason);
 
     if (adaptedDueToCommitment) {
       const rebuilt = buildWorkoutSessionForDate(
@@ -1960,7 +2016,7 @@ export function cancelOrRescheduleCommitmentWithCascade(
   const cascadeDetails = [
     `${invalidatedActionsCount} ação(ões) proativa(s) dependente(s) invalidada(s)`,
     shouldRevertProtection ? 'proteção de XP revertida' : null,
-    resolvedMemoriesCount > 0 ? `${resolvedMemoriesCount} memória(s) temporária(s) atualizada(s)` : null,
+    resolvedMemoriesCount > 0 ? `${resolvedMemoriesCount} memória(s) dependente(s) atualizada(s)` : null,
     restoredWorkout ? `treino de hoje restaurado para ${nextWorkout.durationMin} min` : null,
     `${remainingConflicts.length} conflito(s) restante(s), ${updatedFreeWindows.length} janela(s) livre(s) em ${affectedDate}`,
   ]
@@ -1976,6 +2032,7 @@ export function cancelOrRescheduleCommitmentWithCascade(
       dailyMissions: nextDailyMissions,
       memories: nextMemories,
       operationalFacts: nextFacts,
+      cognitiveMap: nextCognitiveMap,
       workout: nextWorkout,
       proactive: {
         ...state.proactive,
@@ -2420,16 +2477,44 @@ export function commitProposal(
       };
     }
 
-    const updatedDays = Array.isArray(payload.days) ? (payload.days as WeeklyPlanDay[]) : null;
-    if (!updatedDays || updatedDays.length === 0) {
+    const dayPatches = Array.isArray(payload.dayUpdates)
+      ? (payload.dayUpdates as Array<Partial<WeeklyPlanDay> & { dayOfWeek: DayOfWeekIndex; copyExercisesFromDayOfWeek?: DayOfWeekIndex }>)
+      : Array.isArray(payload.days)
+        ? (payload.days as WeeklyPlanDay[])
+        : null;
+    if (!dayPatches || dayPatches.length === 0) {
       return { ok: false, nextState: state, message: 'Dias do plano semanal inválidos.' };
     }
+    const liveDaysByDow = new Map(working.weeklyPlan.days.map((d) => [d.dayOfWeek, d]));
     const nextPlan: WeeklyTrainingPlan = {
       ...working.weeklyPlan,
       updatedAt: nowIso,
       days: working.weeklyPlan.days.map((existing) => {
-        const replacement = updatedDays.find((u) => u.dayOfWeek === existing.dayOfWeek);
-        return replacement ? { ...existing, ...replacement } : existing;
+        const patch = dayPatches.find((u) => u.dayOfWeek === existing.dayOfWeek);
+        if (!patch) return existing;
+        const copyFromDow =
+          'copyExercisesFromDayOfWeek' in patch && typeof patch.copyExercisesFromDayOfWeek === 'number'
+            ? (patch.copyExercisesFromDayOfWeek as DayOfWeekIndex)
+            : undefined;
+        const sourceDay = copyFromDow !== undefined ? liveDaysByDow.get(copyFromDow) : undefined;
+        const nextIsRest = patch.isRestDay ?? existing.isRestDay;
+        const resolvedExercises = nextIsRest
+          ? []
+          : Array.isArray(patch.exercises) && patch.exercises.length > 0
+            ? patch.exercises
+            : sourceDay && sourceDay.exercises.length > 0
+              ? sourceDay.exercises
+              : existing.exercises.length > 0
+                ? existing.exercises
+                : working.workout.exercises;
+        return {
+          ...existing,
+          title: patch.title ?? existing.title,
+          focus: patch.focus ?? existing.focus,
+          isRestDay: nextIsRest,
+          durationMin: patch.durationMin ?? existing.durationMin,
+          exercises: resolvedExercises,
+        };
       }),
     };
     const nextTodayWorkout =
@@ -2729,6 +2814,7 @@ export function applyInitialCalibration(
 export function completeActivationPacto(
   state: GutoState,
   customIntroMessage?: string,
+  options?: { omitFallbackMessage?: boolean },
 ): GutoState {
   const nowIso = new Date().toISOString();
   const partner = state.settings.userName.trim() || 'Parceiro';
@@ -2743,12 +2829,16 @@ export function completeActivationPacto(
         ? `Hey ${partner}, I'm here. It's ${weekday}${state.workout.status === 'descanso' ? ' — easy start today.' : ` and we've got "${state.workout.title}" lined up for you.`}${lim ? ` I'm keeping ${lim.toLowerCase()} in mind.` : ''} How's the rest of your week looking?`
         : `Fala ${partner}, tô aqui. Hoje é ${weekday}${state.workout.status === 'descanso' ? ' — dia leve pra gente organizar o terreno.' : ` e já deixei "${state.workout.title}" alinhado pro teu perfil.`}${lim ? ` Já tô de olho em ${lim.toLowerCase()}.` : ''} Como tá o resto da tua semana?`;
 
-  const introMessage = {
-    id: generateDeterministicId('msg-pacto'),
-    role: 'guto' as const,
-    content: customIntroMessage?.trim() || fallbackIntro,
-    timestamp: nowIso,
-  };
+  const trimmedCustom = customIntroMessage?.trim() ?? '';
+  const shouldEmitIntro = trimmedCustom.length > 0 || !options?.omitFallbackMessage;
+  const introMessage = shouldEmitIntro
+    ? {
+        id: generateDeterministicId('msg-pacto'),
+        role: 'guto' as const,
+        content: trimmedCustom || fallbackIntro,
+        timestamp: nowIso,
+      }
+    : null;
 
   const cal = state.activation.calibration;
   const tz =
@@ -2818,6 +2908,12 @@ export function completeActivationPacto(
     });
   }
 
+  const nextMessages = introMessage
+    ? state.messages.length > 0 && state.messages.some((m) => m.id.startsWith('msg-pacto'))
+      ? state.messages
+      : [introMessage, ...state.messages]
+    : state.messages;
+
   let withPacto: GutoState = {
     ...state,
     duoName: state.duoName?.trim() || `GUTO & ${partner}`,
@@ -2836,16 +2932,17 @@ export function completeActivationPacto(
       currentStep: 6,
     },
     pacto: {
-      signedAt: state.activeDate,
+      signedAt: state.pacto.active ? state.pacto.signedAt : state.activeDate,
       statement: 'Presença real, verdade sem desculpas e constância no ritmo da vida real.',
       active: true,
     },
-    messages: [introMessage],
+    messages: nextMessages,
   };
 
   // Regra canônica do produto: ao selar o Pacto, a Dupla nasce com reserva inicial de +100 XP (buffer),
-  // que NÃO infla o mérito diário/semanal/mensal na Arena nem conta como streak fictício.
-  if (!withPacto.xpEventKeys.includes('pacto:initial_reserve') && withPacto.xpTotal === 0) {
+  // estritamente idempotente via 'pacto:initial_reserve' (retries NUNCA concedem outros +100 XP),
+  // e NÃO infla o mérito diário/semanal/mensal na Arena nem conta como streak fictício.
+  if (!withPacto.xpEventKeys.includes('pacto:initial_reserve')) {
     const reserveRes = awardIdempotentXp(
       withPacto,
       'pacto:initial_reserve',

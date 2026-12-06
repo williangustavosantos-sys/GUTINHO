@@ -1730,8 +1730,14 @@ export function collectAllConfirmedFoodExclusions(state: GutoState): string[] {
     .filter((f) => f.factType === 'FOOD_CONSTRAINT' || f.factType === 'FOOD_EXCLUSION')
     .flatMap((f) => {
       const extracted: string[] = [];
-      const key = f.canonicalKey?.replace(/^(?:food_excl|food_constraint|food):/i, '').trim();
+      const key = f.canonicalKey
+        ?.replace(/^(?:food_excl|food_constraint|food):/i, '')
+        .replace(/[_-]+/g, ' ')
+        .trim();
       if (key) extracted.push(key);
+      if (f.value && typeof f.value.target === 'string' && f.value.target.trim()) {
+        extracted.push(f.value.target.trim());
+      }
       if (f.value && typeof f.value.food === 'string' && f.value.food.trim()) {
         extracted.push(f.value.food.trim());
       }

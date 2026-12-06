@@ -19,6 +19,7 @@ export async function POST(req: NextRequest) {
 
     const body = (await req.json()) as {
       message?: unknown;
+      clientTurnId?: unknown;
       userId?: unknown;
       expectedRevision?: unknown;
       state?: { access?: { userId?: string }; revision?: number };
@@ -80,6 +81,11 @@ export async function POST(req: NextRequest) {
 
     // Autoridade operacional única: SEMPRE parte do estado oficial persistido no PostgreSQL
     // (ignora body.state do navegador) e reavalia integralmente em caso de conflito de revisão.
+    const clientTurnId =
+      typeof body.clientTurnId === 'string' && body.clientTurnId.trim()
+        ? body.clientTurnId.trim().slice(0, 80)
+        : undefined;
+
     const outcome = await runWithServerRevisionReevaluation<Awaited<ReturnType<typeof runGutoTurn>>>({
       userId,
       expectedRevision,
@@ -88,6 +94,7 @@ export async function POST(req: NextRequest) {
         const turnResult = await runGutoTurn({
           state: officialServerState,
           userMessage,
+          clientTurnId,
           history: body.history,
           activeTab: body.activeTab,
           modelRunner: createGeminiModelRunner(ai),

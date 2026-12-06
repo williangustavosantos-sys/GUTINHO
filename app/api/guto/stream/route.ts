@@ -33,6 +33,7 @@ export async function POST(req: NextRequest) {
 
         const body = (await req.json()) as {
           message?: string;
+          clientTurnId?: string;
           userId?: string;
           expectedRevision?: number;
           state?: { access?: { userId?: string }; revision?: number };
@@ -88,6 +89,11 @@ export async function POST(req: NextRequest) {
               ? body.state.revision
               : undefined;
 
+        const clientTurnId =
+          typeof body.clientTurnId === 'string' && body.clientTurnId.trim()
+            ? body.clientTurnId.trim().slice(0, 80)
+            : undefined;
+
         await executeHonestTransactionalStreamTurn({
           userId,
           expectedRevision,
@@ -97,6 +103,7 @@ export async function POST(req: NextRequest) {
             return runGutoTurn({
               state: officialServerState,
               userMessage: message,
+              clientTurnId,
               history: body.history,
               modelRunner: runner,
               embeddingClient: ai,

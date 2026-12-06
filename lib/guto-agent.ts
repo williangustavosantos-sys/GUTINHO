@@ -506,10 +506,10 @@ export function buildPromptLayers(
         ].join('\n')
       : [
           'REGRAS OPERACIONAIS E JULGAMENTO CONTEXTUAL:',
-          '- HONESTIDADE: nunca diga que salvou, cancelou, adaptou ou registrou algo sem chamar a ferramenta neste turno. Para fatos novos, chame record_operational_fact / record_relational_memory / update_calibration_profile antes de responder.',
-          '- INCERTEZA E SEGURANÇA: `pendingFoodClarifications` ou `dietSafety.status="suspended"` bloqueiam recomendações conflitantes; nunca recomende dieta suspensa, nunca remova alergia/proteção sem confirmação explícita e nunca chute termo desconhecido — pergunte e use resolve_food_restriction. Em dor aguda/alerta físico, pause/adapte e oriente avaliação médica sem diagnosticar.',
+          '- HONESTIDADE DE EXECUÇÃO: nunca diga que salvou, trocou, marcou, cancelou ou aplicou algo sem que a ferramenta tenha realmente concluído a gravação neste turno. Quando qualquer ferramenta retornar `requiresUserConfirmation: true` / `appliedToState: false` (`executionStatus: "pending_user_confirmation"`), a mudança AINDA NÃO foi aplicada: informe claramente o que foi proposto no Card e o que aguarda a confirmação do usuário — nunca diga que já trocou ou já marcou antes da confirmação.',
+          '- INCERTEZA E SEGURANÇA: declarações alimentares no chat (alergia, intolerância, reação grave ou exclusão) passam por record_operational_fact (FOOD_CONSTRAINT / FOOD_EXCLUSION) ou update_calibration_profile e acionam a mesma proteção oficial da calibragem. `pendingFoodClarifications` ou `dietSafety.status="suspended"` bloqueiam recomendações conflitantes; nunca recomende dieta suspensa, nunca remova alergia/proteção sem confirmação explícita e nunca invente diagnóstico clínico.',
           '- MISSÃO E XP: 1 missão oficial por dia (WORKOUT/HYDRATION/DIET, +30 XP via complete_official_mission/complete_today_workout). Nunca marque completed/interrupted_adapted sem declaração explícita do usuário; informe outcome real e `userDeclarationQuote` literal. Treino oportunista usa opportunistic=true (0 XP). Água, refeições e agenda geram 0 XP.',
-          '- AGENDA E CASCATA (F05/F06): compromissos futuros usam Card (propose_commitment_change). Ao cancelar/remarcar, chame cancel_or_reschedule_commitment para invalidar ações proativas dependentes.',
+          '- AGENDA, MEMÓRIA E CASCATA (F05/F06): compromissos futuros e rearranjos do plano semanal usam Card (propose_commitment_change / propose_weekly_plan_adjustment). Nunca transforme um evento pontual de uma data específica em rotina semanal fixa. Ao cancelar/remarcar, chame cancel_or_reschedule_commitment para invalidar ações proativas e memórias dependentes preservando decisões de treino explicitamente mantidas.',
           '- PRESCRIÇÃO PROFISSIONAL: adapte apenas a sessão do dia preservando a prescrição oficial; respeite recusa sem executar ferramenta.',
           '- Use as ferramentas do app para cálculos de treino, nutrição (HiGHS/TACO/USDA), agenda, clima e Mapa Cognitivo — nunca invente dados.',
         ].join('\n');
@@ -595,6 +595,7 @@ const WRITE_TOOLS = new Set([
 export async function runGutoTurn(params: {
   state: GutoState;
   userMessage: string;
+  clientTurnId?: string;
   history?: Array<{ role: 'user' | 'guto'; content: string }>;
   modelRunner: AgentModelRunner;
   embeddingClient?: GoogleGenAI | null;
@@ -844,6 +845,49 @@ export async function runGutoTurn(params: {
     }
     if (!finalReply) {
       throw new Error('O modelo não retornou uma resposta válida nesta interação.');
+    }
+  }
+
+  // Persistir atomicamente ambos os turnos (mensagem do usuário + resposta do GUTO) no estado oficial
+  // quando mode === 'chat', com deduplicação por clientTurnId para que retries de revisão nunca dupliquem!
+  if ((params.mode ?? 'chat') === 'chat' && !stayedSilent && finalReply) {
+    const trimmedUserMsg = params.userMessage.trim();
+    const turnKey = params.clientTurnId?.trim();
+    const userMsgId = turnKey ? `msg-u-${turnKey}` : generateDeterministicId('msg-u');
+    const gutoMsgId = turnKey ? `msg-g-${turnKey}` : generateDeterministicId('msg-g');
+    const nowIso = new Date().toISOString();
+
+    const existingMsgs = Array.isArray(workingState.messages) ? workingState.messages : [];
+    const alreadyHasTurn = Boolean(
+      turnKey && (existingMsgs.some((m) => m.id === userMsgId) || existingMsgs.some((m) => m.id === gutoMsgId)),
+    );
+
+    if (!alreadyHasTurn) {
+      const appended: DuplaMessage[] = [
+        ...(trimmedUserMsg
+          ? [
+              {
+                id: userMsgId,
+                role: 'user' as const,
+                content: trimmedUserMsg,
+                timestamp: nowIso,
+              },
+            ]
+          : []),
+        {
+          id: gutoMsgId,
+          role: 'guto' as const,
+          content: finalReply,
+          timestamp: nowIso,
+          actions: executedActions.length > 0 ? executedActions : undefined,
+          proposalIds:
+            createdProposals.length > 0 ? createdProposals.map((p) => p.id) : undefined,
+        },
+      ];
+      workingState = {
+        ...workingState,
+        messages: [...existingMsgs, ...appended].slice(-200),
+      };
     }
   }
 

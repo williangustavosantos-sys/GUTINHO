@@ -48,7 +48,12 @@ interface ActivationFlowProps {
   onConfirmConsent: () => void;
   onSetPartnerName: (name: string) => void;
   onSaveCalibration: (calibration: BodyCalibration, objective: FitnessObjective) => void;
-  onPactoSealedStart?: () => void;
+  onPactoSealedStart?: () => Promise<{
+    ok: boolean;
+    persisted: boolean;
+    greetingAvailable?: boolean;
+    error?: string;
+  }> | void;
   onConfirmPacto: () => void;
 }
 
@@ -403,7 +408,8 @@ export default function ActivationFlow({
   const [holdProgress, setHoldProgress] = useState(0);
   const [isHolding, setIsHolding] = useState(false);
   const [holdHint, setHoldHint] = useState<string | null>(null);
-  const [pactoStage, setPactoStage] = useState<'idle' | 'sealed' | 'reward'>('idle');
+  const [pactoStage, setPactoStage] = useState<'idle' | 'saving' | 'sealed' | 'reward'>('idle');
+  const [pactoChatNotice, setPactoChatNotice] = useState<string | null>(null);
   const [confettiBurstKey, setConfettiBurstKey] = useState(0);
   const [rewardXpDisplay, setRewardXpDisplay] = useState(0);
   const holdRafRef = useRef<number | null>(null);
@@ -422,15 +428,57 @@ export default function ActivationFlow({
     };
   }, []);
 
-  const triggerPactoCeremony = () => {
+  const triggerPactoCeremony = async () => {
+    // Honestidade operacional: SOMENTE celebra Pacto selado e +100 XP depois que o banco oficial confirmar persistência!
+    setPactoStage('saving');
+    setHoldHint(null);
+    setPactoChatNotice(null);
+
+    try {
+      const result = await onPactoSealedStart?.();
+      if (result && (!result.ok || !result.persisted)) {
+        completedHoldRef.current = false;
+        setHoldProgress(0);
+        setPactoStage('idle');
+        setHoldHint(
+          result.error ??
+            (lang === 'it-IT'
+              ? 'Impossibile salvare il Patto sul server ufficiale. Riprova.'
+              : lang === 'en-US'
+                ? 'Could not save the Pact on the official server. Please try again.'
+                : 'Não foi possível gravar o Pacto no servidor oficial. Tente novamente.'),
+        );
+        return;
+      }
+      if (result && result.greetingAvailable === false) {
+        setPactoChatNotice(
+          lang === 'it-IT'
+            ? 'Patto e 100 XP salvati. La conversazione con il modello AI non è ancora disponibile al momento.'
+            : lang === 'en-US'
+              ? 'Pact and 100 XP saved. Live conversation with the AI model is not available right now.'
+              : 'Pacto e 100 XP salvos no banco oficial. A conversa com o modelo de IA ainda não está disponível no momento.',
+        );
+      }
+    } catch {
+      completedHoldRef.current = false;
+      setHoldProgress(0);
+      setPactoStage('idle');
+      setHoldHint(
+        lang === 'it-IT'
+          ? 'Errore di connessione nel salvare il Patto. Riprova.'
+          : lang === 'en-US'
+            ? 'Connection error while saving the Pact. Please try again.'
+            : 'Erro de conexão ao gravar o Pacto. Tente novamente.',
+      );
+      return;
+    }
+
     setPactoStage('sealed');
     setConfettiBurstKey(1);
     setRewardXpDisplay(0);
     if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
       navigator.vibrate([30, 45, 75]);
     }
-    // Warm up real Gemini first-contact + HiGHS initial diet in background during celebration
-    onPactoSealedStart?.();
 
     ceremonyTimerRef.current = window.setTimeout(() => {
       setPactoStage('reward');
@@ -491,7 +539,7 @@ export default function ActivationFlow({
       if (pct >= 100) {
         completedHoldRef.current = true;
         stopHold(true);
-        triggerPactoCeremony();
+        void triggerPactoCeremony();
         return;
       }
       holdRafRef.current = requestAnimationFrame(tick);
@@ -1646,13 +1694,25 @@ export default function ActivationFlow({
                   </svg>
 
                   <span className="relative z-10 w-32 h-32 rounded-full bg-gradient-to-b from-white to-cyan-50/90 dark:from-slate-800 dark:to-slate-900 border-2 border-cyan-300/90 shadow-[0_10px_28px_-8px_rgba(0,216,245,0.55)] flex flex-col items-center justify-center gap-1 px-3">
-                    <Fingerprint
-                      className={`w-10 h-10 transition-colors ${
-                        isHolding ? 'text-cyan-500' : 'text-cyan-600 dark:text-cyan-400'
-                      }`}
-                    />
+                    {pactoStage === 'saving' ? (
+                      <Loader2 className="w-9 h-9 text-cyan-500 animate-spin" />
+                    ) : (
+                      <Fingerprint
+                        className={`w-10 h-10 transition-colors ${
+                          isHolding ? 'text-cyan-500' : 'text-cyan-600 dark:text-cyan-400'
+                        }`}
+                      />
+                    )}
                     <span className="font-display text-[10px] font-extrabold uppercase tracking-[0.14em] text-[#0D2235] dark:text-white leading-tight tabular-nums">
-                      {isHolding ? `${Math.round(holdProgress)}%` : copy.holdToActivate}
+                      {pactoStage === 'saving'
+                        ? lang === 'it-IT'
+                          ? 'Salvataggio...'
+                          : lang === 'en-US'
+                            ? 'Saving...'
+                            : 'Gravando...'
+                        : isHolding
+                          ? `${Math.round(holdProgress)}%`
+                          : copy.holdToActivate}
                     </span>
                   </span>
                 </button>
@@ -1683,7 +1743,7 @@ export default function ActivationFlow({
       {/* FULL-SCREEN ELECTRIC BLUE PACTO CEREMONY + CONFETTI + 100 XP REWARD */}
       {/* =================================================================== */}
       <AnimatePresence>
-        {pactoStage !== 'idle' && (
+        {(pactoStage === 'sealed' || pactoStage === 'reward') && (
           <motion.div
             key="pacto-blue-takeover"
             initial={{ opacity: 0, scale: 0.92 }}
@@ -1778,6 +1838,11 @@ export default function ActivationFlow({
                   <p className="text-sm leading-relaxed text-cyan-50/95 max-w-xs">
                     {copy.pactoRewardBody}
                   </p>
+                  {pactoChatNotice && (
+                    <p className="text-xs leading-relaxed text-amber-100 bg-sky-950/45 border border-amber-200/40 rounded-2xl px-3.5 py-2 max-w-xs">
+                      {pactoChatNotice}
+                    </p>
+                  )}
 
                   <motion.button
                     type="button"

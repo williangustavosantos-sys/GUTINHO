@@ -42,6 +42,7 @@ import {
   getFactImpactDomains,
   hasMaterialPendingFoodSafetyBlock,
   isProtectedHealthRestriction,
+  mergeStructuredFoodRestrictions,
   OPERATIONAL_FACT_TYPES,
   resolveFoodRestrictionClarificationDetailed,
   upsertOperationalFact,
@@ -60,6 +61,7 @@ import type {
   CommitmentPriority,
   DayOfWeekIndex,
   EquipmentType,
+  FoodRestrictionItem,
   GutoState,
   MealCategory,
   MealEntry,
@@ -167,6 +169,173 @@ const VALID_MEMORY_CATEGORIES: MemoryCategory[] = [
   'ambiente',
   'hipotese',
 ];
+
+const ONE_OFF_EVENT_TIME_MARKER_RE =
+  /\b(ess[ae]\s+(segunda|terca|terça|quarta|quinta|sexta|sabado|sábado|domingo|semana)|est[ae]\s+(segunda|terca|terça|quarta|quinta|sexta|sabado|sábado|domingo|semana)|ness[ae]\s+(segunda|terca|terça|quarta|quinta|sexta|sabado|sábado|domingo)|amanha|amanhã|hoje|this\s+(monday|tuesday|wednesday|thursday|friday|saturday|sunday|week)|tomorrow|today|quest[ao]\s+(lunedi|lunedì|martedi|martedì|mercoledi|mercoledì|giovedi|giovedì|venerdi|venerdì|sabato|domenica|settimana)|domani|oggi|\d{4}-\d{2}-\d{2}|\d{1,2}\/\d{1,2})\b/i;
+
+const EXPLICIT_RECURRENCE_MARKER_RE =
+  /\b(tod[ao]s?\s+(as\s+|os\s+)?(segundas|tercas|terças|quartas|quintas|sextas|sabados|sábados|domingos|semanas|dias)|sempre|semanalmente|toda\s+(segunda|terca|terça|quarta|quinta|sexta|sabado|sábado|domingo)|every\s+(monday|tuesday|wednesday|thursday|friday|saturday|sunday|week|day)|weekly|always|ogni\s+(lunedi|lunedì|martedi|martedì|mercoledi|mercoledì|giovedi|giovedì|venerdi|venerdì|sabato|domenica|settimana)|tutti\s+i\s+(lunedi|lunedì|martedi|martedì|mercoledi|mercoledì|giovedi|giovedì|venerdi|venerdì|sabati|giorni)|sempre)\b/i;
+
+function executeRecordOperationalFactSync(
+  state: GutoState,
+  args: Record<string, unknown>,
+  runtime?: CapabilityRuntimeContext,
+  interpretedFoodRestrictions?: FoodRestrictionItem[],
+): { nextState: GutoState; result: ToolExecutionResult } {
+  const rawType = (asString(args.factType) ?? '').toUpperCase() as OperationalFactType;
+  const summary = asString(args.summary);
+  if (!OPERATIONAL_FACT_TYPES.includes(rawType) || !summary) {
+    return {
+      nextState: state,
+      result: {
+        ok: false,
+        summary: 'Fato operacional inválido',
+        error: `Informe factType válido (${OPERATIONAL_FACT_TYPES.join(', ')}) e summary.`,
+      },
+    };
+  }
+  const canonicalKey = asString(args.canonicalKey) ?? normalizeText(summary).slice(0, 40);
+  const scope = asString(args.scope) === 'session' ? 'session' : 'profile';
+  const supersedesQuery = asString(args.supersedesQuery) ?? undefined;
+  const resolveOnly = Boolean(args.resolveOnly);
+  const nowIso = new Date().toISOString();
+  const newId = generateDeterministicId('fact');
+
+  const upserted = upsertOperationalFact({
+    existingFacts: state.operationalFacts,
+    factType: rawType,
+    canonicalKey,
+    summary,
+    scope,
+    activeDate: state.activeDate,
+    supersedesQuery,
+    resolveOnly,
+    source: 'user_declared',
+    newId,
+    nowIso,
+  });
+
+  let nextState: GutoState = {
+    ...state,
+    operationalFacts: upserted.facts,
+  };
+
+  // Blocker 1 — Autoridade Única de Segurança Alimentar:
+  // Qualquer declaração alimentar via chat (FOOD_CONSTRAINT ou FOOD_EXCLUSION) passa pelo
+  // MESMO caminho oficial da calibragem (`updateCalibrationProfileAndReevaluate`), alimentando
+  // `state.foodRestrictions`, `dietPlan.safetyBlocked`, `needsProfessionalReview` e preservação de autoria.
+  let dietSafetyAfter: ReturnType<typeof evaluateDietPlanSafetyStatus> | null = null;
+  if ((rawType === 'FOOD_CONSTRAINT' || rawType === 'FOOD_EXCLUSION') && !resolveOnly) {
+    const rawDeclaration =
+      runtime?.userMessage?.trim() ||
+      (rawType === 'FOOD_CONSTRAINT' &&
+      !/alerg|intoler|reac|reaç|anafil|respir|incha|gl[uú]ten|lactos|cel[ií]ac|traco|traço|allerg|breath|swell/i.test(
+        summary,
+      )
+        ? `Alergia/intolerância alimentar: ${summary}`
+        : summary);
+    const existingCalText = nextState.activation.calibration.dietaryRestrictions?.trim() ?? '';
+    const mergedNaoComo =
+      existingCalText && !normalizeText(existingCalText).includes(normalizeText(rawDeclaration))
+        ? `${existingCalText}; ${rawDeclaration}`
+        : existingCalText || rawDeclaration;
+    const mergedInterpreted =
+      interpretedFoodRestrictions && interpretedFoodRestrictions.length > 0
+        ? mergeStructuredFoodRestrictions(
+            (nextState.foodRestrictions ?? []).filter((r) => r.status !== 'retracted'),
+            interpretedFoodRestrictions,
+            nowIso,
+          )
+        : undefined;
+
+    nextState = updateCalibrationProfileAndReevaluate(
+      nextState,
+      {
+        dietaryRestrictions: mergedNaoComo,
+        eatsEverything: false,
+        interpretedFoodRestrictions: mergedInterpreted,
+      },
+      'chat',
+    );
+    dietSafetyAfter = evaluateDietPlanSafetyStatus(nextState);
+  }
+
+  // Somente PHYSICAL_CONSTRAINT aciona alerta profissional ao Coach e scan biomecânico da sessão!
+  // FOOD_EXCLUSION ("não gosta de tilápia") e BEHAVIORAL_PREFERENCE NUNCA vazam para o Coach de treino.
+  let sessionRisks: ReturnType<typeof scanSessionBiomechanicalRisks> = [];
+  if (rawType === 'PHYSICAL_CONSTRAINT' && !resolveOnly) {
+    nextState = appendCoachAdaptationAlert(nextState, {
+      date: state.activeDate,
+      kind: 'limitation_flagged',
+      originalTitle: state.workout.title,
+      summary: `Restrição física relatada: ${summary}`,
+      appliedChanges: [summary],
+      preservesOriginalPrescription: true,
+    });
+    const allConstraints = getActiveOperationalFacts(nextState.operationalFacts, state.activeDate, {
+      factType: 'PHYSICAL_CONSTRAINT',
+    }).map((f) => f.summary);
+    sessionRisks = scanSessionBiomechanicalRisks(nextState.workout.exercises, allConstraints);
+  }
+
+  const dietSafetyNote =
+    dietSafetyAfter?.suspended
+      ? ` Segurança alimentar acionada: ${dietSafetyAfter.reason ?? 'dieta atual suspensa até revisão.'}`
+      : dietSafetyAfter && (nextState.foodRestrictions?.length ?? 0) > 0
+        ? ` Restrição estruturada registrada (${nextState.foodRestrictions?.filter((r) => r.status !== 'retracted').map((r) => `${r.normalizedTarget}:${r.classification}`).join(', ')}).`
+        : '';
+
+  const auditSummary = resolveOnly
+    ? `Fato operacional encerrado (${rawType}): ${summary} (${upserted.supersededCount} resolvido(s)).`
+    : upserted.supersededCount > 0
+      ? `Fato operacional atualizado (${rawType}): "${summary}" (${upserted.supersededCount} anterior substituído).${dietSafetyNote}`
+      : `Fato operacional salvo (${rawType}): "${summary}".${dietSafetyNote}`;
+
+  nextState = appendDecisionAudit(nextState, {
+    toolName: 'record_operational_fact',
+    humanLabel: resolveOnly
+      ? 'Fato encerrado'
+      : dietSafetyAfter?.suspended
+        ? 'Segurança alimentar acionada'
+        : 'Fato operacional salvo',
+    summary: auditSummary,
+    ok: true,
+    timestamp: nowIso,
+  });
+
+  return {
+    nextState,
+    result: {
+      ok: true,
+      humanLabel: resolveOnly
+        ? 'Fato encerrado'
+        : dietSafetyAfter?.suspended
+          ? 'Segurança alimentar acionada'
+          : 'Fato operacional salvo',
+      summary: auditSummary,
+      data: {
+        factId: upserted.created?.id,
+        factType: rawType,
+        impactDomains: upserted.impactDomains,
+        supersededCount: upserted.supersededCount,
+        coachAlertSent: rawType === 'PHYSICAL_CONSTRAINT' && !resolveOnly,
+        sessionBiomechanicalRisks: sessionRisks,
+        ...(dietSafetyAfter
+          ? {
+              dietSafetyStatus: dietSafetyAfter.suspended ? 'suspended' : 'active',
+              safetyBlocked: dietSafetyAfter.suspended,
+              requiresProfessionalReview: dietSafetyAfter.requiresProfessionalReview,
+              violations: dietSafetyAfter.violations,
+              pendingClarifications: dietSafetyAfter.pendingClarifications,
+              structuredFoodRestrictions: (nextState.foodRestrictions ?? []).filter(
+                (r) => r.status !== 'retracted',
+              ),
+            }
+          : {}),
+      },
+    },
+  };
+}
 
 /**
  * Registro Único de Capacidades do GUTO (Single Source of Truth).
@@ -319,93 +488,34 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
         required: ['factType', 'summary'],
       },
     },
-    execute: (state, args) => {
+    execute: (state, args, runtime) => executeRecordOperationalFactSync(state, args, runtime),
+    executeAsync: async (state, args, runtime) => {
       const rawType = (asString(args.factType) ?? '').toUpperCase() as OperationalFactType;
       const summary = asString(args.summary);
-      if (!OPERATIONAL_FACT_TYPES.includes(rawType) || !summary) {
-        return {
-          nextState: state,
-          result: {
-            ok: false,
-            summary: 'Fato operacional inválido',
-            error: `Informe factType válido (${OPERATIONAL_FACT_TYPES.join(', ')}) e summary.`,
-          },
-        };
-      }
-      const canonicalKey = asString(args.canonicalKey) ?? normalizeText(summary).slice(0, 40);
-      const scope = asString(args.scope) === 'session' ? 'session' : 'profile';
-      const supersedesQuery = asString(args.supersedesQuery) ?? undefined;
       const resolveOnly = Boolean(args.resolveOnly);
-      const nowIso = new Date().toISOString();
-      const newId = generateDeterministicId('fact');
-
-      const upserted = upsertOperationalFact({
-        existingFacts: state.operationalFacts,
-        factType: rawType,
-        canonicalKey,
-        summary,
-        scope,
-        activeDate: state.activeDate,
-        supersedesQuery,
-        resolveOnly,
-        source: 'user_declared',
-        newId,
-        nowIso,
-      });
-
-      let nextState: GutoState = {
-        ...state,
-        operationalFacts: upserted.facts,
-      };
-
-      // Somente PHYSICAL_CONSTRAINT aciona alerta profissional ao Coach e scan biomecânico da sessão!
-      // FOOD_EXCLUSION ("não gosta de tilápia") e BEHAVIORAL_PREFERENCE NUNCA vazam para o Coach de treino.
-      let sessionRisks: ReturnType<typeof scanSessionBiomechanicalRisks> = [];
-      if (rawType === 'PHYSICAL_CONSTRAINT' && !resolveOnly) {
-        nextState = appendCoachAdaptationAlert(nextState, {
-          date: state.activeDate,
-          kind: 'limitation_flagged',
-          originalTitle: state.workout.title,
-          summary: `Restrição física relatada: ${summary}`,
-          appliedChanges: [summary],
-          preservesOriginalPrescription: true,
-        });
-        const allConstraints = getActiveOperationalFacts(nextState.operationalFacts, state.activeDate, {
-          factType: 'PHYSICAL_CONSTRAINT',
-        }).map((f) => f.summary);
-        sessionRisks = scanSessionBiomechanicalRisks(nextState.workout.exercises, allConstraints);
+      let interpreted: FoodRestrictionItem[] | undefined;
+      if ((rawType === 'FOOD_CONSTRAINT' || rawType === 'FOOD_EXCLUSION') && !resolveOnly && summary) {
+        const rawDeclaration =
+          runtime?.userMessage?.trim() ||
+          (rawType === 'FOOD_CONSTRAINT' &&
+          !/alerg|intoler|reac|reaç|anafil|respir|incha|gl[uú]ten|lactos|cel[ií]ac|traco|traço|allerg|breath|swell/i.test(
+            summary,
+          )
+            ? `Alergia/intolerância alimentar: ${summary}`
+            : summary);
+        try {
+          const semantic = await interpretFoodDeclarationsSemantically(rawDeclaration, {
+            language: state.settings.language,
+            source: 'chat',
+          });
+          if (semantic.items.length > 0) {
+            interpreted = semantic.items;
+          }
+        } catch {
+          // Fail-closed fallback inside updateCalibrationProfileAndReevaluate
+        }
       }
-
-      const auditSummary = resolveOnly
-        ? `Fato operacional encerrado (${rawType}): ${summary} (${upserted.supersededCount} resolvido(s)).`
-        : upserted.supersededCount > 0
-          ? `Fato operacional atualizado (${rawType}): "${summary}" (${upserted.supersededCount} anterior substituído).`
-          : `Fato operacional salvo (${rawType}): "${summary}".`;
-
-      nextState = appendDecisionAudit(nextState, {
-        toolName: 'record_operational_fact',
-        humanLabel: resolveOnly ? 'Fato encerrado' : 'Fato operacional salvo',
-        summary: auditSummary,
-        ok: true,
-        timestamp: nowIso,
-      });
-
-      return {
-        nextState,
-        result: {
-          ok: true,
-          humanLabel: resolveOnly ? 'Fato encerrado' : 'Fato operacional salvo',
-          summary: auditSummary,
-          data: {
-            factId: upserted.created?.id,
-            factType: rawType,
-            impactDomains: upserted.impactDomains,
-            supersededCount: upserted.supersededCount,
-            coachAlertSent: rawType === 'PHYSICAL_CONSTRAINT' && !resolveOnly,
-            sessionBiomechanicalRisks: sessionRisks,
-          },
-        },
-      };
+      return executeRecordOperationalFactSync(state, args, runtime, interpreted);
     },
   },
   {
@@ -445,7 +555,7 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
         required: ['category', 'content'],
       },
     },
-    execute: (state, args) => {
+    execute: (state, args, runtime) => {
       const content = asString(args.content);
       if (!content) {
         return {
@@ -455,12 +565,22 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
       }
       const rawCat = asString(args.category) as MemoryCategory | null;
       // Guardrail estrutural: nunca misturar 'limitacao' física aqui — se vier, redireciona categoria para 'acontecimento'
-      const category: MemoryCategory =
+      let category: MemoryCategory =
         rawCat && VALID_MEMORY_CATEGORIES.includes(rawCat) && rawCat !== 'limitacao'
           ? rawCat
           : 'acontecimento';
 
-      const permanence = asString(args.permanence) ?? (category === 'rotina' || category === 'preferencia' ? 'permanent' : 'ongoing_situation');
+      let permanence = asString(args.permanence) ?? (category === 'rotina' || category === 'preferencia' ? 'permanent' : 'ongoing_situation');
+      // Blocker 3 — Governança de memória: nunca transformar evento pontual datado em rotina semanal fixa
+      const evidenceText = `${content} ${runtime?.userMessage ?? ''}`;
+      if (
+        (category === 'rotina' || permanence === 'permanent') &&
+        ONE_OFF_EVENT_TIME_MARKER_RE.test(evidenceText) &&
+        !EXPLICIT_RECURRENCE_MARKER_RE.test(evidenceText)
+      ) {
+        category = 'acontecimento';
+        permanence = 'ongoing_situation';
+      }
       const isPermanent = permanence === 'permanent';
       const isOngoing = permanence === 'ongoing_situation';
       const followUpDays = Math.max(1, Math.min(30, Math.round(asNumber(args.followUpInDays) ?? 2)));
@@ -861,9 +981,15 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
         result: {
           ok: true,
           humanLabel: 'Aguardando confirmação',
-          summary: `Card de confirmação preparado para "${title}" em ${date} (id: ${proposal.id}).`,
+          summary: `PROPOSTA PENDENTE (ainda NÃO salva no Percurso; aguarda confirmação do usuário no card): "${title}" em ${date} (${formatMinutesToTime(startMin)}–${formatMinutesToTime(endMin)}, id: ${proposal.id}).`,
           proposalCreated: proposal,
-          data: { proposalId: proposal.id, requiresUserConfirmation: true, mode },
+          data: {
+            proposalId: proposal.id,
+            requiresUserConfirmation: true,
+            appliedToState: false,
+            executionStatus: 'pending_user_confirmation',
+            mode,
+          },
         },
       };
     },
@@ -1527,7 +1653,7 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
     declaration: {
       name: 'propose_weekly_plan_adjustment',
       description:
-        'Cria Card de Confirmação para reorganizar dias do plano semanal (ex: mover treino de quarta para quinta, ajustar dia de descanso). Respeita a prescrição do Coach sem sobrescrever sem consentimento.',
+        'Cria Card de Confirmação para reorganizar dias do plano semanal (ex: mover treino de quarta para quinta às 19h em UM único card usando sourceDayOfWeek + dayOfWeek + timeWindow, ou ajustar um dia isolado). Nunca aplica antes da confirmação do usuário.',
       parameters: {
         type: Type.OBJECT,
         properties: {
@@ -1535,10 +1661,15 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
             type: Type.NUMBER,
             description: 'Dia da semana alvo (0=Dom, 1=Seg, 2=Ter, 3=Qua, 4=Qui, 5=Sex, 6=Sáb).',
           },
-          label: { type: Type.STRING, description: 'Novo título da sessão (ex: Descanso ativo, Treino B).' },
+          sourceDayOfWeek: {
+            type: Type.NUMBER,
+            description: 'Opcional: dia de origem de onde o treino está sendo movido (0-6). Quando informado, move a sessão e libera o dia de origem como descanso em UM único card atômico.',
+          },
+          label: { type: Type.STRING, description: 'Título completo da sessão no dia alvo (ex: Treino B — Costas e Bíceps, Descanso).' },
           focus: { type: Type.STRING, description: 'Foco do dia.' },
-          isRestDay: { type: Type.BOOLEAN, description: 'true para tornar dia de descanso.' },
+          isRestDay: { type: Type.BOOLEAN, description: 'true para tornar o dia alvo descanso.' },
           durationMin: { type: Type.NUMBER, description: 'Duração planejada em minutos.' },
+          timeWindow: { type: Type.STRING, description: 'Horário planejado (ex: 19:00) para aparecer claramente no card antes da confirmação.' },
           reason: { type: Type.STRING, description: 'Motivo da reorganização.' },
         },
         required: ['dayOfWeek', 'label'],
@@ -1546,8 +1677,8 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
     },
     execute: (state, args) => {
       const dowNum = asNumber(args.dayOfWeek);
-      const label = asString(args.label);
-      if (dowNum === null || dowNum < 0 || dowNum > 6 || !label) {
+      const rawLabel = asString(args.label);
+      if (dowNum === null || dowNum < 0 || dowNum > 6 || !rawLabel) {
         return {
           nextState: state,
           result: {
@@ -1558,40 +1689,91 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
         };
       }
       const dow = Math.round(dowNum) as DayOfWeekIndex;
+      const sourceDowNum = asNumber(args.sourceDayOfWeek);
+      const sourceDow =
+        sourceDowNum !== null && sourceDowNum >= 0 && sourceDowNum <= 6 && Math.round(sourceDowNum) !== dow
+          ? (Math.round(sourceDowNum) as DayOfWeekIndex)
+          : undefined;
       const weekdayName = getLocalizedWeekdayNameByIndex(dow, state.settings.language);
+      const sourceWeekdayName =
+        sourceDow !== undefined
+          ? getLocalizedWeekdayNameByIndex(sourceDow, state.settings.language)
+          : undefined;
+      const sourceDay = sourceDow !== undefined ? state.weeklyPlan.days.find((d) => d.dayOfWeek === sourceDow) : undefined;
+      const existingDay = state.weeklyPlan.days.find((d) => d.dayOfWeek === dow);
       const isRestDay = Boolean(args.isRestDay);
-      const focus = asString(args.focus) ?? (isRestDay ? 'Recuperação' : label);
-      const durationMin = Math.max(0, Math.min(120, Math.round(asNumber(args.durationMin) ?? (isRestDay ? 0 : 45))));
+      const timeWindow = asString(args.timeWindow) ?? undefined;
+      const resolvedTitle =
+        !isRestDay && sourceDay && !sourceDay.isRestDay && normalizeText(rawLabel) === 'treino'
+          ? sourceDay.title
+          : rawLabel;
+      const focus =
+        asString(args.focus) ??
+        (isRestDay ? 'Recuperação' : sourceDay?.focus ?? resolvedTitle);
+      const durationMin = Math.max(
+        0,
+        Math.min(
+          120,
+          Math.round(
+            asNumber(args.durationMin) ??
+              (isRestDay ? 0 : sourceDay?.durationMin || existingDay?.durationMin || 45),
+          ),
+        ),
+      );
       const reason = asString(args.reason) ?? 'Reorganização semanal combinada com a Dupla.';
 
-      const existingDay = state.weeklyPlan.days.find((d) => d.dayOfWeek === dow);
-      const nextDays = state.weeklyPlan.days.map((d) =>
-        d.dayOfWeek === dow
-          ? {
-              ...d,
-              title: label,
-              focus,
-              isRestDay,
-              durationMin,
-              exercises: isRestDay ? [] : d.exercises.length > 0 ? d.exercises : state.workout.exercises,
-            }
-          : d,
-      );
+      const dayUpdates: Array<{
+        dayOfWeek: DayOfWeekIndex;
+        title: string;
+        focus: string;
+        isRestDay: boolean;
+        durationMin: number;
+        copyExercisesFromDayOfWeek?: DayOfWeekIndex;
+      }> = [
+        {
+          dayOfWeek: dow,
+          title: resolvedTitle,
+          focus,
+          isRestDay,
+          durationMin,
+          ...(sourceDow !== undefined && !isRestDay ? { copyExercisesFromDayOfWeek: sourceDow } : {}),
+        },
+      ];
+      if (sourceDow !== undefined && !isRestDay) {
+        dayUpdates.push({
+          dayOfWeek: sourceDow,
+          title: 'Descanso',
+          focus: 'Recuperação',
+          isRestDay: true,
+          durationMin: 0,
+        });
+      }
 
       const coachNote =
         state.weeklyPlan.prescribedBy === 'coach'
           ? ` (Prescrição original do ${state.weeklyPlan.coachName ?? 'Coach'} será sinalizada no painel.)`
           : '';
+      const timeSuffix = timeWindow ? ` às ${timeWindow}` : '';
 
       const nowIso = new Date().toISOString();
       const proposal: PendingProposal = {
         id: generateDeterministicId('prop'),
         type: 'update_weekly_plan',
-        title: `Ajustar ${weekdayName}: ${label}`,
-        summary: `${weekdayName}: "${existingDay?.title ?? 'Sessão'}" -> "${label}" (${isRestDay ? 'Descanso' : `${durationMin} min`}).`,
+        title:
+          sourceWeekdayName && !isRestDay
+            ? `Mover ${resolvedTitle}: ${sourceWeekdayName} → ${weekdayName}${timeSuffix}`
+            : `Ajustar ${weekdayName}${timeSuffix}: ${resolvedTitle}`,
+        summary:
+          sourceWeekdayName && !isRestDay
+            ? `Mover "${sourceDay?.title ?? resolvedTitle}" de ${sourceWeekdayName} para ${weekdayName}${timeSuffix} (${durationMin} min) e deixar ${sourceWeekdayName} como Descanso.`
+            : `${weekdayName}${timeSuffix}: "${existingDay?.title ?? 'Sessão'}" -> "${resolvedTitle}" (${isRestDay ? 'Descanso' : `${durationMin} min`}).`,
         impactDetail: `${reason}${coachNote} Só altera o plano semanal se você confirmar.`,
         payload: {
-          days: nextDays,
+          dayUpdates,
+          timeWindow,
+          sourceDayOfWeek: sourceDow,
+          targetDayOfWeek: dow,
+          sessionTitle: resolvedTitle,
           reason,
         },
         status: 'pending',
@@ -1603,9 +1785,18 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
         result: {
           ok: true,
           humanLabel: 'Aguardando confirmação',
-          summary: `Card pronto para ajustar ${weekdayName} para "${label}".`,
+          summary: `PROPOSTA PENDENTE (ainda NÃO aplicada ao plano semanal; aguarda confirmação do usuário no card): ${proposal.summary}`,
           proposalCreated: proposal,
-          data: { proposalId: proposal.id, requiresUserConfirmation: true },
+          data: {
+            proposalId: proposal.id,
+            requiresUserConfirmation: true,
+            appliedToState: false,
+            executionStatus: 'pending_user_confirmation',
+            targetDayOfWeek: dow,
+            sourceDayOfWeek: sourceDow ?? null,
+            timeWindow: timeWindow ?? null,
+            sessionTitle: resolvedTitle,
+          },
         },
       };
     },
@@ -1923,6 +2114,7 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
             summary: `Restrição alimentar pendente de esclarecimento (${dietSafety.pendingClarifications.map((p) => p.rawText).join(', ')}) antes de sugerir substituições.`,
             error: `Bloqueio de segurança alimentar: esclareça primeiro com o usuário (${dietSafety.pendingClarifications.map((p) => p.rawText).join(', ')}).`,
             data: {
+              safetyBlocked: true,
               dietSafetyStatus: 'suspended',
               pendingClarifications: dietSafety.pendingClarifications,
             },
@@ -1992,6 +2184,7 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
             error:
               'Prescrição alimentar profissional suspensa por conflito com restrição ativa. Não realizar substituições sobre a prescrição bloqueada sem revisão profissional.',
             data: {
+              safetyBlocked: true,
               usableAsRecommendation: false,
               dietSafetyStatus: 'suspended',
               requiresProfessionalReview: true,
@@ -2430,9 +2623,15 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
         result: {
           ok: true,
           humanLabel: 'Aguardando confirmação',
-          summary: `Card pronto: trocar ${originalItem.grams}g de ${originalItem.name} por ${finalGrams}g de ${subRecord.name} no ${mealCategory}.`,
+          summary: `PROPOSTA PENDENTE (ainda NÃO aplicada à dieta oficial; aguarda confirmação do usuário no card): trocar ${originalItem.grams}g de ${originalItem.name} por ${finalGrams}g de ${subRecord.name} no ${mealCategory}.`,
           proposalCreated: proposal,
-          data: { proposalId: proposal.id, substituteGrams: finalGrams, requiresUserConfirmation: true },
+          data: {
+            proposalId: proposal.id,
+            substituteGrams: finalGrams,
+            requiresUserConfirmation: true,
+            appliedToState: false,
+            executionStatus: 'pending_user_confirmation',
+          },
         },
       };
     },
@@ -3458,9 +3657,14 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
         result: {
           ok: true,
           humanLabel: 'Aguardando confirmação',
-          summary: `Card de confirmação preparado: ${title}.`,
+          summary: `PROPOSTA PENDENTE (ainda NÃO aplicada; aguarda confirmação do usuário no card): ${title}.`,
           proposalCreated: proposal,
-          data: { proposalId: proposal.id, requiresUserConfirmation: true },
+          data: {
+            proposalId: proposal.id,
+            requiresUserConfirmation: true,
+            appliedToState: false,
+            executionStatus: 'pending_user_confirmation',
+          },
         },
       };
     },
