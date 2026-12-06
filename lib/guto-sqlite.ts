@@ -136,7 +136,10 @@ function initializeSchema(db: NodeDatabaseSync): void {
     CREATE TABLE IF NOT EXISTS command_idempotency_keys (
       user_id TEXT NOT NULL,
       idempotency_key TEXT NOT NULL,
+      actor_id TEXT NOT NULL DEFAULT '',
       command_type TEXT NOT NULL,
+      request_hash TEXT NOT NULL DEFAULT '',
+      result_json TEXT,
       created_at TEXT NOT NULL,
       PRIMARY KEY (user_id, idempotency_key),
       FOREIGN KEY (user_id) REFERENCES duplas(user_id) ON DELETE CASCADE
@@ -145,6 +148,21 @@ function initializeSchema(db: NodeDatabaseSync): void {
     CREATE INDEX IF NOT EXISTS idx_sqlite_idem_user_created
       ON command_idempotency_keys(user_id, created_at);
   `);
+
+  // Safe non-destructive column migration for pre-existing local SQLite files
+  const idemCols = db
+    .prepare('PRAGMA table_info(command_idempotency_keys)')
+    .all() as Array<{ name: string }>;
+  const existingColNames = new Set(idemCols.map((c) => c.name));
+  if (!existingColNames.has('actor_id')) {
+    db.exec("ALTER TABLE command_idempotency_keys ADD COLUMN actor_id TEXT NOT NULL DEFAULT ''");
+  }
+  if (!existingColNames.has('request_hash')) {
+    db.exec("ALTER TABLE command_idempotency_keys ADD COLUMN request_hash TEXT NOT NULL DEFAULT ''");
+  }
+  if (!existingColNames.has('result_json')) {
+    db.exec('ALTER TABLE command_idempotency_keys ADD COLUMN result_json TEXT');
+  }
 }
 
 export async function getGutoSqliteDb(dbFilePath: string = DEFAULT_DB_FILE): Promise<NodeDatabaseSync> {
@@ -245,20 +263,86 @@ export async function loadDuoFromSqlite(
  * Atomic ACID SQL transaction saving a Duo core snapshot, all cognitive tables,
  * and updating the FTS5 BM25 search index in a single `BEGIN IMMEDIATE ... COMMIT`.
  */
+export interface SqliteIdempotencyStoredResult {
+  ok: boolean;
+  xpAwarded: number;
+  message?: string;
+  error?: string;
+  operationalDate?: string;
+  committedRevision?: number;
+}
+
+export interface SqliteIdempotencyRecord {
+  userId: string;
+  idempotencyKey: string;
+  actorId: string;
+  commandType: string;
+  requestHash: string;
+  result: SqliteIdempotencyStoredResult | null;
+  createdAt: string;
+}
+
+export interface SqliteIdempotencyWriteInput {
+  key: string;
+  actorId?: string;
+  commandType?: string;
+  requestHash?: string;
+  result?: SqliteIdempotencyStoredResult;
+}
+
+export async function getCommandIdempotencyRecordInSqlite(
+  userId: string,
+  idempotencyKey: string,
+  dbFilePath: string = DEFAULT_DB_FILE,
+): Promise<SqliteIdempotencyRecord | null> {
+  const cleanKey = idempotencyKey.trim().slice(0, 120);
+  if (!cleanKey) return null;
+  const db = await getGutoSqliteDb(dbFilePath);
+  const row = db
+    .prepare(
+      `SELECT user_id, idempotency_key, actor_id, command_type, request_hash, result_json, created_at
+       FROM command_idempotency_keys
+       WHERE user_id = ? AND idempotency_key = ?
+       LIMIT 1`,
+    )
+    .get(userId, cleanKey) as
+    | {
+        user_id: string;
+        idempotency_key: string;
+        actor_id: string;
+        command_type: string;
+        request_hash: string;
+        result_json: string | null;
+        created_at: string;
+      }
+    | undefined;
+  if (!row) return null;
+  let parsedResult: SqliteIdempotencyStoredResult | null = null;
+  if (row.result_json) {
+    try {
+      parsedResult = JSON.parse(row.result_json) as SqliteIdempotencyStoredResult;
+    } catch {
+      parsedResult = null;
+    }
+  }
+  return {
+    userId: row.user_id,
+    idempotencyKey: row.idempotency_key,
+    actorId: row.actor_id ?? '',
+    commandType: row.command_type,
+    requestHash: row.request_hash ?? '',
+    result: parsedResult,
+    createdAt: row.created_at,
+  };
+}
+
 export async function hasCommandIdempotencyKeyInSqlite(
   userId: string,
   idempotencyKey: string,
   dbFilePath: string = DEFAULT_DB_FILE,
 ): Promise<boolean> {
-  const cleanKey = idempotencyKey.trim().slice(0, 120);
-  if (!cleanKey) return false;
-  const db = await getGutoSqliteDb(dbFilePath);
-  const row = db
-    .prepare(
-      'SELECT 1 AS found FROM command_idempotency_keys WHERE user_id = ? AND idempotency_key = ? LIMIT 1',
-    )
-    .get(userId, cleanKey) as { found: number } | undefined;
-  return Boolean(row?.found);
+  const rec = await getCommandIdempotencyRecordInSqlite(userId, idempotencyKey, dbFilePath);
+  return rec !== null;
 }
 
 export async function saveDuoToSqliteTransactional(
@@ -266,19 +350,92 @@ export async function saveDuoToSqliteTransactional(
   state: GutoState,
   expectedRevision?: number,
   dbFilePath: string = DEFAULT_DB_FILE,
-  idempotencyRecord?: { key: string; commandType?: string },
+  idempotencyRecord?: SqliteIdempotencyWriteInput,
 ): Promise<
-  | { ok: true; state: GutoState }
+  | {
+      ok: true;
+      state: GutoState;
+      idempotentReplay?: boolean;
+      originalResult?: SqliteIdempotencyStoredResult | null;
+    }
   | { ok: false; conflict: true; serverState: GutoState }
+  | {
+      ok: false;
+      idempotencyConflict: true;
+      existingCommandType: string;
+      serverState: GutoState;
+    }
 > {
   const db = await getGutoSqliteDb(dbFilePath);
   const nowIso = new Date().toISOString();
+  const cleanIdemKey = idempotencyRecord?.key?.trim().slice(0, 120) || undefined;
+  const incomingActor = idempotencyRecord?.actorId?.trim() ?? '';
+  const incomingType = idempotencyRecord?.commandType?.trim() || 'command';
+  const incomingHash = idempotencyRecord?.requestHash?.trim() ?? '';
 
   db.exec('BEGIN IMMEDIATE');
   try {
     const existingRow = db
       .prepare('SELECT revision FROM duplas WHERE user_id = ?')
       .get(userId) as { revision: number } | undefined;
+
+    if (cleanIdemKey) {
+      const existingIdem = db
+        .prepare(
+          `SELECT actor_id, command_type, request_hash, result_json
+           FROM command_idempotency_keys
+           WHERE user_id = ? AND idempotency_key = ?
+           LIMIT 1`,
+        )
+        .get(userId, cleanIdemKey) as
+        | {
+            actor_id: string;
+            command_type: string;
+            request_hash: string;
+            result_json: string | null;
+          }
+        | undefined;
+
+      if (existingIdem) {
+        db.exec('ROLLBACK');
+        const serverState = await loadDuoFromSqlite(userId, dbFilePath);
+        const actorMatches =
+          existingIdem.actor_id === '' || existingIdem.actor_id === incomingActor;
+        const typeMatches = existingIdem.command_type === incomingType;
+        const hashMatches =
+          existingIdem.request_hash === '' || existingIdem.request_hash === incomingHash;
+
+        if (!actorMatches || !typeMatches || !hashMatches) {
+          if (serverState) {
+            return {
+              ok: false,
+              idempotencyConflict: true,
+              existingCommandType: existingIdem.command_type,
+              serverState,
+            };
+          }
+          throw new Error(`Conflito de chave de idempotência para ${userId}.`);
+        }
+
+        let parsedOriginal: SqliteIdempotencyStoredResult | null = null;
+        if (existingIdem.result_json) {
+          try {
+            parsedOriginal = JSON.parse(existingIdem.result_json) as SqliteIdempotencyStoredResult;
+          } catch {
+            parsedOriginal = null;
+          }
+        }
+        if (serverState) {
+          return {
+            ok: true,
+            state: serverState,
+            idempotentReplay: true,
+            originalResult: parsedOriginal,
+          };
+        }
+        throw new Error(`Estado não encontrado durante replay idempotente de ${userId}.`);
+      }
+    }
 
     if (
       existingRow &&
@@ -447,13 +604,23 @@ export async function saveDuoToSqliteTransactional(
       }
     }
 
-    const cleanIdemKey = idempotencyRecord?.key?.trim().slice(0, 120);
     if (cleanIdemKey) {
+      const storedResult: SqliteIdempotencyStoredResult | null = idempotencyRecord?.result
+        ? { ...idempotencyRecord.result, committedRevision: persisted.revision }
+        : null;
       db.prepare(
-        `INSERT OR IGNORE INTO command_idempotency_keys (
-          user_id, idempotency_key, command_type, created_at
-        ) VALUES (?, ?, ?, ?)`,
-      ).run(userId, cleanIdemKey, idempotencyRecord?.commandType ?? 'command', nowIso);
+        `INSERT INTO command_idempotency_keys (
+          user_id, idempotency_key, actor_id, command_type, request_hash, result_json, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      ).run(
+        userId,
+        cleanIdemKey,
+        incomingActor,
+        incomingType,
+        incomingHash,
+        storedResult ? JSON.stringify(storedResult) : null,
+        nowIso,
+      );
     }
 
     db.exec('COMMIT');

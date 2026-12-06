@@ -621,6 +621,10 @@ export interface SemanticFoodDeclaration {
   temporality?: 'permanent' | 'temporary';
   needsClarification?: boolean;
   clarificationReason?: string;
+  clinicalUncertainty?: FoodRestrictionItem['clinicalUncertainty'];
+  protectiveSafetyHold?: boolean;
+  reportedSymptomNote?: string;
+  divergenceNote?: string;
 }
 
 export const KNOWN_FOOD_TARGETS: ReadonlyArray<{
@@ -796,7 +800,7 @@ export function normalizeFoodTokenText(text: string): string {
   return normalizeText(text);
 }
 
-const ALLERGY_CUE_RE = /\b(alergia|alergico|alergica|anafilax|anafilat|allergia|allergico|allergica|allergy|allergic|anaphyla)\b/i;
+export const ALLERGY_CUE_RE = /\b(alergia|alergico|alergica|anafilax|anafilat|allergia|allergico|allergica|allergy|allergic|anaphyla)\b/i;
 
 // Severe physical/anaphylactic reaction cues (PT-BR, IT-IT, EN-US):
 // MUST ALWAYS fail closed to classification='allergy', NEVER 'preference'!
@@ -817,7 +821,7 @@ const PREFERENCE_SWITCH_CUE_RE =
   /\b(?:nao\s+como|n\s+como|nao\s+gosto|odeio|detesto|evito|preferencia|non\s+mangio|non\s+mi\s+piace|don['’\s]*t\s+like|don['’\s]*t\s+eat|dislike|hate|avoid)\b/i;
 
 // Negated restriction phrases (PT-BR, IT-IT, EN-US): MUST NOT become allergies/restrictions!
-const NEGATED_RESTRICTION_RE =
+export const NEGATED_RESTRICTION_RE =
   /\b(?:(?:nao|n)\s+(?:tenho|possuo|sou|apresento)|nunca\s+tive|sem\s+nenhuma|sem\s+alergia|nenhuma\s+(?:alergia|intolerancia|restricao)|zero\s+(?:alergia|intolerancia|restricao)|non\s+(?:ho|sono|presento)|nessuna\s+(?:allergia|intolleranza|restrizione)|senza\s+(?:allergia|intolleranza)|(?:i\s+)?(?:do\s+not|don['’\s]*t|dont|does\s+not|doesn['’\s]*t)\s+have\s+(?:a\s+|an\s+|any\s+)?|(?:i\s+)?(?:am\s+not|['’]?m\s+not|ain['’\s]*t)\s+(?:allergic|intolerant)|no\s+(?:known\s+)?(?:food\s+|milk\s+|peanut\s+|nut\s+|gluten\s+|lactose\s+)?(?:allergy|allergies|intolerance|intolerances|restriction|restrictions)|not\s+(?:allergic|intolerant)|never\s+had\s+(?:a\s+|an\s+|any\s+)?(?:allergy|intolerance))\b/i;
 
 // Explicit "no restrictions / eats everything" statements (PT-BR, IT-IT, EN-US)
@@ -829,7 +833,7 @@ const NEGATIVE_EATING_RE =
   /\b(?:nao\s+como|n\s+como|nao\s+consumo|nao\s+gosto|nao\s+suporto|nao\s+posso\s+comer|nao\s+tolero|odeio|evito|detesto|nunca\s+como|sem\s+|non\s+mangio|non\s+mi\s+piace|non\s+posso\s+mangiare|non\s+tollero|evito|odio|senza\s+|don['’\s]*t\s+eat|do\s+not\s+eat|dont\s+eat|cannot\s+eat|can['’\s]*t\s+eat|cant\s+eat|never\s+eat|avoid|hate|dislike|without\s+)\b/i;
 
 // Positive/normal consumption phrases (PT-BR, IT-IT, EN-US)
-const POSITIVE_CONSUMPTION_RE =
+export const POSITIVE_CONSUMPTION_RE =
   /\b(?:(?:mas|porem)\s+como|como\s+.{0,40}\b(?:normalmente|bem|sem\s+problema|todo\s+dia|todos\s+os\s+dias|sempre|tranquilamente)|posso\s+comer|tolero\s+bem|tolero|consumo\s+.{0,30}\b(?:normalmente|bem|sempre)|adoro|gosto\s+(?:muito\s+)?de|mangio\s+.{0,40}\b(?:normalmente|bene|senza\s+problemi|tutti\s+i\s+giorni|sempre|tranquillamente)|posso\s+mangiare|tollero|mi\s+piace|eat\s+.{0,40}\b(?:normally|fine|regularly|every\s+day|without\s+(?:any\s+)?(?:issue|issues|problem|problems))|i\s+(?:eat|can\s+eat|love|like|tolerate|consume)|normally\s+eat|have\s+no\s+problem\s+with)\b/i;
 
 export function matchKnownFoodTarget(fragmentNorm: string): {
@@ -1000,6 +1004,10 @@ export function buildFoodRestrictionsFromSemanticDeclarations(
         classification: decl.classification ?? 'unknown',
         temporality: decl.temporality ?? 'permanent',
         status: 'pending_clarification',
+        clinicalUncertainty: decl.clinicalUncertainty,
+        protectiveSafetyHold: decl.protectiveSafetyHold,
+        reportedSymptomNote: decl.reportedSymptomNote,
+        divergenceNote: decl.divergenceNote,
         contradictionNote:
           decl.clarificationReason?.trim() ||
           `Termo "${rawSpan}" não reconhecido ou ambíguo — precisa esclarecer antes de assumir.`,
@@ -1024,6 +1032,9 @@ export function buildFoodRestrictionsFromSemanticDeclarations(
       if (prev && classification === 'allergy' && prev.classification !== 'allergy') {
         prev.classification = 'allergy';
         prev.rawText = `${prev.rawText}; ${rawSpan}`;
+        prev.protectiveSafetyHold = true;
+        if (decl.clinicalUncertainty) prev.clinicalUncertainty = decl.clinicalUncertainty;
+        if (decl.reportedSymptomNote) prev.reportedSymptomNote = decl.reportedSymptomNote;
       }
       continue;
     }
@@ -1037,6 +1048,13 @@ export function buildFoodRestrictionsFromSemanticDeclarations(
       classification,
       temporality: decl.temporality ?? 'permanent',
       status: 'confirmed',
+      clinicalUncertainty:
+        decl.clinicalUncertainty ??
+        (classification === 'allergy' ? 'self_reported_allergy' : undefined),
+      protectiveSafetyHold:
+        decl.protectiveSafetyHold ?? (classification === 'allergy' ? true : undefined),
+      reportedSymptomNote: decl.reportedSymptomNote,
+      divergenceNote: decl.divergenceNote,
       source,
       recordedAt: nowIso,
     });
@@ -1268,29 +1286,43 @@ export function parseNaoComoRestrictions(
         itemClassification = 'preference';
       }
 
+      const isSevereSymptomWithoutClinicalDiagnosis =
+        (clauseHasSevereReaction || segHasSevereReaction) &&
+        !ALLERGY_CUE_RE.test(clauseNorm) &&
+        !ALLERGY_CUE_RE.test(segNorm);
+
       if (!matched) {
         const unknownTarget =
           segNorm
             .replace(
-              /\b(alergia\s+a|alergia\s+ao|intolerancia\s+a|nao\s+como|nao\s+gosto\s+de|sem|no|allergic\s+to|allergia\s+al)\b/g,
+              /\b(tenho|sou|ho|sono|i\s+am|alergia\s+a(?:o|os|s)?|alergico\s+a(?:o|os|s)?|alergica\s+a(?:o|os|s)?|intolerancia\s+a(?:o|os|s)?|intolerante\s+a(?:o|os|s)?|nao\s+como|nao\s+gosto\s+de|nao\s+posso\s+comer|evito|sem|no|without|senza|allergic\s+to|allergy\s+to|intolerant\s+to|don['’\s]*t\s+eat|do\s+not\s+eat|cannot\s+eat|can['’\s]*t\s+eat|avoid|allergia\s+a(?:i|l|lla|lle|gli)?|allergico\s+a(?:i|l|lla|lle|gli)?|allergica\s+a(?:i|l|lla|lle|gli)?|intolleranza\s+a(?:i|l|lla|lle|gli)?|intollerante\s+a(?:i|l|lla|lle|gli)?|non\s+mangio|non\s+posso\s+mangiare|non\s+mi\s+piace)\b/g,
               ' ',
             )
             .replace(/\s+/g, ' ')
             .trim() || segNorm;
+
+        const unknownClassification: FoodRestrictionClassification =
+          segHasAllergy || rollingClassification === 'allergy'
+            ? 'allergy'
+            : segHasIntolerance || rollingClassification === 'intolerance'
+              ? 'intolerance'
+              : 'unknown';
 
         declarations.push({
           rawSpan: seg,
           canonicalTarget: unknownTarget,
           allergenCategory: 'unknown',
           polarity: 'ambiguous',
-          classification:
-            segHasAllergy || rollingClassification === 'allergy'
-              ? 'allergy'
-              : segHasIntolerance || rollingClassification === 'intolerance'
-                ? 'intolerance'
-                : 'unknown',
+          classification: unknownClassification,
           temporality: clauseIsTemporary ? 'temporary' : 'permanent',
           needsClarification: true,
+          protectiveSafetyHold: unknownClassification === 'allergy' || unknownClassification === 'intolerance',
+          clinicalUncertainty: isSevereSymptomWithoutClinicalDiagnosis
+            ? 'reported_severe_reaction_unconfirmed'
+            : unknownClassification === 'allergy'
+              ? 'self_reported_allergy'
+              : undefined,
+          reportedSymptomNote: isSevereSymptomWithoutClinicalDiagnosis ? clause : undefined,
           clarificationReason: `Termo "${seg}" não reconhecido com segurança — precisa esclarecer antes de assumir.`,
         });
         continue;
@@ -1306,6 +1338,14 @@ export function parseNaoComoRestrictions(
         classification: itemClassification,
         temporality: clauseIsTemporary ? 'temporary' : 'permanent',
         needsClarification: clauseIsAmbiguous,
+        protectiveSafetyHold:
+          itemClassification === 'allergy' || isSevereSymptomWithoutClinicalDiagnosis || undefined,
+        clinicalUncertainty: isSevereSymptomWithoutClinicalDiagnosis
+          ? 'reported_severe_reaction_unconfirmed'
+          : itemClassification === 'allergy'
+            ? 'self_reported_allergy'
+            : undefined,
+        reportedSymptomNote: isSevereSymptomWithoutClinicalDiagnosis ? clause : undefined,
         clarificationReason: clauseIsAmbiguous
           ? `Declaração incerta ("${clause}") — confirmar antes de assumir.`
           : undefined,
@@ -1327,13 +1367,24 @@ export function mergeStructuredFoodRestrictions(
       (b) => b.status !== 'retracted' && b.normalizedTarget === next.normalizedTarget,
     );
     if (idx >= 0) {
+      const prev = base[idx];
+      // Never silently downgrade a confirmed allergy / severe-reaction hold to a casual preference
+      const preserveHighSeverity =
+        (prev.classification === 'allergy' || prev.protectiveSafetyHold) &&
+        next.classification !== 'allergy' &&
+        next.status !== 'retracted';
       base[idx] = {
-        ...base[idx],
+        ...prev,
         rawText: next.rawText,
-        allergenCategory: next.allergenCategory ?? base[idx].allergenCategory,
-        classification: next.classification,
-        temporality: next.temporality ?? base[idx].temporality,
+        allergenCategory: next.allergenCategory ?? prev.allergenCategory,
+        classification: preserveHighSeverity ? prev.classification : next.classification,
+        temporality: next.temporality ?? prev.temporality,
         status: next.status,
+        clinicalUncertainty: next.clinicalUncertainty ?? prev.clinicalUncertainty,
+        protectiveSafetyHold:
+          Boolean(prev.protectiveSafetyHold || next.protectiveSafetyHold) || undefined,
+        reportedSymptomNote: next.reportedSymptomNote ?? prev.reportedSymptomNote,
+        divergenceNote: next.divergenceNote ?? prev.divergenceNote,
         contradictsId: next.contradictsId,
         contradictionNote: next.contradictionNote,
         updatedAt: nowIso,
@@ -1426,7 +1477,10 @@ export function getPendingFoodClarifications(
  */
 export function collectAllConfirmedFoodExclusions(state: GutoState): string[] {
   const tokens: string[] = [];
-  for (const r of getConfirmedFoodRestrictions(state.foodRestrictions)) {
+  const activeProtectedRestrictions = (state.foodRestrictions ?? []).filter(
+    (r) => r.status === 'confirmed' || (r.status === 'pending_clarification' && r.protectiveSafetyHold),
+  );
+  for (const r of activeProtectedRestrictions) {
     if (r.normalizedTarget) tokens.push(r.normalizedTarget);
     if (
       r.allergenCategory &&

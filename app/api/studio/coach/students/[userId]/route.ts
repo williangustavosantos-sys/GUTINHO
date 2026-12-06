@@ -32,9 +32,11 @@ async function assertStudentOrgAccess(
   studentUserId: string,
 ): Promise<{
   ok: true;
+  canPrescribeWorkout: boolean;
   canPrescribeDiet: boolean;
   actorId: string;
   actorName: string;
+  actorRole: 'coach' | 'nutritionist' | 'coach_nutritionist' | 'empresa' | 'admin';
 } | { ok: false; status: number; reason: string }> {
   if (!session) {
     return { ok: false, status: 401, reason: 'Autenticação obrigatória.' };
@@ -45,12 +47,15 @@ async function assertStudentOrgAccess(
     return { ok: false, status: 404, reason: 'Aluno não encontrado.' };
   }
 
+  // Admin possui governança de plataforma/organizações, NUNCA atribuição clínica automática de treino ou dieta!
   if (session.role === 'admin') {
     return {
       ok: true,
-      canPrescribeDiet: true,
+      canPrescribeWorkout: false,
+      canPrescribeDiet: false,
       actorId: session.userId,
       actorName: session.name || 'Admin',
+      actorRole: 'admin',
     };
   }
   if (!session.orgId) {
@@ -77,18 +82,30 @@ async function assertStudentOrgAccess(
         ownCoach.professionalRole === 'nutritionist' ||
         ownCoach.professionalRole === 'coach_nutritionist',
     );
+    const canWorkout = ownCoach.professionalRole !== 'nutritionist';
+    const actorRole =
+      ownCoach.professionalRole === 'nutritionist'
+        ? 'nutritionist'
+        : canDiet
+          ? 'coach_nutritionist'
+          : 'coach';
     return {
       ok: true,
+      canPrescribeWorkout: canWorkout,
       canPrescribeDiet: canDiet,
       actorId: ownCoach.id,
       actorName: ownCoach.name,
+      actorRole,
     };
   }
+  // Empresa possui gestão organizacional, não competência clínica de prescrição direta de treino ou dieta.
   return {
     ok: true,
+    canPrescribeWorkout: false,
     canPrescribeDiet: false,
     actorId: session.userId,
     actorName: session.name || 'Empresa',
+    actorRole: 'empresa',
   };
 }
 
@@ -150,6 +167,14 @@ export async function PUT(
     const body = (await req.json()) as Record<string, unknown>;
     const action = typeof body.action === 'string' ? body.action : '';
 
+    const prescriptionActor = {
+      actorId: orgCheck.actorId,
+      actorName: orgCheck.actorName,
+      role: orgCheck.actorRole,
+      canPrescribeWorkout: orgCheck.canPrescribeWorkout,
+      canPrescribeDiet: orgCheck.canPrescribeDiet,
+    } as const;
+
     // 1. Dieta Profissional — SOMENTE profissional nutricionista habilitado!
     if (action === 'update_official_diet' || action === 'update_diet' || 'dietPlan' in body) {
       if (!orgCheck.canPrescribeDiet) {
@@ -157,7 +182,7 @@ export async function PUT(
           {
             ok: false,
             error:
-              'Separação profissional: apenas um profissional habilitado em nutrição pode prescrever dieta oficial.',
+              'Separação profissional: apenas profissional habilitado em nutrição pode prescrever dieta oficial (Admin, Empresa e Coach sem habilitação nutricional não têm essa permissão).',
           },
           { status: 403 },
         );
@@ -178,6 +203,7 @@ export async function PUT(
         sourceLabel,
         slots: rawSlots as PrescribedMealSlot[],
         modality: 'professional',
+        actor: prescriptionActor,
       });
       if (!res.ok) {
         return NextResponse.json(
@@ -188,9 +214,14 @@ export async function PUT(
       return NextResponse.json({ ok: true, view: res.view });
     }
 
-    // 2. Dieta GUTO (HiGHS LP respeitando restrições confirmadas)
+    // 2. Dieta GUTO (HiGHS LP respeitando restrições confirmadas e proteção profissional)
     if (action === 'generate_diet_guto') {
-      const res = await generateGutoDietForStudent({ userId: cleanId });
+      const res = await generateGutoDietForStudent({
+        userId: cleanId,
+        actor: prescriptionActor,
+        explicitTransitionAuthorized: body.explicitTransitionAuthorized === true,
+        transitionReason: typeof body.transitionReason === 'string' ? body.transitionReason : undefined,
+      });
       if (!res.ok) {
         return NextResponse.json({ ok: false, error: res.error }, { status: res.status });
       }
@@ -207,8 +238,18 @@ export async function PUT(
       return NextResponse.json({ ok: true, view: res.view, draft: res.draft });
     }
 
-    // 4. Treino Profissional (Coach)
+    // 4. Treino Profissional (somente Coach competente vinculado ao aluno)
     if (action === 'update_weekly_plan') {
+      if (!orgCheck.canPrescribeWorkout) {
+        return NextResponse.json(
+          {
+            ok: false,
+            error:
+              'Separação profissional: apenas o Coach vinculado com competência em treino pode publicar prescrição oficial de treino.',
+          },
+          { status: 403 },
+        );
+      }
       const coachName =
         typeof body.coachName === 'string' && body.coachName.trim()
           ? body.coachName
@@ -229,6 +270,7 @@ export async function PUT(
         planName,
         days: rawDays as WeeklyPlanDay[],
         note,
+        actor: prescriptionActor,
       });
       if (!view) {
         return NextResponse.json({ ok: false, error: 'Aluno não encontrado.' }, { status: 404 });
@@ -236,13 +278,18 @@ export async function PUT(
       return NextResponse.json({ ok: true, view });
     }
 
-    // 5. Treino GUTO
+    // 5. Treino GUTO (bloqueado se plano protegido por Coach sem transição formal autorizada)
     if (action === 'generate_workout_guto') {
-      const view = await generateGutoWeeklyPlanForStudent({ userId: cleanId });
-      if (!view) {
-        return NextResponse.json({ ok: false, error: 'Aluno não encontrado.' }, { status: 404 });
+      const res = await generateGutoWeeklyPlanForStudent({
+        userId: cleanId,
+        actor: prescriptionActor,
+        explicitTransitionAuthorized: body.explicitTransitionAuthorized === true,
+        transitionReason: typeof body.transitionReason === 'string' ? body.transitionReason : undefined,
+      });
+      if (!res.ok) {
+        return NextResponse.json({ ok: false, error: res.error }, { status: res.status });
       }
-      return NextResponse.json({ ok: true, view });
+      return NextResponse.json({ ok: true, view: res.view });
     }
 
     // 6. Colaboração de Treino (GUTO propõe rascunho para revisão do Coach)
@@ -255,7 +302,7 @@ export async function PUT(
       return NextResponse.json({ ok: true, view: res.view, draft: res.draft });
     }
 
-    // 7. Publicação de rascunho colaborativo (Treino pelo Coach; Dieta somente por Nutricionista habilitado!)
+    // 7. Publicação de rascunho colaborativo (Treino pelo Coach competente; Dieta somente por Nutricionista habilitado!)
     if (action === 'publish_collaboration_draft') {
       const draftId = typeof body.draftId === 'string' ? body.draftId : '';
       if (!draftId) {
@@ -270,6 +317,15 @@ export async function PUT(
           {
             ok: false,
             error: 'Apenas profissional habilitado em nutrição pode publicar rascunho colaborativo de dieta.',
+          },
+          { status: 403 },
+        );
+      }
+      if (targetDraft?.domain === 'workout' && !orgCheck.canPrescribeWorkout) {
+        return NextResponse.json(
+          {
+            ok: false,
+            error: 'Apenas o Coach competente vinculado pode publicar rascunho colaborativo de treino.',
           },
           { status: 403 },
         );

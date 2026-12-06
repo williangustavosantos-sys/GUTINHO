@@ -659,6 +659,31 @@ export interface DietRestrictionViolation {
  * 3. FAIL-CLOSED: When active restrictions exist, ANY food whose composition is NOT verified
  *    in UNIFIED_FOOD_CATALOG is REJECTED instead of silently approved by lack of keyword match!
  */
+const VERIFIED_LEGACY_FOOD_KEY_TO_UNIFIED_ID: Readonly<Record<string, string>> = {
+  arroz_cozido: 'rice',
+  polenta_cozida: 'polenta',
+  batata_doce_cozida: 'sweet_potato',
+  batata_inglesa_cozida: 'potato',
+  mandioca_cozida: 'cassava',
+  macarrao_cozido: 'pasta',
+  pao_fermentacao_natural: 'whole_bread',
+  aveia_flocos: 'oats',
+  feijao_cozido: 'beans',
+  lentilha_cozida: 'lentils',
+  frango_grelhado: 'chicken_breast',
+  patinho_grelhado: 'lean_beef',
+  tilapia_grelhada: 'tilapia',
+  salmao_grelhado: 'salmon',
+  atum_natural: 'tuna',
+  ovos_inteiros: 'eggs',
+  tofu_firme: 'tofu',
+  iogurte_grego: 'greek_yogurt',
+  ricota_fresca: 'cottage_cheese',
+  whey_isolado: 'whey_isolate',
+  banana_prata: 'banana',
+  brocolis_cozido: 'broccoli',
+};
+
 export function validateDietPlanAgainstRestrictions(
   slots: readonly PrescribedMealSlot[],
   restrictionsAndExclusions: readonly string[],
@@ -675,7 +700,9 @@ export function validateDietPlanAgainstRestrictions(
 
   for (const slot of slots) {
     for (const item of slot.items) {
-      const catalogItem = catalogById.get(item.foodKey);
+      const resolvedId =
+        VERIFIED_LEGACY_FOOD_KEY_TO_UNIFIED_ID[item.foodKey] ?? item.foodKey;
+      const catalogItem = catalogById.get(resolvedId);
       if (!catalogItem) {
         // FAIL-CLOSED: never approve food of unknown/unverified composition when restrictions are active!
         violations.push({

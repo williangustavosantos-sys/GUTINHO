@@ -134,6 +134,8 @@ export interface WeeklyTrainingPlan {
   allowSessionAdaptation?: boolean;
   needsProfessionalReview?: boolean;
   reviewReason?: string;
+  safetyBlocked?: boolean;
+  safetyConflictReason?: string;
   sourceLabel: string;
   days: WeeklyPlanDay[];
 }
@@ -198,8 +200,35 @@ export interface OfficialDietPlan {
   lockedByProfessional?: boolean;
   needsProfessionalReview?: boolean;
   reviewReason?: string;
+  safetyBlocked?: boolean;
+  safetyConflictReason?: string;
   sourceLabel: string; // Explicitly marks modality & authorship
   slots: PrescribedMealSlot[];
+}
+
+export interface PrescriptionHistoryEntry {
+  id: string;
+  domain: 'workout' | 'diet';
+  changeKind:
+    | 'guto_generation'
+    | 'session_adaptation'
+    | 'collaboration_proposal'
+    | 'professional_publish'
+    | 'authorized_modality_transition'
+    | 'safety_review_hold';
+  recordedAt: string;
+  actorId?: string;
+  actorName?: string;
+  actorRole?: string;
+  reason?: string;
+  previousModality?: PrescriptionModality;
+  previousPrescribedBy?: string;
+  previousAuthorName?: string;
+  previousSourceLabel?: string;
+  nextModality?: PrescriptionModality;
+  nextPrescribedBy?: string;
+  nextAuthorName?: string;
+  nextSourceLabel?: string;
 }
 
 export type FoodRestrictionClassification =
@@ -240,12 +269,24 @@ export interface FoodRestrictionItem {
   classification: FoodRestrictionClassification;
   temporality?: 'permanent' | 'temporary';
   status: FoodRestrictionStatus;
+  /**
+   * Preserves clinical honesty: a severe reported symptom triggers preventive safety exclusion
+   * without falsely fabricating a confirmed clinical allergy diagnosis.
+   */
+  clinicalUncertainty?:
+    | 'reported_severe_reaction_unconfirmed'
+    | 'self_reported_allergy'
+    | 'confirmed_by_user';
+  protectiveSafetyHold?: boolean;
+  reportedSymptomNote?: string;
+  divergenceNote?: string;
   contradictsId?: string;
   contradictionNote?: string;
   source: 'calibration' | 'chat' | 'settings' | 'studio';
   recordedAt: string;
   updatedAt?: string;
   retractedAt?: string;
+  retractionReason?: string;
 }
 
 export type DailyMissionType = 'WORKOUT' | 'HYDRATION' | 'DIET';
@@ -254,7 +295,9 @@ export type DailyMissionOutcome =
   | 'completed'
   | 'partial'
   | 'interrupted_adapted'
-  | 'not_done';
+  | 'interrupted'
+  | 'not_done'
+  | 'unknown';
 
 export interface ProactivePlannedAction {
   id: string;
@@ -620,7 +663,7 @@ export interface GutoState {
   dailyMissions?: Array<{
     operationalDay: string;
     type: DailyMissionType;
-    status: 'OPEN' | 'PARTIAL' | 'COMPLETED' | 'FAILED' | 'PROTECTED';
+    status: 'OPEN' | 'PARTIAL' | 'INTERRUPTED' | 'COMPLETED' | 'FAILED' | 'PROTECTED';
     outcome?: DailyMissionOutcome;
     validationMode: 'REAL_VALIDATION' | 'SELF_REPORT';
     xpDelta?: number;
@@ -655,6 +698,7 @@ export interface GutoState {
   dietPlan: OfficialDietPlan;
   foodRestrictions?: FoodRestrictionItem[];
   collaborationDrafts?: PrescriptionCollaborationDraft[];
+  prescriptionHistory?: PrescriptionHistoryEntry[];
   proactivePlannedActions?: ProactivePlannedAction[];
   membershipHistory?: MembershipTransitionRecord[];
   meals: MealEntry[];

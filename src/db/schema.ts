@@ -197,6 +197,9 @@ export const schedulerLocks = pgTable('scheduler_locks', {
 
 /**
  * Durable, unbounded per-Duo command idempotency ledger (survives >300 commands and restarts).
+ * Stores actorId, canonical requestHash, and original operation resultJson so concurrent
+ * duplicate requests are deduplicated atomically, parameter/actor reuse conflicts fail with 409,
+ * and replays return the original operation result distinct from current Duo state.
  */
 export const commandIdempotencyKeys = pgTable(
   'command_idempotency_keys',
@@ -205,7 +208,10 @@ export const commandIdempotencyKeys = pgTable(
       .notNull()
       .references(() => duplas.userId, { onDelete: 'cascade' }),
     idempotencyKey: text('idempotency_key').notNull(),
+    actorId: text('actor_id').notNull().default(''),
     commandType: text('command_type').notNull(),
+    requestHash: text('request_hash').notNull().default(''),
+    resultJson: jsonb('result_json'),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   },
   (table) => [

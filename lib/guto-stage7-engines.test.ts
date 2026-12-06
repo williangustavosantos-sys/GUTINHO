@@ -127,7 +127,7 @@ test('SQLite WAL ACID persistence survives DB close/reopen, isolates 2 Duos, enf
     const staleConflict = await saveDuoToSqliteTransactional('user-duo-alpha', duoA, 0, dbPath);
     assert.equal(staleConflict.ok, false);
     if (!staleConflict.ok) {
-      assert.equal(staleConflict.conflict, true);
+      assert.equal('conflict' in staleConflict && staleConflict.conflict, true);
       assert.equal(staleConflict.serverState.revision, 1);
     }
 

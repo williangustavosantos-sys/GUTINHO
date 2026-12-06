@@ -3,11 +3,16 @@ import path from 'node:path';
 import {
   appendCoachAdaptationAlert,
   appendDecisionAudit,
+  appendPrescriptionHistory,
+  authorizePrescriptionChange,
   calculateEvolutionStage,
   calculateStreakDays,
   generateDeterministicId,
   getActiveMemories,
+  isProfessionalProtectedDietPlan,
+  isProfessionalProtectedWeeklyPlan,
   updateCalibrationProfileAndReevaluate,
+  type PrescriptionChangeActor,
 } from './guto-engine';
 import {
   findLocalUserByEmail,
@@ -786,9 +791,25 @@ export async function updateStudentOfficialWeeklyPlanByCoach(params: {
   days: WeeklyPlanDay[];
   note?: string;
   modality?: 'professional' | 'collaboration';
+  actor?: PrescriptionChangeActor;
 }): Promise<CoachStudentSafeView | null> {
   const existingCheck = await serverFileGutoRepository.load(params.userId);
   if (!existingCheck) return null;
+
+  const actor: PrescriptionChangeActor = params.actor ?? {
+    role: 'coach',
+    actorName: params.coachName,
+    canPrescribeWorkout: true,
+  };
+  const auth = authorizePrescriptionChange({
+    state: existingCheck,
+    domain: 'workout',
+    changeKind: 'professional_publish',
+    actor,
+  });
+  if (!auth.allowed) {
+    throw new Error(auth.reason);
+  }
 
   const outcome = await runWithServerRevisionReevaluation<{ safetyWarnings: string[] }>({
     userId: params.userId,
@@ -800,13 +821,15 @@ export async function updateStudentOfficialWeeklyPlanByCoach(params: {
         updatedAt: nowIso,
         prescribedBy: 'coach',
         modality,
-        coachId: existingCoach?.id ?? 'coach-studio',
+        coachId: actor.actorId ?? existingCoach?.id ?? 'coach-studio',
         coachName: params.coachName,
         sourceLabel: params.planName.trim() || state.weeklyPlan.sourceLabel,
         lockedByProfessional: true,
         allowSessionAdaptation: true,
         needsProfessionalReview: false,
         reviewReason: undefined,
+        safetyBlocked: false,
+        safetyConflictReason: undefined,
         days: params.days,
       };
 
@@ -872,6 +895,23 @@ export async function updateStudentOfficialWeeklyPlanByCoach(params: {
         },
       };
 
+      nextState = appendPrescriptionHistory(nextState, {
+        domain: 'workout',
+        changeKind: 'professional_publish',
+        actorId: actor.actorId,
+        actorName: actor.actorName ?? params.coachName,
+        actorRole: actor.role,
+        reason: params.note?.trim() || `Publicação oficial de treino (${modality}).`,
+        previousModality: state.weeklyPlan.modality,
+        previousPrescribedBy: state.weeklyPlan.prescribedBy,
+        previousAuthorName: state.weeklyPlan.coachName,
+        previousSourceLabel: state.weeklyPlan.sourceLabel,
+        nextModality: nextWeeklyPlan.modality,
+        nextPrescribedBy: nextWeeklyPlan.prescribedBy,
+        nextAuthorName: nextWeeklyPlan.coachName,
+        nextSourceLabel: nextWeeklyPlan.sourceLabel,
+      });
+
       nextState = appendCoachAdaptationAlert(nextState, {
         date: state.activeDate,
         kind: 'workout_adapted',
@@ -895,16 +935,47 @@ export async function updateStudentOfficialWeeklyPlanByCoach(params: {
 
 /**
  * MODALIDADE 2 DE TREINO — Treino GUTO (GUTO gera e atualiza diretamente).
+ * P0 Autoridade Profissional: BLOQUEIA sobrescrita silenciosa de treino protegido por Coach
+ * salvo quando houver transição formal de modalidade explicitamente autorizada com histórico.
  */
 export async function generateGutoWeeklyPlanForStudent(params: {
   userId: string;
-}): Promise<CoachStudentSafeView | null> {
+  actor?: PrescriptionChangeActor;
+  explicitTransitionAuthorized?: boolean;
+  transitionReason?: string;
+}): Promise<
+  | { ok: true; view: CoachStudentSafeView }
+  | { ok: false; status: number; error: string }
+> {
   const existing = await serverFileGutoRepository.load(params.userId);
-  if (!existing) return null;
+  if (!existing) return { ok: false, status: 404, error: 'Aluno não encontrado.' };
 
-  await runWithServerRevisionReevaluation({
+  const outcome = await runWithServerRevisionReevaluation<
+    { ok: true } | { ok: false; status: number; error: string }
+  >({
     userId: params.userId,
     execute: async (state) => {
+      const isProtected = isProfessionalProtectedWeeklyPlan(state.weeklyPlan);
+      const changeKind =
+        isProtected && params.explicitTransitionAuthorized
+          ? 'authorized_modality_transition'
+          : 'guto_generation';
+      const auth = authorizePrescriptionChange({
+        state,
+        domain: 'workout',
+        changeKind,
+        actor: params.actor ?? { role: 'guto', actorName: 'GUTO' },
+        explicitTransitionAuthorized: params.explicitTransitionAuthorized,
+        reason: params.transitionReason,
+      });
+      if (!auth.allowed) {
+        return {
+          nextState: state,
+          shouldPersist: false,
+          result: { ok: false, status: auth.status, error: auth.reason },
+        };
+      }
+
       const built = buildPersonalizedWeeklyPlan({
         objective: state.settings.objective,
         calibration: state.activation.calibration,
@@ -924,24 +995,41 @@ export async function generateGutoWeeklyPlanForStudent(params: {
           ? state.workout
           : buildWorkoutSessionForDate(nextWeeklyPlan, state.activeDate, state.settings.objective);
 
-      const nextState = appendDecisionAudit(
-        {
-          ...state,
-          weeklyPlan: nextWeeklyPlan,
-          workout: refreshedTodayWorkout,
-        },
-        {
-          toolName: 'generate_workout_guto',
-          humanLabel: 'Treino GUTO gerado',
-          summary: `Plano semanal gerado pelo GUTO (${nextWeeklyPlan.sourceLabel}).`,
-          ok: true,
-          timestamp: new Date().toISOString(),
-        },
-      );
-      return { nextState, shouldPersist: true, result: true };
+      let nextState: GutoState = {
+        ...state,
+        weeklyPlan: nextWeeklyPlan,
+        workout: refreshedTodayWorkout,
+      };
+      nextState = appendPrescriptionHistory(nextState, {
+        domain: 'workout',
+        changeKind,
+        actorId: params.actor?.actorId,
+        actorName: params.actor?.actorName ?? 'GUTO',
+        actorRole: params.actor?.role ?? 'guto',
+        reason: params.transitionReason ?? `Geração de treino GUTO (${state.settings.objective}).`,
+        previousModality: state.weeklyPlan.modality,
+        previousPrescribedBy: state.weeklyPlan.prescribedBy,
+        previousAuthorName: state.weeklyPlan.coachName,
+        previousSourceLabel: state.weeklyPlan.sourceLabel,
+        nextModality: nextWeeklyPlan.modality,
+        nextPrescribedBy: nextWeeklyPlan.prescribedBy,
+        nextAuthorName: 'GUTO',
+        nextSourceLabel: nextWeeklyPlan.sourceLabel,
+      });
+      nextState = appendDecisionAudit(nextState, {
+        toolName: 'generate_workout_guto',
+        humanLabel: 'Treino GUTO gerado',
+        summary: `Plano semanal gerado pelo GUTO (${nextWeeklyPlan.sourceLabel}).`,
+        ok: true,
+        timestamp: new Date().toISOString(),
+      });
+      return { nextState, shouldPersist: true, result: { ok: true } };
     },
   });
-  return getCoachStudentView(params.userId);
+
+  if (!outcome.result.ok) return outcome.result;
+  const view = await getCoachStudentView(params.userId);
+  return view ? { ok: true, view } : { ok: false, status: 404, error: 'Aluno não encontrado.' };
 }
 
 /**
@@ -997,12 +1085,29 @@ export async function updateStudentOfficialDietByProfessional(params: {
   sourceLabel: string;
   slots: PrescribedMealSlot[];
   modality?: 'professional' | 'collaboration';
+  actor?: PrescriptionChangeActor;
 }): Promise<
   | { ok: true; view: CoachStudentSafeView }
   | { ok: false; status: number; error: string; violations?: Array<{ slotLabel: string; foodName: string; foodKey: string; reason: string }> }
 > {
   const existing = await serverFileGutoRepository.load(params.userId);
   if (!existing) return { ok: false, status: 404, error: 'Aluno não encontrado.' };
+
+  const actor: PrescriptionChangeActor = params.actor ?? {
+    role: 'nutritionist',
+    actorId: params.authorId,
+    actorName: params.authorName,
+    canPrescribeDiet: true,
+  };
+  const auth = authorizePrescriptionChange({
+    state: existing,
+    domain: 'diet',
+    changeKind: 'professional_publish',
+    actor,
+  });
+  if (!auth.allowed) {
+    return { ok: false, status: auth.status, error: auth.reason };
+  }
 
   const outcome = await runWithServerRevisionReevaluation<
     | { ok: true }
@@ -1015,6 +1120,21 @@ export async function updateStudentOfficialDietByProfessional(params: {
   >({
     userId: params.userId,
     execute: async (state) => {
+      // Hard-guard fail-closed de segurança alimentar: pendência alimentar não esclarecida bloqueia publicação!
+      const pendingBlock = hasMaterialPendingFoodSafetyBlock(state);
+      if (pendingBlock.blocked) {
+        const terms = pendingBlock.pendingItems.map((i) => `"${i.rawText}"`).join(', ');
+        return {
+          nextState: state,
+          shouldPersist: false,
+          result: {
+            ok: false,
+            status: 422,
+            error: `Publicação bloqueada: existe restrição alimentar pendente de esclarecimento (${terms}).`,
+          },
+        };
+      }
+
       // Hard-guard fail-closed de segurança alimentar: nenhuma prescrição pode violar restrições confirmadas nem introduzir alimento não verificado!
       const confirmedExclusions = collectAllConfirmedFoodExclusions(state);
       const safety = validateDietPlanAgainstRestrictions(params.slots, confirmedExclusions);
@@ -1044,23 +1164,39 @@ export async function updateStudentOfficialDietByProfessional(params: {
         lockedByProfessional: true,
         needsProfessionalReview: false,
         reviewReason: undefined,
+        safetyBlocked: false,
+        safetyConflictReason: undefined,
         sourceLabel: params.sourceLabel.trim() || `Dieta Oficial (${params.authorName})`,
         slots: params.slots,
       };
 
-      const nextState = appendDecisionAudit(
-        {
-          ...state,
-          dietPlan: nextDietPlan,
-        },
-        {
-          toolName: 'update_official_diet',
-          humanLabel: 'Dieta profissional publicada',
-          summary: `${params.authorName} publicou "${nextDietPlan.sourceLabel}" (${modality}).`,
-          ok: true,
-          timestamp: nowIso,
-        },
-      );
+      let nextState: GutoState = {
+        ...state,
+        dietPlan: nextDietPlan,
+      };
+      nextState = appendPrescriptionHistory(nextState, {
+        domain: 'diet',
+        changeKind: 'professional_publish',
+        actorId: actor.actorId ?? params.authorId,
+        actorName: actor.actorName ?? params.authorName,
+        actorRole: actor.role,
+        reason: `Publicação oficial de dieta (${modality}).`,
+        previousModality: state.dietPlan.modality,
+        previousPrescribedBy: state.dietPlan.prescribedBy,
+        previousAuthorName: state.dietPlan.authorName,
+        previousSourceLabel: state.dietPlan.sourceLabel,
+        nextModality: nextDietPlan.modality,
+        nextPrescribedBy: nextDietPlan.prescribedBy,
+        nextAuthorName: nextDietPlan.authorName,
+        nextSourceLabel: nextDietPlan.sourceLabel,
+      });
+      nextState = appendDecisionAudit(nextState, {
+        toolName: 'update_official_diet',
+        humanLabel: 'Dieta profissional publicada',
+        summary: `${params.authorName} publicou "${nextDietPlan.sourceLabel}" (${modality}).`,
+        ok: true,
+        timestamp: nowIso,
+      });
       return { nextState, shouldPersist: true, result: { ok: true } };
     },
   });
@@ -1075,9 +1211,14 @@ export async function updateStudentOfficialDietByProfessional(params: {
 
 /**
  * MODALIDADE 2 DE DIETA — Dieta GUTO (otimização matemática HiGHS respeitando todas as restrições confirmadas).
+ * P0 Autoridade Profissional: BLOQUEIA sobrescrita silenciosa de dieta protegida por nutricionista
+ * salvo quando houver transição formal de modalidade explicitamente autorizada com histórico.
  */
 export async function generateGutoDietForStudent(params: {
   userId: string;
+  actor?: PrescriptionChangeActor;
+  explicitTransitionAuthorized?: boolean;
+  transitionReason?: string;
 }): Promise<
   | { ok: true; view: CoachStudentSafeView }
   | { ok: false; status: number; error: string }
@@ -1090,6 +1231,27 @@ export async function generateGutoDietForStudent(params: {
   >({
     userId: params.userId,
     execute: async (state) => {
+      const isProtected = isProfessionalProtectedDietPlan(state.dietPlan);
+      const changeKind =
+        isProtected && params.explicitTransitionAuthorized
+          ? 'authorized_modality_transition'
+          : 'guto_generation';
+      const auth = authorizePrescriptionChange({
+        state,
+        domain: 'diet',
+        changeKind,
+        actor: params.actor ?? { role: 'guto', actorName: 'GUTO' },
+        explicitTransitionAuthorized: params.explicitTransitionAuthorized,
+        reason: params.transitionReason,
+      });
+      if (!auth.allowed) {
+        return {
+          nextState: state,
+          shouldPersist: false,
+          result: { ok: false, status: auth.status, error: auth.reason },
+        };
+      }
+
       const block = hasMaterialPendingFoodSafetyBlock(state);
       if (block.blocked) {
         const terms = block.pendingItems.map((i) => `"${i.rawText}"`).join(', ');
@@ -1133,7 +1295,19 @@ export async function generateGutoDietForStudent(params: {
       }
 
       const nowIso = new Date().toISOString();
-      const nextState: GutoState = {
+      const nextDietPlan: OfficialDietPlan = {
+        updatedAt: nowIso,
+        prescribedBy: 'guto',
+        modality: 'guto',
+        authorName: 'GUTO',
+        lockedByProfessional: false,
+        needsProfessionalReview: false,
+        safetyBlocked: false,
+        safetyConflictReason: undefined,
+        sourceLabel: 'Plano GUTO otimizado via HiGHS (USDA/TACO · porções 5g)',
+        slots: solved.slots,
+      };
+      let nextState: GutoState = {
         ...state,
         settings: {
           ...state.settings,
@@ -1142,17 +1316,24 @@ export async function generateGutoDietForStudent(params: {
           carbsGrams: target.carbsGrams.target,
           fatGrams: target.fatGrams.target,
         },
-        dietPlan: {
-          updatedAt: nowIso,
-          prescribedBy: 'guto',
-          modality: 'guto',
-          authorName: 'GUTO',
-          lockedByProfessional: false,
-          needsProfessionalReview: false,
-          sourceLabel: 'Plano GUTO otimizado via HiGHS (USDA/TACO · porções 5g)',
-          slots: solved.slots,
-        },
+        dietPlan: nextDietPlan,
       };
+      nextState = appendPrescriptionHistory(nextState, {
+        domain: 'diet',
+        changeKind,
+        actorId: params.actor?.actorId,
+        actorName: params.actor?.actorName ?? 'GUTO',
+        actorRole: params.actor?.role ?? 'guto',
+        reason: params.transitionReason ?? 'Geração de dieta GUTO via HiGHS.',
+        previousModality: state.dietPlan.modality,
+        previousPrescribedBy: state.dietPlan.prescribedBy,
+        previousAuthorName: state.dietPlan.authorName,
+        previousSourceLabel: state.dietPlan.sourceLabel,
+        nextModality: nextDietPlan.modality,
+        nextPrescribedBy: nextDietPlan.prescribedBy,
+        nextAuthorName: nextDietPlan.authorName,
+        nextSourceLabel: nextDietPlan.sourceLabel,
+      });
       return { nextState, shouldPersist: true, result: { ok: true } };
     },
   });
@@ -1451,41 +1632,69 @@ export async function detachStudentToIndividual(params: {
     const detachedOutcome = await runWithServerRevisionReevaluation({
       userId: params.userId,
       execute: async (latestState) => {
-        const nextState = appendDecisionAudit(
-          {
-            ...latestState,
-            access: {
-              ...latestState.access,
-              tenantId: 'org-guto-individual',
-              tenantName: 'GUTO Individual',
-              linkedProfessionals: [
-                {
-                  id: internalCoach?.id ?? 'coach-guto-individual',
-                  role: 'treinador',
-                  name: internalCoach?.name ?? 'Acompanhamento Individual GUTO',
-                  canAccessDuplaConversation: false,
-                },
-              ],
-            },
-            weeklyPlan: {
-              ...latestState.weeklyPlan,
-              lockedByProfessional: false,
-              allowSessionAdaptation: true,
-            },
-            dietPlan: {
-              ...latestState.dietPlan,
-              lockedByProfessional: false,
-            },
-            membershipHistory: [transition, ...(latestState.membershipHistory ?? [])],
+        let nextState: GutoState = {
+          ...latestState,
+          access: {
+            ...latestState.access,
+            tenantId: 'org-guto-individual',
+            tenantName: 'GUTO Individual',
+            linkedProfessionals: [
+              {
+                id: internalCoach?.id ?? 'coach-guto-individual',
+                role: 'treinador',
+                name: internalCoach?.name ?? 'Acompanhamento Individual GUTO',
+                canAccessDuplaConversation: false,
+              },
+            ],
           },
-          {
-            toolName: 'detach_to_individual',
-            humanLabel: 'Transição para GUTO Individual',
-            summary: `Dupla preservada (${latestState.duoName ?? `GUTO & ${latestState.settings.userName}`}); vínculo anterior (${transition.previousOrgName ?? transition.previousOrgId}) revogado mantendo autoria histórica.`,
-            ok: true,
-            timestamp: nowIso,
+          weeklyPlan: {
+            ...latestState.weeklyPlan,
+            lockedByProfessional: false,
+            allowSessionAdaptation: true,
           },
-        );
+          dietPlan: {
+            ...latestState.dietPlan,
+            lockedByProfessional: false,
+          },
+          membershipHistory: [transition, ...(latestState.membershipHistory ?? [])],
+        };
+        nextState = appendPrescriptionHistory(nextState, {
+          domain: 'workout',
+          changeKind: 'authorized_modality_transition',
+          actorRole: 'empresa',
+          actorName: transition.previousOrgName,
+          reason: params.reason ?? 'Saída formal da academia para GUTO Individual com preservação de autoria histórica.',
+          previousModality: latestState.weeklyPlan.modality,
+          previousPrescribedBy: latestState.weeklyPlan.prescribedBy,
+          previousAuthorName: latestState.weeklyPlan.coachName,
+          previousSourceLabel: latestState.weeklyPlan.sourceLabel,
+          nextModality: latestState.weeklyPlan.modality,
+          nextPrescribedBy: latestState.weeklyPlan.prescribedBy,
+          nextAuthorName: latestState.weeklyPlan.coachName,
+          nextSourceLabel: latestState.weeklyPlan.sourceLabel,
+        });
+        nextState = appendPrescriptionHistory(nextState, {
+          domain: 'diet',
+          changeKind: 'authorized_modality_transition',
+          actorRole: 'empresa',
+          actorName: transition.previousOrgName,
+          reason: params.reason ?? 'Saída formal da academia para GUTO Individual com preservação de autoria histórica.',
+          previousModality: latestState.dietPlan.modality,
+          previousPrescribedBy: latestState.dietPlan.prescribedBy,
+          previousAuthorName: latestState.dietPlan.authorName,
+          previousSourceLabel: latestState.dietPlan.sourceLabel,
+          nextModality: latestState.dietPlan.modality,
+          nextPrescribedBy: latestState.dietPlan.prescribedBy,
+          nextAuthorName: latestState.dietPlan.authorName,
+          nextSourceLabel: latestState.dietPlan.sourceLabel,
+        });
+        nextState = appendDecisionAudit(nextState, {
+          toolName: 'detach_to_individual',
+          humanLabel: 'Transição para GUTO Individual',
+          summary: `Dupla preservada (${latestState.duoName ?? `GUTO & ${latestState.settings.userName}`}); vínculo anterior (${transition.previousOrgName ?? transition.previousOrgId}) revogado mantendo autoria histórica.`,
+          ok: true,
+          timestamp: nowIso,
+        });
         return { nextState, shouldPersist: true, result: true };
       },
     });

@@ -58,6 +58,7 @@ import type {
   MemoryEntry,
   NutritionSummary,
   PendingProposal,
+  PrescriptionHistoryEntry,
   ScheduleConflict,
   ThemeMode,
   TimeWindow,
@@ -295,15 +296,273 @@ export function isProfessionalProtectedDietPlan(
   );
 }
 
+export type PrescriptionChangeKind =
+  | 'guto_generation'
+  | 'session_adaptation'
+  | 'collaboration_proposal'
+  | 'professional_publish'
+  | 'authorized_modality_transition'
+  | 'safety_review_hold';
+
+export interface PrescriptionChangeActor {
+  actorId?: string;
+  actorName?: string;
+  role: 'guto' | 'student' | 'coach' | 'nutritionist' | 'coach_nutritionist' | 'empresa' | 'admin';
+  canPrescribeWorkout?: boolean;
+  canPrescribeDiet?: boolean;
+}
+
+export interface PrescriptionChangeAuthorizationResult {
+  allowed: boolean;
+  status: number;
+  code: string;
+  reason: string;
+  preservesAuthorship: boolean;
+  requiresHistoryRecord: boolean;
+}
+
+/**
+ * Regra de domínio universal e compartilhada para qualquer alteração de prescrição (treino ou dieta):
+ * diferencia explicitamente geração automática GUTO, adaptação de sessão, proposta colaborativa,
+ * publicação profissional, transição autorizada de modalidade e hold de segurança alimentar/física.
+ */
+export function authorizePrescriptionChange(params: {
+  state: GutoState;
+  domain: 'workout' | 'diet';
+  changeKind: PrescriptionChangeKind;
+  actor: PrescriptionChangeActor;
+  explicitTransitionAuthorized?: boolean;
+  reason?: string;
+}): PrescriptionChangeAuthorizationResult {
+  const isProtected =
+    params.domain === 'workout'
+      ? isProfessionalProtectedWeeklyPlan(params.state.weeklyPlan)
+      : isProfessionalProtectedDietPlan(params.state.dietPlan);
+
+  if (params.changeKind === 'safety_review_hold') {
+    return {
+      allowed: true,
+      status: 200,
+      code: 'SAFETY_REVIEW_HOLD_ALLOWED',
+      reason: 'Segurança clínica/alimentar prevalece sobre trava profissional sem apagar autoria.',
+      preservesAuthorship: true,
+      requiresHistoryRecord: true,
+    };
+  }
+
+  if (params.changeKind === 'collaboration_proposal') {
+    return {
+      allowed: true,
+      status: 200,
+      code: 'COLLABORATION_DRAFT_ALLOWED',
+      reason: 'Rascunho colaborativo permitido sem alterar a prescrição ativa protegida.',
+      preservesAuthorship: true,
+      requiresHistoryRecord: false,
+    };
+  }
+
+  if (params.changeKind === 'session_adaptation') {
+    if (params.domain === 'workout') {
+      if (params.state.weeklyPlan.allowSessionAdaptation === false) {
+        return {
+          allowed: false,
+          status: 403,
+          code: 'SESSION_ADAPTATION_DISABLED',
+          reason: 'O Coach desabilitou adaptações automáticas de sessão neste plano.',
+          preservesAuthorship: true,
+          requiresHistoryRecord: false,
+        };
+      }
+      return {
+        allowed: true,
+        status: 200,
+        code: 'WORKOUT_SESSION_ADAPTATION_ALLOWED',
+        reason: 'Adaptação legítima apenas da sessão de hoje preservando o plano semanal oficial.',
+        preservesAuthorship: true,
+        requiresHistoryRecord: false,
+      };
+    }
+    return {
+      allowed: false,
+      status: 409,
+      code: 'DIET_SESSION_MUTATION_NOT_ALLOWED',
+      reason: 'Adaptações temporárias de refeição não podem mutar a dieta oficial prescrita.',
+      preservesAuthorship: true,
+      requiresHistoryRecord: false,
+    };
+  }
+
+  if (params.changeKind === 'guto_generation') {
+    if (isProtected) {
+      const ownerName =
+        params.domain === 'workout'
+          ? params.state.weeklyPlan.coachName ?? 'profissional responsável'
+          : params.state.dietPlan.authorName ?? 'nutricionista responsável';
+      return {
+        allowed: false,
+        status: 409,
+        code: 'PROTECTED_BY_PROFESSIONAL',
+        reason: `Prescrição de ${params.domain === 'workout' ? 'treino' : 'dieta'} protegida por ${ownerName}. Geração automática do GUTO bloqueada; use rascunho colaborativo ou transição formal de modalidade.`,
+        preservesAuthorship: true,
+        requiresHistoryRecord: false,
+      };
+    }
+    return {
+      allowed: true,
+      status: 200,
+      code: 'GUTO_GENERATION_ALLOWED',
+      reason: 'Plano em modalidade GUTO liberado para geração/atualização.',
+      preservesAuthorship: false,
+      requiresHistoryRecord: true,
+    };
+  }
+
+  if (params.changeKind === 'professional_publish') {
+    if (params.domain === 'workout') {
+      const isCompetentCoach =
+        (params.actor.role === 'coach' || params.actor.role === 'coach_nutritionist') &&
+        params.actor.canPrescribeWorkout !== false;
+      if (!isCompetentCoach) {
+        return {
+          allowed: false,
+          status: 403,
+          code: 'INSUFFICIENT_WORKOUT_COMPETENCE',
+          reason:
+            'Separação profissional: apenas o Coach vinculado com competência em treino pode publicar prescrição oficial de treino.',
+          preservesAuthorship: true,
+          requiresHistoryRecord: false,
+        };
+      }
+      return {
+        allowed: true,
+        status: 200,
+        code: 'COACH_WORKOUT_PUBLISH_ALLOWED',
+        reason: 'Coach autorizado a publicar prescrição de treino.',
+        preservesAuthorship: false,
+        requiresHistoryRecord: true,
+      };
+    }
+
+    const isCompetentNutritionist =
+      params.actor.role !== 'admin' &&
+      params.actor.role !== 'empresa' &&
+      params.actor.role !== 'student' &&
+      params.actor.role !== 'guto' &&
+      (params.actor.role === 'nutritionist' ||
+        params.actor.role === 'coach_nutritionist' ||
+        params.actor.canPrescribeDiet === true);
+    if (!isCompetentNutritionist) {
+      return {
+        allowed: false,
+        status: 403,
+        code: 'INSUFFICIENT_NUTRITION_COMPETENCE',
+        reason:
+          'Separação profissional: apenas profissional habilitado em nutrição pode prescrever ou publicar dieta oficial (Admin e Empresa não possuem atribuição nutricional automática).',
+        preservesAuthorship: true,
+        requiresHistoryRecord: false,
+      };
+    }
+    return {
+      allowed: true,
+      status: 200,
+      code: 'NUTRITIONIST_DIET_PUBLISH_ALLOWED',
+      reason: 'Profissional habilitado em nutrição autorizado a publicar dieta oficial.',
+      preservesAuthorship: false,
+      requiresHistoryRecord: true,
+    };
+  }
+
+  if (params.changeKind === 'authorized_modality_transition') {
+    if (!params.explicitTransitionAuthorized || !params.reason?.trim()) {
+      return {
+        allowed: false,
+        status: 409,
+        code: 'EXPLICIT_TRANSITION_REQUIRED',
+        reason:
+          'Transição de modalidade de uma prescrição protegida exige autorização explícita e motivo registrado.',
+        preservesAuthorship: true,
+        requiresHistoryRecord: false,
+      };
+    }
+    const canTransitionWorkout =
+      params.actor.role === 'coach' ||
+      params.actor.role === 'coach_nutritionist' ||
+      params.actor.role === 'empresa';
+    const canTransitionDiet =
+      (params.actor.role === 'nutritionist' ||
+        params.actor.role === 'coach_nutritionist' ||
+        params.actor.canPrescribeDiet === true) &&
+      params.actor.role !== 'admin' &&
+      params.actor.role !== 'empresa';
+    const allowedActor =
+      params.domain === 'workout' ? canTransitionWorkout : canTransitionDiet;
+    if (!allowedActor) {
+      return {
+        allowed: false,
+        status: 403,
+        code: 'UNAUTHORIZED_MODALITY_TRANSITION',
+        reason:
+          params.domain === 'diet'
+            ? 'Apenas o profissional habilitado em nutrição pode autorizar transição de modalidade da dieta protegida.'
+            : 'Apenas o Coach vinculado ou a Empresa responsável pode autorizar transição de modalidade do treino protegido.',
+        preservesAuthorship: true,
+        requiresHistoryRecord: false,
+      };
+    }
+    return {
+      allowed: true,
+      status: 200,
+      code: 'MODALITY_TRANSITION_ALLOWED',
+      reason: 'Transição formal de modalidade autorizada com preservação de histórico e autoria anterior.',
+      preservesAuthorship: true,
+      requiresHistoryRecord: true,
+    };
+  }
+
+  return {
+    allowed: false,
+    status: 403,
+    code: 'UNSUPPORTED_PRESCRIPTION_CHANGE',
+    reason: 'Alteração de prescrição não autorizada.',
+    preservesAuthorship: true,
+    requiresHistoryRecord: false,
+  };
+}
+
+export function appendPrescriptionHistory(
+  state: GutoState,
+  entry: Omit<PrescriptionHistoryEntry, 'id' | 'recordedAt'> & { recordedAt?: string },
+): GutoState {
+  const record: PrescriptionHistoryEntry = {
+    id: generateDeterministicId('phist'),
+    recordedAt: entry.recordedAt ?? new Date().toISOString(),
+    ...entry,
+  };
+  return {
+    ...state,
+    prescriptionHistory: [record, ...(state.prescriptionHistory ?? [])].slice(0, 100),
+  };
+}
+
+const EXPLICIT_MISSION_OUTCOMES = new Set<DailyMissionOutcome>([
+  'completed',
+  'interrupted_adapted',
+  'partial',
+  'interrupted',
+  'not_done',
+  'unknown',
+]);
+
 /**
  * Conclui ou registra progresso da Missão Oficial do dia operacional (boa-fé / SELF_REPORT no Beta 1).
  * - Máximo 1 consequência oficial de mérito por dia operacional: +30 XP (idempotente).
- * - Distinção estrita de desfechos (GUTO_TRANSFER):
+ * - Distinção estrita de desfechos (GUTO_TRANSFER) — NUNCA assume `completed` por default!
  *   - `completed`: missão concluída integralmente -> status `COMPLETED`, +30 XP, treino validado.
  *   - `interrupted_adapted`: missão adaptada e concluída -> status `COMPLETED`, +30 XP, treino validado (`adapted: true`).
- *   - `partial`: progresso parcial (NÃO concluída) -> status `PARTIAL`, 0 XP, NÃO valida treino nem fecha a missão
- *     (permite conclusão posterior no mesmo dia operacional).
+ *   - `partial`: progresso parcial (NÃO concluída) -> status `PARTIAL`, 0 XP, NÃO valida treino nem fecha a missão.
+ *   - `interrupted`: interrompida sem conclusão adaptada -> status `INTERRUPTED`, 0 XP, NÃO valida treino nem gera XP.
  *   - `not_done`: não realizada -> status `FAILED`, 0 XP.
+ *   - `unknown` ou ausente/inválido: NUNCA vira `completed` -> mantém status `OPEN` (não concluída), 0 XP, NÃO valida treino nem consome `xpEventKeys`.
  * - `operationalDate` opcional permite preservar o dia operacional original em retries após virada das 04:00.
  */
 export function completeOfficialDailyMission(
@@ -327,7 +586,10 @@ export function completeOfficialDailyMission(
   const nowIso = new Date().toISOString();
   const currentMission = resolveOfficialDailyMission(state, date);
   const requestedType = params?.type ?? currentMission.type;
-  const outcome: DailyMissionOutcome = params?.outcome ?? 'completed';
+  const outcome: DailyMissionOutcome =
+    params?.outcome && EXPLICIT_MISSION_OUTCOMES.has(params.outcome)
+      ? params.outcome
+      : 'unknown';
   const meritKey = `daily_mission:${date}`;
   const alreadyMeritAwarded = (state.xpEventKeys ?? []).includes(meritKey);
 
@@ -364,11 +626,13 @@ export function completeOfficialDailyMission(
     };
   }
 
-  // Official merit (+30 XP) ONLY for completed or completed-adapted missions.
-  // `partial` records honest partial progress (status: PARTIAL, 0 XP, NOT validated yet);
-  // `not_done` marks FAILED (0 XP).
+  // Official merit (+30 XP) ONLY for explicit `completed` or `interrupted_adapted`.
+  // `partial` -> PARTIAL (0 XP); `interrupted` -> INTERRUPTED (0 XP);
+  // `not_done` -> FAILED (0 XP); `unknown`/missing -> OPEN (0 XP, never auto-completed!).
   const grantsMerit = outcome === 'completed' || outcome === 'interrupted_adapted';
   const isPartial = outcome === 'partial';
+  const isInterrupted = outcome === 'interrupted';
+  const isUnknown = outcome === 'unknown';
   let working = state;
   let xpAwarded = 0;
   let blockedByProtection = state.xpProtection.active;
@@ -382,10 +646,12 @@ export function completeOfficialDailyMission(
     blockedByProtection = xpRes.blockedByProtection;
   }
 
-  // F08: If an OPEN/PARTIAL HYDRATION/DIET mission is superseded by a WORKOUT, WORKOUT becomes the official mission cleanly
+  // F08: If an OPEN/PARTIAL/INTERRUPTED HYDRATION/DIET mission is superseded by a WORKOUT, WORKOUT becomes the official mission cleanly
   const resolvedType: DailyMissionType =
     requestedType === 'WORKOUT' &&
-    (currentMission.status === 'OPEN' || currentMission.status === 'PARTIAL')
+    (currentMission.status === 'OPEN' ||
+      currentMission.status === 'PARTIAL' ||
+      currentMission.status === 'INTERRUPTED')
       ? 'WORKOUT'
       : requestedType;
 
@@ -393,7 +659,13 @@ export function completeOfficialDailyMission(
     ? 'COMPLETED'
     : isPartial
       ? 'PARTIAL'
-      : 'FAILED';
+      : isInterrupted
+        ? 'INTERRUPTED'
+        : isUnknown
+          ? currentMission.status === 'PARTIAL' || currentMission.status === 'INTERRUPTED'
+            ? currentMission.status
+            : 'OPEN'
+          : 'FAILED';
 
   const completedMission: NonNullable<GutoState['dailyMissions']>[number] = {
     operationalDay: date,
@@ -416,8 +688,8 @@ export function completeOfficialDailyMission(
     dailyMissions: nextMissions,
   };
 
-  // Partial workout progress: keeps workout in progress (em_andamento), NEVER validates or marks concluido
-  if (resolvedType === 'WORKOUT' && isPartial && isCurrentActiveDay) {
+  // Partial or interrupted workout progress: keeps workout in progress (em_andamento), NEVER validates or marks concluido
+  if (resolvedType === 'WORKOUT' && (isPartial || isInterrupted) && isCurrentActiveDay) {
     working = {
       ...working,
       workout: {
@@ -1475,6 +1747,21 @@ export function commitProposal(
   }
 
   if (proposal.type === 'update_official_diet') {
+    // P0 Professional Authority Gate: NEVER directly mutate a professional-protected diet via student/GUTO proposal
+    const dietAuth = authorizePrescriptionChange({
+      state: working,
+      domain: 'diet',
+      changeKind: 'guto_generation',
+      actor: { role: 'student' },
+    });
+    if (!dietAuth.allowed) {
+      return {
+        ok: false,
+        nextState: state,
+        message: dietAuth.reason,
+      };
+    }
+
     // P0 Food Safety Hard Gate on ALL diet proposal commits
     const pendingBlock = hasMaterialPendingFoodSafetyBlock(working);
     if (pendingBlock.blocked) {
@@ -1730,6 +2017,21 @@ export function commitProposal(
   }
 
   if (proposal.type === 'update_weekly_plan') {
+    // P0 Professional Authority Gate: NEVER directly mutate a Coach-protected weekly plan via student/GUTO proposal
+    const workoutAuth = authorizePrescriptionChange({
+      state: working,
+      domain: 'workout',
+      changeKind: 'guto_generation',
+      actor: { role: 'student' },
+    });
+    if (!workoutAuth.allowed) {
+      return {
+        ok: false,
+        nextState: state,
+        message: workoutAuth.reason,
+      };
+    }
+
     const updatedDays = Array.isArray(payload.days) ? (payload.days as WeeklyPlanDay[]) : null;
     if (!updatedDays || updatedDays.length === 0) {
       return { ok: false, nextState: state, message: 'Dias do plano semanal inválidos.' };
@@ -2119,19 +2421,103 @@ export function updateCalibrationProfileAndReevaluate(
     objective?: FitnessObjective;
     userName?: string;
     interpretedFoodRestrictions?: FoodRestrictionItem[];
+    /**
+     * Only when explicitly authorized (e.g. via explicit user retraction with reason or `resolve_food_restriction`),
+     * previously confirmed health restrictions (allergies/intolerances) may be retracted.
+     */
+    allowRetractConfirmed?: boolean;
+    retractionReason?: string;
   },
   source: 'calibration' | 'chat' | 'settings' | 'studio' = 'settings',
 ): GutoState {
   const nowIso = new Date().toISOString();
   const prevCal = state.activation.calibration;
-  const { interpretedFoodRestrictions, ...calPatch } = patch;
+  const {
+    interpretedFoodRestrictions,
+    allowRetractConfirmed,
+    retractionReason,
+    ...calPatch
+  } = patch;
+  const foodFieldTouched =
+    patch.dietaryRestrictions !== undefined ||
+    patch.eatsEverything !== undefined ||
+    interpretedFoodRestrictions !== undefined;
+
+  const existingRestrictions = state.foodRestrictions ?? [];
+  const existingProtectedHealth = existingRestrictions.filter(
+    (r) =>
+      r.status !== 'retracted' &&
+      (r.classification === 'allergy' ||
+        r.classification === 'intolerance' ||
+        r.protectiveSafetyHold),
+  );
+
+  const requestedEatsEverything =
+    patch.dietaryRestrictions !== undefined
+      ? patch.dietaryRestrictions.trim().length === 0 && patch.eatsEverything !== false
+      : patch.eatsEverything ?? prevCal.eatsEverything;
+
+  let nextFoodRestrictions: FoodRestrictionItem[];
+  if (!foodFieldTouched) {
+    nextFoodRestrictions = existingRestrictions;
+  } else if (requestedEatsEverything) {
+    if (allowRetractConfirmed || existingProtectedHealth.length === 0) {
+      nextFoodRestrictions = existingRestrictions.map((r) => ({
+        ...r,
+        status: 'retracted' as const,
+        retractedAt: nowIso,
+        retractionReason: retractionReason ?? r.retractionReason,
+      }));
+    } else {
+      // Fail-closed: NEVER silently erase confirmed allergies/intolerances via a generic eatsEverything flag!
+      // Keep them under protectiveSafetyHold + pending_clarification until explicitly retracted with justification.
+      nextFoodRestrictions = existingRestrictions.map((r) => {
+        if (
+          r.status !== 'retracted' &&
+          (r.classification === 'allergy' ||
+            r.classification === 'intolerance' ||
+            r.protectiveSafetyHold)
+        ) {
+          return {
+            ...r,
+            status: 'pending_clarification' as const,
+            protectiveSafetyHold: true,
+            contradictionNote:
+              'Tentativa de marcar "como de tudo" conflita com restrição de saúde previamente registrada — mantida sob proteção preventiva até retratação explícita.',
+            updatedAt: nowIso,
+          };
+        }
+        return { ...r, status: 'retracted' as const, retractedAt: nowIso };
+      });
+    }
+  } else {
+    const parsedIncoming =
+      interpretedFoodRestrictions !== undefined
+        ? interpretedFoodRestrictions
+        : parseNaoComoRestrictions(patch.dietaryRestrictions ?? prevCal.dietaryRestrictions, source, nowIso);
+
+    if (allowRetractConfirmed) {
+      nextFoodRestrictions = parsedIncoming;
+    } else {
+      // Preserve previously confirmed health restrictions (allergy/intolerance/protectiveSafetyHold)
+      // when adding new restrictions, instead of silently wiping them!
+      const merged = mergeStructuredFoodRestrictions(existingProtectedHealth, parsedIncoming, nowIso);
+      nextFoodRestrictions = merged;
+    }
+  }
+
+  const hasActiveRestrictions = nextFoodRestrictions.some(
+    (r) => r.status === 'confirmed' || (r.status === 'pending_clarification' && r.protectiveSafetyHold),
+  );
+
   const nextCal: BodyCalibration = {
     ...prevCal,
     ...calPatch,
-    eatsEverything:
+    eatsEverything: requestedEatsEverything && !hasActiveRestrictions,
+    dietaryRestrictions:
       patch.dietaryRestrictions !== undefined
-        ? patch.dietaryRestrictions.trim().length === 0
-        : patch.eatsEverything ?? prevCal.eatsEverything,
+        ? patch.dietaryRestrictions
+        : prevCal.dietaryRestrictions,
   };
   const nextObjective = patch.objective ?? state.settings.objective;
   const nextUserName = patch.userName?.trim() || state.settings.userName;
@@ -2141,18 +2527,10 @@ export function updateCalibrationProfileAndReevaluate(
     state.settings.language,
   );
 
-  // Use semantically interpreted food restrictions when provided (Gemini structured output),
-  // falling back to the hardened clause-aware parser cleanly.
-  const nextFoodRestrictions = nextCal.eatsEverything
-    ? (state.foodRestrictions ?? []).map((r) => ({ ...r, status: 'retracted' as const, retractedAt: nowIso }))
-    : interpretedFoodRestrictions !== undefined
-      ? interpretedFoodRestrictions
-      : parseNaoComoRestrictions(nextCal.dietaryRestrictions, source, nowIso);
-
   let nextFacts = Array.isArray(state.operationalFacts)
     ? state.operationalFacts.map((f) => {
         if (
-          (patch.dietaryRestrictions !== undefined || patch.eatsEverything !== undefined) &&
+          foodFieldTouched &&
           (f.factType === 'FOOD_CONSTRAINT' || f.factType === 'FOOD_EXCLUSION') &&
           !f.supersededAt
         ) {
@@ -2186,35 +2564,42 @@ export function updateCalibrationProfileAndReevaluate(
   syncFact('EXPERIENCE_LEVEL', nextCal.fitnessLevel, `Nível de treino: ${nextCal.fitnessLevel}`, {
     level: nextCal.fitnessLevel,
   });
-  if (nextCal.trainingLocation.trim() || nextCal.city?.trim() || nextCal.country?.trim()) {
+  if ((nextCal.trainingLocation ?? '').trim() || nextCal.city?.trim() || nextCal.country?.trim()) {
     syncFact(
       'LOCATION',
       'profile_location',
       [nextCal.trainingLocation, nextCal.city, nextCal.country].filter(Boolean).join(' · '),
       {
-        trainingLocation: nextCal.trainingLocation,
+        trainingLocation: nextCal.trainingLocation ?? '',
         city: nextCal.city,
         country: nextCal.country,
       },
     );
   }
-  if (nextCal.limitations.trim()) {
-    syncFact('PHYSICAL_CONSTRAINT', 'calibration_physical_limitation', nextCal.limitations.trim(), {
-      limitation: nextCal.limitations.trim(),
-    });
+  if ((nextCal.limitations ?? '').trim()) {
+    syncFact(
+      'PHYSICAL_CONSTRAINT',
+      'calibration_physical_limitation',
+      (nextCal.limitations ?? '').trim(),
+      {
+        limitation: (nextCal.limitations ?? '').trim(),
+      },
+    );
   }
   for (const fr of nextFoodRestrictions) {
-    if (fr.status === 'confirmed') {
+    if (fr.status === 'confirmed' || (fr.status === 'pending_clarification' && fr.protectiveSafetyHold)) {
       syncFact(
-        fr.classification === 'allergy' || fr.classification === 'intolerance'
+        fr.classification === 'allergy' || fr.classification === 'intolerance' || fr.protectiveSafetyHold
           ? 'FOOD_CONSTRAINT'
           : 'FOOD_EXCLUSION',
         `food:${fr.normalizedTarget}`,
-        `${fr.normalizedTarget} (${fr.classification})`,
+        `${fr.normalizedTarget} (${fr.classification}${fr.clinicalUncertainty === 'reported_severe_reaction_unconfirmed' ? ' · proteção preventiva' : ''})`,
         {
           target: fr.normalizedTarget,
           allergenCategory: fr.allergenCategory,
           classification: fr.classification,
+          clinicalUncertainty: fr.clinicalUncertainty,
+          protectiveSafetyHold: fr.protectiveSafetyHold,
           rawText: fr.rawText,
         },
       );
@@ -2254,58 +2639,101 @@ export function updateCalibrationProfileAndReevaluate(
           })
         : state.weeklyPlan;
 
-  const confirmedRestrictionTargets = nextFoodRestrictions
-    .filter((r) => r.status === 'confirmed')
-    .map((r) => r.normalizedTarget);
-  const currentDietViolatesNewRestrictions =
-    confirmedRestrictionTargets.length > 0 &&
-    !validateDietPlanAgainstRestrictions(state.dietPlan.slots, confirmedRestrictionTargets).valid;
+  const activeExclusionTokens = nextFoodRestrictions
+    .filter((r) => r.status === 'confirmed' || (r.status === 'pending_clarification' && r.protectiveSafetyHold))
+    .flatMap((r) => [
+      r.normalizedTarget,
+      ...(r.allergenCategory &&
+      r.allergenCategory !== 'specific_food' &&
+      r.allergenCategory !== 'unknown' &&
+      r.allergenCategory !== 'ethical'
+        ? [r.allergenCategory]
+        : []),
+    ]);
+
+  const dietValidation =
+    activeExclusionTokens.length > 0
+      ? validateDietPlanAgainstRestrictions(state.dietPlan.slots, activeExclusionTokens)
+      : { valid: true, violations: [] };
+  const currentDietViolatesNewRestrictions = !dietValidation.valid;
+  const safetyConflictText = currentDietViolatesNewRestrictions
+    ? `Conflito de segurança alimentar detectado na dieta ativa: ${dietValidation.violations
+        .map((v) => `${v.foodName} (${v.slotLabel})`)
+        .join(', ')}. Orientação insegura bloqueada até revisão.`
+    : undefined;
+
+  const hasPendingFoodBlock = nextFoodRestrictions.some((r) => r.status === 'pending_clarification');
 
   const nextDietPlan =
     (materialChange || currentDietViolatesNewRestrictions) && isProDiet
       ? {
           ...state.dietPlan,
           needsProfessionalReview: true,
+          safetyBlocked: currentDietViolatesNewRestrictions || state.dietPlan.safetyBlocked,
+          safetyConflictReason: safetyConflictText ?? state.dietPlan.safetyConflictReason,
           reviewReason: currentDietViolatesNewRestrictions
-            ? 'Nova restrição alimentar conflita com item da dieta prescrita — plano profissional preservado para revisão urgente.'
+            ? 'Nova restrição alimentar conflita com item da dieta prescrita — plano profissional preservado e marcado para revisão urgente de segurança.'
             : 'Perfil/restrições alimentares atualizados — revisar prescrição nutricional.',
         }
-      : currentDietViolatesNewRestrictions
+      : currentDietViolatesNewRestrictions && !hasPendingFoodBlock
         ? buildPersonalizedDietPlan({
             calibration: nextCal,
             settings: state.settings,
-            confirmedExclusions: confirmedRestrictionTargets,
+            confirmedExclusions: activeExclusionTokens,
           })
-        : state.dietPlan;
+        : currentDietViolatesNewRestrictions
+          ? {
+              ...state.dietPlan,
+              safetyBlocked: true,
+              safetyConflictReason: safetyConflictText,
+            }
+          : state.dietPlan;
 
-  return appendDecisionAudit(
-    {
-      ...state,
-      timezone: nextTz,
-      settings: {
-        ...state.settings,
-        userName: nextUserName,
-        objective: nextObjective,
-        gymEnvironment: nextCal.trainingLocation || state.settings.gymEnvironment,
-      },
-      activation: {
-        ...state.activation,
-        calibration: nextCal,
-      },
-      operationalFacts: nextFacts,
-      foodRestrictions: nextFoodRestrictions,
-      weeklyPlan: nextWeeklyPlan,
-      dietPlan: nextDietPlan,
+  let nextState: GutoState = {
+    ...state,
+    timezone: nextTz,
+    settings: {
+      ...state.settings,
+      userName: nextUserName,
+      objective: nextObjective,
+      gymEnvironment: nextCal.trainingLocation || state.settings.gymEnvironment,
     },
-    {
-      toolName: 'update_calibration_profile',
-      humanLabel: 'Perfil operacional atualizado',
-      summary: `Perfil sincronizado (${source}): ${nextFoodRestrictions.length} restrição(ões) estruturada(s), objetivo ${nextObjective}.`,
-      ok: true,
-      timestamp: nowIso,
-      xpAwarded: 0,
+    activation: {
+      ...state.activation,
+      calibration: nextCal,
     },
-  );
+    operationalFacts: nextFacts,
+    foodRestrictions: nextFoodRestrictions,
+    weeklyPlan: nextWeeklyPlan,
+    dietPlan: nextDietPlan,
+  };
+
+  if (currentDietViolatesNewRestrictions && isProDiet) {
+    nextState = appendPrescriptionHistory(nextState, {
+      domain: 'diet',
+      changeKind: 'safety_review_hold',
+      actorRole: 'guto',
+      actorName: 'GUTO',
+      reason: safetyConflictText,
+      previousModality: state.dietPlan.modality,
+      previousPrescribedBy: state.dietPlan.prescribedBy,
+      previousAuthorName: state.dietPlan.authorName,
+      previousSourceLabel: state.dietPlan.sourceLabel,
+      nextModality: nextDietPlan.modality,
+      nextPrescribedBy: nextDietPlan.prescribedBy,
+      nextAuthorName: nextDietPlan.authorName,
+      nextSourceLabel: nextDietPlan.sourceLabel,
+    });
+  }
+
+  return appendDecisionAudit(nextState, {
+    toolName: 'update_calibration_profile',
+    humanLabel: 'Perfil operacional atualizado',
+    summary: `Perfil sincronizado (${source}): ${nextFoodRestrictions.length} restrição(ões) estruturada(s), objetivo ${nextObjective}.`,
+    ok: true,
+    timestamp: nowIso,
+    xpAwarded: 0,
+  });
 }
 
 export function parseTimeToMinutes(hhmm: string): number | null {

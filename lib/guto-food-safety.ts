@@ -1,6 +1,7 @@
 import { GoogleGenAI, Type } from '@google/genai';
 import { getGeminiServerClient } from './gemini-server';
 import {
+  ALLERGY_CUE_RE,
   buildFoodRestrictionsFromSemanticDeclarations,
   KNOWN_FOOD_TARGETS,
   matchKnownFoodTarget,
@@ -110,6 +111,38 @@ const GROUNDING_STOPWORDS = new Set([
   'sem',
   'without',
   'senza',
+  'eu',
+  'i',
+  'io',
+  'me',
+  'mi',
+  'meu',
+  'minha',
+  'meus',
+  'minhas',
+  'my',
+  'com',
+  'with',
+  'con',
+  'para',
+  'pra',
+  'por',
+  'for',
+  'per',
+  'the',
+  'in',
+  'on',
+  'di',
+  'del',
+  'della',
+  'degli',
+  'delle',
+  'gli',
+  'lo',
+  'un',
+  'una',
+  'um',
+  'uma',
 ]);
 
 const CATEGORY_UMBRELLA_CANONICALS = new Set([
@@ -283,28 +316,40 @@ export function isDeclarationGroundedInInput(
     }
     if (!targetFoundInInput) return false;
 
-    // Also verify rawSpan is not fabricated from unrelated text
+    // Strict evidence grounding: EVERY non-stopword content token in rawSpan must appear in rawInput
+    // so partially fabricated evidence (e.g. "amendoim torrado com veneno" when input is only "amendoim") is rejected!
     if (spanNorm) {
       const spanTokens = spanNorm
         .split(/\s+/)
         .filter((t) => t.length >= 2 && !GROUNDING_STOPWORDS.has(t));
-      if (spanTokens.length > 0 && !spanTokens.some((tok) => containsWholePhrase(inputNorm, tok))) {
+      if (spanTokens.length > 0 && !spanTokens.every((tok) => containsWholePhrase(inputNorm, tok))) {
         return false;
       }
     }
     return true;
   }
 
-  // Unknown / typo target (e.g. "plango"): its content tokens MUST appear verbatim in rawInput
-  const rawTokens = (targetNorm || spanNorm)
+  // Unknown / typo target (e.g. "plango"): EVERY content token of BOTH canonicalTarget and rawSpan
+  // MUST appear verbatim in rawInput — never accepting partially fabricated multi-word evidence!
+  const targetTokens = targetNorm
     .split(/\s+/)
-    .filter((t) => t.length >= 3 && !GROUNDING_STOPWORDS.has(t));
+    .filter((t) => t.length >= 2 && !GROUNDING_STOPWORDS.has(t));
+  const spanTokens = spanNorm
+    .split(/\s+/)
+    .filter((t) => t.length >= 2 && !GROUNDING_STOPWORDS.has(t));
 
-  if (rawTokens.length === 0) {
+  if (targetTokens.length === 0 && spanTokens.length === 0) {
     return Boolean(spanNorm && containsWholePhrase(inputNorm, spanNorm));
   }
 
-  return rawTokens.some((tok) => containsWholePhrase(inputNorm, tok));
+  if (targetTokens.length > 0 && !targetTokens.every((tok) => containsWholePhrase(inputNorm, tok))) {
+    return false;
+  }
+  if (spanTokens.length > 0 && !spanTokens.every((tok) => containsWholePhrase(inputNorm, tok))) {
+    return false;
+  }
+
+  return true;
 }
 
 function sanitizeGeminiDeclarations(raw: unknown): SemanticFoodDeclaration[] {
@@ -366,6 +411,7 @@ export function guardGeminiFoodDeclarations(
   groundedDeclarations: SemanticFoodDeclaration[];
   rejectedHallucinations: SemanticFoodDeclaration[];
   completenessRecoveredCount: number;
+  divergenceDetectedCount: number;
 } {
   const groundedDeclarations: SemanticFoodDeclaration[] = [];
   const rejectedHallucinations: SemanticFoodDeclaration[] = [];
@@ -376,26 +422,40 @@ export function guardGeminiFoodDeclarations(
       continue;
     }
 
-    // Fail-closed severe reaction upgrade even on LLM output
+    // Fail-closed severe reaction upgrade even on LLM output, preserving clinical uncertainty
+    // when the user reported a severe symptom without stating a confirmed clinical diagnosis.
     const spanNorm = normalizeGroundingPhrase(decl.rawSpan);
-    const upgradedDecl: SemanticFoodDeclaration =
-      decl.polarity === 'restrict' &&
-      decl.classification === 'preference' &&
-      SEVERE_REACTION_CUE_RE.test(spanNorm)
-        ? { ...decl, classification: 'allergy' }
-        : decl;
+    const hasSevereCue = SEVERE_REACTION_CUE_RE.test(spanNorm);
+    const hasLiteralAllergy = ALLERGY_CUE_RE.test(spanNorm);
+
+    let upgradedDecl: SemanticFoodDeclaration = decl;
+    if (decl.polarity === 'restrict' && hasSevereCue) {
+      upgradedDecl = {
+        ...decl,
+        classification: decl.classification === 'preference' || decl.classification === 'unknown' ? 'allergy' : decl.classification,
+        protectiveSafetyHold: true,
+        clinicalUncertainty: hasLiteralAllergy
+          ? 'self_reported_allergy'
+          : 'reported_severe_reaction_unconfirmed',
+        reportedSymptomNote: hasLiteralAllergy ? decl.reportedSymptomNote : decl.rawSpan,
+      };
+    }
 
     groundedDeclarations.push(upgradedDecl);
   }
 
   const items = buildFoodRestrictionsFromSemanticDeclarations(groundedDeclarations, source, nowIso);
 
-  // Track every canonical target Gemini explicitly accounted for (including negated & eats_normally!)
-  const coveredTargets = new Set<string>();
+  // Separate targets that Gemini actively restricted/flagged from targets Gemini dismissed
+  // as eats_normally / negated_restriction. NEVER allow a dismissed LLM interpretation to silently
+  // suppress an explicit restriction detected deterministically in rawInput!
+  const restrictedTargets = new Map<string, FoodRestrictionItem>();
   const coveredCategoriesFromUmbrella = new Set<FoodAllergenCategory>();
+  const dismissedByLlm = new Map<string, SemanticFoodDeclaration>();
+  const dismissedByLlmByCategory = new Map<FoodAllergenCategory, SemanticFoodDeclaration>();
 
   for (const it of items) {
-    coveredTargets.add(it.normalizedTarget);
+    restrictedTargets.set(it.normalizedTarget, it);
     if (CATEGORY_UMBRELLA_CANONICALS.has(it.normalizedTarget) && it.allergenCategory) {
       coveredCategoriesFromUmbrella.add(it.allergenCategory);
     }
@@ -405,25 +465,80 @@ export function guardGeminiFoodDeclarations(
       const targetMatch =
         matchKnownFoodTarget(normalizeGroundingPhrase(decl.canonicalTarget)) ??
         matchKnownFoodTarget(normalizeGroundingPhrase(decl.rawSpan));
-      if (targetMatch) {
-        coveredTargets.add(targetMatch.canonical);
-      } else if (decl.canonicalTarget) {
-        coveredTargets.add(normalizeGroundingPhrase(decl.canonicalTarget));
+      const key = targetMatch?.canonical ?? normalizeGroundingPhrase(decl.canonicalTarget);
+      if (key) {
+        dismissedByLlm.set(key, decl);
+      }
+      const cat = targetMatch?.allergenCategory ?? decl.allergenCategory;
+      if (cat && cat !== 'unknown' && cat !== 'specific_food') {
+        dismissedByLlmByCategory.set(cat, decl);
       }
     }
   }
 
-  // Completeness cross-check against deterministic parser so 19-of-20 silent drops are recovered!
+  // Completeness & divergence cross-check against deterministic parser across BOTH confirmed AND
+  // unknown/pending_clarification items (PT-BR, IT-IT, EN-US).
   const deterministicItems = parseNaoComoRestrictions(rawInput, source, nowIso);
   let completenessRecoveredCount = 0;
+  let divergenceDetectedCount = 0;
 
   for (const det of deterministicItems) {
-    if (det.status !== 'confirmed') continue;
-    if (coveredTargets.has(det.normalizedTarget)) continue;
+    if (det.status === 'retracted') continue;
 
-    // If Gemini already mapped a single tree_nut/shellfish to its umbrella (e.g. "nozes" -> "oleaginosas")
-    // AND the deterministic parser only saw 1 item in that allergenCategory, don't duplicate it.
-    if (det.allergenCategory && coveredCategoriesFromUmbrella.has(det.allergenCategory)) {
+    const existingItem = restrictedTargets.get(det.normalizedTarget);
+    if (existingItem) {
+      // Check material classification downgrade divergence:
+      // e.g. deterministic sees allergy/severe-reaction while Gemini downgraded to preference
+      if (
+        det.classification === 'allergy' &&
+        existingItem.classification !== 'allergy'
+      ) {
+        existingItem.classification = 'allergy';
+        existingItem.protectiveSafetyHold = true;
+        existingItem.clinicalUncertainty =
+          det.clinicalUncertainty ?? existingItem.clinicalUncertainty ?? 'self_reported_allergy';
+        existingItem.reportedSymptomNote = det.reportedSymptomNote ?? existingItem.reportedSymptomNote;
+        existingItem.divergenceNote =
+          'Divergência de severidade entre interpretação semântica e relato explícito — mantido sob proteção preventiva.';
+        divergenceDetectedCount += 1;
+      }
+      continue;
+    }
+
+    // Check material polarity divergence:
+    // Gemini interpreted this food (or its allergen category) as eats_normally or negated_restriction,
+    // YET rawInput contains an explicit restriction/allergy clause for it! Fail closed: preserve as
+    // pending_clarification with protectiveSafetyHold so the allergen is NEVER silently dropped!
+    const llmDismissal =
+      dismissedByLlm.get(det.normalizedTarget) ??
+      (det.allergenCategory &&
+      det.allergenCategory !== 'unknown' &&
+      det.allergenCategory !== 'specific_food'
+        ? dismissedByLlmByCategory.get(det.allergenCategory)
+        : undefined);
+    if (llmDismissal) {
+      const divergenceItem: FoodRestrictionItem = {
+        ...det,
+        id: `${det.id}-div`,
+        status: 'pending_clarification',
+        protectiveSafetyHold: true,
+        divergenceNote: `Divergência detectada: modelo interpretou "${llmDismissal.rawSpan}" como ${llmDismissal.polarity}, mas o texto original contém restrição explícita ("${det.rawText}"). Mantido bloqueado preventivamente até confirmação.`,
+        contradictionNote: `Conflito de interpretação sobre "${det.rawText}" — mantido sob proteção preventiva até confirmação explícita.`,
+      };
+      restrictedTargets.set(det.normalizedTarget, divergenceItem);
+      items.push(divergenceItem);
+      divergenceDetectedCount += 1;
+      completenessRecoveredCount += 1;
+      continue;
+    }
+
+    // If Gemini already mapped a single confirmed tree_nut/shellfish to its umbrella (e.g. "nozes" -> "oleaginosas")
+    // AND the deterministic parser only saw 1 confirmed item in that allergenCategory, don't duplicate it.
+    if (
+      det.status === 'confirmed' &&
+      det.allergenCategory &&
+      coveredCategoriesFromUmbrella.has(det.allergenCategory)
+    ) {
       const sameCategoryCountInDet = deterministicItems.filter(
         (d) => d.status === 'confirmed' && d.allergenCategory === det.allergenCategory,
       ).length;
@@ -432,7 +547,8 @@ export function guardGeminiFoodDeclarations(
       }
     }
 
-    coveredTargets.add(det.normalizedTarget);
+    // Recover BOTH confirmed (19/20 silent drop) AND pending_clarification (unknown food like "plango")
+    restrictedTargets.set(det.normalizedTarget, det);
     items.push({
       ...det,
       id: `${det.id}-cov`,
@@ -445,6 +561,7 @@ export function guardGeminiFoodDeclarations(
     groundedDeclarations,
     rejectedHallucinations,
     completenessRecoveredCount,
+    divergenceDetectedCount,
   };
 }
 

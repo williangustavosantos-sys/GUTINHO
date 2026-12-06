@@ -3,6 +3,7 @@ import {
   adaptWorkoutForMinutes,
   appendCoachAdaptationAlert,
   appendDecisionAudit,
+  authorizePrescriptionChange,
   calculateEvolutionStage,
   calculateFreeWindows,
   calculateNutritionSummary,
@@ -16,6 +17,7 @@ import {
   generateDeterministicId,
   getActiveMemories,
   getMemoriesNeedingFollowUp,
+  isProfessionalProtectedDietPlan,
   parseTimeToMinutes,
   resolveOfficialDailyMission,
   swapWorkoutExercise,
@@ -86,6 +88,7 @@ import {
   calculateNutritionTargetV2,
   generateFullDayPlanWithHighs,
   rebalanceRemainingDayWithHighs,
+  validateDietPlanAgainstRestrictions,
 } from './guto-highs-nutrition';
 
 export type CapabilityPermission = 'read' | 'safe_autonomous' | 'requires_consent';
@@ -1979,6 +1982,39 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
         };
       }
 
+      // P0 Autoridade Profissional: dieta protegida por nutricionista não pode ser alterada permanentemente pelo chat
+      const dietAuth = authorizePrescriptionChange({
+        state,
+        domain: 'diet',
+        changeKind: 'guto_generation',
+        actor: { role: 'student' },
+      });
+      if (!dietAuth.allowed) {
+        return {
+          nextState: state,
+          result: {
+            ok: false,
+            summary: 'Dieta protegida pelo profissional',
+            error: dietAuth.reason,
+          },
+        };
+      }
+
+      // P0 Segurança Alimentar: bloqueia proposta se houver pendência alimentar não esclarecida
+      const pendingFood = hasMaterialPendingFoodSafetyBlock(state);
+      if (pendingFood.blocked) {
+        return {
+          nextState: state,
+          result: {
+            ok: false,
+            summary: 'Restrição alimentar pendente',
+            error: `Esclareça primeiro a restrição alimentar pendente (${pendingFood.pendingItems
+              .map((i) => i.rawText)
+              .join(', ')}) antes de propor substituição na dieta oficial.`,
+          },
+        };
+      }
+
       const slot = state.dietPlan.slots.find((s) => s.category === mealCategory);
       const canonicalOrig = lookupFoodInTable(originalFood);
       const originalItem = slot?.items.find(
@@ -2050,6 +2086,44 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
         }
         finalGrams = calc.substitute.grams;
         deltaNote = calc.honestEquivalenceNote ? ` (${calc.honestEquivalenceNote})` : '';
+      }
+
+      // P0 Segurança Alimentar: valida o alimento substituto contra TODAS as restrições confirmadas/protegidas antes mesmo de criar proposta!
+      const confirmedExclusions = collectAllConfirmedFoodExclusions(state);
+      const subMacrosForSafety = computeMacrosForGrams(subRecord, finalGrams);
+      const subSafety = validateDietPlanAgainstRestrictions(
+        [
+          {
+            category: mealCategory,
+            label: slot?.label ?? mealCategory,
+            targetTime: slot?.targetTime ?? '12:00',
+            items: [
+              {
+                id: 'candidate-sub',
+                foodKey: subRecord.key,
+                name: subRecord.name,
+                grams: finalGrams,
+                calories: subMacrosForSafety.calories,
+                proteinGrams: Math.round(subMacrosForSafety.proteinGrams),
+                carbsGrams: Math.round(subMacrosForSafety.carbsGrams),
+                fatGrams: Math.round(subMacrosForSafety.fatGrams),
+              },
+            ],
+          },
+        ],
+        confirmedExclusions,
+      );
+      if (!subSafety.valid) {
+        return {
+          nextState: state,
+          result: {
+            ok: false,
+            summary: 'Substituição bloqueada por segurança alimentar',
+            error: `Substituição bloqueada por restrição alimentar: ${subSafety.violations
+              .map((v) => v.reason)
+              .join(' ')}`,
+          },
+        };
       }
 
       const nowIso = new Date().toISOString();
@@ -2683,6 +2757,21 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
         };
       }
 
+      // P0 Segurança Alimentar universal: bloqueia otimização/rebalanceamento se houver pendência alimentar não esclarecida
+      const pendingFoodSafety = hasMaterialPendingFoodSafetyBlock(state);
+      if (pendingFoodSafety.blocked) {
+        const terms = pendingFoodSafety.pendingItems.map((i) => `"${i.rawText}"`).join(', ');
+        return {
+          nextState: state,
+          result: {
+            ok: false,
+            humanLabel: 'Segurança alimentar pendente',
+            summary: `Otimização alimentar bloqueada até esclarecer restrição pendente (${terms}).`,
+            error: `Existe restrição alimentar pendente de esclarecimento (${terms}). Confirme antes de montar ou rebalancear refeições.`,
+          },
+        };
+      }
+
       const mode = asString(args.mode) === 'full_day_plan' ? 'full_day_plan' : 'rebalance_remaining_day';
       const extraExclusions = Array.isArray(args.extraExclusions)
         ? args.extraExclusions.filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
@@ -2725,7 +2814,17 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
           },
         });
 
-        const canPersistDirectly = solved.ok && solved.slots.length > 0 && !state.dietPlan.lockedByProfessional;
+        const dietAuth = authorizePrescriptionChange({
+          state,
+          domain: 'diet',
+          changeKind: 'guto_generation',
+          actor: { role: 'guto', actorName: 'GUTO' },
+        });
+        const canPersistDirectly =
+          solved.ok &&
+          solved.slots.length > 0 &&
+          !isProfessionalProtectedDietPlan(state.dietPlan) &&
+          dietAuth.allowed;
         const nowIso = new Date().toISOString();
         const nextState: GutoState = canPersistDirectly
           ? {
@@ -2744,6 +2843,8 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
                 authorName: 'GUTO',
                 lockedByProfessional: false,
                 needsProfessionalReview: false,
+                safetyBlocked: false,
+                safetyConflictReason: undefined,
                 sourceLabel: 'Plano GUTO otimizado via HiGHS (USDA/TACO · porções 5g)',
                 slots: solved.slots,
               },
@@ -3105,7 +3206,8 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
           },
           outcome: {
             type: Type.STRING,
-            description: 'completed, partial, interrupted_adapted ou not_done.',
+            description:
+              'OBRIGATÓRIO — desfecho real confirmado pela pessoa: completed, interrupted_adapted, partial, interrupted ou not_done. NUNCA assumir completed quando o desfecho estiver ausente ou incerto.',
           },
           opportunistic: {
             type: Type.BOOLEAN,
@@ -3116,6 +3218,7 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
             description: 'Observação curta do desfecho real.',
           },
         },
+        required: ['outcome'],
       },
     },
     execute: (state, args) => {
@@ -3126,11 +3229,13 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
           : resolveOfficialDailyMission(state).type;
       const rawOutcome = asString(args.outcome);
       const outcome =
+        rawOutcome === 'completed' ||
         rawOutcome === 'partial' ||
         rawOutcome === 'interrupted_adapted' ||
+        rawOutcome === 'interrupted' ||
         rawOutcome === 'not_done'
           ? rawOutcome
-          : 'completed';
+          : 'unknown';
       const opportunistic = Boolean(args.opportunistic);
       const note = asString(args.note) ?? undefined;
 
@@ -3142,27 +3247,37 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
       });
 
       const summary =
-        opportunistic && res.xpAwarded === 0
-          ? `Treino oportunista registrado preservando a missão oficial de hoje (+0 XP extra).`
-          : res.xpAwarded > 0
-            ? `Missão oficial (${res.mission.type}) registrada como ${outcome} (+${res.xpAwarded} XP).`
-            : `Missão oficial (${res.mission.type}) atualizada (${outcome}; +0 XP).`;
+        outcome === 'unknown'
+          ? `Desfecho real da missão (${res.mission.type}) ainda não confirmado — mantida em aberto (+0 XP) até confirmação explícita.`
+          : opportunistic && res.xpAwarded === 0
+            ? `Treino oportunista registrado preservando a missão oficial de hoje (+0 XP extra).`
+            : res.xpAwarded > 0
+              ? `Missão oficial (${res.mission.type}) registrada como ${outcome} (+${res.xpAwarded} XP).`
+              : `Missão oficial (${res.mission.type}) atualizada (${outcome}; +0 XP).`;
 
       const nextState = appendDecisionAudit(res.nextState, {
         toolName: 'complete_official_mission',
         humanLabel: 'Missão oficial',
         summary,
-        ok: true,
+        ok: outcome !== 'unknown',
         timestamp: new Date().toISOString(),
         xpAwarded: res.xpAwarded,
       });
 
+      const isUnconfirmedOutcome = !opportunistic && outcome === 'unknown';
+
       return {
         nextState,
         result: {
-          ok: true,
+          ok: !isUnconfirmedOutcome,
           humanLabel: 'Missão oficial',
           summary,
+          ...(isUnconfirmedOutcome
+            ? {
+                error:
+                  'Desfecho real da missão ausente ou desconhecido (unknown). Informe completed, interrupted_adapted, partial, interrupted ou not_done.',
+              }
+            : {}),
           xpAwarded: res.xpAwarded,
           data: {
             mission: res.mission,

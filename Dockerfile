@@ -1,5 +1,7 @@
 # Production multi-stage Dockerfile for GUTO on Google Cloud Run (Next.js standalone)
-FROM node:22-alpine AS base
+# Node 24 LTS satisfies firebase@13.4.0 subpackages (engines.node >=24.12.0),
+# firebase-admin@14.5.1 (>=22), and next@15 (>=20).
+FROM node:24-alpine AS base
 WORKDIR /app
 
 FROM base AS deps

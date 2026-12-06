@@ -261,15 +261,50 @@ export async function loadDuoFromPostgres(userId: string): Promise<GutoState | n
  * upserting ONLY new/changed rows, deleting ONLY genuinely removed IDs, and preserving
  * existing pgvector embeddings whenever a learning/relation's text did not change.
  */
-export async function hasCommandIdempotencyKeyInPostgres(
+export interface IdempotencyStoredResult {
+  ok: boolean;
+  xpAwarded: number;
+  message?: string;
+  error?: string;
+  operationalDate?: string;
+  committedRevision?: number;
+}
+
+export interface IdempotencyLedgerRecord {
+  userId: string;
+  idempotencyKey: string;
+  actorId: string;
+  commandType: string;
+  requestHash: string;
+  result: IdempotencyStoredResult | null;
+  createdAt: string;
+}
+
+export interface IdempotencyWriteInput {
+  key: string;
+  actorId?: string;
+  commandType?: string;
+  requestHash?: string;
+  result?: IdempotencyStoredResult;
+}
+
+export async function getCommandIdempotencyRecordInPostgres(
   userId: string,
   idempotencyKey: string,
-): Promise<boolean> {
+): Promise<IdempotencyLedgerRecord | null> {
   const cleanKey = idempotencyKey.trim().slice(0, 120);
-  if (!cleanKey) return false;
+  if (!cleanKey) return null;
   try {
     const rows = await db
-      .select({ key: commandIdempotencyKeys.idempotencyKey })
+      .select({
+        userId: commandIdempotencyKeys.userId,
+        idempotencyKey: commandIdempotencyKeys.idempotencyKey,
+        actorId: commandIdempotencyKeys.actorId,
+        commandType: commandIdempotencyKeys.commandType,
+        requestHash: commandIdempotencyKeys.requestHash,
+        resultJson: commandIdempotencyKeys.resultJson,
+        createdAt: commandIdempotencyKeys.createdAt,
+      })
       .from(commandIdempotencyKeys)
       .where(
         and(
@@ -278,23 +313,59 @@ export async function hasCommandIdempotencyKeyInPostgres(
         ),
       )
       .limit(1);
-    return rows.length > 0;
+    const row = rows[0];
+    if (!row) return null;
+    return {
+      userId: row.userId,
+      idempotencyKey: row.idempotencyKey,
+      actorId: row.actorId ?? '',
+      commandType: row.commandType,
+      requestHash: row.requestHash ?? '',
+      result: (row.resultJson as IdempotencyStoredResult | null) ?? null,
+      createdAt:
+        row.createdAt instanceof Date ? row.createdAt.toISOString() : String(row.createdAt),
+    };
   } catch (error) {
-    console.error('Cloud SQL hasCommandIdempotencyKeyInPostgres failed:', error);
-    throw new Error('Falha ao consultar chave de idempotência no PostgreSQL.', { cause: error });
+    console.error('Cloud SQL getCommandIdempotencyRecordInPostgres failed:', error);
+    throw new Error('Falha ao consultar registro de idempotência no PostgreSQL.', { cause: error });
   }
+}
+
+export async function hasCommandIdempotencyKeyInPostgres(
+  userId: string,
+  idempotencyKey: string,
+): Promise<boolean> {
+  const rec = await getCommandIdempotencyRecordInPostgres(userId, idempotencyKey);
+  return rec !== null;
 }
 
 export async function saveDuoToPostgresTransactional(
   userId: string,
   state: GutoState,
   expectedRevision?: number,
-  idempotencyRecord?: { key: string; commandType?: string },
+  idempotencyRecord?: IdempotencyWriteInput,
 ): Promise<
-  | { ok: true; state: GutoState; syncStats: IncrementalSyncStats }
+  | {
+      ok: true;
+      state: GutoState;
+      syncStats?: IncrementalSyncStats;
+      idempotentReplay?: boolean;
+      originalResult?: IdempotencyStoredResult | null;
+    }
   | { ok: false; conflict: true; serverState: GutoState }
+  | {
+      ok: false;
+      idempotencyConflict: true;
+      existingCommandType: string;
+      serverState: GutoState;
+    }
 > {
   try {
+    const cleanIdemKey = idempotencyRecord?.key?.trim().slice(0, 120) || undefined;
+    const incomingActor = idempotencyRecord?.actorId?.trim() ?? '';
+    const incomingType = idempotencyRecord?.commandType?.trim() || 'command';
+    const incomingHash = idempotencyRecord?.requestHash?.trim() ?? '';
+
     const txOutcome = await db.transaction(async (tx) => {
       const existingRows = await tx
         .select({ revision: duplas.revision })
@@ -304,12 +375,52 @@ export async function saveDuoToPostgresTransactional(
 
       const existing = existingRows[0];
 
+      // 1) Transactional idempotency barrier INSIDE the FOR UPDATE lock:
+      //    Prevents simultaneous duplicate execution and catches same-key parameter/actor reuse.
+      if (cleanIdemKey) {
+        const existingIdemRows = await tx
+          .select({
+            actorId: commandIdempotencyKeys.actorId,
+            commandType: commandIdempotencyKeys.commandType,
+            requestHash: commandIdempotencyKeys.requestHash,
+            resultJson: commandIdempotencyKeys.resultJson,
+          })
+          .from(commandIdempotencyKeys)
+          .where(
+            and(
+              eq(commandIdempotencyKeys.userId, userId),
+              eq(commandIdempotencyKeys.idempotencyKey, cleanIdemKey),
+            ),
+          )
+          .limit(1);
+
+        const existingIdem = existingIdemRows[0];
+        if (existingIdem) {
+          const actorMatches =
+            existingIdem.actorId === '' || existingIdem.actorId === incomingActor;
+          const typeMatches = existingIdem.commandType === incomingType;
+          const hashMatches =
+            existingIdem.requestHash === '' || existingIdem.requestHash === incomingHash;
+
+          if (!actorMatches || !typeMatches || !hashMatches) {
+            return {
+              kind: 'idempotency_conflict' as const,
+              existingCommandType: existingIdem.commandType,
+            };
+          }
+          return {
+            kind: 'idempotent_replay' as const,
+            originalResult: (existingIdem.resultJson as IdempotencyStoredResult | null) ?? null,
+          };
+        }
+      }
+
       if (
         existing &&
         typeof expectedRevision === 'number' &&
         expectedRevision < existing.revision
       ) {
-        return { conflict: true as const };
+        return { kind: 'revision_conflict' as const };
       }
 
       const nextRevision = existing
@@ -558,17 +669,21 @@ export async function saveDuoToPostgresTransactional(
           );
       }
 
-      const cleanIdemKey = idempotencyRecord?.key?.trim().slice(0, 120);
       if (cleanIdemKey) {
+        const storedResult: IdempotencyStoredResult | null = idempotencyRecord?.result
+          ? { ...idempotencyRecord.result, committedRevision: persisted.revision }
+          : null;
         await tx
           .insert(commandIdempotencyKeys)
           .values({
             userId,
             idempotencyKey: cleanIdemKey,
-            commandType: idempotencyRecord?.commandType ?? 'command',
+            actorId: incomingActor,
+            commandType: incomingType,
+            requestHash: incomingHash,
+            resultJson: storedResult,
             createdAt: now,
-          })
-          .onConflictDoNothing();
+          });
       }
 
       const syncStats: IncrementalSyncStats = {
@@ -583,15 +698,41 @@ export async function saveDuoToPostgresTransactional(
         relationsUnchanged: relDiff.unchangedCount,
       };
 
-      return { conflict: false as const, persisted, syncStats };
+      return { kind: 'committed' as const, persisted, syncStats };
     });
 
-    if (txOutcome.conflict) {
+    if (txOutcome.kind === 'revision_conflict') {
       const serverState = await loadDuoFromPostgres(userId);
       if (serverState) {
         return { ok: false, conflict: true, serverState };
       }
       throw new Error(`Conflito de revisão para ${userId}.`);
+    }
+
+    if (txOutcome.kind === 'idempotency_conflict') {
+      const serverState = await loadDuoFromPostgres(userId);
+      if (serverState) {
+        return {
+          ok: false,
+          idempotencyConflict: true,
+          existingCommandType: txOutcome.existingCommandType,
+          serverState,
+        };
+      }
+      throw new Error(`Conflito de chave de idempotência para ${userId}.`);
+    }
+
+    if (txOutcome.kind === 'idempotent_replay') {
+      const serverState = await loadDuoFromPostgres(userId);
+      if (serverState) {
+        return {
+          ok: true,
+          state: serverState,
+          idempotentReplay: true,
+          originalResult: txOutcome.originalResult,
+        };
+      }
+      throw new Error(`Estado não encontrado durante replay idempotente de ${userId}.`);
     }
 
     return { ok: true, state: txOutcome.persisted, syncStats: txOutcome.syncStats };

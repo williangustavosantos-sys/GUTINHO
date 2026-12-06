@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import {
   adaptWorkoutForMinutes,
   appendDecisionAudit,
@@ -24,11 +25,17 @@ import {
   resolveFoodRestrictionClarification,
 } from './guto-memory';
 import {
+  IdempotencyConflictError,
   RevisionConflictError,
   serverFileGutoRepository,
   type GutoRepository,
+  type IdempotencyStoredResult,
   type SaveRevisionOptions,
 } from './guto-storage';
+import {
+  isRealIsoCalendarDate,
+  validateOperationalDate,
+} from './guto-time-and-bond';
 import type {
   AppLanguage,
   BodyCalibration,
@@ -44,6 +51,16 @@ import type {
   OnboardingStep,
   WorkoutSession,
 } from './guto-types';
+
+export class CommandValidationError extends Error {
+  readonly status: 400 | 422;
+
+  constructor(message: string, status: 400 | 422 = 400) {
+    super(message);
+    this.name = 'CommandValidationError';
+    this.status = status;
+  }
+}
 
 export type DuoDomainCommand =
   | { type: 'confirm_proposal'; proposalId: string }
@@ -109,8 +126,10 @@ export type DuoDomainCommand =
 
 /**
  * Comandos que representam edição de estado/preferência baseada em uma revisão vista pela UI.
- * Uma edição antiga (expectedRevision < serverState.revision) DEVE ser rejeitada com 409
- * em vez de reler e sobrescrever silenciosamente uma edição mais recente.
+ * Política pertencente EXCLUSIVAMENTE ao servidor:
+ * - Exigem `expectedRevision` obrigatório.
+ * - Uma edição antiga (`expectedRevision < serverState.revision`) é SEMPRE rejeitada com 409,
+ *   nunca reavaliada nem sobrescrita por sinalização do cliente.
  */
 export const STATE_EDIT_COMMANDS = new Set<DuoDomainCommand['type']>([
   'update_settings',
@@ -119,10 +138,49 @@ export const STATE_EDIT_COMMANDS = new Set<DuoDomainCommand['type']>([
   'update_onboarding',
   'resolve_food_restriction',
   'toggle_xp_protection',
+  'delete_meal',
+  'delete_memory',
+  'toggle_pin_memory',
+  'toggle_commitment',
+  'cancel_or_delete_commitment',
+  'confirm_proposal',
+  'reject_proposal',
 ]);
 
-function isValidIsoDate(value: unknown): value is string {
-  return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value);
+function stableCanonicalSerialize(value: unknown): string {
+  if (value === null || typeof value !== 'object') {
+    return JSON.stringify(value);
+  }
+  if (Array.isArray(value)) {
+    return `[${value.map((item) => stableCanonicalSerialize(item)).join(',')}]`;
+  }
+  const obj = value as Record<string, unknown>;
+  const keys = Object.keys(obj)
+    .filter((k) => obj[k] !== undefined)
+    .sort();
+  return `{${keys.map((k) => `${JSON.stringify(k)}:${stableCanonicalSerialize(obj[k])}`).join(',')}}`;
+}
+
+export function computeCommandRequestHash(params: {
+  actorId: string;
+  command: DuoDomainCommand;
+  operationalDate?: string;
+}): string {
+  const payload = stableCanonicalSerialize({
+    actorId: params.actorId.trim(),
+    command: params.command,
+    operationalDate: params.operationalDate ?? null,
+  });
+  return createHash('sha256').update(payload).digest('hex');
+}
+
+function extractDuoCreationDay(state: GutoState): string | undefined {
+  const raw = state.activation?.consentAcceptedAt;
+  if (typeof raw === 'string' && raw.length >= 10) {
+    const iso = raw.slice(0, 10);
+    if (isRealIsoCalendarDate(iso)) return iso;
+  }
+  return undefined;
 }
 
 export interface RevisionReevaluationOptions<T> {
@@ -130,9 +188,8 @@ export interface RevisionReevaluationOptions<T> {
   repository?: GutoRepository;
   expectedRevision?: number;
   /**
-   * When true and the caller's expectedRevision is already stale on the first read
-   * (or races against a concurrent newer write before commit), throw RevisionConflictError
-   * instead of silently overwriting a newer edit.
+   * Server-side concurrency policy: when true, stale expectedRevision on read or commit
+   * ALWAYS rejects with RevisionConflictError (409) without silent retry/overwrite.
    */
   rejectInitialStaleRevision?: boolean;
   saveOptions?: SaveRevisionOptions;
@@ -144,6 +201,7 @@ export interface RevisionReevaluationOptions<T> {
     nextState: GutoState;
     shouldPersist?: boolean;
     result: T;
+    idempotencyResult?: IdempotencyStoredResult;
   }>;
 }
 
@@ -152,13 +210,15 @@ export interface RevisionReevaluationOutcome<T> {
   persisted: boolean;
   attempts: number;
   result: T;
+  idempotentReplayFromTx?: boolean;
+  originalResultFromTx?: IdempotencyStoredResult | null;
 }
 
 /**
  * Executa uma mutação de domínio contra o estado oficial persistido no servidor (PostgreSQL)
- * com controle otimista de concorrência (`revision`):
+ * com controle otimista de concorrência (`revision`) e barreira transacional de idempotência:
  * - Sempre lê a verdade oficial do banco antes de avaliar a operação.
- * - Persiste com `saveWithRevisionCheck(userId, nextState, currentServerState.revision)`.
+ * - Persiste atomicamente com `saveWithRevisionCheckDetailed` (ou fallback `saveWithRevisionCheck`).
  * - Para comandos de edição (`rejectInitialStaleRevision: true`), rejeita imediatamente com
  *   `RevisionConflictError` se houver edição mais recente (tanto na leitura quanto no commit).
  * - Para comandos incrementais/append-only, em caso de `RevisionConflictError` durante a gravação,
@@ -199,12 +259,36 @@ export async function runWithServerRevisionReevaluation<T>(
       };
     }
 
+    const effectiveSaveOptions: SaveRevisionOptions | undefined = options.saveOptions
+      ? {
+          ...options.saveOptions,
+          result: evaluated.idempotencyResult ?? options.saveOptions.result,
+        }
+      : undefined;
+
     try {
+      if (repository.saveWithRevisionCheckDetailed) {
+        const detailed = await repository.saveWithRevisionCheckDetailed(
+          options.userId,
+          evaluated.nextState,
+          serverState.revision,
+          effectiveSaveOptions,
+        );
+        return {
+          state: detailed.state,
+          persisted: !detailed.idempotentReplay,
+          attempts: attempt,
+          result: evaluated.result,
+          idempotentReplayFromTx: detailed.idempotentReplay,
+          originalResultFromTx: detailed.originalResult,
+        };
+      }
+
       const saved = await repository.saveWithRevisionCheck(
         options.userId,
         evaluated.nextState,
         serverState.revision,
-        options.saveOptions,
+        effectiveSaveOptions,
       );
       return {
         state: saved,
@@ -213,6 +297,9 @@ export async function runWithServerRevisionReevaluation<T>(
         result: evaluated.result,
       };
     } catch (err) {
+      if (err instanceof IdempotencyConflictError) {
+        throw err;
+      }
       if (
         err instanceof RevisionConflictError &&
         !options.rejectInitialStaleRevision &&
@@ -232,6 +319,7 @@ export interface AuthoritativeCommandExecutionResult {
   ok: boolean;
   persisted: boolean;
   idempotentReplay?: boolean;
+  originalResult?: IdempotencyStoredResult | null;
   state: GutoState;
   xpAwarded: number;
   message?: string;
@@ -326,32 +414,63 @@ function mergeSafeWorkoutSessionUpdate(
 
 export async function executeAuthoritativeDuoCommand(params: {
   userId: string;
+  /** Authenticated actor executing the command (defaults to userId for self-service commands). */
+  actorId?: string;
   command: DuoDomainCommand;
   expectedRevision?: number;
-  rejectInitialStaleRevision?: boolean;
+  /** Mandatory idempotency key for all material domain commands. */
   idempotencyKey?: string;
   /**
    * Dia operacional original (YYYY-MM-DD) em que o registro foi originado.
-   * Ancorado antes de qualquer retry para impedir que uma virada das 04:00
-   * durante um retry de concorrência credite água/refeição/treino no dia seguinte.
+   * Validado contra o calendário real e a janela operacional antes de qualquer mutação,
+   * e ancorado antes de qualquer retry para preservar o dia original na virada das 04:00.
    */
   operationalDate?: string;
   repository?: GutoRepository;
   useSemanticFoodInterpreter?: boolean;
 }): Promise<AuthoritativeCommandExecutionResult> {
   const repository = params.repository ?? serverFileGutoRepository;
-  const cleanIdemKey = params.idempotencyKey?.trim().slice(0, 120) || undefined;
-  const hasDurableLedger = typeof repository.hasIdempotencyKey === 'function';
-  const shouldRejectStaleEdit =
-    typeof params.rejectInitialStaleRevision === 'boolean'
-      ? params.rejectInitialStaleRevision
-      : typeof params.expectedRevision === 'number' &&
-        STATE_EDIT_COMMANDS.has(params.command.type);
+  const cleanIdemKey = params.idempotencyKey?.trim().slice(0, 120) || '';
+  if (!cleanIdemKey) {
+    throw new CommandValidationError(
+      'Chave de idempotência (idempotencyKey) é obrigatória para comandos de domínio.',
+      400,
+    );
+  }
 
-  // Ancora o dia operacional original antes da primeira tentativa / retry
-  let anchoredOperationalDate: string | undefined = isValidIsoDate(params.operationalDate)
-    ? params.operationalDate
-    : undefined;
+  const isStateEdit = STATE_EDIT_COMMANDS.has(params.command.type);
+  if (
+    isStateEdit &&
+    (typeof params.expectedRevision !== 'number' || !Number.isFinite(params.expectedRevision))
+  ) {
+    throw new CommandValidationError(
+      `Revisão esperada (expectedRevision) é obrigatória para o comando de edição "${params.command.type}".`,
+      400,
+    );
+  }
+
+  // Server-owned concurrency policy: STATE_EDIT_COMMANDS ALWAYS reject stale edits (409).
+  // Clients can never disable stale-revision protection.
+  const shouldRejectStaleEdit = isStateEdit;
+  const actorId = (params.actorId ?? params.userId).trim();
+  const hasDurableLedger =
+    typeof repository.getIdempotencyRecord === 'function' ||
+    typeof repository.hasIdempotencyKey === 'function';
+
+  // Validate explicit operationalDate format immediately (calendar + window checked once state is loaded)
+  if (params.operationalDate !== undefined && !isRealIsoCalendarDate(params.operationalDate)) {
+    throw new CommandValidationError(
+      `Data operacional inválida no calendário real ("${String(params.operationalDate)}").`,
+      400,
+    );
+  }
+  let anchoredOperationalDate: string | undefined = params.operationalDate;
+
+  const requestHash = computeCommandRequestHash({
+    actorId,
+    command: params.command,
+    operationalDate: anchoredOperationalDate,
+  });
 
   // Pre-interpret natural-language food restrictions semantically with Gemini BEFORE entering
   // the revision retry loop so we only make one semantic LLM call even on a retry.
@@ -394,6 +513,7 @@ export async function executeAuthoritativeDuoCommand(params: {
   const outcome = await runWithServerRevisionReevaluation<{
     ok: boolean;
     idempotentReplay?: boolean;
+    originalResult?: IdempotencyStoredResult | null;
     xpAwarded: number;
     message?: string;
     error?: string;
@@ -402,11 +522,43 @@ export async function executeAuthoritativeDuoCommand(params: {
     repository,
     expectedRevision: params.expectedRevision,
     rejectInitialStaleRevision: shouldRejectStaleEdit,
-    saveOptions: cleanIdemKey
-      ? { idempotencyKey: cleanIdemKey, commandType: params.command.type }
-      : undefined,
+    saveOptions: {
+      idempotencyKey: cleanIdemKey,
+      actorId,
+      commandType: params.command.type,
+      requestHash,
+    },
     execute: async (serverState) => {
-      if (cleanIdemKey) {
+      // Fast-path idempotency check (also re-verified atomically inside the DB transaction!)
+      if (repository.getIdempotencyRecord) {
+        const existingRec = await repository.getIdempotencyRecord(params.userId, cleanIdemKey);
+        if (existingRec) {
+          const actorMatches = existingRec.actorId === '' || existingRec.actorId === actorId;
+          const typeMatches = existingRec.commandType === params.command.type;
+          const hashMatches =
+            existingRec.requestHash === '' || existingRec.requestHash === requestHash;
+          if (!actorMatches || !typeMatches || !hashMatches) {
+            throw new IdempotencyConflictError(
+              cleanIdemKey,
+              existingRec.commandType,
+              serverState,
+            );
+          }
+          const orig = existingRec.result;
+          return {
+            nextState: serverState,
+            shouldPersist: false,
+            result: {
+              ok: orig ? orig.ok : true,
+              idempotentReplay: true,
+              originalResult: orig,
+              xpAwarded: orig ? orig.xpAwarded : 0,
+              message: orig?.message ?? 'Comando já aplicado anteriormente (idempotente).',
+              error: orig?.error,
+            },
+          };
+        }
+      } else {
         const alreadyInSnapshot = (serverState.appliedCommandKeys ?? []).includes(cleanIdemKey);
         const alreadyInLedger =
           !alreadyInSnapshot && repository.hasIdempotencyKey
@@ -419,6 +571,7 @@ export async function executeAuthoritativeDuoCommand(params: {
             result: {
               ok: true,
               idempotentReplay: true,
+              originalResult: null,
               xpAwarded: 0,
               message: 'Comando já aplicado anteriormente (idempotente).',
             },
@@ -426,12 +579,37 @@ export async function executeAuthoritativeDuoCommand(params: {
         }
       }
 
-      if (!anchoredOperationalDate) {
+      const duoCreationDay = extractDuoCreationDay(serverState);
+      if (anchoredOperationalDate) {
+        const opCheck = validateOperationalDate({
+          date: anchoredOperationalDate,
+          activeDate: serverState.activeDate,
+          timeZone: serverState.timezone,
+          allowFuture: false,
+          maxPastDays: 30,
+          minIsoDate: duoCreationDay,
+        });
+        if (!opCheck.ok) {
+          throw new CommandValidationError(opCheck.error, 400);
+        }
+      } else {
         anchoredOperationalDate = serverState.activeDate;
       }
       const targetOperationalDate = anchoredOperationalDate;
 
       const stampKey = (next: GutoState) => recordCommandKey(next, cleanIdemKey, hasDurableLedger);
+      const makeIdemResult = (r: {
+        ok: boolean;
+        xpAwarded: number;
+        message?: string;
+        error?: string;
+      }): IdempotencyStoredResult => ({
+        ok: r.ok,
+        xpAwarded: r.xpAwarded,
+        message: r.message,
+        error: r.error,
+        operationalDate: targetOperationalDate,
+      });
       const nowIso = new Date().toISOString();
       const cmd = params.command;
 
@@ -445,15 +623,12 @@ export async function executeAuthoritativeDuoCommand(params: {
               content: res.message,
               timestamp: nowIso,
             };
-            const nextState = recordCommandKey(
-              { ...serverState, messages: [...serverState.messages, errMsg] },
-              cleanIdemKey,
-              hasDurableLedger,
-            );
+            const result = { ok: false, xpAwarded: 0, error: res.message, message: res.message };
             return {
-              nextState,
+              nextState: stampKey({ ...serverState, messages: [...serverState.messages, errMsg] }),
               shouldPersist: true,
-              result: { ok: false, xpAwarded: 0, error: res.message, message: res.message },
+              result,
+              idempotencyResult: makeIdemResult(result),
             };
           }
           const confirmMsg: DuplaMessage = {
@@ -462,17 +637,15 @@ export async function executeAuthoritativeDuoCommand(params: {
             content: getProposalConfirmationLine(serverState.settings.language, res.message),
             timestamp: nowIso,
           };
-          const nextState = recordCommandKey(
-            {
+          const result = { ok: true, xpAwarded: 0, message: res.message };
+          return {
+            nextState: stampKey({
               ...res.nextState,
               messages: [...res.nextState.messages, confirmMsg],
-            },
-            cleanIdemKey,
-          );
-          return {
-            nextState,
+            }),
             shouldPersist: true,
-            result: { ok: true, xpAwarded: 0, message: res.message },
+            result,
+            idempotencyResult: makeIdemResult(result),
           };
         }
 
@@ -493,30 +666,30 @@ export async function executeAuthoritativeDuoCommand(params: {
                 ],
               }
             : next;
+          const result = { ok: true, xpAwarded: 0, message: 'Proposta recusada.' };
           return {
-            nextState: recordCommandKey(nextWithMsg, cleanIdemKey, hasDurableLedger),
+            nextState: stampKey(nextWithMsg),
             shouldPersist: true,
-            result: { ok: true, xpAwarded: 0, message: 'Proposta recusada.' },
+            result,
+            idempotencyResult: makeIdemResult(result),
           };
         }
 
         case 'update_workout_session': {
           const mergedWorkout = mergeSafeWorkoutSessionUpdate(serverState.workout, cmd.workout);
+          const result = { ok: true, xpAwarded: 0, message: 'Sessão de treino sincronizada.' };
           return {
-            nextState: recordCommandKey(
-              { ...serverState, workout: mergedWorkout },
-              cleanIdemKey,
-              hasDurableLedger,
-            ),
+            nextState: stampKey({ ...serverState, workout: mergedWorkout }),
             shouldPersist: true,
-            result: { ok: true, xpAwarded: 0, message: 'Sessão de treino sincronizada.' },
+            result,
+            idempotencyResult: makeIdemResult(result),
           };
         }
 
         case 'adapt_workout_minutes': {
           const clampedMin = Math.max(10, Math.min(180, Math.round(cmd.minutes)));
           const adapted = adaptWorkoutForMinutes(serverState.workout, clampedMin);
-          const nextState = recordCommandKey(
+          const nextState = stampKey(
             appendDecisionAudit(
               { ...serverState, workout: adapted },
               {
@@ -527,12 +700,17 @@ export async function executeAuthoritativeDuoCommand(params: {
                 timestamp: nowIso,
               },
             ),
-            cleanIdemKey,
           );
+          const result = {
+            ok: true,
+            xpAwarded: 0,
+            message: `Sessão adaptada para ${adapted.durationMin} min.`,
+          };
           return {
             nextState,
             shouldPersist: true,
-            result: { ok: true, xpAwarded: 0, message: `Sessão adaptada para ${adapted.durationMin} min.` },
+            result,
+            idempotencyResult: makeIdemResult(result),
           };
         }
 
@@ -562,7 +740,7 @@ export async function executeAuthoritativeDuoCommand(params: {
               },
             };
           }
-          const nextState = recordCommandKey(
+          const nextState = stampKey(
             appendDecisionAudit(
               { ...serverState, workout: swapped.nextWorkout },
               {
@@ -573,12 +751,17 @@ export async function executeAuthoritativeDuoCommand(params: {
                 timestamp: nowIso,
               },
             ),
-            cleanIdemKey,
           );
+          const result = {
+            ok: true,
+            xpAwarded: 0,
+            message: `Exercício trocado para ${swapped.replacementName}.`,
+          };
           return {
             nextState,
             shouldPersist: true,
-            result: { ok: true, xpAwarded: 0, message: `Exercício trocado para ${swapped.replacementName}.` },
+            result,
+            idempotencyResult: makeIdemResult(result),
           };
         }
 
@@ -588,20 +771,19 @@ export async function executeAuthoritativeDuoCommand(params: {
             serverState.activeDate,
             serverState.settings.objective,
           );
-          const nextState = recordCommandKey(
-            {
-              ...serverState,
-              workout: {
-                ...fresh,
-                status: serverState.workout.status === 'concluido' ? 'concluido' : fresh.status,
-              },
+          const nextState = stampKey({
+            ...serverState,
+            workout: {
+              ...fresh,
+              status: serverState.workout.status === 'concluido' ? 'concluido' : fresh.status,
             },
-            cleanIdemKey,
-          );
+          });
+          const result = { ok: true, xpAwarded: 0, message: 'Treino original restaurado.' };
           return {
             nextState,
             shouldPersist: true,
-            result: { ok: true, xpAwarded: 0, message: 'Treino original restaurado.' },
+            result,
+            idempotencyResult: makeIdemResult(result),
           };
         }
 
@@ -620,7 +802,20 @@ export async function executeAuthoritativeDuoCommand(params: {
               },
             };
           }
-          const outcomeVal = cmd.outcome ?? 'completed';
+          // Area 5: NEVER silently default omitted/unknown outcome to 'completed'.
+          if (!cmd.outcome || cmd.outcome === 'unknown') {
+            return {
+              nextState: serverState,
+              shouldPersist: false,
+              result: {
+                ok: false,
+                xpAwarded: 0,
+                error:
+                  'Confirmação explícita obrigatória (completed, interrupted_adapted, partial, interrupted ou not_done).',
+              },
+            };
+          }
+          const outcomeVal = cmd.outcome;
           const res =
             outcomeVal !== 'completed'
               ? completeOfficialDailyMission(serverState, {
@@ -632,17 +827,23 @@ export async function executeAuthoritativeDuoCommand(params: {
                   operationalDate: targetOperationalDate,
                 });
           const nextState = stampKey(res.nextState);
+          const result = {
+            ok: true,
+            xpAwarded: res.xpAwarded,
+            message:
+              res.xpAwarded > 0
+                ? `Treino concluído (+${res.xpAwarded} XP).`
+                : outcomeVal === 'partial'
+                  ? 'Progresso parcial registrado no treino (0 XP; missão segue em andamento).'
+                  : outcomeVal === 'interrupted'
+                    ? 'Treino interrompido registrado (0 XP; sem conclusão oficial).'
+                    : 'Treino registrado no histórico oficial.',
+          };
           return {
             nextState,
             shouldPersist: true,
-            result: {
-              ok: true,
-              xpAwarded: res.xpAwarded,
-              message:
-                res.xpAwarded > 0
-                  ? `Treino concluído (+${res.xpAwarded} XP).`
-                  : 'Treino registrado no histórico oficial.',
-            },
+            result,
+            idempotencyResult: makeIdemResult(result),
           };
         }
 
@@ -656,6 +857,18 @@ export async function executeAuthoritativeDuoCommand(params: {
               : undefined,
             note: cmd.note,
           });
+          if (!cmd.opportunistic && res.mission.outcome === 'unknown') {
+            return {
+              nextState: serverState,
+              shouldPersist: false,
+              result: {
+                ok: false,
+                xpAwarded: 0,
+                error:
+                  'Resultado da missão não confirmado (unknown). Nenhuma conclusão ou XP foi atribuído.',
+              },
+            };
+          }
           const audited = appendDecisionAudit(res.nextState, {
             toolName: 'complete_official_mission',
             humanLabel: cmd.opportunistic ? 'Treino oportunista' : 'Missão oficial',
@@ -663,29 +876,53 @@ export async function executeAuthoritativeDuoCommand(params: {
               ? 'Treino oportunista registrado preservando a missão oficial de hoje (+0 XP extra).'
               : res.mission.status === 'PARTIAL'
                 ? `Progresso parcial registrado na missão (${res.mission.type}) — ainda em andamento (+0 XP).`
-                : `Missão oficial (${res.mission.type}) concluída em boa-fé${res.xpAwarded > 0 ? ` (+${res.xpAwarded} XP)` : ''}.`,
+                : res.mission.status === 'INTERRUPTED'
+                  ? `Missão (${res.mission.type}) marcada como interrompida — sem conclusão nem XP (+0 XP).`
+                  : res.mission.status === 'FAILED'
+                    ? `Missão (${res.mission.type}) registrada como não realizada (+0 XP).`
+                    : `Missão oficial (${res.mission.type}) concluída em boa-fé${res.xpAwarded > 0 ? ` (+${res.xpAwarded} XP)` : ''}.`,
             ok: true,
             timestamp: nowIso,
             xpAwarded: res.xpAwarded,
           });
+          const result = {
+            ok: true,
+            xpAwarded: res.xpAwarded,
+            message:
+              res.xpAwarded > 0
+                ? `Missão oficial concluída (+${res.xpAwarded} XP).`
+                : res.mission.status === 'PARTIAL'
+                  ? 'Progresso parcial registrado (missão segue em andamento).'
+                  : res.mission.status === 'INTERRUPTED'
+                    ? 'Missão interrompida registrada (0 XP; sem conclusão oficial).'
+                    : res.mission.status === 'FAILED'
+                      ? 'Missão registrada como não realizada (0 XP).'
+                      : 'Missão oficial registrada.',
+          };
           return {
             nextState: stampKey(audited),
             shouldPersist: true,
-            result: {
-              ok: true,
-              xpAwarded: res.xpAwarded,
-              message:
-                res.xpAwarded > 0
-                  ? `Missão oficial concluída (+${res.xpAwarded} XP).`
-                  : res.mission.status === 'PARTIAL'
-                    ? 'Progresso parcial registrado (missão segue em andamento).'
-                    : 'Missão oficial registrada.',
-            },
+            result,
+            idempotencyResult: makeIdemResult(result),
           };
         }
 
         case 'add_meal': {
-          const mealDate = isValidIsoDate(cmd.meal.date) ? cmd.meal.date : targetOperationalDate;
+          let mealDate = targetOperationalDate;
+          if (cmd.meal.date !== undefined && String(cmd.meal.date).trim() !== '') {
+            const mealDateCheck = validateOperationalDate({
+              date: cmd.meal.date,
+              activeDate: serverState.activeDate,
+              timeZone: serverState.timezone,
+              allowFuture: false,
+              maxPastDays: 30,
+              minIsoDate: duoCreationDay,
+            });
+            if (!mealDateCheck.ok) {
+              throw new CommandValidationError(mealDateCheck.error, 400);
+            }
+            mealDate = mealDateCheck.date;
+          }
           const meal: MealEntry = {
             id: cmd.meal.id || generateDeterministicId('meal'),
             date: mealDate,
@@ -710,10 +947,12 @@ export async function executeAuthoritativeDuoCommand(params: {
               xpAwarded: 0,
             },
           );
+          const result = { ok: true, xpAwarded: 0, message: `Refeição "${meal.name}" registrada.` };
           return {
             nextState: stampKey(audited),
             shouldPersist: true,
-            result: { ok: true, xpAwarded: 0, message: `Refeição "${meal.name}" registrada.` },
+            result,
+            idempotencyResult: makeIdemResult(result),
           };
         }
 
@@ -722,10 +961,12 @@ export async function executeAuthoritativeDuoCommand(params: {
             ...serverState,
             meals: serverState.meals.filter((m) => m.id !== cmd.mealId),
           });
+          const result = { ok: true, xpAwarded: 0, message: 'Refeição removida.' };
           return {
             nextState,
             shouldPersist: true,
-            result: { ok: true, xpAwarded: 0, message: 'Refeição removida.' },
+            result,
+            idempotencyResult: makeIdemResult(result),
           };
         }
 
@@ -740,16 +981,32 @@ export async function executeAuthoritativeDuoCommand(params: {
               [targetOperationalDate]: nextAmount,
             },
           });
+          const result = {
+            ok: true,
+            xpAwarded: 0,
+            message: `Hidratação atualizada (${nextAmount} ml).`,
+          };
           return {
             nextState,
             shouldPersist: true,
-            result: { ok: true, xpAwarded: 0, message: `Hidratação atualizada (${nextAmount} ml).` },
+            result,
+            idempotencyResult: makeIdemResult(result),
           };
         }
 
         case 'add_commitment': {
+          const cmtDateCheck = validateOperationalDate({
+            date: cmd.commitment.date,
+            activeDate: serverState.activeDate,
+            timeZone: serverState.timezone,
+            allowFuture: true,
+          });
+          if (!cmtDateCheck.ok) {
+            throw new CommandValidationError(cmtDateCheck.error, 400);
+          }
           const cmt: Commitment = {
             ...cmd.commitment,
+            date: cmtDateCheck.date,
             id: cmd.commitment.id || generateDeterministicId('cmt'),
             title: String(cmd.commitment.title || '').trim().slice(0, 140) || 'Compromisso',
             status: 'pendente',
@@ -765,10 +1022,12 @@ export async function executeAuthoritativeDuoCommand(params: {
             ok: true,
             timestamp: nowIso,
           });
+          const result = { ok: true, xpAwarded: 0, message: `Compromisso "${cmt.title}" salvo.` };
           return {
-            nextState: recordCommandKey(audited, cleanIdemKey, hasDurableLedger),
+            nextState: stampKey(audited),
             shouldPersist: true,
-            result: { ok: true, xpAwarded: 0, message: `Compromisso "${cmt.title}" salvo.` },
+            result,
+            idempotencyResult: makeIdemResult(result),
           };
         }
 
@@ -799,10 +1058,12 @@ export async function executeAuthoritativeDuoCommand(params: {
                   xpAwarded: 0,
                 })
               : updated;
+          const result = { ok: true, xpAwarded: 0, message: `Compromisso marcado como ${nextStatus}.` };
           return {
-            nextState: recordCommandKey(audited, cleanIdemKey, hasDurableLedger),
+            nextState: stampKey(audited),
             shouldPersist: true,
-            result: { ok: true, xpAwarded: 0, message: `Compromisso marcado como ${nextStatus}.` },
+            result,
+            idempotencyResult: makeIdemResult(result),
           };
         }
 
@@ -825,10 +1086,12 @@ export async function executeAuthoritativeDuoCommand(params: {
                 commitments: cascaded.nextState.commitments.filter((c) => c.id !== cmd.commitmentId),
               }
             : cascaded.nextState;
+          const result = { ok: true, xpAwarded: 0, message: cascaded.message };
           return {
-            nextState: recordCommandKey(finalState, cleanIdemKey, hasDurableLedger),
+            nextState: stampKey(finalState),
             shouldPersist: true,
-            result: { ok: true, xpAwarded: 0, message: cascaded.message },
+            result,
+            idempotencyResult: makeIdemResult(result),
           };
         }
 
@@ -846,10 +1109,12 @@ export async function executeAuthoritativeDuoCommand(params: {
             },
             'settings',
           );
+          const result = { ok: true, xpAwarded: 0, message: 'Calibragem atualizada e reavaliada.' };
           return {
-            nextState: recordCommandKey(updated, cleanIdemKey, hasDurableLedger),
+            nextState: stampKey(updated),
             shouldPersist: true,
-            result: { ok: true, xpAwarded: 0, message: 'Calibragem atualizada e reavaliada.' },
+            result,
+            idempotencyResult: makeIdemResult(result),
           };
         }
 
@@ -885,13 +1150,16 @@ export async function executeAuthoritativeDuoCommand(params: {
               eatsEverything: confirmedText.length === 0,
               dietaryRestrictions: confirmedText || '',
               interpretedFoodRestrictions: nextList,
+              allowRetractConfirmed: true,
             },
             'settings',
           );
+          const result = { ok: true, xpAwarded: 0, message: 'Restrição alimentar atualizada.' };
           return {
-            nextState: recordCommandKey(updated, cleanIdemKey, hasDurableLedger),
+            nextState: stampKey(updated),
             shouldPersist: true,
-            result: { ok: true, xpAwarded: 0, message: 'Restrição alimentar atualizada.' },
+            result,
+            idempotencyResult: makeIdemResult(result),
           };
         }
 
@@ -918,42 +1186,40 @@ export async function executeAuthoritativeDuoCommand(params: {
               timestamp: nowIso,
             },
           );
+          const result = { ok: true, xpAwarded: 0, message: 'Memória salva.' };
           return {
-            nextState: recordCommandKey(audited, cleanIdemKey, hasDurableLedger),
+            nextState: stampKey(audited),
             shouldPersist: true,
-            result: { ok: true, xpAwarded: 0, message: 'Memória salva.' },
+            result,
+            idempotencyResult: makeIdemResult(result),
           };
         }
 
         case 'toggle_pin_memory': {
-          const nextState = recordCommandKey(
-            {
+          const result = { ok: true, xpAwarded: 0, message: 'Fixação da memória atualizada.' };
+          return {
+            nextState: stampKey({
               ...serverState,
               memories: serverState.memories.map((m) =>
                 m.id === cmd.memoryId ? { ...m, pinned: !m.pinned } : m,
               ),
-            },
-            cleanIdemKey,
-          );
-          return {
-            nextState,
+            }),
             shouldPersist: true,
-            result: { ok: true, xpAwarded: 0, message: 'Fixação da memória atualizada.' },
+            result,
+            idempotencyResult: makeIdemResult(result),
           };
         }
 
         case 'delete_memory': {
-          const nextState = recordCommandKey(
-            {
+          const result = { ok: true, xpAwarded: 0, message: 'Memória removida.' };
+          return {
+            nextState: stampKey({
               ...serverState,
               memories: serverState.memories.filter((m) => m.id !== cmd.memoryId),
-            },
-            cleanIdemKey,
-          );
-          return {
-            nextState,
+            }),
             shouldPersist: true,
-            result: { ok: true, xpAwarded: 0, message: 'Memória removida.' },
+            result,
+            idempotencyResult: makeIdemResult(result),
           };
         }
 
@@ -978,10 +1244,16 @@ export async function executeAuthoritativeDuoCommand(params: {
             ok: true,
             timestamp: nowIso,
           });
+          const result = {
+            ok: true,
+            xpAwarded: 0,
+            message: cmd.active ? 'Proteção ativada.' : 'Proteção encerrada.',
+          };
           return {
-            nextState: recordCommandKey(audited, cleanIdemKey, hasDurableLedger),
+            nextState: stampKey(audited),
             shouldPersist: true,
-            result: { ok: true, xpAwarded: 0, message: cmd.active ? 'Proteção ativada.' : 'Proteção encerrada.' },
+            result,
+            idempotencyResult: makeIdemResult(result),
           };
         }
 
@@ -1029,21 +1301,19 @@ export async function executeAuthoritativeDuoCommand(params: {
                 : serverState.settings.voiceEnabled,
             language: s.language ?? serverState.settings.language,
           };
-          const nextState = recordCommandKey(
-            {
+          const result = { ok: true, xpAwarded: 0, message: 'Preferências salvas.' };
+          return {
+            nextState: stampKey({
               ...serverState,
               settings: nextSettings,
               duoName:
                 typeof cmd.duoName === 'string' && cmd.duoName.trim()
                   ? cmd.duoName.trim().slice(0, 60)
                   : serverState.duoName,
-            },
-            cleanIdemKey,
-          );
-          return {
-            nextState,
+            }),
             shouldPersist: true,
-            result: { ok: true, xpAwarded: 0, message: 'Preferências salvas.' },
+            result,
+            idempotencyResult: makeIdemResult(result),
           };
         }
 
@@ -1103,20 +1373,40 @@ export async function executeAuthoritativeDuoCommand(params: {
               activation: { ...next.activation, currentStep: cmd.step },
             };
           }
+          const result = { ok: true, xpAwarded: 0, message: 'Ativação atualizada.' };
           return {
-            nextState: recordCommandKey(next, cleanIdemKey, hasDurableLedger),
+            nextState: stampKey(next),
             shouldPersist: true,
-            result: { ok: true, xpAwarded: 0, message: 'Ativação atualizada.' },
+            result,
+            idempotencyResult: makeIdemResult(result),
           };
         }
       }
     },
   });
 
+  // If the DB transaction itself intercepted a concurrent duplicate replay, return the
+  // stored ORIGINAL operation result distinct from the current Duo state.
+  if (outcome.idempotentReplayFromTx) {
+    const orig = outcome.originalResultFromTx ?? null;
+    return {
+      ok: orig ? orig.ok : true,
+      persisted: false,
+      idempotentReplay: true,
+      originalResult: orig,
+      state: outcome.state,
+      xpAwarded: orig ? orig.xpAwarded : 0,
+      message: orig?.message ?? 'Comando já aplicado anteriormente (idempotente).',
+      error: orig?.error,
+      attempts: outcome.attempts,
+    };
+  }
+
   return {
     ok: outcome.result.ok,
     persisted: outcome.persisted,
     idempotentReplay: outcome.result.idempotentReplay,
+    originalResult: outcome.result.originalResult,
     state: outcome.state,
     xpAwarded: outcome.result.xpAwarded,
     message: outcome.result.message,

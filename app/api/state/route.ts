@@ -5,6 +5,7 @@ import {
   resolveRequestSession,
 } from '@/lib/guto-auth';
 import {
+  CommandValidationError,
   executeAuthoritativeDuoCommand,
   type DuoDomainCommand,
 } from '@/lib/guto-commands';
@@ -12,7 +13,11 @@ import {
   reconcileClientStateWithServer,
   validateGutoStateSnapshot,
 } from '@/lib/guto-engine';
-import { RevisionConflictError, serverFileGutoRepository } from '@/lib/guto-storage';
+import {
+  IdempotencyConflictError,
+  RevisionConflictError,
+  serverFileGutoRepository,
+} from '@/lib/guto-storage';
 
 export async function GET(req: NextRequest) {
   try {
@@ -37,8 +42,8 @@ export async function GET(req: NextRequest) {
 /**
  * POST /api/state — Caminho autoritativo único para mutações de domínio da Dupla originadas na UI.
  * Exige comando explícito (`command`), valida ator/permissão, lê a verdade oficial do PostgreSQL,
- * aplica idempotência (`idempotencyKey`), controla concorrência otimista (`expectedRevision`)
- * com releitura e reavaliação em caso de conflito, e só confirma sucesso após gravação real.
+ * exige e aplica idempotência transacional (`idempotencyKey`), impõe política de concorrência do servidor
+ * (nunca delegada ao cliente) e só confirma sucesso após gravação real.
  */
 export async function POST(req: NextRequest) {
   try {
@@ -53,7 +58,6 @@ export async function POST(req: NextRequest) {
       userId?: string;
       command?: DuoDomainCommand;
       expectedRevision?: number;
-      rejectInitialStaleRevision?: boolean;
       idempotencyKey?: string;
       operationalDate?: string;
     };
@@ -86,15 +90,14 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    const actorId = session?.userId ?? userId;
+
     const outcome = await executeAuthoritativeDuoCommand({
       userId,
+      actorId,
       command: body.command,
       expectedRevision:
         typeof body.expectedRevision === 'number' ? body.expectedRevision : undefined,
-      rejectInitialStaleRevision:
-        typeof body.rejectInitialStaleRevision === 'boolean'
-          ? body.rejectInitialStaleRevision
-          : undefined,
       idempotencyKey:
         typeof body.idempotencyKey === 'string' ? body.idempotencyKey : undefined,
       operationalDate:
@@ -106,6 +109,7 @@ export async function POST(req: NextRequest) {
         ok: outcome.ok,
         persisted: outcome.persisted,
         idempotentReplay: Boolean(outcome.idempotentReplay),
+        originalResult: outcome.originalResult,
         state: outcome.state,
         xpAwarded: outcome.xpAwarded,
         message: outcome.message,
@@ -115,6 +119,30 @@ export async function POST(req: NextRequest) {
       { status: outcome.ok ? 200 : 422 },
     );
   } catch (err: unknown) {
+    if (err instanceof CommandValidationError) {
+      return NextResponse.json(
+        {
+          ok: false,
+          validationError: true,
+          persisted: false,
+          error: err.message,
+        },
+        { status: err.status },
+      );
+    }
+    if (err instanceof IdempotencyConflictError) {
+      return NextResponse.json(
+        {
+          ok: false,
+          conflict: true,
+          idempotencyConflict: true,
+          persisted: false,
+          error: err.message,
+          serverState: err.serverState,
+        },
+        { status: 409 },
+      );
+    }
     if (err instanceof RevisionConflictError) {
       return NextResponse.json(
         {

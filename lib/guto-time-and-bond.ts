@@ -145,6 +145,139 @@ export function operationalDayKey(
 
 export const getOperationalDateForTimezone = operationalDayKey;
 
+/**
+ * Validates that a string is a strictly real Gregorian calendar date in YYYY-MM-DD format.
+ * Rejects impossible calendar dates such as 2026-02-31, 2026-02-29, 2026-04-31, or 2026-13-01.
+ */
+export function isRealIsoCalendarDate(value: unknown): value is string {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    return false;
+  }
+  const year = Number(value.slice(0, 4));
+  const month = Number(value.slice(5, 7));
+  const day = Number(value.slice(8, 10));
+  if (month < 1 || month > 12 || day < 1 || day > 31) {
+    return false;
+  }
+  const dt = new Date(Date.UTC(year, month - 1, day));
+  return (
+    !Number.isNaN(dt.getTime()) &&
+    dt.getUTCFullYear() === year &&
+    dt.getUTCMonth() === month - 1 &&
+    dt.getUTCDate() === day
+  );
+}
+
+export function addDaysIso(isoDate: string, deltaDays: number): string {
+  const year = Number(isoDate.slice(0, 4));
+  const month = Number(isoDate.slice(5, 7));
+  const day = Number(isoDate.slice(8, 10));
+  return new Date(Date.UTC(year, month - 1, day + deltaDays)).toISOString().slice(0, 10);
+}
+
+export function diffDaysIso(fromIso: string, toIso: string): number {
+  const a = Date.UTC(
+    Number(fromIso.slice(0, 4)),
+    Number(fromIso.slice(5, 7)) - 1,
+    Number(fromIso.slice(8, 10)),
+  );
+  const b = Date.UTC(
+    Number(toIso.slice(0, 4)),
+    Number(toIso.slice(5, 7)) - 1,
+    Number(toIso.slice(8, 10)),
+  );
+  return Math.round((b - a) / 86_400_000);
+}
+
+export interface ValidateOperationalDateParams {
+  date: unknown;
+  activeDate: string;
+  timeZone?: string;
+  allowFuture?: boolean;
+  /** Maximum days in the past accepted for legitimate late logs/retries (default 30). */
+  maxPastDays?: number;
+  /** Maximum days in the future accepted when allowFuture is true (default 1825 = ~5 years). */
+  maxFutureDays?: number;
+  /** Optional lower-bound ISO day (e.g., Duo creation day) when present. */
+  minIsoDate?: string;
+  now?: Date;
+}
+
+export function validateOperationalDate(
+  params: ValidateOperationalDateParams,
+): { ok: true; date: string } | { ok: false; error: string } {
+  if (!isRealIsoCalendarDate(params.date)) {
+    return {
+      ok: false,
+      error: `Data operacional inválida no calendário real ("${String(params.date ?? '')}").`,
+    };
+  }
+  const date = params.date;
+  const serverOpDay = operationalDayKey(params.now ?? new Date(), params.timeZone);
+  const activeValid = isRealIsoCalendarDate(params.activeDate)
+    ? params.activeDate
+    : serverOpDay;
+
+  // Anchor referenceToday to server clock on live Duos; allow deterministic fixture timelines
+  // when activeDate is an intentional non-live test date (>2 days away from wall clock).
+  const driftFromWallClock = Math.abs(diffDaysIso(activeValid, serverOpDay));
+  const referenceToday =
+    driftFromWallClock <= 2
+      ? serverOpDay > activeValid
+        ? serverOpDay
+        : activeValid
+      : activeValid;
+
+  const maxPastDays = Math.max(0, Math.min(365, params.maxPastDays ?? 30));
+  const minByWindow = addDaysIso(referenceToday, -maxPastDays);
+
+  if (params.allowFuture) {
+    const maxFutureDays = Math.max(1, Math.min(3650, params.maxFutureDays ?? 1825));
+    const maxAllowed = addDaysIso(referenceToday, maxFutureDays);
+    if (date > maxAllowed) {
+      return {
+        ok: false,
+        error: `Data "${date}" excede o horizonte futuro permitido (${maxAllowed}).`,
+      };
+    }
+    const minFutureFlow = addDaysIso(referenceToday, -365);
+    if (date < minFutureFlow) {
+      return {
+        ok: false,
+        error: `Data "${date}" está fora da janela histórica permitida (${minFutureFlow}).`,
+      };
+    }
+    return { ok: true, date };
+  }
+
+  if (date > referenceToday) {
+    return {
+      ok: false,
+      error: `Data operacional futura não permitida para registros diários ("${date}" > "${referenceToday}").`,
+    };
+  }
+
+  if (date < minByWindow) {
+    return {
+      ok: false,
+      error: `Data operacional "${date}" fora da janela válida (limite mínimo: "${minByWindow}").`,
+    };
+  }
+
+  if (params.minIsoDate && isRealIsoCalendarDate(params.minIsoDate)) {
+    // Allow 1-day timezone buffer before recorded creation day, and only enforce when consistent with timeline
+    const creationBuffer = addDaysIso(params.minIsoDate, -1);
+    if (creationBuffer <= referenceToday && date < creationBuffer) {
+      return {
+        ok: false,
+        error: `Data operacional "${date}" anterior à criação oficial da Dupla ("${params.minIsoDate}").`,
+      };
+    }
+  }
+
+  return { ok: true, date };
+}
+
 // =========================================================================
 // RELATIONSHIP LIFECYCLE (DETERMINISTIC — NEVER DECIDED BY LLM)
 // Definitive death is intentionally NOT enacted before human validation.

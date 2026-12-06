@@ -2,18 +2,22 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { validateGutoStateSnapshot } from './guto-engine';
 import {
+  getCommandIdempotencyRecordInSqlite,
   hasCommandIdempotencyKeyInSqlite,
   listSqliteUserIds,
   loadDuoFromSqlite,
   saveDuoToSqliteTransactional,
 } from './guto-sqlite';
 import {
+  getCommandIdempotencyRecordInPostgres,
   hasCommandIdempotencyKeyInPostgres,
   isCloudSqlConfigured,
   listPostgresUserIds,
   loadDuoFromPostgres,
   migrateSqliteToPostgresNonDestructive,
   saveDuoToPostgresTransactional,
+  type IdempotencyLedgerRecord,
+  type IdempotencyStoredResult,
   type SqliteToPostgresMigrationReport,
 } from '../src/db/guto-pg-repository.ts';
 import type {
@@ -22,6 +26,8 @@ import type {
   CognitiveTemporalEdge,
   GutoState,
 } from './guto-types';
+
+export type { IdempotencyLedgerRecord, IdempotencyStoredResult };
 
 export class RevisionConflictError extends Error {
   readonly serverState: GutoState;
@@ -33,6 +39,22 @@ export class RevisionConflictError extends Error {
     );
     this.name = 'RevisionConflictError';
     this.expectedRevision = expectedRevision;
+    this.serverState = serverState;
+  }
+}
+
+export class IdempotencyConflictError extends Error {
+  readonly idempotencyKey: string;
+  readonly existingCommandType: string;
+  readonly serverState: GutoState;
+
+  constructor(idempotencyKey: string, existingCommandType: string, serverState: GutoState) {
+    super(
+      `Conflito de idempotência: a chave "${idempotencyKey}" já foi utilizada para "${existingCommandType}" com parâmetros ou ator diferentes.`,
+    );
+    this.name = 'IdempotencyConflictError';
+    this.idempotencyKey = idempotencyKey;
+    this.existingCommandType = existingCommandType;
     this.serverState = serverState;
   }
 }
@@ -56,7 +78,16 @@ export interface LegacyMigrationReport {
  */
 export interface SaveRevisionOptions {
   idempotencyKey?: string;
+  actorId?: string;
   commandType?: string;
+  requestHash?: string;
+  result?: IdempotencyStoredResult;
+}
+
+export interface SaveWithRevisionDetailedResult {
+  state: GutoState;
+  idempotentReplay?: boolean;
+  originalResult?: IdempotencyStoredResult | null;
 }
 
 export interface GutoRepository {
@@ -68,7 +99,17 @@ export interface GutoRepository {
     expectedRevision?: number,
     options?: SaveRevisionOptions,
   ): Promise<GutoState>;
+  saveWithRevisionCheckDetailed?(
+    userId: string,
+    state: GutoState,
+    expectedRevision?: number,
+    options?: SaveRevisionOptions,
+  ): Promise<SaveWithRevisionDetailedResult>;
   hasIdempotencyKey?(userId: string, idempotencyKey: string): Promise<boolean>;
+  getIdempotencyRecord?(
+    userId: string,
+    idempotencyKey: string,
+  ): Promise<IdempotencyLedgerRecord | null>;
   listAllUserIds(): Promise<string[]>;
   migrateLegacySingleFileIfPresent(): Promise<LegacyMigrationReport>;
   migrateLocalSqliteToPostgres(): Promise<SqliteToPostgresMigrationReport>;
@@ -231,12 +272,26 @@ export const serverFileGutoRepository: GutoRepository = {
     return hasCommandIdempotencyKeyInSqlite(key, cleanIdemKey);
   },
 
-  async saveWithRevisionCheck(
+  async getIdempotencyRecord(
+    userId: string,
+    idempotencyKey: string,
+  ): Promise<IdempotencyLedgerRecord | null> {
+    const key = sanitizeUserId(userId);
+    const cleanIdemKey = idempotencyKey.trim().slice(0, 120);
+    if (!cleanIdemKey) return null;
+
+    if (isCloudSqlConfigured()) {
+      return getCommandIdempotencyRecordInPostgres(key, cleanIdemKey);
+    }
+    return getCommandIdempotencyRecordInSqlite(key, cleanIdemKey);
+  },
+
+  async saveWithRevisionCheckDetailed(
     userId: string,
     state: GutoState,
     expectedRevision?: number,
     options?: SaveRevisionOptions,
-  ): Promise<GutoState> {
+  ): Promise<SaveWithRevisionDetailedResult> {
     const key = sanitizeUserId(userId);
     const validated = validateGutoStateSnapshot(state);
     if (!validated) {
@@ -246,7 +301,10 @@ export const serverFileGutoRepository: GutoRepository = {
     const idempotencyRecord = options?.idempotencyKey?.trim()
       ? {
           key: options.idempotencyKey.trim().slice(0, 120),
+          actorId: options.actorId,
           commandType: options.commandType,
+          requestHash: options.requestHash,
+          result: options.result,
         }
       : undefined;
 
@@ -260,9 +318,20 @@ export const serverFileGutoRepository: GutoRepository = {
           idempotencyRecord,
         );
         if (!pgResult.ok) {
+          if ('idempotencyConflict' in pgResult && pgResult.idempotencyConflict) {
+            throw new IdempotencyConflictError(
+              idempotencyRecord?.key ?? '',
+              pgResult.existingCommandType,
+              pgResult.serverState,
+            );
+          }
           throw new RevisionConflictError(expectedRevision ?? 0, pgResult.serverState);
         }
-        return pgResult.state;
+        return {
+          state: pgResult.state,
+          idempotentReplay: pgResult.idempotentReplay,
+          originalResult: pgResult.originalResult,
+        };
       }
 
       // Local SQLite WAL fallback (unit tests / offline dev without SQL_*)
@@ -290,12 +359,40 @@ export const serverFileGutoRepository: GutoRepository = {
         idempotencyRecord,
       );
       if (!txResult.ok) {
+        if ('idempotencyConflict' in txResult && txResult.idempotencyConflict) {
+          throw new IdempotencyConflictError(
+            idempotencyRecord?.key ?? '',
+            txResult.existingCommandType,
+            txResult.serverState,
+          );
+        }
         throw new RevisionConflictError(expectedRevision ?? 0, txResult.serverState);
       }
 
-      await writeIsolatedDuoMirror(key, txResult.state);
-      return txResult.state;
+      if (!txResult.idempotentReplay) {
+        await writeIsolatedDuoMirror(key, txResult.state);
+      }
+      return {
+        state: txResult.state,
+        idempotentReplay: txResult.idempotentReplay,
+        originalResult: txResult.originalResult,
+      };
     });
+  },
+
+  async saveWithRevisionCheck(
+    userId: string,
+    state: GutoState,
+    expectedRevision?: number,
+    options?: SaveRevisionOptions,
+  ): Promise<GutoState> {
+    const detailed = await this.saveWithRevisionCheckDetailed!(
+      userId,
+      state,
+      expectedRevision,
+      options,
+    );
+    return detailed.state;
   },
 
   async listAllUserIds(): Promise<string[]> {
