@@ -552,9 +552,32 @@ export default function StudioPortal() {
   };
 
   useEffect(() => {
-    if (roleTab === 'banco' && authSession) {
-      void loadBancoGuto();
-    }
+    if (roleTab !== 'banco' || !authSession) return;
+    let cancelled = false;
+    fetch('/api/studio/exercises', { cache: 'no-store' })
+      .then((res) => res.json())
+      .then((data: {
+        ok?: boolean;
+        totalCatalog?: number;
+        physicalMediaPresentCount?: number;
+        missingMediaCount?: number;
+        customExercises?: CustomExerciseSubmission[];
+      }) => {
+        if (!cancelled && data.ok) {
+          setBancoStats({
+            totalCatalog: data.totalCatalog ?? 89,
+            physicalMediaPresentCount: data.physicalMediaPresentCount ?? 0,
+            missingMediaCount: data.missingMediaCount ?? 89,
+            customExercises: data.customExercises ?? [],
+          });
+        }
+      })
+      .catch(() => {
+        // ignore
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [roleTab, authSession]);
 
   const handleStudentModalityAction = async (
@@ -1569,13 +1592,13 @@ export default function StudioPortal() {
                       </div>
                     </div>
 
-                    {studentView.collaborationDrafts.some((d) => d.status === 'draft') && (
+                    {studentView.collaborationDrafts.some((d) => d.status === 'pending_review') && (
                       <div className="space-y-1.5">
                         <p className="text-[10px] font-extrabold uppercase text-slate-500">
                           Rascunhos Colaborativos Pendentes
                         </p>
                         {studentView.collaborationDrafts
-                          .filter((d) => d.status === 'draft')
+                          .filter((d) => d.status === 'pending_review')
                           .map((draft) => (
                             <div
                               key={draft.id}
@@ -1585,7 +1608,7 @@ export default function StudioPortal() {
                                 <span className="font-mono text-[10px] font-bold uppercase text-cyan-700 dark:text-cyan-300 mr-1.5">
                                   [{draft.domain}]
                                 </span>
-                                <span>{draft.summary}</span>
+                                <span>{draft.rationale}</span>
                               </div>
                               <button
                                 type="button"
@@ -1734,15 +1757,15 @@ export default function StudioPortal() {
                   {bancoStats.customExercises.map((sub) => (
                     <div key={sub.id} className="guto-card rounded-2xl p-3 space-y-1.5 text-xs">
                       <div className="flex items-center justify-between gap-2">
-                        <p className="font-bold">{sub.name}</p>
+                        <p className="font-bold">{sub.canonicalNamePt}</p>
                         <span className="font-mono text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-cyan-100 dark:bg-cyan-900/50 text-cyan-800 dark:text-cyan-200">
                           {sub.status}
                         </span>
                       </div>
                       <p className="text-[11px] text-slate-500">
-                        {sub.muscleGroup} · {sub.durationSec}s · {sub.fileSizeMb}MB · {sub.resolutionHeight}p · sem áudio · por {sub.submittedByCoachName}
+                        {sub.muscleGroup} · {sub.durationSec}s · {(sub.sizeBytes / (1024 * 1024)).toFixed(1)}MB · {sub.maxHeightPx}p · sem áudio · por {sub.coachName}
                       </p>
-                      {authSession?.role === 'admin' && sub.status === 'pending_review' && (
+                      {authSession?.role === 'admin' && sub.status === 'pending_admin' && (
                         <div className="flex items-center gap-2 pt-1">
                           <button
                             type="button"

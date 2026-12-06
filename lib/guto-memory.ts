@@ -489,6 +489,12 @@ export interface ReadyContextDossier {
     nutritionConstraintsAndExclusions: string[];
     preferencesAndRoutine: string[];
     profileFacts: string[];
+    pendingFoodClarifications?: Array<{
+      id: string;
+      rawText: string;
+      classification: string;
+      contradictionNote?: string;
+    }>;
   };
   relevantMemories: Array<{
     id: string;
@@ -664,7 +670,22 @@ const KNOWN_FOOD_TARGETS: ReadonlyArray<{ canonical: string; aliases: readonly s
   { canonical: 'gergelim', aliases: ['gergelim', 'sesamo', 'sesame'], group: 'seed' },
   { canonical: 'mostarda', aliases: ['mostarda', 'senape', 'mustard'], group: 'condiment' },
   { canonical: 'milho', aliases: ['milho', 'mais', 'corn'], group: 'grain' },
-  { canonical: 'caju', aliases: ['caju', 'castanha de caju'], group: 'nuts' },
+  { canonical: 'caju', aliases: ['caju', 'castanha de caju', 'cashew'], group: 'nuts' },
+  { canonical: 'nozes', aliases: ['noz', 'nozes', 'noci', 'walnut', 'walnuts', 'castanha', 'castanhas', 'castanha do para', 'amendoa', 'amendoas', 'mandorle', 'almond', 'almonds', 'avela', 'pistache', 'macadamia', 'oleaginosas'], group: 'nuts' },
+  { canonical: 'quiabo', aliases: ['quiabo', 'okra'], group: 'veg' },
+  { canonical: 'jilo', aliases: ['jilo', 'scarlet eggplant'], group: 'veg' },
+  { canonical: 'chuchu', aliases: ['chuchu', 'chayote'], group: 'veg' },
+  { canonical: 'abobora', aliases: ['abobora', 'moranga', 'zucca', 'pumpkin', 'squash'], group: 'veg' },
+  { canonical: 'repolho', aliases: ['repolho', 'cavolo', 'cabbage'], group: 'veg' },
+  { canonical: 'couve', aliases: ['couve', 'couve manteiga', 'kale'], group: 'veg' },
+  { canonical: 'alface', aliases: ['alface', 'lattuga', 'lettuce', 'rucula', 'agriao'], group: 'veg' },
+  { canonical: 'vagem', aliases: ['vagem', 'fagiolini', 'green beans', 'palmito', 'aspargo', 'aspargos', 'alcachofra', 'rabanete'], group: 'veg' },
+  { canonical: 'inhame', aliases: ['inhame', 'cara', 'yam'], group: 'tuber' },
+  { canonical: 'figo', aliases: ['figo', 'figos', 'fichi', 'fig', 'figs'], group: 'fruit' },
+  { canonical: 'pera', aliases: ['pera', 'peras', 'pear', 'pears', 'pessego', 'ameixa', 'goiaba', 'maracuja', 'caqui', 'limao', 'tangerina', 'mexerica', 'melao', 'coco', 'cereja', 'amora', 'mirtilo', 'framboesa'], group: 'fruit' },
+  { canonical: 'chocolate', aliases: ['chocolate', 'cacau', 'cioccolato', 'cocoa'], group: 'sweetener' },
+  { canonical: 'sementes', aliases: ['chia', 'linhaca', 'semente de girassol', 'semente de abobora', 'quinoa'], group: 'seed' },
+  { canonical: 'salsa', aliases: ['salsa', 'salsinha', 'cebolinha', 'cheiro verde', 'manjericao', 'hortela', 'gengibre', 'canela'], group: 'herb' },
   { canonical: 'figado', aliases: ['figado', 'miudos', 'visceras', 'fegato', 'liver'], group: 'meat' },
   { canonical: 'vegano', aliases: ['vegano', 'vegana', 'vegan', '100% vegetal', 'plant based', 'plant-based'], group: 'ethical_vegan' },
   { canonical: 'vegetariano', aliases: ['vegetariano', 'vegetariana', 'vegetarian', 'sem carne', 'nao como carne'], group: 'ethical_vegetarian' },

@@ -34,7 +34,7 @@ function computeRealPeriodicMeritXp(
     // Proteção retroativa para estados legados onde o buffer do Pacto (+100) entrou em xpByDate
     const legacyBufferDate =
       state.pactoBufferDate ??
-      (state.duoCreatedAt ? state.duoCreatedAt.slice(0, 10) : state.pacto.acceptedAt?.slice(0, 10));
+      (state.duoCreatedAt ? state.duoCreatedAt.slice(0, 10) : state.pacto.signedAt?.slice(0, 10));
     if (
       !state.pactoBufferDate &&
       legacyBufferDate &&
@@ -52,8 +52,8 @@ function computeRealPeriodicMeritXp(
 }
 
 function countCompletedOfficialMissions(state: GutoState): number {
-  const fromLedger = Object.values(state.dailyMissions ?? {}).filter(
-    (m) => m.status === 'completed',
+  const fromLedger = (state.dailyMissions ?? []).filter(
+    (m) => m.status === 'COMPLETED',
   ).length;
   return Math.max(fromLedger, state.validatedWorkoutDates.length);
 }
@@ -138,8 +138,10 @@ export async function GET(req: NextRequest) {
       });
     }
 
+    const rowByUser = new Map(rows.map((r) => [r.userId, r]));
     const ranked = rankArenaRows(rows, period).map((item) => {
       const meta = metaByUser.get(item.userId);
+      const sourceRow = rowByUser.get(item.userId);
       return {
         rank: item.position,
         userId: item.userId,
@@ -148,7 +150,7 @@ export async function GET(req: NextRequest) {
         teamName: meta?.teamName ?? item.teamName,
         stageLabel: meta?.stageLabel ?? item.avatarStage.toUpperCase(),
         xp: item.xp,
-        totalXp: item.totalXp,
+        totalXp: sourceRow?.totalXp ?? item.xp,
         streakDays: item.streak,
         validatedWorkouts: meta?.validatedWorkouts ?? item.completedMissions,
         bondState: item.bondState,

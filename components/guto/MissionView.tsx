@@ -411,7 +411,7 @@ export default function MissionView({
                 onClick={() => {
                   onCompleteOfficialMission({
                     type: 'WORKOUT',
-                    outcome: 'opportunistic',
+                    outcome: 'completed',
                     opportunistic: true,
                     note: 'Treino oportunista registrado no dia de descanso',
                   });
@@ -688,7 +688,7 @@ export default function MissionView({
                 [
                   ['completed', lang === 'en-US' ? 'Full' : 'Completo'],
                   ['partial', lang === 'en-US' ? 'Partial' : 'Parcial'],
-                  ['adapted', lang === 'en-US' ? 'Adapted' : 'Adaptado'],
+                  ['interrupted_adapted', lang === 'en-US' ? 'Adapted' : 'Adaptado'],
                 ] as const
               ).map(([val, label]) => (
                 <button

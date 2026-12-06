@@ -291,8 +291,13 @@ export function completeOfficialDailyMission(
   const meritKey = `daily_mission:${date}`;
   const alreadyMeritAwarded = (state.xpEventKeys ?? []).includes(meritKey);
 
-  // F08: Official mission already completed (e.g. HYDRATION in morning) + opportunistic workout at night
-  if (currentMission.status === 'COMPLETED' || alreadyMeritAwarded) {
+  // F08: Explicit opportunistic activity (e.g. extra night workout on rest day) -> 0 extra XP, preserves official mission status
+  const isExplicitOpportunistic =
+    Boolean(params?.opportunisticLabel) &&
+    currentMission.status !== 'COMPLETED' &&
+    currentMission.type !== 'WORKOUT';
+
+  if (currentMission.status === 'COMPLETED' || alreadyMeritAwarded || isExplicitOpportunistic) {
     const updatedMission = {
       ...currentMission,
       opportunisticActivities: Array.from(
@@ -313,7 +318,7 @@ export function completeOfficialDailyMission(
         dailyMissions: nextMissions,
       },
       xpAwarded: 0,
-      alreadyResolvedToday: true,
+      alreadyResolvedToday: currentMission.status === 'COMPLETED' || alreadyMeritAwarded,
       blockedByProtection: state.xpProtection.active,
       mission: updatedMission,
     };
@@ -1010,7 +1015,7 @@ export function cancelOrRescheduleCommitmentWithCascade(
 
   if (params.action === 'reschedule') {
     const newDate = params.nextDate ?? target.date;
-    nextPlanned = [
+    const rescheduledActions: ProactivePlannedAction[] = [
       {
         id: generateDeterministicId('pact'),
         commitmentId: target.id,
@@ -1029,8 +1034,8 @@ export function cancelOrRescheduleCommitmentWithCascade(
         status: 'planned',
         createdAt: nowIso,
       },
-      ...nextPlanned,
-    ].slice(0, 80);
+    ];
+    nextPlanned = [...rescheduledActions, ...nextPlanned].slice(0, 80);
   }
 
   // Clear stale handledTriggerKeys bound to this commitment so rescheduled events re-evaluate cleanly
@@ -1855,10 +1860,8 @@ export function updateCalibrationProfileAndReevaluate(
             nextCal.fitnessLevel !== prevCal.fitnessLevel ||
             nextCal.limitations !== prevCal.limitations)
         ? buildPersonalizedWeeklyPlan({
+            calibration: nextCal,
             objective: nextObjective,
-            fitnessLevel: nextCal.fitnessLevel,
-            limitations: nextCal.limitations,
-            trainingLocation: nextCal.trainingLocation,
             language: state.settings.language,
           })
         : state.weeklyPlan;

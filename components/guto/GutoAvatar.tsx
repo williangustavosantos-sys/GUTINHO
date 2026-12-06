@@ -132,7 +132,9 @@ export default function GutoAvatar({
     isWeakened,
     xpProtected,
   });
-  stateRef.current = { stage, mood, isWeakened, xpProtected };
+  useEffect(() => {
+    stateRef.current = { stage, mood, isWeakened, xpProtected };
+  }, [stage, mood, isWeakened, xpProtected]);
 
   useEffect(() => {
     const canvas = canvasRef.current;

@@ -907,7 +907,7 @@ export default function GutoApp({
           type: 'WORKOUT',
           outcome,
         });
-        awarded = res.xpDelta;
+        awarded = res.xpAwarded;
         return res.nextState;
       }
       const { nextState, xpAwarded } = finalizeWorkoutSession(prev);
@@ -928,17 +928,24 @@ export default function GutoApp({
   }) => {
     let awarded = 0;
     applyStateWithEvolutionCheck((prev) => {
-      const res = completeOfficialDailyMission(prev, params);
-      awarded = res.xpDelta;
+      const res = completeOfficialDailyMission(prev, {
+        type: params.type,
+        outcome: params.outcome,
+        opportunisticLabel: params.opportunistic
+          ? (params.note ?? 'Treino oportunista')
+          : undefined,
+        note: params.note,
+      });
+      awarded = res.xpAwarded;
       return appendDecisionAudit(res.nextState, {
         toolName: 'complete_official_mission',
         humanLabel: params.opportunistic ? 'Treino oportunista' : 'Missão oficial',
         summary: params.opportunistic
           ? 'Treino oportunista registrado preservando a missão oficial de hoje (+0 XP extra).'
-          : `Missão oficial (${res.mission.type}) concluída em boa-fé${res.xpDelta > 0 ? ` (+${res.xpDelta} XP)` : ''}.`,
+          : `Missão oficial (${res.mission.type}) concluída em boa-fé${res.xpAwarded > 0 ? ` (+${res.xpAwarded} XP)` : ''}.`,
         ok: true,
         timestamp: new Date().toISOString(),
-        xpAwarded: res.xpDelta,
+        xpAwarded: res.xpAwarded,
       });
     });
     if (awarded > 0) {
@@ -1024,7 +1031,7 @@ export default function GutoApp({
   const handleDeleteCommitment = (commitmentId: string) => {
     setState((prev) => {
       const cascaded = cancelOrRescheduleCommitmentWithCascade(prev, {
-        commitmentIdOrTitle: commitmentId,
+        commitmentId,
         action: 'cancel',
         reason: 'Removido pelo usuário no Percurso',
       });
@@ -1050,10 +1057,18 @@ export default function GutoApp({
     eatsEverything?: boolean;
   }) => {
     setState((prev) =>
-      updateCalibrationProfileAndReevaluate(prev, {
-        ...patch,
-        source: 'user_settings',
-      }).nextState,
+      updateCalibrationProfileAndReevaluate(
+        prev,
+        {
+          age: patch.age,
+          weightKg: patch.weightKg,
+          heightCm: patch.heightCm,
+          limitations: patch.limitations,
+          dietaryRestrictions: patch.naoComoText,
+          eatsEverything: patch.eatsEverything,
+        },
+        'settings',
+      ),
     );
   };
 
@@ -1063,24 +1078,35 @@ export default function GutoApp({
     canonicalName?: string,
   ) => {
     setState((prev) => {
-      const resolved = resolveFoodRestrictionClarification(prev.foodRestrictions ?? [], {
-        idOrRawText,
-        resolution,
-        canonicalName,
+      const list = prev.foodRestrictions ?? [];
+      const normNeedle = idOrRawText.toLowerCase().trim();
+      const matched = list.find(
+        (i) =>
+          i.id === idOrRawText ||
+          i.normalizedTarget.toLowerCase() === normNeedle ||
+          i.rawText.toLowerCase().trim() === normNeedle,
+      );
+      if (!matched) return prev;
+
+      const nextList = resolveFoodRestrictionClarification({
+        existing: list,
+        restrictionId: matched.id,
+        action: resolution === 'remove' ? 'retract' : 'confirm',
+        resolvedTarget: canonicalName,
       });
-      const confirmedText = resolved.nextList
+      const confirmedText = nextList
         .filter((i) => i.status === 'confirmed')
-        .map((i) => i.canonicalName)
+        .map((i) => i.normalizedTarget)
         .join(', ');
       return {
         ...prev,
-        foodRestrictions: resolved.nextList,
+        foodRestrictions: nextList,
         activation: {
           ...prev.activation,
           calibration: {
             ...prev.activation.calibration,
             eatsEverything: confirmedText.length === 0,
-            dietaryRestrictions: confirmedText || undefined,
+            dietaryRestrictions: confirmedText || '',
           },
         },
       };

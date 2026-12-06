@@ -6,12 +6,20 @@ import {
 } from '@/lib/guto-auth';
 import {
   acknowledgeCoachAlert,
+  detachStudentToIndividual,
+  generateGutoDietForStudent,
+  generateGutoWeeklyPlanForStudent,
   getCoachStudentView,
   getStudioDirectory,
+  proposeGutoDietCollaborationDraft,
+  proposeGutoWorkoutCollaborationDraft,
+  publishCollaborationDraft,
   resolveCoachRecordForSession,
+  updateStudentCalibrationByProfessional,
+  updateStudentOfficialDietByProfessional,
   updateStudentOfficialWeeklyPlanByCoach,
 } from '@/lib/guto-studio';
-import type { WeeklyPlanDay } from '@/lib/guto-types';
+import type { PrescribedMealSlot, WeeklyPlanDay } from '@/lib/guto-types';
 
 export const runtime = 'nodejs';
 
@@ -22,26 +30,37 @@ function sanitizeUserIdParam(raw: string): string {
 async function assertStudentOrgAccess(
   session: Awaited<ReturnType<typeof resolveRequestSession>>,
   studentUserId: string,
-): Promise<{ ok: true } | { ok: false; status: number; reason: string }> {
+): Promise<{
+  ok: true;
+  canPrescribeDiet: boolean;
+  actorId: string;
+  actorName: string;
+} | { ok: false; status: number; reason: string }> {
   if (!session) {
     return { ok: false, status: 401, reason: 'Autenticação obrigatória.' };
-  }
-  if (session.role === 'admin') {
-    return { ok: true };
-  }
-  if (!session.orgId) {
-    return { ok: false, status: 403, reason: 'Sessão sem organização vinculada.' };
   }
   const directory = await getStudioDirectory();
   const student = directory.students.find((s) => s.userId === studentUserId);
   if (!student) {
     return { ok: false, status: 404, reason: 'Aluno não encontrado.' };
   }
+
+  if (session.role === 'admin') {
+    return {
+      ok: true,
+      canPrescribeDiet: true,
+      actorId: session.userId,
+      actorName: session.name || 'Admin',
+    };
+  }
+  if (!session.orgId) {
+    return { ok: false, status: 403, reason: 'Sessão sem organização vinculada.' };
+  }
   if (student.orgId !== session.orgId) {
     return {
       ok: false,
       status: 403,
-      reason: 'Isolamento multi-empresa: este aluno pertence a outra organização.',
+      reason: 'Isolamento multi-empresa: este aluno pertence a outra organização (ou já foi desvinculado).',
     };
   }
   if (session.role === 'coach') {
@@ -53,8 +72,24 @@ async function assertStudentOrgAccess(
         reason: 'Isolamento de Coach: você só pode acessar alunos vinculados a você.',
       };
     }
+    const canDiet = Boolean(
+      ownCoach.canPrescribeDiet ||
+        ownCoach.professionalRole === 'nutritionist' ||
+        ownCoach.professionalRole === 'coach_nutritionist',
+    );
+    return {
+      ok: true,
+      canPrescribeDiet: canDiet,
+      actorId: ownCoach.id,
+      actorName: ownCoach.name,
+    };
   }
-  return { ok: true };
+  return {
+    ok: true,
+    canPrescribeDiet: false,
+    actorId: session.userId,
+    actorName: session.name || 'Empresa',
+  };
 }
 
 export async function GET(
@@ -75,7 +110,9 @@ export async function GET(
       return NextResponse.json({ ok: false, error: orgCheck.reason }, { status: orgCheck.status });
     }
 
-    const view = await getCoachStudentView(cleanId);
+    const view = await getCoachStudentView(cleanId, {
+      includeNutritionSafety: orgCheck.canPrescribeDiet,
+    });
     if (!view) {
       return NextResponse.json({ ok: false, error: 'Aluno não encontrado.' }, { status: 404 });
     }
@@ -113,35 +150,69 @@ export async function PUT(
     const body = (await req.json()) as Record<string, unknown>;
     const action = typeof body.action === 'string' ? body.action : '';
 
-    // Limite profissional explícito: Coach de treino NÃO prescreve dieta clínica!
-    if (action === 'update_diet' || 'dietPlan' in body) {
-      return NextResponse.json(
-        {
-          ok: false,
-          error:
-            'Separação profissional: o Coach gerencia a prescrição de treino. Prescrição nutricional clínica exige profissional habilitado (nutricionista).',
-        },
-        { status: 403 },
-      );
+    // 1. Dieta Profissional — SOMENTE profissional nutricionista habilitado!
+    if (action === 'update_official_diet' || action === 'update_diet' || 'dietPlan' in body) {
+      if (!orgCheck.canPrescribeDiet) {
+        return NextResponse.json(
+          {
+            ok: false,
+            error:
+              'Separação profissional: apenas um profissional habilitado em nutrição pode prescrever dieta oficial.',
+          },
+          { status: 403 },
+        );
+      }
+      const rawSlots = body.slots;
+      if (!Array.isArray(rawSlots) || rawSlots.length === 0) {
+        return NextResponse.json(
+          { ok: false, error: 'Informe os slots (refeições) da dieta oficial.' },
+          { status: 400 },
+        );
+      }
+      const sourceLabel =
+        typeof body.sourceLabel === 'string' ? body.sourceLabel : `Dieta Oficial (${orgCheck.actorName})`;
+      const res = await updateStudentOfficialDietByProfessional({
+        userId: cleanId,
+        authorId: orgCheck.actorId,
+        authorName: orgCheck.actorName,
+        sourceLabel,
+        slots: rawSlots as PrescribedMealSlot[],
+        modality: 'professional',
+      });
+      if (!res.ok) {
+        return NextResponse.json(
+          { ok: false, error: res.error, violations: res.violations },
+          { status: res.status },
+        );
+      }
+      return NextResponse.json({ ok: true, view: res.view });
     }
 
-    if (action === 'acknowledge_alert') {
-      const alertId = typeof body.alertId === 'string' ? body.alertId : '';
-      if (!alertId) {
-        return NextResponse.json({ ok: false, error: 'alertId obrigatório.' }, { status: 400 });
+    // 2. Dieta GUTO (HiGHS LP respeitando restrições confirmadas)
+    if (action === 'generate_diet_guto') {
+      const res = await generateGutoDietForStudent({ userId: cleanId });
+      if (!res.ok) {
+        return NextResponse.json({ ok: false, error: res.error }, { status: res.status });
       }
-      const view = await acknowledgeCoachAlert(cleanId, alertId);
-      if (!view) {
-        return NextResponse.json({ ok: false, error: 'Aluno não encontrado.' }, { status: 404 });
-      }
-      return NextResponse.json({ ok: true, view });
+      return NextResponse.json({ ok: true, view: res.view });
     }
 
+    // 3. Colaboração de Dieta (GUTO gera rascunho; nutricionista revisa e publica)
+    if (action === 'propose_diet_collaboration') {
+      const summary = typeof body.summary === 'string' ? body.summary : undefined;
+      const res = await proposeGutoDietCollaborationDraft({ userId: cleanId, summary });
+      if (!res.ok) {
+        return NextResponse.json({ ok: false, error: res.error }, { status: res.status });
+      }
+      return NextResponse.json({ ok: true, view: res.view, draft: res.draft });
+    }
+
+    // 4. Treino Profissional (Coach)
     if (action === 'update_weekly_plan') {
       const coachName =
         typeof body.coachName === 'string' && body.coachName.trim()
           ? body.coachName
-          : session?.name || 'Coach';
+          : orgCheck.actorName;
       const planName = typeof body.planName === 'string' ? body.planName : 'Plano Oficial do Coach';
       const note = typeof body.note === 'string' ? body.note : undefined;
       const rawDays = body.days;
@@ -165,8 +236,109 @@ export async function PUT(
       return NextResponse.json({ ok: true, view });
     }
 
+    // 5. Treino GUTO
+    if (action === 'generate_workout_guto') {
+      const view = await generateGutoWeeklyPlanForStudent({ userId: cleanId });
+      if (!view) {
+        return NextResponse.json({ ok: false, error: 'Aluno não encontrado.' }, { status: 404 });
+      }
+      return NextResponse.json({ ok: true, view });
+    }
+
+    // 6. Colaboração de Treino (GUTO propõe rascunho para revisão do Coach)
+    if (action === 'propose_workout_collaboration') {
+      const summary = typeof body.summary === 'string' ? body.summary : undefined;
+      const res = await proposeGutoWorkoutCollaborationDraft({ userId: cleanId, summary });
+      if (!res) {
+        return NextResponse.json({ ok: false, error: 'Aluno não encontrado.' }, { status: 404 });
+      }
+      return NextResponse.json({ ok: true, view: res.view, draft: res.draft });
+    }
+
+    // 7. Publicação de rascunho colaborativo (Treino pelo Coach; Dieta somente por Nutricionista habilitado!)
+    if (action === 'publish_collaboration_draft') {
+      const draftId = typeof body.draftId === 'string' ? body.draftId : '';
+      if (!draftId) {
+        return NextResponse.json({ ok: false, error: 'draftId obrigatório.' }, { status: 400 });
+      }
+      const existingView = await getCoachStudentView(cleanId, {
+        includeNutritionSafety: orgCheck.canPrescribeDiet,
+      });
+      const targetDraft = existingView?.collaborationDrafts.find((d) => d.id === draftId);
+      if (targetDraft?.domain === 'diet' && !orgCheck.canPrescribeDiet) {
+        return NextResponse.json(
+          {
+            ok: false,
+            error: 'Apenas profissional habilitado em nutrição pode publicar rascunho colaborativo de dieta.',
+          },
+          { status: 403 },
+        );
+      }
+      const res = await publishCollaborationDraft({
+        userId: cleanId,
+        draftId,
+        reviewerId: orgCheck.actorId,
+        reviewerName: orgCheck.actorName,
+        editedDays: Array.isArray(body.days) ? (body.days as WeeklyPlanDay[]) : undefined,
+        editedSlots: Array.isArray(body.slots) ? (body.slots as PrescribedMealSlot[]) : undefined,
+        sourceLabel: typeof body.sourceLabel === 'string' ? body.sourceLabel : undefined,
+      });
+      if (!res.ok) {
+        return NextResponse.json({ ok: false, error: res.error }, { status: res.status });
+      }
+      return NextResponse.json({ ok: true, view: res.view });
+    }
+
+    // 8. Atualização de calibragem pelo painel profissional autorizado
+    if (action === 'update_student_calibration') {
+      const view = await updateStudentCalibrationByProfessional({
+        userId: cleanId,
+        age: typeof body.age === 'number' ? body.age : undefined,
+        weightKg: typeof body.weightKg === 'number' ? body.weightKg : undefined,
+        heightCm: typeof body.heightCm === 'number' ? body.heightCm : undefined,
+        limitations: typeof body.limitations === 'string' ? body.limitations : undefined,
+        naoComoText: typeof body.naoComoText === 'string' ? body.naoComoText : undefined,
+        eatsEverything: typeof body.eatsEverything === 'boolean' ? body.eatsEverything : undefined,
+      });
+      if (!view) {
+        return NextResponse.json({ ok: false, error: 'Aluno não encontrado.' }, { status: 404 });
+      }
+      return NextResponse.json({ ok: true, view });
+    }
+
+    // 9. Continuidade profissional — Saída da academia para GUTO Individual (preserva mesma Dupla e autoria histórica)
+    if (action === 'detach_to_individual') {
+      const reason = typeof body.reason === 'string' ? body.reason : undefined;
+      const res = await detachStudentToIndividual({ userId: cleanId, reason });
+      if (!res.ok) {
+        return NextResponse.json({ ok: false, error: res.error }, { status: res.status });
+      }
+      return NextResponse.json({
+        ok: true,
+        detached: true,
+        student: res.student,
+        transition: res.transition,
+      });
+    }
+
+    if (action === 'acknowledge_alert') {
+      const alertId = typeof body.alertId === 'string' ? body.alertId : '';
+      if (!alertId) {
+        return NextResponse.json({ ok: false, error: 'alertId obrigatório.' }, { status: 400 });
+      }
+      const view = await acknowledgeCoachAlert(cleanId, alertId);
+      if (!view) {
+        return NextResponse.json({ ok: false, error: 'Aluno não encontrado.' }, { status: 404 });
+      }
+      return NextResponse.json({ ok: true, view });
+    }
+
     return NextResponse.json(
-      { ok: false, error: 'Ação inválida. Use update_weekly_plan ou acknowledge_alert.' },
+      {
+        ok: false,
+        error:
+          'Ação inválida. Use update_weekly_plan, generate_workout_guto, propose_workout_collaboration, update_official_diet, generate_diet_guto, propose_diet_collaboration, publish_collaboration_draft, update_student_calibration, detach_to_individual ou acknowledge_alert.',
+      },
       { status: 400 },
     );
   } catch (err) {

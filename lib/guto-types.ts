@@ -100,7 +100,7 @@ export interface WorkoutSession {
   baseDurationMin: number;
   adaptedForMinutes?: number;
   adaptationReason?: string;
-  prescribedBy?: 'guto_initial' | 'coach';
+  prescribedBy?: 'guto_initial' | 'coach' | 'guto' | 'collaboration';
   coachName?: string;
   activeExerciseId?: string;
   validatedAt?: string;
@@ -226,6 +226,8 @@ export interface FoodRestrictionItem {
   updatedAt?: string;
   retractedAt?: string;
 }
+
+export type DailyMissionType = 'WORKOUT' | 'HYDRATION' | 'DIET';
 
 export type DailyMissionOutcome =
   | 'completed'
@@ -596,7 +598,7 @@ export interface GutoState {
   pactoBufferDate?: string; // Operational day when +100 XP Pacto buffer was seeded (never counts as weekly/monthly Arena merit)
   dailyMissions?: Array<{
     operationalDay: string;
-    type: 'WORKOUT' | 'HYDRATION' | 'DIET';
+    type: DailyMissionType;
     status: 'OPEN' | 'COMPLETED' | 'FAILED' | 'PROTECTED';
     outcome?: DailyMissionOutcome;
     validationMode: 'REAL_VALIDATION' | 'SELF_REPORT';

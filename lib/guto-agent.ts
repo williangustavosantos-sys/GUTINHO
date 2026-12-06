@@ -430,7 +430,7 @@ export function buildPromptLayers(
     xpProtection: state.xpProtection.active ? state.xpProtection.reason ?? true : false,
     officialMissionToday: (() => {
       const m = resolveOfficialDailyMission(state);
-      return `${m.type} (${m.status}${m.outcome ? `, ${m.outcome}` : ''}${m.opportunisticWorkoutDone ? ', +treino oportunista' : ''})`;
+      return `${m.type} (${m.status}${m.outcome ? `, ${m.outcome}` : ''}${(m.opportunisticActivities?.length ?? 0) > 0 ? ', +treino oportunista' : ''})`;
     })(),
     todayWorkout:
       state.workout.status === 'descanso'
@@ -1011,8 +1011,8 @@ export async function runProactiveCheck(params: {
       .map((t) => t.key.slice('planned:'.length)),
   );
   const updatedPlannedActions = (turn.nextState.proactivePlannedActions ?? []).map((act) =>
-    executedPlannedIds.has(act.id) && act.status === 'scheduled'
-      ? { ...act, status: 'executed' as const, updatedAt: nowIso }
+    executedPlannedIds.has(act.id) && act.status === 'planned'
+      ? { ...act, status: 'executed' as const, resolvedAt: nowIso }
       : act,
   );
 

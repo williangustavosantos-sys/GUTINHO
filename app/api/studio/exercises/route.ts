@@ -42,7 +42,8 @@ export async function GET() {
     const catalog = ValidatedExerciseCatalog.map((ex) => ({
       id: ex.id,
       muscleGroup: ex.muscleGroup,
-      name: ex.name,
+      name: ex.canonicalNamePt,
+      namesByLanguage: ex.namesByLanguage,
       videoUrl: ex.videoUrl,
       hasPhysicalMedia: checkPublicMediaExists(ex.videoUrl),
       locations: ex.locations ?? [],

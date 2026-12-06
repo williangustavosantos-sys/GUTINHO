@@ -83,7 +83,7 @@ export default function ArenaView({ state, onNavigate }: ArenaViewProps) {
 
   const myRow = entries.find((e) => e.isCurrentUser);
   const completedMissionsCount = Math.max(
-    Object.values(state.dailyMissions ?? {}).filter((m) => m.status === 'completed').length,
+    Object.values(state.dailyMissions ?? {}).filter((m) => m.status === 'COMPLETED').length,
     state.validatedWorkoutDates.length,
   );
 
@@ -163,7 +163,7 @@ export default function ArenaView({ state, onNavigate }: ArenaViewProps) {
               {evolution.label} · {streakDays}
               {p2.streakDaysSuffix} · {completedMissionsCount}{' '}
               {lang === 'it-IT' ? 'missioni' : lang === 'en-US' ? 'missions' : 'missões'} ·{' '}
-              {todayMission.status === 'completed'
+              {todayMission.status === 'COMPLETED'
                 ? lang === 'it-IT'
                   ? 'Oggi OK'
                   : lang === 'en-US'

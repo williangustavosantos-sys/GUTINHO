@@ -452,7 +452,7 @@ export default function SettingsModal({
                           <div className="flex items-center gap-1 shrink-0">
                             <button
                               type="button"
-                              onClick={() => onResolveFoodRestriction(item.id, 'confirm', item.canonicalName)}
+                              onClick={() => onResolveFoodRestriction(item.id, 'confirm', item.normalizedTarget)}
                               className="rounded-full px-2 py-0.5 bg-amber-600 text-white text-[9.5px] font-bold cursor-pointer"
                             >
                               {lang === 'it-IT' ? 'Conferma' : lang === 'en-US' ? 'Confirm' : 'Confirmar'}

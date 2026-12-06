@@ -340,9 +340,9 @@ export function scanDeterministicProactiveTriggers(
     state.commitments.filter((c) => c.status !== 'cancelado').map((c) => c.id),
   );
   const duePlanned = (state.proactivePlannedActions ?? []).filter((act) => {
-    if (act.status !== 'scheduled') return false;
+    if (act.status !== 'planned') return false;
     if (act.scheduledDate > state.activeDate) return false;
-    if (act.relatedCommitmentId && !activeCommitmentIds.has(act.relatedCommitmentId)) {
+    if (act.commitmentId && !activeCommitmentIds.has(act.commitmentId)) {
       return false;
     }
     return true;
@@ -365,7 +365,7 @@ export function scanDeterministicProactiveTriggers(
 
   // 12. Iniciativa positiva / reconhecimento genuíno de consistência real (F07)
   const completedMissionsCount = Object.values(state.dailyMissions ?? {}).filter(
-    (m) => m.status === 'completed',
+    (m) => m.status === 'COMPLETED',
   ).length;
   const milestoneHits = [3, 5, 7, 14, 21, 30];
   if (milestoneHits.includes(completedMissionsCount)) {

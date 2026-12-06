@@ -41,7 +41,7 @@ import type {
   GutoState,
   MembershipTransitionRecord,
   OfficialDietPlan,
-  OfficialMealSlot,
+  PrescribedMealSlot,
   PrescriptionCollaborationDraft,
   StudioCoach,
   StudioDirectoryState,
@@ -935,21 +935,13 @@ export async function proposeGutoWorkoutCollaborationDraft(params: {
   const draft: PrescriptionCollaborationDraft = {
     id: generateDeterministicId('collab-w'),
     domain: 'workout',
-    status: 'draft',
-    createdAt: nowIso,
-    updatedAt: nowIso,
+    status: 'pending_review',
     proposedBy: 'guto',
-    summary:
+    proposedAt: nowIso,
+    rationale:
       params.summary?.trim() ||
       `Rascunho colaborativo GUTO (${state.settings.objective}) pronto para revisão do Coach.`,
-    proposedWeeklyPlan: {
-      ...built,
-      prescribedBy: 'coach',
-      modality: 'collaboration',
-      lockedByProfessional: true,
-      allowSessionAdaptation: true,
-      sourceLabel: `Colaboração GUTO + Coach (${state.settings.objective})`,
-    },
+    weeklyPlanDays: built.days,
   };
 
   const nextState: GutoState = {
@@ -969,11 +961,11 @@ export async function updateStudentOfficialDietByProfessional(params: {
   authorId: string;
   authorName: string;
   sourceLabel: string;
-  slots: OfficialMealSlot[];
+  slots: PrescribedMealSlot[];
   modality?: 'professional' | 'collaboration';
 }): Promise<
   | { ok: true; view: CoachStudentSafeView }
-  | { ok: false; status: number; error: string; violations?: Array<{ slotLabel: string; foodName: string; violatedRestriction: string }> }
+  | { ok: false; status: number; error: string; violations?: Array<{ slotLabel: string; foodName: string; foodKey: string; reason: string }> }
 > {
   const state = await serverFileGutoRepository.load(params.userId);
   if (!state) return { ok: false, status: 404, error: 'Aluno não encontrado.' };
@@ -981,12 +973,12 @@ export async function updateStudentOfficialDietByProfessional(params: {
   // Hard-guard de segurança alimentar: nenhuma prescrição pode violar alergias/restrições confirmadas do aluno!
   const confirmedExclusions = collectAllConfirmedFoodExclusions(state);
   const safety = validateDietPlanAgainstRestrictions(params.slots, confirmedExclusions);
-  if (!safety.ok) {
+  if (!safety.valid) {
     return {
       ok: false,
       status: 422,
       error: `Prescrição bloqueada por restrição alimentar confirmada do aluno: ${safety.violations
-        .map((v) => `${v.foodName} (${v.slotLabel}) viola "${v.violatedRestriction}"`)
+        .map((v) => `${v.foodName} (${v.slotLabel}): ${v.reason}`)
         .join('; ')}.`,
       violations: safety.violations,
     };
@@ -1040,10 +1032,11 @@ export async function generateGutoDietForStudent(params: {
 
   const block = hasMaterialPendingFoodSafetyBlock(state);
   if (block.blocked) {
+    const terms = block.pendingItems.map((i) => `"${i.rawText}"`).join(', ');
     return {
       ok: false,
       status: 422,
-      error: block.reason ?? 'Há restrições alimentares pendentes de esclarecimento antes de gerar dieta.',
+      error: `Restrição alimentar pendente de esclarecimento (${terms}) antes de gerar dieta segura.`,
     };
   }
 
@@ -1112,10 +1105,11 @@ export async function proposeGutoDietCollaborationDraft(params: {
 
   const block = hasMaterialPendingFoodSafetyBlock(state);
   if (block.blocked) {
+    const terms = block.pendingItems.map((i) => `"${i.rawText}"`).join(', ');
     return {
       ok: false,
       status: 422,
-      error: block.reason ?? 'Pendência alimentar impede rascunho de dieta.',
+      error: `Pendência alimentar (${terms}) impede rascunho de dieta.`,
     };
   }
 
@@ -1143,21 +1137,14 @@ export async function proposeGutoDietCollaborationDraft(params: {
   const draft: PrescriptionCollaborationDraft = {
     id: generateDeterministicId('collab-d'),
     domain: 'diet',
-    status: 'draft',
-    createdAt: nowIso,
-    updatedAt: nowIso,
+    status: 'pending_review',
     proposedBy: 'guto',
-    summary:
+    proposedAt: nowIso,
+    rationale:
       params.summary?.trim() ||
       'Rascunho alimentar HiGHS gerado pelo GUTO aguardando revisão do nutricionista.',
-    proposedDietPlan: {
-      updatedAt: nowIso,
-      prescribedBy: 'nutritionist',
-      modality: 'collaboration',
-      lockedByProfessional: true,
-      sourceLabel: 'Colaboração GUTO + Nutricionista (HiGHS)',
-      slots: solved.slots,
-    },
+    dietSlots: solved.slots,
+    dietTotals: solved.totals,
   };
 
   const nextState: GutoState = {
@@ -1178,7 +1165,7 @@ export async function publishCollaborationDraft(params: {
   reviewerId: string;
   reviewerName: string;
   editedDays?: WeeklyPlanDay[];
-  editedSlots?: OfficialMealSlot[];
+  editedSlots?: PrescribedMealSlot[];
   sourceLabel?: string;
 }): Promise<
   | { ok: true; view: CoachStudentSafeView }
@@ -1192,14 +1179,14 @@ export async function publishCollaborationDraft(params: {
 
   const nowIso = new Date().toISOString();
   if (draft.domain === 'workout') {
-    const days = params.editedDays ?? draft.proposedWeeklyPlan?.days;
+    const days = params.editedDays ?? draft.weeklyPlanDays;
     if (!days || days.length !== 7) {
       return { ok: false, status: 400, error: 'Rascunho de treino inválido.' };
     }
     const publishedView = await updateStudentOfficialWeeklyPlanByCoach({
       userId: params.userId,
       coachName: params.reviewerName,
-      planName: params.sourceLabel || draft.proposedWeeklyPlan?.sourceLabel || 'Colaboração GUTO + Coach',
+      planName: params.sourceLabel || 'Colaboração GUTO + Coach',
       days,
       modality: 'collaboration',
       note: `${params.reviewerName} revisou e publicou o rascunho colaborativo.`,
@@ -1209,7 +1196,13 @@ export async function publishCollaborationDraft(params: {
     if (latest) {
       latest.collaborationDrafts = (latest.collaborationDrafts ?? []).map((d) =>
         d.id === params.draftId
-          ? { ...d, status: 'published', reviewedByName: params.reviewerName, updatedAt: nowIso }
+          ? {
+              ...d,
+              status: 'published',
+              reviewedById: params.reviewerId,
+              reviewedByName: params.reviewerName,
+              reviewedAt: nowIso,
+            }
           : d,
       );
       await serverFileGutoRepository.save(params.userId, latest);
@@ -1219,7 +1212,7 @@ export async function publishCollaborationDraft(params: {
   }
 
   // Domain === 'diet'
-  const slots = params.editedSlots ?? draft.proposedDietPlan?.slots;
+  const slots = params.editedSlots ?? draft.dietSlots;
   if (!slots || slots.length === 0) {
     return { ok: false, status: 400, error: 'Rascunho alimentar inválido.' };
   }
@@ -1227,8 +1220,7 @@ export async function publishCollaborationDraft(params: {
     userId: params.userId,
     authorId: params.reviewerId,
     authorName: params.reviewerName,
-    sourceLabel:
-      params.sourceLabel || draft.proposedDietPlan?.sourceLabel || 'Colaboração GUTO + Nutricionista',
+    sourceLabel: params.sourceLabel || 'Colaboração GUTO + Nutricionista',
     slots,
     modality: 'collaboration',
   });
@@ -1238,7 +1230,13 @@ export async function publishCollaborationDraft(params: {
   if (latest) {
     latest.collaborationDrafts = (latest.collaborationDrafts ?? []).map((d) =>
       d.id === params.draftId
-        ? { ...d, status: 'published', reviewedByName: params.reviewerName, updatedAt: nowIso }
+        ? {
+            ...d,
+            status: 'published',
+            reviewedById: params.reviewerId,
+            reviewedByName: params.reviewerName,
+            reviewedAt: nowIso,
+          }
         : d,
     );
     await serverFileGutoRepository.save(params.userId, latest);
@@ -1261,16 +1259,19 @@ export async function updateStudentCalibrationByProfessional(params: {
 }): Promise<CoachStudentSafeView | null> {
   const state = await serverFileGutoRepository.load(params.userId);
   if (!state) return null;
-  const updated = updateCalibrationProfileAndReevaluate(state, {
-    age: params.age,
-    weightKg: params.weightKg,
-    heightCm: params.heightCm,
-    limitations: params.limitations,
-    naoComoText: params.naoComoText,
-    eatsEverything: params.eatsEverything,
-    source: 'studio_panel',
-  });
-  await serverFileGutoRepository.save(params.userId, updated.nextState);
+  const nextState = updateCalibrationProfileAndReevaluate(
+    state,
+    {
+      age: params.age,
+      weightKg: params.weightKg,
+      heightCm: params.heightCm,
+      limitations: params.limitations,
+      dietaryRestrictions: params.naoComoText,
+      eatsEverything: params.eatsEverything,
+    },
+    'studio',
+  );
+  await serverFileGutoRepository.save(params.userId, nextState);
   return getCoachStudentView(params.userId, { includeNutritionSafety: true });
 }
 
@@ -1300,24 +1301,20 @@ export async function detachStudentToIndividual(params: {
     }
 
     const fromOrg = dir.organizations.find((o) => o.id === student.orgId);
-    const fromCoach = dir.coaches.find((c) => c.id === student.coachId);
     const internalCoach = dir.coaches.find((c) => c.id === 'coach-guto-individual');
     const nowIso = new Date().toISOString();
 
     const transition: MembershipTransitionRecord = {
       id: generateDeterministicId('trans'),
-      date: state.activeDate,
-      timestamp: nowIso,
-      fromOrgId: student.orgId,
-      fromOrgName: fromOrg?.name ?? state.access.tenantName ?? 'Estúdio anterior',
-      fromCoachId: student.coachId,
-      fromCoachName: fromCoach?.name ?? null,
-      toOrgId: 'org-guto-individual',
-      toOrgName: 'GUTO Individual',
-      toCoachId: internalCoach?.id ?? 'coach-guto-individual',
-      preservedWorkoutAuthor: state.weeklyPlan.coachName ?? state.weeklyPlan.prescribedBy,
-      preservedDietAuthor: state.dietPlan.authorName ?? state.dietPlan.prescribedBy ?? 'guto',
-      reason: params.reason?.trim() || 'Desvinculação da academia mantendo a mesma Dupla no GUTO Individual.',
+      transitionedAt: nowIso,
+      previousOrgId: student.orgId,
+      previousOrgName: fromOrg?.name ?? state.access.tenantName ?? 'Estúdio anterior',
+      previousCoachId: student.coachId,
+      newOrgId: 'org-guto-individual',
+      newCoachId: internalCoach?.id ?? 'coach-guto-individual',
+      reason: 'left_gym_to_individual',
+      preservedPrescriptionAuthorship: true,
+      revokedStudioAccess: true,
     };
 
     // Atualiza vínculo no diretório (revogando imediatamente acesso do antigo Coach e antiga Empresa!)
@@ -1333,7 +1330,6 @@ export async function detachStudentToIndividual(params: {
         ...state,
         access: {
           ...state.access,
-          mode: 'individual',
           tenantId: 'org-guto-individual',
           tenantName: 'GUTO Individual',
           linkedProfessionals: [
@@ -1361,7 +1357,7 @@ export async function detachStudentToIndividual(params: {
       {
         toolName: 'detach_to_individual',
         humanLabel: 'Transição para GUTO Individual',
-        summary: `Dupla preservada (${state.duoName ?? `GUTO & ${state.settings.userName}`}); vínculo anterior (${transition.fromOrgName}) revogado mantendo autoria histórica.`,
+        summary: `Dupla preservada (${state.duoName ?? `GUTO & ${state.settings.userName}`}); vínculo anterior (${transition.previousOrgName ?? transition.previousOrgId}) revogado mantendo autoria histórica.`,
         ok: true,
         timestamp: nowIso,
       },
@@ -1375,6 +1371,16 @@ export async function detachStudentToIndividual(params: {
 /**
  * BANCO GUTO — Submissão de exercício personalizado por Coach (MP4 ≤30s, ≤12MB, ≤720p, sem áudio).
  */
+const ALLOWED_CUSTOM_MUSCLE_GROUPS = new Set<CustomExerciseSubmission['muscleGroup']>([
+  'aquecimento',
+  'peito',
+  'costas',
+  'ombro',
+  'bracos',
+  'pernas',
+  'abdomen',
+]);
+
 export async function submitCustomExerciseByCoach(params: {
   coachId: string;
   coachName: string;
@@ -1393,10 +1399,17 @@ export async function submitCustomExerciseByCoach(params: {
   | { ok: false; status: number; error: string }
 > {
   const name = params.name.trim();
-  const muscleGroup = params.muscleGroup.trim();
+  const normalizedGroup = params.muscleGroup.trim().toLowerCase() as CustomExerciseSubmission['muscleGroup'];
   const videoUrl = params.videoUrl.trim();
-  if (!name || !muscleGroup || !videoUrl) {
+  if (!name || !normalizedGroup || !videoUrl) {
     return { ok: false, status: 400, error: 'Nome, grupo muscular e caminho do vídeo MP4 são obrigatórios.' };
+  }
+  if (!ALLOWED_CUSTOM_MUSCLE_GROUPS.has(normalizedGroup)) {
+    return {
+      ok: false,
+      status: 400,
+      error: 'Grupo muscular inválido. Use aquecimento, peito, costas, ombro, bracos, pernas ou abdomen.',
+    };
   }
   if (!videoUrl.toLowerCase().endsWith('.mp4')) {
     return { ok: false, status: 400, error: 'O vídeo personalizado deve estar no formato MP4.' };
@@ -1417,22 +1430,29 @@ export async function submitCustomExerciseByCoach(params: {
   return withStudioLock(async () => {
     const dir = await readStudioDirectory();
     const nowIso = new Date().toISOString();
+    const sourceFileName = videoUrl.split('/').pop() || `${name.toLowerCase().replace(/\s+/g, '_')}.mp4`;
     const submission: CustomExerciseSubmission = {
       id: generateDeterministicId('cex'),
-      name,
-      muscleGroup,
+      orgId: params.orgId,
+      coachId: params.coachId,
+      coachName: params.coachName,
+      canonicalNamePt: name,
+      namesByLanguage: {
+        'pt-BR': name,
+        'en-US': name,
+        'it-IT': name,
+      },
+      muscleGroup: normalizedGroup,
       equipment: params.equipment?.trim() || 'Livre',
       videoUrl,
+      sourceFileName,
       durationSec: Math.round(params.durationSec),
-      fileSizeMb: Number(params.fileSizeMb.toFixed(2)),
-      resolutionHeight: Math.round(params.resolutionHeight),
+      sizeBytes: Math.round(params.fileSizeMb * 1024 * 1024),
+      maxHeightPx: Math.round(params.resolutionHeight),
       hasAudio: false,
-      submittedByCoachId: params.coachId,
-      submittedByCoachName: params.coachName,
-      orgId: params.orgId,
-      status: 'pending_review',
-      notes: params.notes?.trim() || undefined,
-      createdAt: nowIso,
+      status: 'pending_admin',
+      submittedAt: nowIso,
+      reviewNotes: params.notes?.trim() || undefined,
     };
     dir.customExercises = [submission, ...(dir.customExercises ?? [])];
     await writeStudioDirectory(dir);
@@ -1463,7 +1483,7 @@ export async function reviewCustomExerciseByAdmin(params: {
     target.reviewedAt = new Date().toISOString();
     target.reviewedBy = params.reviewerName;
     if (params.notes?.trim()) {
-      target.notes = params.notes.trim();
+      target.reviewNotes = params.notes.trim();
     }
     dir.customExercises = list;
     await writeStudioDirectory(dir);

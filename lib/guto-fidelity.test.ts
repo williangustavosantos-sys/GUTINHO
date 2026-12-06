@@ -8,11 +8,11 @@ import {
   hasMaterialPendingFoodSafetyBlock,
 } from './guto-memory';
 import {
-  solveNutritionPlanWithHiGHS,
+  generateFullDayPlanWithHighs,
   validateDietPlanAgainstRestrictions,
 } from './guto-highs-nutrition';
 import {
-  activateDuoWithPacto,
+  completeActivationPacto,
   resolveOfficialDailyMission,
   completeOfficialDailyMission,
   cancelOrRescheduleCommitmentWithCascade,
@@ -103,55 +103,59 @@ test('Fidelity P1: 20+ simultaneous distinct restrictions outside top-k, "plango
   assert.ok(confirmedAfter.some((x) => x.includes('frango')));
 
   // HiGHS solver honors confirmed exclusions and validateDietPlanAgainstRestrictions catches violations
-  const solved = await solveNutritionPlanWithHiGHS({
-    targetCalories: 2000,
-    targetProteinGrams: 120,
-    targetCarbsGrams: 220,
-    targetFatGrams: 60,
+  const solved = await generateFullDayPlanWithHighs({
+    target: {
+      calories: 2000,
+      proteinGrams: 120,
+      carbsGrams: 220,
+      fatGrams: 60,
+      fiberGrams: 28,
+      tolerancePct: 0.08,
+    },
+    restrictionsAndExclusions: ['amendoim', 'frango', 'camarão', 'leite'],
     language: 'pt-BR',
-    activeDate: '2026-06-10',
-    excludedTerms: ['amendoim', 'frango', 'camarão', 'leite'],
   });
   assert.equal(solved.ok, true);
-  if (solved.ok && solved.dietPlan) {
-    const safeSubset = parseNaoComoRestrictions('amendoim, frango, camarão, leite', 'calibration');
-    const check = validateDietPlanAgainstRestrictions(solved.dietPlan, safeSubset);
-    assert.equal(
-      check.safe,
-      true,
-      `Expected safe diet, violations: ${JSON.stringify(check.violations)}`,
-    );
+  assert.ok(solved.slots.length > 0);
+  const generatedPlan = {
+    ...stateResolved.dietPlan,
+    slots: solved.slots,
+  };
+  const restrictionStrings = ['amendoim', 'frango', 'camarão', 'leite'];
+  const check = validateDietPlanAgainstRestrictions(generatedPlan.slots, restrictionStrings);
+  assert.equal(
+    check.valid,
+    true,
+    `Expected safe diet, violations: ${JSON.stringify(check.violations)}`,
+  );
 
-    // Injecting peanut butter into diet plan MUST be caught by allergy hard-guard
-    const poisonedPlan = {
-      ...solved.dietPlan,
-      slots: [
+  // Injecting peanut butter into diet plan MUST be caught by allergy hard-guard
+  const poisonedSlots = [
+    {
+      ...generatedPlan.slots[0],
+      items: [
         {
-          ...solved.dietPlan.slots[0],
-          items: [
-            {
-              id: 'poison-1',
-              name: 'Pasta de amendoim integral',
-              grams: 40,
-              calories: 240,
-              proteinGrams: 10,
-              carbsGrams: 8,
-              fatGrams: 18,
-            },
-          ],
+          id: 'poison-1',
+          foodKey: 'pasta_de_amendoim',
+          name: 'Pasta de amendoim integral',
+          grams: 40,
+          calories: 240,
+          proteinGrams: 10,
+          carbsGrams: 8,
+          fatGrams: 18,
         },
       ],
-    };
-    const badCheck = validateDietPlanAgainstRestrictions(poisonedPlan, safeSubset);
-    assert.equal(badCheck.safe, false, 'Allergy hard-guard must reject forbidden peanut butter');
-    assert.ok(badCheck.violations.length > 0);
-  }
+    },
+  ];
+  const badCheck = validateDietPlanAgainstRestrictions(poisonedSlots, restrictionStrings);
+  assert.equal(badCheck.valid, false, 'Allergy hard-guard must reject forbidden peanut butter');
+  assert.ok(badCheck.violations.length > 0);
 });
 
 test('Fidelity P2 & P3: Canonical +30/-20 XP, +100 Pacto buffer excluded from periodic merit, rest-day Hydration + F08 opportunistic workout, and F06 cascade', () => {
   // Brand-new Day 1 Duo on Sunday 2026-06-14 (rest day in default weekly plan)
   const clean = createCleanOnboardingState({ dateIso: '2026-06-14', language: 'pt-BR' });
-  const state = activateDuoWithPacto(clean, 'Teste Fidelidade');
+  const state = completeActivationPacto(clean);
   assert.equal(state.xpTotal, 100, 'Initial Pacto reserve is 100 XP');
   assert.equal(
     state.xpByDate['2026-06-14'] ?? 0,
@@ -204,12 +208,13 @@ test('Fidelity P2 & P3: Canonical +30/-20 XP, +100 Pacto buffer excluded from pe
     proactivePlannedActions: [
       {
         id: 'pa-futebol-1',
-        kind: 'commitment_check' as const,
-        scheduledDate: '2026-06-14',
-        scheduledTime: '21:00',
-        title: 'Perguntar como foi o futebol',
-        linkedCommitmentId: 'cmt-futebol-1',
-        status: 'pending' as const,
+        kind: 'post_event_check' as const,
+        triggerDate: '2026-06-14',
+        triggerTime: '21:00',
+        headline: 'Perguntar como foi o futebol',
+        detail: 'Checar energia pós-jogo',
+        commitmentId: 'cmt-futebol-1',
+        status: 'planned' as const,
         createdAt: '2026-06-14T10:00:00Z',
       },
     ],
@@ -236,12 +241,15 @@ test('Fidelity P2 & P3: Canonical +30/-20 XP, +100 Pacto buffer excluded from pe
   );
 
   // Missed day advances with canonical -20 XP penalty (not -30)
-  const monClean = activateDuoWithPacto(
+  const monClean = completeActivationPacto(
     createCleanOnboardingState({ dateIso: '2026-06-15', language: 'pt-BR' }),
-    'Teste Penalidade',
   );
   const tuesday = advanceStateToDate(monClean, '2026-06-16');
-  assert.equal(tuesday.xpTotal, 80, 'Missed official day applies canonical -20 XP penalty (100 - 20 = 80)');
+  assert.equal(
+    tuesday.xpTotal,
+    80,
+    'Missed official day applies canonical -20 XP penalty (100 - 20 = 80)',
+  );
 
   // Updating calibration profile re-evaluates restrictions cleanly
   const calState = updateCalibrationProfileAndReevaluate(
@@ -258,7 +266,7 @@ test('Fidelity P2 & P3: Canonical +30/-20 XP, +100 Pacto buffer excluded from pe
 
 test('Fidelity Tool Wiring: complete_official_mission and resolve_food_restriction work cleanly via executeGutoCapability', () => {
   const clean = createCleanOnboardingState({ dateIso: '2026-06-14', language: 'pt-BR' });
-  let state = activateDuoWithPacto(clean, 'Teste Tools');
+  let state = completeActivationPacto(clean);
   const parsedPlango = parseNaoComoRestrictions('plango', 'calibration');
   state = {
     ...state,
