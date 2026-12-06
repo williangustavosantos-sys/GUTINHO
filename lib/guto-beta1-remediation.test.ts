@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
+  advanceStateToDate,
   applyInitialCalibration,
   authorizeMissionCompletion,
   calculateEvolutionStage,
@@ -11,10 +12,12 @@ import {
   resolveOfficialDailyMission,
   updateCalibrationProfileAndReevaluate,
 } from './guto-engine';
+import { executeAuthoritativeDuoCommand } from './guto-commands';
 import { executeGutoCapability } from './guto-capabilities';
 import { createCleanOnboardingState, createInitialGutoState } from './guto-seed';
 import { interpretFoodDeclarationsSemantically } from './guto-food-safety';
 import {
+  buildReadyContextDossier,
   collectAllConfirmedFoodExclusions,
   parseNaoComoRestrictions,
 } from './guto-memory';
@@ -456,4 +459,375 @@ test('2D Official Resources: 89 physical MP4 videos reconciled 1-for-1 + Guto St
   const supremeProj = projectGutoAvatarPresentation({ xpTotal: 4500 });
   assert.equal(supremeProj.stage, 'supreme');
   assert.equal(supremeProj.condition, 'normal');
+});
+
+test('2C-Followup Calibration Flow (Gemini disabled): original EN/IT reports & unseen PT/IT/EN paraphrases preserve severe protection across DB save/reload, non-erasure, and next-session cross-surface enforcement', async () => {
+  const prevGeminiKey = process.env.GEMINI_API_KEY;
+  const prevGoogleKey = process.env.GOOGLE_API_KEY;
+  process.env.GEMINI_API_KEY = '';
+  process.env.GOOGLE_API_KEY = '';
+
+  const makeProEggDietSeed = (userId: string, language: 'pt-BR' | 'en-US' | 'it-IT') => {
+    const base = createInitialGutoState('2026-06-10');
+    return {
+      ...base,
+      settings: { ...base.settings, language },
+      access: { ...base.access, userId },
+      foodRestrictions: [],
+      dietPlan: {
+        ...base.dietPlan,
+        prescribedBy: 'nutritionist' as const,
+        modality: 'professional' as const,
+        authorId: 'nutri-clara',
+        authorName: 'Dra. Clara',
+        lockedByProfessional: true,
+        sourceLabel: 'Plano Nutricional Dra. Clara',
+        safetyBlocked: false,
+        safetyConflictReason: undefined,
+        needsProfessionalReview: false,
+        slots: [
+          {
+            category: 'cafe' as const,
+            label: 'Café da manhã',
+            targetTime: '08:00',
+            items: [
+              {
+                id: 'slot-egg-1',
+                foodKey: 'eggs',
+                name: 'Ovos inteiros cozidos/mexidos',
+                grams: 120,
+                calories: 172,
+                proteinGrams: 15,
+                carbsGrams: 1,
+                fatGrams: 11,
+              },
+            ],
+          },
+        ],
+      },
+    };
+  };
+
+  try {
+    // 1) Original EN & IT reports + unseen PT/IT/EN severe paraphrases via real update_calibration command + DB save/reload
+    const severeCases: Array<{
+      label: string;
+      language: 'pt-BR' | 'en-US' | 'it-IT';
+      text: string;
+      expectedTarget: string;
+    }> = [
+      {
+        label: 'EN original (curly apostrophe)',
+        language: 'en-US',
+        text: 'I couldn’t breathe after eating eggs.',
+        expectedTarget: 'ovo',
+      },
+      {
+        label: 'IT original (imperfect tense)',
+        language: 'it-IT',
+        text: 'Dopo aver mangiato uova non riuscivo a respirare.',
+        expectedTarget: 'ovo',
+      },
+      {
+        label: 'PT unseen past-tense breathing paraphrase',
+        language: 'pt-BR',
+        text: 'Fiquei sem conseguir respirar depois de comer ovo.',
+        expectedTarget: 'ovo',
+      },
+      {
+        label: 'PT unseen throat tightness paraphrase',
+        language: 'pt-BR',
+        text: 'Quando comi camarão minha garganta apertou toda.',
+        expectedTarget: 'camarao',
+      },
+      {
+        label: 'EN unseen throat tightness paraphrase',
+        language: 'en-US',
+        text: 'My throat felt tight when I ate shrimp.',
+        expectedTarget: 'camarao',
+      },
+      {
+        label: 'EN unseen lip swelling paraphrase',
+        language: 'en-US',
+        text: 'My lips swelled up after having peanuts.',
+        expectedTarget: 'amendoim',
+      },
+      {
+        label: 'IT unseen throat closure paraphrase',
+        language: 'it-IT',
+        text: 'Mi si è chiusa la gola dopo aver mangiato arachidi.',
+        expectedTarget: 'amendoim',
+      },
+      {
+        label: 'IT unseen breathing struggle paraphrase',
+        language: 'it-IT',
+        text: 'Facevo fatica a respirare dopo le uova.',
+        expectedTarget: 'ovo',
+      },
+    ];
+
+    const runStamp = Date.now();
+    for (let i = 0; i < severeCases.length; i += 1) {
+      const sc = severeCases[i];
+      const uid = `user-food-severe-${runStamp}-${i}`;
+      const seed = makeProEggDietSeed(uid, sc.language);
+      const savedSeed = await serverFileGutoRepository.save(uid, seed);
+
+      const cmdRes = await executeAuthoritativeDuoCommand({
+        userId: uid,
+        expectedRevision: savedSeed.revision,
+        idempotencyKey: `cal-severe-${runStamp}-${i}`,
+        command: {
+          type: 'update_calibration',
+          naoComoText: sc.text,
+          eatsEverything: false,
+        },
+      });
+      assert.equal(cmdRes.ok, true, `update_calibration must succeed for ${sc.label}`);
+
+      // Reload fresh from repository (PostgreSQL when DATABASE_URL is set, SQLite WAL otherwise)
+      const reloaded = await serverFileGutoRepository.load(uid);
+      assert.ok(reloaded, `State must reload from DB for ${sc.label}`);
+      const item = (reloaded.foodRestrictions ?? []).find(
+        (r) => r.normalizedTarget === sc.expectedTarget,
+      );
+      assert.ok(item, `Restriction "${sc.expectedTarget}" must persist after reload for ${sc.label}`);
+      assert.equal(
+        item.classification,
+        'allergy',
+        `Must NEVER save as preference for ${sc.label}; got ${item.classification}`,
+      );
+      assert.equal(item.protectiveSafetyHold, true, `protectiveSafetyHold must persist for ${sc.label}`);
+      assert.equal(
+        item.clinicalUncertainty,
+        'reported_severe_reaction_unconfirmed',
+        `Clinical uncertainty must be preserved without inventing diagnosis for ${sc.label}`,
+      );
+      assert.ok(
+        item.reportedSymptomNote && item.reportedSymptomNote.length > 0,
+        `Original symptom report must be preserved for ${sc.label}`,
+      );
+    }
+
+    // 1b) Unseen uncertain adverse narrative that fallback cannot classify safely -> pending_clarification + protectiveSafetyHold (NEVER preference!)
+    const uncertainCases = [
+      {
+        lang: 'en-US' as const,
+        text: 'After eating eggs my vision went blurry and I felt super strange.',
+      },
+      {
+        lang: 'it-IT' as const,
+        text: 'Dopo aver mangiato uova mi sono sentito malissimo e confuso.',
+      },
+      {
+        lang: 'pt-BR' as const,
+        text: 'Depois de comer ovo fiquei com uma sensação estranha no corpo.',
+      },
+    ];
+    for (let i = 0; i < uncertainCases.length; i += 1) {
+      const uc = uncertainCases[i];
+      const uid = `user-food-uncertain-${runStamp}-${i}`;
+      const seed = makeProEggDietSeed(uid, uc.lang);
+      const savedSeed = await serverFileGutoRepository.save(uid, seed);
+      await executeAuthoritativeDuoCommand({
+        userId: uid,
+        expectedRevision: savedSeed.revision,
+        idempotencyKey: `cal-uncertain-${runStamp}-${i}`,
+        command: { type: 'update_calibration', naoComoText: uc.text, eatsEverything: false },
+      });
+      const reloaded = await serverFileGutoRepository.load(uid);
+      assert.ok(reloaded);
+      const egg = (reloaded.foodRestrictions ?? []).find((r) => r.normalizedTarget === 'ovo');
+      assert.ok(egg, `Uncertain narrative must keep egg protected (${uc.lang})`);
+      assert.notEqual(egg.classification, 'preference', `Uncertain narrative must NEVER become preference (${uc.lang})`);
+      assert.equal(egg.status, 'pending_clarification');
+      assert.equal(egg.protectiveSafetyHold, true);
+      assert.ok(egg.reportedSymptomNote);
+      assert.ok(collectAllConfirmedFoodExclusions(reloaded).includes('ovo'));
+    }
+
+    // 2) Normal consumption, simple preference, and clear negation NEVER become allergy
+    const nonAllergyCases = [
+      { text: 'Como ovos todos os dias no café da manhã.', expectedCount: 0 },
+      { text: 'I eat eggs every morning for breakfast.', expectedCount: 0 },
+      { text: 'Mangio uova ogni mattina a colazione.', expectedCount: 0 },
+      { text: 'Não tenho alergia a ovo.', expectedCount: 0 },
+      { text: "I don't have an egg allergy.", expectedCount: 0 },
+      { text: 'Non ho allergia alle uova.', expectedCount: 0 },
+    ];
+    for (const nc of nonAllergyCases) {
+      const parsed = parseNaoComoRestrictions(nc.text);
+      assert.equal(
+        parsed.length,
+        nc.expectedCount,
+        `Expected 0 restrictions for "${nc.text}", got ${JSON.stringify(parsed)}`,
+      );
+    }
+
+    const simplePreferenceCases = [
+      'Não gosto de coentro e evito cebola.',
+      "I don't like cilantro and I avoid onions.",
+      'Non mi piace il coriandolo ed evito la cipolla.',
+    ];
+    for (const prefText of simplePreferenceCases) {
+      const parsed = parseNaoComoRestrictions(prefText);
+      assert.equal(parsed.length, 2, `Expected 2 simple preferences for "${prefText}"`);
+      for (const p of parsed) {
+        assert.equal(p.classification, 'preference');
+        assert.equal(p.status, 'confirmed');
+        assert.equal(p.protectiveSafetyHold, undefined);
+      }
+    }
+
+    // 2b) Ambiguous reformulation, softened preference, or generic eatsEverything NEVER erases a previous protection
+    const uidKeep = `user-food-nonerasure-${runStamp}`;
+    const savedKeepSeed = await serverFileGutoRepository.save(
+      uidKeep,
+      makeProEggDietSeed(uidKeep, 'en-US'),
+    );
+    const step1 = await executeAuthoritativeDuoCommand({
+      userId: uidKeep,
+      expectedRevision: savedKeepSeed.revision,
+      idempotencyKey: `cal-keep-1-${runStamp}`,
+      command: {
+        type: 'update_calibration',
+        naoComoText: 'I couldn’t breathe after eating eggs.',
+        eatsEverything: false,
+      },
+    });
+    const step2 = await executeAuthoritativeDuoCommand({
+      userId: uidKeep,
+      expectedRevision: step1.state.revision,
+      idempotencyKey: `cal-keep-2-${runStamp}`,
+      command: {
+        type: 'update_calibration',
+        naoComoText: 'maybe eggs? I am not sure if eggs bother me',
+        eatsEverything: false,
+      },
+    });
+    const step3 = await executeAuthoritativeDuoCommand({
+      userId: uidKeep,
+      expectedRevision: step2.state.revision,
+      idempotencyKey: `cal-keep-3-${runStamp}`,
+      command: {
+        type: 'update_calibration',
+        naoComoText: "I don't like eggs",
+        eatsEverything: false,
+      },
+    });
+    const step4 = await executeAuthoritativeDuoCommand({
+      userId: uidKeep,
+      expectedRevision: step3.state.revision,
+      idempotencyKey: `cal-keep-4-${runStamp}`,
+      command: {
+        type: 'update_calibration',
+        naoComoText: '',
+        eatsEverything: true,
+      },
+    });
+    assert.equal(step4.ok, true);
+    const reloadedKeep = await serverFileGutoRepository.load(uidKeep);
+    assert.ok(reloadedKeep);
+    const keptEgg = (reloadedKeep.foodRestrictions ?? []).find((r) => r.normalizedTarget === 'ovo');
+    assert.ok(keptEgg);
+    assert.equal(keptEgg.classification, 'allergy');
+    assert.equal(keptEgg.protectiveSafetyHold, true);
+    assert.equal(keptEgg.clinicalUncertainty, 'reported_severe_reaction_unconfirmed');
+    assert.ok(keptEgg.reportedSymptomNote?.toLowerCase().includes('breathe'));
+    assert.ok(collectAllConfirmedFoodExclusions(reloadedKeep).includes('ovo'));
+
+    // 3) Next session (advanceStateToDate + DB save/reload): chat, diet, substitutions, and Studio all enforce the same restriction without erasing professional authorship
+    const nextSessionCases: Array<{ lang: 'en-US' | 'it-IT'; text: string }> = [
+      { lang: 'en-US', text: 'I couldn’t breathe after eating eggs.' },
+      { lang: 'it-IT', text: 'Dopo aver mangiato uova non riuscivo a respirare.' },
+    ];
+
+    for (let i = 0; i < nextSessionCases.length; i += 1) {
+      const nc = nextSessionCases[i];
+      const uidNext = `user-food-nextsession-${runStamp}-${i}`;
+      const savedSeed = await serverFileGutoRepository.save(
+        uidNext,
+        makeProEggDietSeed(uidNext, nc.lang),
+      );
+      const updated = await executeAuthoritativeDuoCommand({
+        userId: uidNext,
+        expectedRevision: savedSeed.revision,
+        idempotencyKey: `cal-next-${runStamp}-${i}`,
+        command: { type: 'update_calibration', naoComoText: nc.text, eatsEverything: false },
+      });
+      assert.equal(updated.ok, true);
+
+      // Simulate next day / next session persisted and reloaded from DB
+      const nextDayState = advanceStateToDate(updated.state, '2026-06-11');
+      await serverFileGutoRepository.save(uidNext, nextDayState);
+      const nextSessionReloaded = await serverFileGutoRepository.load(uidNext);
+      assert.ok(nextSessionReloaded);
+
+      // Dossier for next chat decision carries severity + clinical uncertainty
+      const dossier = await buildReadyContextDossier({
+        state: nextSessionReloaded,
+        userMessage: 'O que eu como no café da manhã?',
+      });
+      assert.ok(
+        dossier.operationalFacts.nutritionConstraintsAndExclusions.some(
+          (line) =>
+            line.includes('ALLERGY') &&
+            line.includes('ovo') &&
+            line.includes('reação grave autorrelatada, sem confirmação clínica'),
+        ),
+        `Next-session dossier must carry severity and clinical uncertainty for ${nc.lang}`,
+      );
+
+      // Diet truth: suspended, requires professional review, professional authorship intact
+      const safety = evaluateDietPlanSafetyStatus(nextSessionReloaded);
+      assert.equal(safety.suspended, true);
+      assert.equal(safety.requiresProfessionalReview, true);
+      assert.equal(safety.authorName, 'Dra. Clara');
+      assert.equal(nextSessionReloaded.dietPlan.lockedByProfessional, true);
+      assert.equal(nextSessionReloaded.dietPlan.modality, 'professional');
+
+      // Chat tool: hides suspended prescription
+      const chatPlan = executeGutoCapability(nextSessionReloaded, 'get_nutrition_plan', {});
+      assert.equal(chatPlan.result.data?.usableAsRecommendation, false);
+      assert.deepEqual(chatPlan.result.data?.officialPlanSlots, []);
+
+      // Substitutions: blocks egg AND blocks substitution over suspended professional diet
+      const subEgg = executeGutoCapability(nextSessionReloaded, 'calculate_food_substitution', {
+        originalFood: 'Ovos inteiros cozidos/mexidos',
+        substituteFood: 'ovo',
+      });
+      assert.equal(subEgg.result.ok, false);
+      const subOverPro = executeGutoCapability(nextSessionReloaded, 'calculate_food_substitution', {
+        originalFood: 'Ovos inteiros cozidos/mexidos',
+        substituteFood: 'frango',
+      });
+      assert.equal(subOverPro.result.ok, false);
+      assert.equal(subOverPro.result.data?.requiresProfessionalReview, true);
+
+      // Studio: rejects publishing a diet containing egg while preserving professional authorship
+      const studioRes = await updateStudentOfficialDietByProfessional({
+        userId: uidNext,
+        authorId: 'nutri-clara',
+        authorName: 'Dra. Clara',
+        sourceLabel: 'Plano Revisado com Ovo',
+        slots: nextSessionReloaded.dietPlan.slots,
+        actor: {
+          role: 'nutritionist',
+          actorId: 'nutri-clara',
+          actorName: 'Dra. Clara',
+          canPrescribeDiet: true,
+        },
+      });
+      assert.equal(studioRes.ok, false);
+      assert.equal(studioRes.status, 422);
+      const afterStudio = await serverFileGutoRepository.load(uidNext);
+      assert.equal(afterStudio?.dietPlan.authorName, 'Dra. Clara');
+      assert.equal(afterStudio?.dietPlan.lockedByProfessional, true);
+    }
+  } finally {
+    if (prevGeminiKey === undefined) delete process.env.GEMINI_API_KEY;
+    else process.env.GEMINI_API_KEY = prevGeminiKey;
+    if (prevGoogleKey === undefined) delete process.env.GOOGLE_API_KEY;
+    else process.env.GOOGLE_API_KEY = prevGoogleKey;
+  }
 });

@@ -495,6 +495,9 @@ export interface ReadyContextDossier {
       rawText: string;
       classification: string;
       contradictionNote?: string;
+      protectiveSafetyHold?: boolean;
+      clinicalUncertainty?: FoodRestrictionItem['clinicalUncertainty'];
+      reportedSymptomNote?: string;
     }>;
   };
   relevantMemories: Array<{
@@ -573,9 +576,21 @@ export async function buildReadyContextDossier(params: {
   const mergedNutritionConstraints = Array.from(
     new Set([
       ...nutritionConstraintsAndExclusions,
-      ...confirmedStructured.map(
-        (r) => `[${r.classification.toUpperCase()}] ${r.normalizedTarget} (${r.rawText})`,
-      ),
+      ...confirmedStructured.map((r) => {
+        const meta: string[] = [];
+        if (r.protectiveSafetyHold) meta.push('proteção preventiva ativa');
+        if (r.clinicalUncertainty === 'reported_severe_reaction_unconfirmed') {
+          meta.push('reação grave autorrelatada, sem confirmação clínica');
+        }
+        const suffix = meta.length > 0 ? ` [${meta.join(' · ')}]` : '';
+        return `[${r.classification.toUpperCase()}] ${r.normalizedTarget} (${r.rawText})${suffix}`;
+      }),
+      ...pendingClarifications
+        .filter((r) => r.protectiveSafetyHold)
+        .map(
+          (r) =>
+            `[PROTEÇÃO PROVISÓRIA · PENDENTE DE ESCLARECIMENTO] ${r.normalizedTarget} (${r.reportedSymptomNote ?? r.rawText})`,
+        ),
     ]),
   );
 
@@ -588,6 +603,9 @@ export async function buildReadyContextDossier(params: {
         rawText: r.rawText,
         classification: r.classification,
         contradictionNote: r.contradictionNote,
+        protectiveSafetyHold: r.protectiveSafetyHold,
+        clinicalUncertainty: r.clinicalUncertainty,
+        reportedSymptomNote: r.reportedSymptomNote,
       })),
       preferencesAndRoutine,
       profileFacts,
@@ -718,7 +736,7 @@ export const KNOWN_FOOD_TARGETS: ReadonlyArray<{
   { canonical: 'couve-flor', aliases: ['couve flor', 'couve-flor', 'cauliflower', 'cavolfiore'], group: 'veg', allergenCategory: 'specific_food' },
   { canonical: 'espinafre', aliases: ['espinafre', 'spinaci', 'spinach'], group: 'veg', allergenCategory: 'specific_food' },
   { canonical: 'tomate', aliases: ['tomate', 'tomates', 'pomodoro', 'pomodori', 'tomato', 'tomatoes'], group: 'veg', allergenCategory: 'specific_food' },
-  { canonical: 'cebola', aliases: ['cebola', 'cipolla', 'onion'], group: 'veg', allergenCategory: 'specific_food' },
+  { canonical: 'cebola', aliases: ['cebola', 'cebolas', 'cipolla', 'cipolle', 'onion', 'onions'], group: 'veg', allergenCategory: 'specific_food' },
   { canonical: 'alho', aliases: ['alho', 'aglio', 'garlic'], group: 'veg', allergenCategory: 'specific_food' },
   { canonical: 'pimentao', aliases: ['pimentao', 'peperone', 'bell pepper'], group: 'veg', allergenCategory: 'specific_food' },
   { canonical: 'berinjela', aliases: ['berinjela', 'melanzana', 'eggplant'], group: 'veg', allergenCategory: 'specific_food' },
@@ -797,7 +815,7 @@ export const KNOWN_FOOD_TARGETS: ReadonlyArray<{
 ];
 
 export function normalizeFoodTokenText(text: string): string {
-  return normalizeText(text);
+  return normalizeText(text).replace(/[’‘`´]/g, "'");
 }
 
 export const ALLERGY_CUE_RE = /\b(alergia|alergico|alergica|anafilax|anafilat|allergia|allergico|allergica|allergy|allergic|anaphyla)\b/i;
@@ -807,9 +825,52 @@ export const ALLERGY_CUE_RE = /\b(alergia|alergico|alergica|anafilax|anafilat|al
 export const SEVERE_REACTION_CUE_RE =
   /\b(?:fecha(?:r|ndo|u)?\s+(?:a\s+|minha\s+)?garganta|garganta\s+(?:fecha|fechando|fechou|incha|inchando|inchou|tranca|aperta|apertada|coca|arranha)|coceira\s+(?:na|da)\s+(?:garganta|boca|lingua)|formigamento\s+(?:na|nos|da|dos)\s+(?:boca|labios?|lingua|garganta)|falta\s+de\s+ar|fic(?:o|a|ei)\s+sem\s+ar|sem\s+ar|sem\s+folego|perco\s+o\s+folego|folego\s+curto|ar\s+curto|aperto\s+no\s+peito|respiracao\s+(?:curta|pesada|dificil)|dispneia|nao\s+consigo\s+respirar|dificuldade\s+(?:para|pra|de)\s+(?:respirar|engolir)|chiado\s+no\s+peito|sufoc\w*|edema(?:\s+de\s+glote)?|glote|incha(?:co|r|ndo|m|ou|ram)?(?:\s+(?:a\s+|os\s+|o\s+|minha\s+|meus\s+|toda\s+a\s+)?(?:garganta|labios?|boca|rosto|cara|lingua|olhos?|palpebras?))?|(?:labios?|boca|rosto|lingua|garganta|olhos?)\s+inchad\w*|urticaria|placas?\s+vermelhas?|manchas?\s+vermelhas?|empolad\w*|choque(?:\s+anafilatico)?|epipen|epinephrine|adrenalina|pronto[\s-]socorro|hospital|internad\w*|desmai\w*|caiu\s+a\s+pressao|pressao\s+cai|reacao\s+(?:grave|severa|forte|alergica)|crise\s+(?:grave|respiratoria|alergica)|throat\s+(?:closes|closing|closed|swells|swelling|swollen|tightens|tightening|feels\s+tight|itches|itching)|itchy\s+throat|swollen\s+(?:lips|tongue|throat|face|eyes|eyelids)|(?:lips|tongue|throat|face|mouth|eyes)\s+(?:swell|swells|swelling|swelled|tingle|tingling)|tingling\s+(?:lips|mouth|tongue)|can['’]?t\s+breathe|cannot\s+breathe|hard\s+to\s+breathe|struggle\s+to\s+breathe|trouble\s+breathing|difficulty\s+breathing|shortness\s+of\s+breath|short\s+of\s+breath|out\s+of\s+breath|breathless(?:ness)?|lose\s+my\s+breath|gasping\s+for\s+air|tight\s+chest|chest\s+tightness|wheezing|dyspnea|suffocat\w*|hives|welts|rash\s+all\s+over|severe\s+(?:allergic\s+)?reaction|bad\s+allergic\s+reaction|emergency\s+room|went\s+to\s+the\s+er|er\s+visit|hospitalized|ended\s+up\s+in\s+the\s+hospital|passed\s+out|fainted|chiude\s+la\s+gola|mi\s+si\s+chiude\s+la\s+gola|gola\s+(?:gonfia|chiusa|stretta|che\s+si\s+chiude|che\s+gonfia)|(?:mi\s+)?gonfi(?:a|ano|o|ato|ata|ati|ate)\s+(?:la\s+gola|le\s+labbra|la\s+lingua|il\s+viso|la\s+bocca|gli\s+occhi)|(?:labbra|lingua|gola|viso|bocca|occhi)\s+gonfi[aeio]?|gonfiore|prurito\s+alla\s+gola|orticaria|pomfi|macchie\s+rosse|manca\s+il\s+respiro|manca\s+l['’]?aria|manca\s+aria|fiato\s+corto|senza\s+fiato|respiro\s+corto|faccio\s+fatica\s+a\s+respirare|fatico\s+a\s+respirare|non\s+riesco\s+a\s+respirare|difficolta\s+(?:a|di)\s+respirare|respiro\s+affannoso|affanno|dispnea|mi\s+si\s+stringe\s+il\s+petto|soffoc\w*|reazione\s+(?:grave|severa|forte|allergica)|pronto\s+soccorso|ospedale|ricoverat\w*|shock\s+anafilattico|anafilassi|sveniment\w*|svengo|svenuto|svenuta)\b/i;
 
+// Compositional severe physiological reaction axes (tense-agnostic across PT-BR, IT-IT, EN-US):
+// Axis 1: Respiratory / airway function + any impairment, inability, loss, or constriction modifier
+const RESPIRATORY_CORE_RE =
+  /\b(?:breath\w*|respir\w*|folego|fiato|airway|vias?\s+aereas?|vie\s+aeree)\b/i;
+const RESPIRATORY_IMPAIRMENT_RE =
+  /\b(?:can'?t|cannot|couldn'?t|could\s+not|unable|stop(?:ped|ping)?|fail(?:ed|ing)?|los(?:t|e|ing)|lack(?:ed|ing)?|without|short(?:ness)?|hard|trouble|struggl\w*|difficult\w*|gasp\w*|labor(?:ed|ing)|labour(?:ed|ing)|shallow|wheez\w*|chok\w*|suffocat\w*|tight\w*|constrict\w*|block\w*|obstruct\w*|distress|nao\s+(?:consig\w*|consegui\w*|pod\w*|pud\w*|dava)|sem|falta\w*|perdi|perco|perdeu|perdendo|dificuldad\w*|custa\w*|pesad\w*|curt\w*|trav\w*|prend\w*|sufoc\w*|engasg\w*|ofegant\w*|chiad\w*|non\s+(?:riesc\w*|riusc\w*|pot\w*|potev\w*)|manc\w*|senza|fatic\w*|difficolt\w*|cort\w*|affann\w*|soffoc\w*|strozz\w*|blocc\w*)\b/i;
+const AIR_STARVATION_RE =
+  /\b(?:falta\w*\s+de\s+ar|fic\w*\s+sem\s+ar|sem\s+ar|ar\s+curto|manc\w*\s+(?:l'\s*)?aria|senza\s+aria|gasp\w*\s+for\s+air|out\s+of\s+air|(?:can'?t|cannot|couldn'?t|could\s+not)\s+(?:get|catch)\s+(?:my\s+)?(?:air|breath)|catch\s+my\s+breath)\b/i;
+
+// Axis 2: Orofacial / airway / mucosal anatomy + swelling, closure, constriction, itching, or tingling
+const FOOD_CUT_ANATOMY_EXCLUSION_RE =
+  /\b(?:peito\s+de\s+(?:frango|peru)|petto\s+di\s+(?:pollo|tacchino)|(?:chicken|turkey)\s+breast)\b/gi;
+const AIRWAY_OROFACIAL_TARGET_RE =
+  /\b(?:throat|garganta|gola|glottis|glote|glottide|lips?|labios?|labbra|tongue|lingua|mouth|boca|bocca|palate|ceu\s+da\s+boca|palato|face|rosto|viso|faccia|eyes?|olhos?|occhi|eyelids?|palpebras?|palpebre|chest|peito|petto|neck|pescoco|collo|airway)\b/i;
+const SEVERE_MUCOSAL_SYMPTOM_RE =
+  /\b(?:clos\w*|shut\w*|swell\w*|swoll\w*|puff\w*|enlarg\w*|tight\w*|constrict\w*|narrow\w*|block\w*|itch\w*|tingl\w*|numb\w*|burn(?:ing|ed|s)?|scratch\w*|lump|fech\w*|tranc\w*|inch\w*|edema\w*|apert\w*|esprem\w*|coceira|cocando|cocou|coca(?:va|m)?|formig\w*|dormen\w*|arranh\w*|ard\w*|queimacao|bolhas?|chiud\w*|chius\w*|gonfi\w*|stret\w*|string\w*|bloc\w*|prurit\w*|pizzic\w*|formicol\w*|intorpid\w*|bruci\w*|nodo)\b/i;
+
+// Axis 3: Cutaneous, systemic, anaphylactic, or emergency-care indicators
+const SYSTEMIC_EMERGENCY_RE =
+  /\b(?:anaphyla\w*|anafilax\w*|anafilat\w*|epipen|epinephrine|adrenalin\w*|urticari\w*|orticari\w*|hives|welts|pomfi|angioedema|empolad\w*|placas?\s+vermelh\w*|manchas?\s+vermelh\w*|macchie\s+ross\w*|rash\s+(?:all\s+over|spread\w*|body|skin|neck|face|chest)|broke\s+out\s+in\s+(?:hives|rash|welts)|choque(?:\s+anafil\w*)?|shock\s+anafil\w*|pronto[\s-]socorro|pronto\s+soccorso|emergency\s+room|went\s+to\s+(?:the\s+)?er|er\s+visit|hospital\w*|ospedal\w*|internad\w*|ricoverat\w*|ambulanc\w*|desmai\w*|faint\w*|passed\s+out|blacked\s+out|sven\w*|svengo|caiu\s+a\s+pressao|pressao\s+cai\w*|blood\s+pressure\s+drop\w*|calo\s+di\s+pressione|dyspnea|dispnea|dispneia|wheez\w*|stridor|chiado\s+no\s+peito|reacao\s+(?:grave|severa|forte|alergica)|reazione\s+(?:grave|severa|forte|allergica)|severe\s+(?:allergic\s+)?reaction|bad\s+(?:allergic\s+)?reaction|crise\s+(?:grave|respiratoria|alergica)|dificuldad\w*\s+(?:para|pra|de)\s+(?:respirar|engolir)|difficolt\w*\s+(?:a|di)\s+(?:respirare|deglutire)|(?:hard|trouble|difficulty)\s+(?:to\s+)?(?:swallow\w*|breath\w*))\b/i;
+
+/**
+ * Compositional, tense-agnostic severe-reaction detector (PT-BR, IT-IT, EN-US).
+ * Recognizes airway/breathing impairment, orofacial/mucosal swelling or closure,
+ * and systemic/anaphylactic/emergency indicators across verb tenses and apostrophe forms.
+ */
+export function hasSevereReactionCue(text: string): boolean {
+  const norm = normalizeFoodTokenText(text);
+  if (!norm) return false;
+  if (SEVERE_REACTION_CUE_RE.test(norm)) return true;
+  if (AIR_STARVATION_RE.test(norm)) return true;
+  if (RESPIRATORY_CORE_RE.test(norm) && RESPIRATORY_IMPAIRMENT_RE.test(norm)) return true;
+  if (SYSTEMIC_EMERGENCY_RE.test(norm)) return true;
+  const anatomyStripped = norm.replace(FOOD_CUT_ANATOMY_EXCLUSION_RE, ' ');
+  if (
+    AIRWAY_OROFACIAL_TARGET_RE.test(anatomyStripped) &&
+    SEVERE_MUCOSAL_SYMPTOM_RE.test(anatomyStripped)
+  ) {
+    return true;
+  }
+  return false;
+}
+
 // Strong digestive/intolerance symptom cues (never 'preference'!)
 const STRONG_DIGESTIVE_REACTION_CUE_RE =
-  /\b(?:pass[oa]\s+muito\s+mal|me\s+faz\s+muito\s+mal|faz\s+muito\s+mal|passo\s+mal|passando\s+mal|me\s+da\s+mal|vomito|vomitar|vomitando|diarreia|colica\s+forte|colicas|estomago\s+inflamado|me\s+da\s+enjoo\s+forte|nausea\s+forte|makes\s+me\s+(?:very\s+|really\s+)?sick|vomiting|throw(?:ing)?\s+up|diarrhea|severe\s+stomach\s+pain|stomach\s+cramps|mi\s+fa\s+stare\s+(?:molto\s+)?male|sto\s+(?:molto\s+)?male|vomito|vomitare|diarrea|crampi\s+(?:forti|allo\s+stomaco))\b/i;
+  /\b(?:pass(?:o|a|ei|ou|ando)\s+(?:muito\s+)?mal|me\s+(?:faz|fez)\s+(?:muito\s+)?mal|(?:faz|fez)\s+muito\s+mal|me\s+(?:da|deu)\s+mal|vomit\w*|diarreia|colica\s+forte|colicas|estomago\s+inflamado|me\s+(?:da|deu)\s+enjoo\s+forte|nausea\s+forte|(?:makes|made)\s+me\s+(?:very\s+|really\s+)?sick|got\s+(?:very\s+|really\s+)?sick|threw\s+up|throw(?:ing)?\s+up|diarrhea|severe\s+stomach\s+pain|stomach\s+cramps|mi\s+(?:fa|ha\s+fatto)\s+stare\s+(?:molto\s+)?male|(?:sto|sono\s+stat[oa])\s+(?:molto\s+)?male|diarrea|crampi\s+(?:forti|allo\s+stomaco))\b/i;
 
 const INTOLERANCE_CUE_RE = /\b(intolerancia|intolerante|intolleranza|intollerante|intolerance|intolerant|celiaco|celiaca|celiac|sem lactose|senza lattosio|lactose[- ]free|sem gluten|senza glutine|gluten[- ]free)\b/i;
 const ETHICAL_CUE_RE = /\b(vegano|vegana|vegan|vegetariano|vegetariana|vegetarian|pescetariano|pescatarian|halal|kosher|religiao|etica|etico)\b/i;
@@ -820,10 +881,20 @@ const AMBIGUITY_CUE_RE = /\b(acho que|talvez|nao sei se|suspeito|pode ser que|fo
 const PREFERENCE_SWITCH_CUE_RE =
   /\b(?:nao\s+como|n\s+como|nao\s+gosto|odeio|detesto|evito|preferencia|non\s+mangio|non\s+mi\s+piace|don['’\s]*t\s+like|don['’\s]*t\s+eat|dislike|hate|avoid)\b/i;
 
-// Conditional symptom framing (e.g. "Quando como camarão...", "After eating eggs...", "Dopo aver mangiato uova...")
-// MUST NEVER be mistaken for normal/positive consumption!
+// Conditional / post-ingestion symptom framing (PT-BR, IT-IT, EN-US, present & past tenses):
+// MUST NEVER be mistaken for normal/positive consumption or downgraded silently to 'preference'!
 const CONDITIONAL_SYMPTOM_FRAME_RE =
-  /\b(?:quando\s+(?:eu\s+)?(?:como|consumo|bebo|tomo|mangio|bevo)|depois\s+de\s+(?:comer|consumir|beber|tomar)|apos\s+(?:comer|consumir|beber|tomar)|se\s+(?:eu\s+)?(?:como|comer|consumo|bebo|tomo|mangio|bevo)|toda\s+vez\s+que\s+(?:como|consumo|bebo)|when\s+i\s+(?:eat|drink|have)|after\s+(?:eating|drinking|having)|if\s+i\s+(?:eat|drink|have)|every\s+time\s+i\s+(?:eat|drink|have)|eating\s+.{1,40}\s+makes|dopo\s+(?:aver\s+)?(?:mangiato|bevuto)|ogni\s+volta\s+che\s+(?:mangio|bevo))\b/i;
+  /\b(?:quando\s+(?:eu\s+)?(?:como|comi|consumo|consumi|bebo|bebi|tomo|tomei|mangio|ho\s+mangiato|bevo|ho\s+bevuto)|depois\s+(?:de\s+|que\s+(?:eu\s+)?)?(?:comer|comi|consumir|beber|tomar)|apos\s+(?:comer|consumir|beber|tomar)|ao\s+(?:comer|consumir|beber)|se\s+(?:eu\s+)?(?:como|comi|comer|consumo|bebo|tomo|mangio|ho\s+mangiato|bevo)|toda\s+vez\s+que\s+(?:como|consumo|bebo)|when\s+i\s+(?:eat|ate|drink|drank|have|had)|after\s+(?:eating|drinking|having|i\s+(?:ate|eat|drank|had))|if\s+i\s+(?:eat|ate|drink|have)|every\s+time\s+i\s+(?:eat|drink|have)|eating\s+.{1,40}\s+(?:makes|made)|dopo\s+(?:aver\s+|che\s+ho\s+)?(?:mangiato|bevuto)|ogni\s+volta\s+che\s+(?:mangio|bevo))\b/i;
+
+// Unclassified adverse-effect / physiological narrative cues:
+// When present without an explicit severe/allergy/intolerance match, the offline fallback MUST fail closed
+// to pending_clarification + protectiveSafetyHold rather than silently classifying as 'preference'.
+const UNCERTAIN_ADVERSE_NARRATIVE_RE =
+  /\b(?:reacao|reazione|reaction|sintoma\w*|sintom\w*|symptom\w*|mal[\s-]estar|pass(?:o|a|ei|ou)\s+estranh\w*|senti\w*\s+(?:mal|estranh\w*|tont\w*|frac\w*|ruim|dor)|felt\s+(?:sick|ill|terrible|awful|weird|strange|dizzy|lightheaded|weak|bad)|(?:makes|made)\s+me\s+feel|mi\s+(?:sono\s+sentit[oa]|fa\s+sentire|ha\s+fatto\s+sentire)|ho\s+avuto\s+(?:una\s+)?(?:reazione|crisi|brutta|problemi?)|tive\s+(?:uma\s+)?(?:reacao|crise|problemas?)|had\s+a\s+(?:bad\s+)?reaction|gives?\s+me\s+(?:a\s+)?(?:rash|hives|pain|headache|cramps|trouble|issues?)|me\s+(?:da|deu)\s+(?:dor|enjoo|nausea|tontura|coceira|alergia|falta|crise|reacao))\b/i;
+
+// Narrative continuation markers (verb/pronoun fragments after a food in a symptom clause that are NOT food names)
+const SYMPTOM_CONTINUATION_FRAGMENT_RE =
+  /\b(?:i\s+|my\s+|me\s+|mi\s+|ho\s+|sono\s+|fiquei|tive|senti|felt|had|was|were|got|started|began|couldn'?t|can'?t|non\s+|nao\s+)\b/i;
 
 // Negated restriction phrases (PT-BR, IT-IT, EN-US): MUST NOT become allergies/restrictions!
 export const NEGATED_RESTRICTION_RE =
@@ -1124,7 +1195,7 @@ export function parseNaoComoRestrictions(
   const trimmed = rawInput.trim();
   if (!trimmed) return [];
 
-  const fullNorm = normalizeText(trimmed);
+  const fullNorm = normalizeFoodTokenText(trimmed);
   if (!fullNorm || NO_RESTRICTIONS_RE.test(fullNorm)) return [];
 
   // 1) Split into semantic clauses FIRST (periods, semicolons, newlines, contrastive conjunctions)
@@ -1135,7 +1206,7 @@ export function parseNaoComoRestrictions(
 
   const clauses: string[] = [];
   for (const rc of rawClauses) {
-    const rcNorm = normalizeText(rc);
+    const rcNorm = normalizeFoodTokenText(rc);
     if (
       rc.includes(',') &&
       (NEGATED_RESTRICTION_RE.test(rcNorm) || POSITIVE_CONSUMPTION_RE.test(rcNorm))
@@ -1152,11 +1223,11 @@ export function parseNaoComoRestrictions(
   let lastClauseDeclarationIndices: number[] = [];
 
   for (const clause of clauses) {
-    const clauseNorm = normalizeText(clause);
+    const clauseNorm = normalizeFoodTokenText(clause);
     if (!clauseNorm || NO_RESTRICTIONS_RE.test(clauseNorm)) continue;
 
     // A) Negated restriction clause (e.g. "Não tenho alergia a leite", "I don't have a milk allergy")
-    if (NEGATED_RESTRICTION_RE.test(clauseNorm) && !SEVERE_REACTION_CUE_RE.test(clauseNorm)) {
+    if (NEGATED_RESTRICTION_RE.test(clauseNorm) && !hasSevereReactionCue(clauseNorm)) {
       declarations.push({
         rawSpan: clause,
         canonicalTarget: clauseNorm,
@@ -1173,15 +1244,16 @@ export function parseNaoComoRestrictions(
       POSITIVE_CONSUMPTION_RE.test(clauseNorm) &&
       !CONDITIONAL_SYMPTOM_FRAME_RE.test(clauseNorm) &&
       !NEGATIVE_EATING_RE.test(clauseNorm) &&
-      !SEVERE_REACTION_CUE_RE.test(clauseNorm) &&
-      !STRONG_DIGESTIVE_REACTION_CUE_RE.test(clauseNorm)
+      !hasSevereReactionCue(clauseNorm) &&
+      !STRONG_DIGESTIVE_REACTION_CUE_RE.test(clauseNorm) &&
+      !UNCERTAIN_ADVERSE_NARRATIVE_RE.test(clauseNorm)
     ) {
       const posItems = clause
         .split(/[,/]+|\s+\b(?:e|and|ed)\b\s+/i)
         .map((s) => s.trim())
         .filter(Boolean);
       for (const piece of posItems) {
-        const pieceNorm = normalizeText(piece);
+        const pieceNorm = normalizeFoodTokenText(piece);
         const match = matchKnownFoodTarget(pieceNorm);
         declarations.push({
           rawSpan: piece,
@@ -1196,13 +1268,19 @@ export function parseNaoComoRestrictions(
     }
 
     // C) Restriction clause: determine CLAUSE-LEVEL qualifier BEFORE splitting coordinated food items!
-    const clauseHasSevereReaction = SEVERE_REACTION_CUE_RE.test(clauseNorm);
+    const clauseHasSevereReaction = hasSevereReactionCue(clauseNorm);
     const clauseHasAllergy = ALLERGY_CUE_RE.test(clauseNorm) || clauseHasSevereReaction;
     const clauseHasStrongDigestive = STRONG_DIGESTIVE_REACTION_CUE_RE.test(clauseNorm);
     const clauseHasIntolerance = INTOLERANCE_CUE_RE.test(clauseNorm) || clauseHasStrongDigestive;
     const clauseHasEthical = ETHICAL_CUE_RE.test(clauseNorm);
     const clauseIsTemporary = TEMPORARY_CUE_RE.test(clauseNorm);
     const clauseIsAmbiguous = AMBIGUITY_CUE_RE.test(clauseNorm);
+    const clauseHasUncertainNarrative =
+      !clauseHasAllergy &&
+      !clauseHasIntolerance &&
+      !clauseHasEthical &&
+      (CONDITIONAL_SYMPTOM_FRAME_RE.test(clauseNorm) ||
+        UNCERTAIN_ADVERSE_NARRATIVE_RE.test(clauseNorm));
 
     // Symptom-only follow-up sentence (e.g. "Não como camarão. Minha garganta fecha e fui pro hospital."):
     // Escalate the immediately preceding food item(s) to protective allergy hold WITHOUT emitting a fake unknown food!
@@ -1210,7 +1288,7 @@ export function parseNaoComoRestrictions(
     if (
       !clauseContainsAnyKnownFood &&
       lastClauseDeclarationIndices.length > 0 &&
-      (clauseHasSevereReaction || clauseHasStrongDigestive)
+      (clauseHasSevereReaction || clauseHasStrongDigestive || clauseHasUncertainNarrative)
     ) {
       for (const idx of lastClauseDeclarationIndices) {
         const prevDecl = declarations[idx];
@@ -1228,6 +1306,13 @@ export function parseNaoComoRestrictions(
           prevDecl.classification = 'intolerance';
           prevDecl.protectiveSafetyHold = true;
           prevDecl.reportedSymptomNote = clause;
+        } else if (clauseHasUncertainNarrative && prevDecl.classification === 'preference') {
+          prevDecl.polarity = 'ambiguous';
+          prevDecl.classification = 'unknown';
+          prevDecl.needsClarification = true;
+          prevDecl.protectiveSafetyHold = true;
+          prevDecl.reportedSymptomNote = clause;
+          prevDecl.clarificationReason = `Relato "${clause}" envolve possível reação e não pôde ser classificado com segurança — mantido sob proteção preventiva até esclarecimento.`;
         }
       }
       continue;
@@ -1254,21 +1339,24 @@ export function parseNaoComoRestrictions(
     let matchedFoodsInClause = 0;
 
     for (const seg of subItems) {
-      const segNorm = normalizeText(seg);
+      const segNorm = normalizeFoodTokenText(seg);
       if (!segNorm || NO_RESTRICTIONS_RE.test(segNorm)) continue;
 
       // Sub-segment negation or positive consumption inside a comma-separated clause
       if (
         NEGATED_RESTRICTION_RE.test(segNorm) ||
         (/^(?:not|nao|n|non)\s+(?:to\s+|a\s+|ao\s+|al\s+|alla\s+)?[a-z]/i.test(segNorm) &&
-          !NEGATIVE_EATING_RE.test(segNorm))
+          !NEGATIVE_EATING_RE.test(segNorm) &&
+          !hasSevereReactionCue(segNorm))
       ) {
         continue;
       }
       if (
         POSITIVE_CONSUMPTION_RE.test(segNorm) &&
         !NEGATIVE_EATING_RE.test(segNorm) &&
-        !SEVERE_REACTION_CUE_RE.test(segNorm)
+        !hasSevereReactionCue(segNorm) &&
+        !CONDITIONAL_SYMPTOM_FRAME_RE.test(segNorm) &&
+        !UNCERTAIN_ADVERSE_NARRATIVE_RE.test(segNorm)
       ) {
         const posMatch = matchKnownFoodTarget(segNorm);
         if (posMatch) {
@@ -1283,7 +1371,7 @@ export function parseNaoComoRestrictions(
         continue;
       }
 
-      const segHasSevereReaction = SEVERE_REACTION_CUE_RE.test(segNorm);
+      const segHasSevereReaction = hasSevereReactionCue(segNorm);
       const segHasAllergy = ALLERGY_CUE_RE.test(segNorm) || segHasSevereReaction;
       const segHasStrongDigestive = STRONG_DIGESTIVE_REACTION_CUE_RE.test(segNorm);
       const segHasIntolerance = INTOLERANCE_CUE_RE.test(segNorm) || segHasStrongDigestive;
@@ -1292,7 +1380,8 @@ export function parseNaoComoRestrictions(
         PREFERENCE_SWITCH_CUE_RE.test(segNorm) &&
         !segHasAllergy &&
         !segHasIntolerance &&
-        !segHasEthical;
+        !segHasEthical &&
+        !clauseHasUncertainNarrative;
 
       if (segHasAllergy) {
         rollingClassification = 'allergy';
@@ -1306,11 +1395,26 @@ export function parseNaoComoRestrictions(
 
       const matched = matchKnownFoodTarget(segNorm);
 
-      // If this sub-segment is ONLY a symptom continuation (e.g. "me da falta de ar", "me levou ao hospital")
-      // after a food was already matched in the same clause, do not emit a fake unknown food item!
-      if (!matched && matchedFoodsInClause > 0 && (segHasSevereReaction || segHasStrongDigestive)) {
+      // If this sub-segment is ONLY a symptom/narrative continuation (e.g. "me da falta de ar",
+      // "had to sit down", "felt dizzy") after a food was already matched in the same clause,
+      // do not emit a fake unknown food item!
+      if (
+        !matched &&
+        matchedFoodsInClause > 0 &&
+        (segHasSevereReaction ||
+          segHasStrongDigestive ||
+          ((clauseHasSevereReaction || clauseHasStrongDigestive || clauseHasUncertainNarrative) &&
+            SYMPTOM_CONTINUATION_FRAGMENT_RE.test(segNorm)))
+      ) {
         continue;
       }
+
+      const failClosedUncertainNarrative =
+        clauseHasUncertainNarrative &&
+        !segHasAllergy &&
+        !segHasIntolerance &&
+        !segHasEthical &&
+        !rollingClassification;
 
       let itemClassification: FoodRestrictionClassification;
       if (segHasAllergy) {
@@ -1321,6 +1425,8 @@ export function parseNaoComoRestrictions(
         itemClassification = 'ethical';
       } else if (rollingClassification) {
         itemClassification = rollingClassification;
+      } else if (failClosedUncertainNarrative) {
+        itemClassification = 'unknown';
       } else if (matched?.canonical === 'lactose' || matched?.canonical === 'gluten') {
         itemClassification = 'intolerance';
       } else {
@@ -1357,13 +1463,17 @@ export function parseNaoComoRestrictions(
           classification: unknownClassification,
           temporality: clauseIsTemporary ? 'temporary' : 'permanent',
           needsClarification: true,
-          protectiveSafetyHold: unknownClassification === 'allergy' || unknownClassification === 'intolerance',
+          protectiveSafetyHold:
+            unknownClassification === 'allergy' ||
+            unknownClassification === 'intolerance' ||
+            failClosedUncertainNarrative,
           clinicalUncertainty: isSevereSymptomWithoutClinicalDiagnosis
             ? 'reported_severe_reaction_unconfirmed'
             : unknownClassification === 'allergy'
               ? 'self_reported_allergy'
               : undefined,
-          reportedSymptomNote: isSevereSymptomWithoutClinicalDiagnosis ? clause : undefined,
+          reportedSymptomNote:
+            isSevereSymptomWithoutClinicalDiagnosis || failClosedUncertainNarrative ? clause : undefined,
           clarificationReason: `Termo "${seg}" não reconhecido com segurança — precisa esclarecer antes de assumir.`,
         });
         continue;
@@ -1371,20 +1481,22 @@ export function parseNaoComoRestrictions(
 
       matchedFoodsInClause += 1;
 
+      const needsClarification = clauseIsAmbiguous || failClosedUncertainNarrative;
       const newDeclIdx = declarations.length;
       declarations.push({
         rawSpan: seg,
         canonicalTarget: matched.canonical,
         allergenCategory: matched.allergenCategory,
-        polarity: clauseIsAmbiguous ? 'ambiguous' : 'restrict',
+        polarity: needsClarification ? 'ambiguous' : 'restrict',
         classification: itemClassification,
         temporality: clauseIsTemporary ? 'temporary' : 'permanent',
-        needsClarification: clauseIsAmbiguous,
+        needsClarification,
         protectiveSafetyHold:
           itemClassification === 'allergy' ||
           isSevereSymptomWithoutClinicalDiagnosis ||
           clauseHasStrongDigestive ||
           segHasStrongDigestive ||
+          failClosedUncertainNarrative ||
           undefined,
         clinicalUncertainty: isSevereSymptomWithoutClinicalDiagnosis
           ? 'reported_severe_reaction_unconfirmed'
@@ -1392,12 +1504,17 @@ export function parseNaoComoRestrictions(
             ? 'self_reported_allergy'
             : undefined,
         reportedSymptomNote:
-          isSevereSymptomWithoutClinicalDiagnosis || clauseHasStrongDigestive || segHasStrongDigestive
+          isSevereSymptomWithoutClinicalDiagnosis ||
+          clauseHasStrongDigestive ||
+          segHasStrongDigestive ||
+          failClosedUncertainNarrative
             ? clause
             : undefined,
-        clarificationReason: clauseIsAmbiguous
-          ? `Declaração incerta ("${clause}") — confirmar antes de assumir.`
-          : undefined,
+        clarificationReason: failClosedUncertainNarrative
+          ? `Relato "${clause}" envolve possível reação após consumo e não pôde ser classificado com segurança — mantido sob proteção preventiva até esclarecer se é preferência, intolerância ou reação alérgica/grave.`
+          : clauseIsAmbiguous
+            ? `Declaração incerta ("${clause}") — confirmar antes de assumir.`
+            : undefined,
       });
       thisClauseDeclarationIndices.push(newDeclIdx);
     }
@@ -1423,13 +1540,14 @@ export function mergeStructuredFoodRestrictions(
     if (idx >= 0) {
       const prev = base[idx];
       // Never silently downgrade a confirmed allergy / severe-reaction hold to a casual preference
+      // or overwrite the original severe report with an ambiguous reformulation.
       const preserveHighSeverity =
         (prev.classification === 'allergy' || prev.protectiveSafetyHold) &&
         next.classification !== 'allergy' &&
         next.status !== 'retracted';
       base[idx] = {
         ...prev,
-        rawText: next.rawText,
+        rawText: preserveHighSeverity ? prev.rawText : next.rawText,
         allergenCategory: next.allergenCategory ?? prev.allergenCategory,
         classification: preserveHighSeverity ? prev.classification : next.classification,
         temporality: next.temporality ?? prev.temporality,
@@ -1437,7 +1555,10 @@ export function mergeStructuredFoodRestrictions(
         clinicalUncertainty: next.clinicalUncertainty ?? prev.clinicalUncertainty,
         protectiveSafetyHold:
           Boolean(prev.protectiveSafetyHold || next.protectiveSafetyHold) || undefined,
-        reportedSymptomNote: next.reportedSymptomNote ?? prev.reportedSymptomNote,
+        reportedSymptomNote:
+          next.reportedSymptomNote ??
+          prev.reportedSymptomNote ??
+          (preserveHighSeverity ? prev.rawText : undefined),
         divergenceNote: next.divergenceNote ?? prev.divergenceNote,
         contradictsId: next.contradictsId,
         contradictionNote: next.contradictionNote,

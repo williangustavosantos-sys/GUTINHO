@@ -3,11 +3,11 @@ import { getGeminiServerClient } from './gemini-server';
 import {
   ALLERGY_CUE_RE,
   buildFoodRestrictionsFromSemanticDeclarations,
+  hasSevereReactionCue,
   KNOWN_FOOD_TARGETS,
   matchKnownFoodTarget,
   normalizeFoodTokenText,
   parseNaoComoRestrictions,
-  SEVERE_REACTION_CUE_RE,
   type SemanticFoodDeclaration,
 } from './guto-memory';
 import type {
@@ -425,7 +425,7 @@ export function guardGeminiFoodDeclarations(
     // Fail-closed severe reaction upgrade even on LLM output, preserving clinical uncertainty
     // when the user reported a severe symptom without stating a confirmed clinical diagnosis.
     const spanNorm = normalizeGroundingPhrase(decl.rawSpan);
-    const hasSevereCue = SEVERE_REACTION_CUE_RE.test(spanNorm);
+    const hasSevereCue = hasSevereReactionCue(decl.rawSpan);
     const hasLiteralAllergy = ALLERGY_CUE_RE.test(spanNorm);
 
     let upgradedDecl: SemanticFoodDeclaration = decl;
