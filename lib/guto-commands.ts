@@ -1,0 +1,1187 @@
+import {
+  adaptWorkoutForMinutes,
+  appendDecisionAudit,
+  applyInitialCalibration,
+  cancelOrRescheduleCommitmentWithCascade,
+  commitProposal,
+  completeOfficialDailyMission,
+  finalizeWorkoutSession,
+  generateDeterministicId,
+  getActiveMemories,
+  rejectProposal,
+  sortCommitmentsChronologically,
+  swapWorkoutExercise,
+  updateCalibrationProfileAndReevaluate,
+} from './guto-engine';
+import { buildWorkoutSessionForDate } from './guto-plans';
+import { interpretFoodDeclarationsSemantically } from './guto-food-safety';
+import {
+  getProposalConfirmationLine,
+  getProposalRejectionLine,
+} from './guto-i18n';
+import {
+  getActiveOperationalFacts,
+  resolveFoodRestrictionClarification,
+} from './guto-memory';
+import {
+  RevisionConflictError,
+  serverFileGutoRepository,
+  type GutoRepository,
+} from './guto-storage';
+import type {
+  AppLanguage,
+  BodyCalibration,
+  Commitment,
+  DailyMissionOutcome,
+  DailyMissionType,
+  DuplaMessage,
+  FitnessObjective,
+  GoalSettings,
+  GutoState,
+  MealEntry,
+  MemoryEntry,
+  OnboardingStep,
+  WorkoutSession,
+} from './guto-types';
+
+export type DuoDomainCommand =
+  | { type: 'confirm_proposal'; proposalId: string }
+  | { type: 'reject_proposal'; proposalId: string }
+  | { type: 'update_workout_session'; workout: WorkoutSession }
+  | { type: 'adapt_workout_minutes'; minutes: number }
+  | {
+      type: 'swap_workout_exercise';
+      targetExerciseName: string;
+      replacementKbId: string;
+      suggestedWeightKg?: number;
+    }
+  | { type: 'reset_workout_adaptation' }
+  | { type: 'finalize_workout'; outcome?: DailyMissionOutcome }
+  | {
+      type: 'complete_official_mission';
+      missionType?: DailyMissionType;
+      outcome?: DailyMissionOutcome;
+      opportunistic?: boolean;
+      note?: string;
+    }
+  | { type: 'add_meal'; meal: MealEntry }
+  | { type: 'delete_meal'; mealId: string }
+  | { type: 'add_water'; amountMl: number }
+  | { type: 'add_commitment'; commitment: Commitment }
+  | { type: 'toggle_commitment'; commitmentId: string }
+  | {
+      type: 'cancel_or_delete_commitment';
+      commitmentId: string;
+      removeFromList?: boolean;
+      reason?: string;
+    }
+  | {
+      type: 'update_calibration';
+      age?: number;
+      weightKg?: number;
+      heightCm?: number;
+      limitations?: string;
+      naoComoText?: string;
+      eatsEverything?: boolean;
+    }
+  | {
+      type: 'resolve_food_restriction';
+      idOrRawText: string;
+      resolution: 'confirm' | 'remove';
+      canonicalName?: string;
+    }
+  | { type: 'add_memory'; memory: MemoryEntry }
+  | { type: 'toggle_pin_memory'; memoryId: string }
+  | { type: 'delete_memory'; memoryId: string }
+  | { type: 'toggle_xp_protection'; active: boolean; reason?: string }
+  | { type: 'update_settings'; settings: Partial<GoalSettings>; duoName?: string }
+  | {
+      type: 'update_onboarding';
+      step?: OnboardingStep;
+      language?: AppLanguage;
+      userName?: string;
+      consentAccepted?: boolean;
+      calibration?: BodyCalibration;
+      objective?: FitnessObjective;
+      replayActivation?: boolean;
+    };
+
+export interface RevisionReevaluationOptions<T> {
+  userId: string;
+  repository?: GutoRepository;
+  expectedRevision?: number;
+  /**
+   * When true and the caller's expectedRevision is already stale on the first read,
+   * throw RevisionConflictError instead of silently continuing.
+   */
+  rejectInitialStaleRevision?: boolean;
+  maxAttempts?: number;
+  execute: (
+    currentServerState: GutoState,
+    attempt: number,
+  ) => Promise<{
+    nextState: GutoState;
+    shouldPersist?: boolean;
+    result: T;
+  }>;
+}
+
+export interface RevisionReevaluationOutcome<T> {
+  state: GutoState;
+  persisted: boolean;
+  attempts: number;
+  result: T;
+}
+
+/**
+ * Executa uma mutação de domínio contra o estado oficial persistido no servidor (PostgreSQL)
+ * com controle otimista de concorrência (`revision`):
+ * - Sempre lê a verdade oficial do banco antes de avaliar a operação.
+ * - Persiste com `saveWithRevisionCheck(userId, nextState, currentServerState.revision)`.
+ * - Em caso de `RevisionConflictError` durante a gravação, RELÊ o estado oficial mais recente
+ *   e REAVALIA a operação completa do zero sobre o estado atualizado — NUNCA sobrescreve cegamente
+ *   nem persiste snapshot obsoleto.
+ */
+export async function runWithServerRevisionReevaluation<T>(
+  options: RevisionReevaluationOptions<T>,
+): Promise<RevisionReevaluationOutcome<T>> {
+  const repository = options.repository ?? serverFileGutoRepository;
+  const maxAttempts = Math.max(1, Math.min(options.maxAttempts ?? 3, 6));
+
+  let lastConflict: RevisionConflictError | null = null;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    const serverState = await repository.load(options.userId);
+    if (!serverState) {
+      throw new Error(`Dupla "${options.userId}" não encontrada no repositório oficial.`);
+    }
+
+    if (
+      attempt === 1 &&
+      options.rejectInitialStaleRevision &&
+      typeof options.expectedRevision === 'number' &&
+      options.expectedRevision < serverState.revision
+    ) {
+      throw new RevisionConflictError(options.expectedRevision, serverState);
+    }
+
+    const evaluated = await options.execute(serverState, attempt);
+    if (evaluated.shouldPersist === false) {
+      return {
+        state: serverState,
+        persisted: false,
+        attempts: attempt,
+        result: evaluated.result,
+      };
+    }
+
+    try {
+      const saved = await repository.saveWithRevisionCheck(
+        options.userId,
+        evaluated.nextState,
+        serverState.revision,
+      );
+      return {
+        state: saved,
+        persisted: true,
+        attempts: attempt,
+        result: evaluated.result,
+      };
+    } catch (err) {
+      if (err instanceof RevisionConflictError && attempt < maxAttempts) {
+        lastConflict = err;
+        continue;
+      }
+      throw err;
+    }
+  }
+
+  throw lastConflict ?? new Error('Falha de concorrência ao persistir estado oficial.');
+}
+
+export interface AuthoritativeCommandExecutionResult {
+  ok: boolean;
+  persisted: boolean;
+  idempotentReplay?: boolean;
+  state: GutoState;
+  xpAwarded: number;
+  message?: string;
+  error?: string;
+  attempts: number;
+}
+
+function recordCommandKey(state: GutoState, key?: string): GutoState {
+  if (!key || !key.trim()) return state;
+  const cleanKey = key.trim().slice(0, 120);
+  const existing = state.appliedCommandKeys ?? [];
+  if (existing.includes(cleanKey)) return state;
+  return {
+    ...state,
+    appliedCommandKeys: [...existing, cleanKey].slice(-300),
+  };
+}
+
+/**
+ * Sanitiza uma atualização de sessão de treino enviada pelo cliente (séries, cargas, reps,
+ * exercício ativo, dificuldade). O cliente NUNCA pode forjar `status = 'concluido'` por aqui —
+ * a conclusão oficial exige o comando `finalize_workout` ou `complete_official_mission`.
+ */
+function mergeSafeWorkoutSessionUpdate(
+  serverWorkout: WorkoutSession,
+  clientWorkout: WorkoutSession,
+): WorkoutSession {
+  const safeStatus =
+    serverWorkout.status === 'concluido'
+      ? 'concluido'
+      : clientWorkout.status === 'em_andamento' || clientWorkout.status === 'pendente'
+        ? clientWorkout.status
+        : serverWorkout.status;
+
+  // Match exercises by ID against server's authoritative exercise list
+  const clientById = new Map(clientWorkout.exercises.map((ex) => [ex.id, ex]));
+  const nextExercises = serverWorkout.exercises.map((serverEx) => {
+    const incoming = clientById.get(serverEx.id);
+    if (!incoming) return serverEx;
+
+    const incomingSetById = new Map(incoming.sets.map((s) => [s.id, s]));
+    const nextSets = serverEx.sets.map((s) => {
+      const incSet = incomingSetById.get(s.id);
+      if (!incSet) return s;
+      const weightKg =
+        typeof incSet.weightKg === 'number' && Number.isFinite(incSet.weightKg) && incSet.weightKg >= 0
+          ? Math.min(incSet.weightKg, 600)
+          : s.weightKg;
+      const reps =
+        typeof incSet.reps === 'number' && Number.isFinite(incSet.reps) && incSet.reps >= 0
+          ? Math.min(Math.round(incSet.reps), 200)
+          : s.reps;
+      return {
+        ...s,
+        weightKg,
+        reps,
+        completed: Boolean(incSet.completed),
+      };
+    });
+
+    return {
+      ...serverEx,
+      sets: nextSets,
+    };
+  });
+
+  const validActiveId =
+    clientWorkout.activeExerciseId &&
+    nextExercises.some((e) => e.id === clientWorkout.activeExerciseId)
+      ? clientWorkout.activeExerciseId
+      : serverWorkout.activeExerciseId;
+
+  return {
+    ...serverWorkout,
+    status: safeStatus,
+    activeExerciseId: validActiveId,
+    exercises: nextExercises,
+  };
+}
+
+export async function executeAuthoritativeDuoCommand(params: {
+  userId: string;
+  command: DuoDomainCommand;
+  expectedRevision?: number;
+  rejectInitialStaleRevision?: boolean;
+  idempotencyKey?: string;
+  repository?: GutoRepository;
+  useSemanticFoodInterpreter?: boolean;
+}): Promise<AuthoritativeCommandExecutionResult> {
+  const repository = params.repository ?? serverFileGutoRepository;
+  const cleanIdemKey = params.idempotencyKey?.trim().slice(0, 120) || undefined;
+
+  // Pre-interpret natural-language food restrictions semantically with Gemini BEFORE entering
+  // the revision retry loop so we only make one semantic LLM call even on a retry.
+  let preInterpretedFoodRestrictions: Awaited<
+    ReturnType<typeof interpretFoodDeclarationsSemantically>
+  > | null = null;
+  if (
+    params.command.type === 'update_calibration' &&
+    typeof params.command.naoComoText === 'string' &&
+    params.command.naoComoText.trim().length > 0 &&
+    params.command.eatsEverything !== true &&
+    params.useSemanticFoodInterpreter !== false
+  ) {
+    const seedState = await repository.load(params.userId);
+    preInterpretedFoodRestrictions = await interpretFoodDeclarationsSemantically(
+      params.command.naoComoText,
+      {
+        language: seedState?.settings.language ?? 'pt-BR',
+        source: 'settings',
+      },
+    );
+  } else if (
+    params.command.type === 'update_onboarding' &&
+    params.command.calibration &&
+    typeof params.command.calibration.dietaryRestrictions === 'string' &&
+    params.command.calibration.dietaryRestrictions.trim().length > 0 &&
+    !params.command.calibration.eatsEverything &&
+    params.useSemanticFoodInterpreter !== false
+  ) {
+    const seedState = await repository.load(params.userId);
+    preInterpretedFoodRestrictions = await interpretFoodDeclarationsSemantically(
+      params.command.calibration.dietaryRestrictions,
+      {
+        language: params.command.language ?? seedState?.settings.language ?? 'pt-BR',
+        source: 'calibration',
+      },
+    );
+  }
+
+  const outcome = await runWithServerRevisionReevaluation<{
+    ok: boolean;
+    idempotentReplay?: boolean;
+    xpAwarded: number;
+    message?: string;
+    error?: string;
+  }>({
+    userId: params.userId,
+    repository,
+    expectedRevision: params.expectedRevision,
+    rejectInitialStaleRevision: params.rejectInitialStaleRevision,
+    execute: async (serverState) => {
+      if (cleanIdemKey && (serverState.appliedCommandKeys ?? []).includes(cleanIdemKey)) {
+        return {
+          nextState: serverState,
+          shouldPersist: false,
+          result: {
+            ok: true,
+            idempotentReplay: true,
+            xpAwarded: 0,
+            message: 'Comando já aplicado anteriormente (idempotente).',
+          },
+        };
+      }
+
+      const nowIso = new Date().toISOString();
+      const cmd = params.command;
+
+      switch (cmd.type) {
+        case 'confirm_proposal': {
+          const res = commitProposal(serverState, cmd.proposalId);
+          if (!res.ok) {
+            const errMsg: DuplaMessage = {
+              id: generateDeterministicId('msg-p'),
+              role: 'guto',
+              content: res.message,
+              timestamp: nowIso,
+            };
+            const nextState = recordCommandKey(
+              { ...serverState, messages: [...serverState.messages, errMsg] },
+              cleanIdemKey,
+            );
+            return {
+              nextState,
+              shouldPersist: true,
+              result: { ok: false, xpAwarded: 0, error: res.message, message: res.message },
+            };
+          }
+          const confirmMsg: DuplaMessage = {
+            id: generateDeterministicId('msg-p'),
+            role: 'guto',
+            content: getProposalConfirmationLine(serverState.settings.language, res.message),
+            timestamp: nowIso,
+          };
+          const nextState = recordCommandKey(
+            {
+              ...res.nextState,
+              messages: [...res.nextState.messages, confirmMsg],
+            },
+            cleanIdemKey,
+          );
+          return {
+            nextState,
+            shouldPersist: true,
+            result: { ok: true, xpAwarded: 0, message: res.message },
+          };
+        }
+
+        case 'reject_proposal': {
+          const target = serverState.proposals.find((p) => p.id === cmd.proposalId);
+          const next = rejectProposal(serverState, cmd.proposalId);
+          const nextWithMsg = target
+            ? {
+                ...next,
+                messages: [
+                  ...next.messages,
+                  {
+                    id: generateDeterministicId('msg-r'),
+                    role: 'guto' as const,
+                    content: getProposalRejectionLine(serverState.settings.language, target.title),
+                    timestamp: nowIso,
+                  },
+                ],
+              }
+            : next;
+          return {
+            nextState: recordCommandKey(nextWithMsg, cleanIdemKey),
+            shouldPersist: true,
+            result: { ok: true, xpAwarded: 0, message: 'Proposta recusada.' },
+          };
+        }
+
+        case 'update_workout_session': {
+          const mergedWorkout = mergeSafeWorkoutSessionUpdate(serverState.workout, cmd.workout);
+          return {
+            nextState: recordCommandKey(
+              { ...serverState, workout: mergedWorkout },
+              cleanIdemKey,
+            ),
+            shouldPersist: true,
+            result: { ok: true, xpAwarded: 0, message: 'Sessão de treino sincronizada.' },
+          };
+        }
+
+        case 'adapt_workout_minutes': {
+          const clampedMin = Math.max(10, Math.min(180, Math.round(cmd.minutes)));
+          const adapted = adaptWorkoutForMinutes(serverState.workout, clampedMin);
+          const nextState = recordCommandKey(
+            appendDecisionAudit(
+              { ...serverState, workout: adapted },
+              {
+                toolName: 'adapt_today_workout',
+                humanLabel: 'Treino adaptado',
+                summary: `Sessão de hoje ajustada para ${adapted.durationMin} min (base ${adapted.baseDurationMin} min preservada).`,
+                ok: true,
+                timestamp: nowIso,
+              },
+            ),
+            cleanIdemKey,
+          );
+          return {
+            nextState,
+            shouldPersist: true,
+            result: { ok: true, xpAwarded: 0, message: `Sessão adaptada para ${adapted.durationMin} min.` },
+          };
+        }
+
+        case 'swap_workout_exercise': {
+          const hasPain =
+            getActiveMemories(serverState, {
+              category: 'limitacao',
+              includeNeedsFollowUp: true,
+            }).length > 0 ||
+            getActiveOperationalFacts(serverState.operationalFacts, serverState.activeDate, {
+              factType: 'PHYSICAL_CONSTRAINT',
+            }).length > 0;
+          const swapped = swapWorkoutExercise(serverState.workout, {
+            targetExerciseQuery: cmd.targetExerciseName,
+            replacementKbIdOrName: cmd.replacementKbId,
+            suggestedWeightKg: cmd.suggestedWeightKg,
+            hasPain,
+          });
+          if (!swapped.ok) {
+            return {
+              nextState: serverState,
+              shouldPersist: false,
+              result: {
+                ok: false,
+                xpAwarded: 0,
+                error: swapped.error ?? 'Não foi possível trocar o exercício.',
+              },
+            };
+          }
+          const nextState = recordCommandKey(
+            appendDecisionAudit(
+              { ...serverState, workout: swapped.nextWorkout },
+              {
+                toolName: 'adapt_today_workout',
+                humanLabel: 'Exercício adaptado',
+                summary: `"${swapped.replacedName}" trocado por "${swapped.replacementName}" na sessão de hoje.`,
+                ok: true,
+                timestamp: nowIso,
+              },
+            ),
+            cleanIdemKey,
+          );
+          return {
+            nextState,
+            shouldPersist: true,
+            result: { ok: true, xpAwarded: 0, message: `Exercício trocado para ${swapped.replacementName}.` },
+          };
+        }
+
+        case 'reset_workout_adaptation': {
+          const fresh = buildWorkoutSessionForDate(
+            serverState.weeklyPlan,
+            serverState.activeDate,
+            serverState.settings.objective,
+          );
+          const nextState = recordCommandKey(
+            {
+              ...serverState,
+              workout: {
+                ...fresh,
+                status: serverState.workout.status === 'concluido' ? 'concluido' : fresh.status,
+              },
+            },
+            cleanIdemKey,
+          );
+          return {
+            nextState,
+            shouldPersist: true,
+            result: { ok: true, xpAwarded: 0, message: 'Treino original restaurado.' },
+          };
+        }
+
+        case 'finalize_workout': {
+          if (
+            serverState.workout.status === 'descanso' ||
+            serverState.workout.exercises.length === 0
+          ) {
+            return {
+              nextState: serverState,
+              shouldPersist: false,
+              result: {
+                ok: false,
+                xpAwarded: 0,
+                error: 'Hoje não há treino prescrito para finalizar.',
+              },
+            };
+          }
+          const outcomeVal = cmd.outcome ?? 'completed';
+          const res =
+            outcomeVal !== 'completed'
+              ? completeOfficialDailyMission(serverState, {
+                  type: 'WORKOUT',
+                  outcome: outcomeVal,
+                })
+              : finalizeWorkoutSession(serverState);
+          const nextState = recordCommandKey(res.nextState, cleanIdemKey);
+          return {
+            nextState,
+            shouldPersist: true,
+            result: {
+              ok: true,
+              xpAwarded: res.xpAwarded,
+              message:
+                res.xpAwarded > 0
+                  ? `Treino concluído (+${res.xpAwarded} XP).`
+                  : 'Treino registrado no histórico oficial.',
+            },
+          };
+        }
+
+        case 'complete_official_mission': {
+          const res = completeOfficialDailyMission(serverState, {
+            type: cmd.missionType,
+            outcome: cmd.outcome,
+            opportunisticLabel: cmd.opportunistic
+              ? (cmd.note ?? 'Treino oportunista')
+              : undefined,
+            note: cmd.note,
+          });
+          const audited = appendDecisionAudit(res.nextState, {
+            toolName: 'complete_official_mission',
+            humanLabel: cmd.opportunistic ? 'Treino oportunista' : 'Missão oficial',
+            summary: cmd.opportunistic
+              ? 'Treino oportunista registrado preservando a missão oficial de hoje (+0 XP extra).'
+              : `Missão oficial (${res.mission.type}) concluída em boa-fé${res.xpAwarded > 0 ? ` (+${res.xpAwarded} XP)` : ''}.`,
+            ok: true,
+            timestamp: nowIso,
+            xpAwarded: res.xpAwarded,
+          });
+          return {
+            nextState: recordCommandKey(audited, cleanIdemKey),
+            shouldPersist: true,
+            result: {
+              ok: true,
+              xpAwarded: res.xpAwarded,
+              message:
+                res.xpAwarded > 0
+                  ? `Missão oficial concluída (+${res.xpAwarded} XP).`
+                  : 'Missão oficial registrada.',
+            },
+          };
+        }
+
+        case 'add_meal': {
+          const meal: MealEntry = {
+            id: cmd.meal.id || generateDeterministicId('meal'),
+            date: cmd.meal.date || serverState.activeDate,
+            time: cmd.meal.time || '12:00',
+            category: cmd.meal.category,
+            name: String(cmd.meal.name || '').trim().slice(0, 140) || 'Refeição',
+            calories: Math.max(0, Math.min(5000, Math.round(Number(cmd.meal.calories) || 0))),
+            proteinGrams: Math.max(0, Math.min(400, Math.round(Number(cmd.meal.proteinGrams) || 0))),
+            carbsGrams: Math.max(0, Math.min(800, Math.round(Number(cmd.meal.carbsGrams) || 0))),
+            fatGrams: Math.max(0, Math.min(300, Math.round(Number(cmd.meal.fatGrams) || 0))),
+            source: cmd.meal.source === 'guto' ? 'guto' : 'manual',
+            isTemporarySubstitution: cmd.meal.isTemporarySubstitution,
+          };
+          const audited = appendDecisionAudit(
+            { ...serverState, meals: [...serverState.meals, meal] },
+            {
+              toolName: 'log_daily_intake',
+              humanLabel: 'Refeição registrada',
+              summary: `${meal.name} (${meal.calories} kcal · ${meal.proteinGrams}g P)`,
+              ok: true,
+              timestamp: nowIso,
+              xpAwarded: 0,
+            },
+          );
+          return {
+            nextState: recordCommandKey(audited, cleanIdemKey),
+            shouldPersist: true,
+            result: { ok: true, xpAwarded: 0, message: `Refeição "${meal.name}" registrada.` },
+          };
+        }
+
+        case 'delete_meal': {
+          const nextState = recordCommandKey(
+            { ...serverState, meals: serverState.meals.filter((m) => m.id !== cmd.mealId) },
+            cleanIdemKey,
+          );
+          return {
+            nextState,
+            shouldPersist: true,
+            result: { ok: true, xpAwarded: 0, message: 'Refeição removida.' },
+          };
+        }
+
+        case 'add_water': {
+          const delta = Math.max(-2000, Math.min(5000, Math.round(Number(cmd.amountMl) || 0)));
+          const current = serverState.waterByDate[serverState.activeDate] ?? 0;
+          const nextAmount = Math.max(0, current + delta);
+          const nextState = recordCommandKey(
+            {
+              ...serverState,
+              waterByDate: {
+                ...serverState.waterByDate,
+                [serverState.activeDate]: nextAmount,
+              },
+            },
+            cleanIdemKey,
+          );
+          return {
+            nextState,
+            shouldPersist: true,
+            result: { ok: true, xpAwarded: 0, message: `Hidratação atualizada (${nextAmount} ml).` },
+          };
+        }
+
+        case 'add_commitment': {
+          const cmt: Commitment = {
+            ...cmd.commitment,
+            id: cmd.commitment.id || generateDeterministicId('cmt'),
+            title: String(cmd.commitment.title || '').trim().slice(0, 140) || 'Compromisso',
+            status: 'pendente',
+          };
+          const withCmt: GutoState = {
+            ...serverState,
+            commitments: sortCommitmentsChronologically([...serverState.commitments, cmt]),
+          };
+          const audited = appendDecisionAudit(withCmt, {
+            toolName: 'schedule_commitment',
+            humanLabel: 'Agenda atualizada',
+            summary: `${cmt.title} (${cmt.date} · ${cmt.startTime}–${cmt.endTime})`,
+            ok: true,
+            timestamp: nowIso,
+          });
+          return {
+            nextState: recordCommandKey(audited, cleanIdemKey),
+            shouldPersist: true,
+            result: { ok: true, xpAwarded: 0, message: `Compromisso "${cmt.title}" salvo.` },
+          };
+        }
+
+        case 'toggle_commitment': {
+          const target = serverState.commitments.find((c) => c.id === cmd.commitmentId);
+          if (!target) {
+            return {
+              nextState: serverState,
+              shouldPersist: false,
+              result: { ok: false, xpAwarded: 0, error: 'Compromisso não encontrado.' },
+            };
+          }
+          const nextStatus = target.status === 'concluido' ? 'pendente' : 'concluido';
+          const updated: GutoState = {
+            ...serverState,
+            commitments: serverState.commitments.map((c) =>
+              c.id === cmd.commitmentId ? { ...c, status: nextStatus } : c,
+            ),
+          };
+          const audited =
+            nextStatus === 'concluido'
+              ? appendDecisionAudit(updated, {
+                  toolName: 'update_commitment_status',
+                  humanLabel: 'Compromisso concluído',
+                  summary: target.title,
+                  ok: true,
+                  timestamp: nowIso,
+                  xpAwarded: 0,
+                })
+              : updated;
+          return {
+            nextState: recordCommandKey(audited, cleanIdemKey),
+            shouldPersist: true,
+            result: { ok: true, xpAwarded: 0, message: `Compromisso marcado como ${nextStatus}.` },
+          };
+        }
+
+        case 'cancel_or_delete_commitment': {
+          const cascaded = cancelOrRescheduleCommitmentWithCascade(serverState, {
+            commitmentId: cmd.commitmentId,
+            action: 'cancel',
+            reason: cmd.reason ?? 'Removido pelo usuário no Percurso',
+          });
+          if (!cascaded.ok) {
+            return {
+              nextState: serverState,
+              shouldPersist: false,
+              result: { ok: false, xpAwarded: 0, error: cascaded.message },
+            };
+          }
+          const finalState = cmd.removeFromList
+            ? {
+                ...cascaded.nextState,
+                commitments: cascaded.nextState.commitments.filter((c) => c.id !== cmd.commitmentId),
+              }
+            : cascaded.nextState;
+          return {
+            nextState: recordCommandKey(finalState, cleanIdemKey),
+            shouldPersist: true,
+            result: { ok: true, xpAwarded: 0, message: cascaded.message },
+          };
+        }
+
+        case 'update_calibration': {
+          const updated = updateCalibrationProfileAndReevaluate(
+            serverState,
+            {
+              age: cmd.age,
+              weightKg: cmd.weightKg,
+              heightCm: cmd.heightCm,
+              limitations: cmd.limitations,
+              dietaryRestrictions: cmd.naoComoText,
+              eatsEverything: cmd.eatsEverything,
+              interpretedFoodRestrictions: preInterpretedFoodRestrictions?.items,
+            },
+            'settings',
+          );
+          return {
+            nextState: recordCommandKey(updated, cleanIdemKey),
+            shouldPersist: true,
+            result: { ok: true, xpAwarded: 0, message: 'Calibragem atualizada e reavaliada.' },
+          };
+        }
+
+        case 'resolve_food_restriction': {
+          const list = serverState.foodRestrictions ?? [];
+          const normNeedle = cmd.idOrRawText.toLowerCase().trim();
+          const matched = list.find(
+            (i) =>
+              i.id === cmd.idOrRawText ||
+              i.normalizedTarget.toLowerCase() === normNeedle ||
+              i.rawText.toLowerCase().trim() === normNeedle,
+          );
+          if (!matched) {
+            return {
+              nextState: serverState,
+              shouldPersist: false,
+              result: { ok: false, xpAwarded: 0, error: 'Restrição alimentar não encontrada.' },
+            };
+          }
+          const nextList = resolveFoodRestrictionClarification({
+            existing: list,
+            restrictionId: matched.id,
+            action: cmd.resolution === 'remove' ? 'retract' : 'confirm',
+            resolvedTarget: cmd.canonicalName,
+          });
+          const confirmedText = nextList
+            .filter((i) => i.status === 'confirmed')
+            .map((i) => i.normalizedTarget)
+            .join(', ');
+          const updated = updateCalibrationProfileAndReevaluate(
+            { ...serverState, foodRestrictions: nextList },
+            {
+              eatsEverything: confirmedText.length === 0,
+              dietaryRestrictions: confirmedText || '',
+              interpretedFoodRestrictions: nextList,
+            },
+            'settings',
+          );
+          return {
+            nextState: recordCommandKey(updated, cleanIdemKey),
+            shouldPersist: true,
+            result: { ok: true, xpAwarded: 0, message: 'Restrição alimentar atualizada.' },
+          };
+        }
+
+        case 'add_memory': {
+          const mem: MemoryEntry = {
+            ...cmd.memory,
+            id: cmd.memory.id || generateDeterministicId('mem'),
+            content: String(cmd.memory.content || '').trim().slice(0, 400),
+          };
+          if (!mem.content) {
+            return {
+              nextState: serverState,
+              shouldPersist: false,
+              result: { ok: false, xpAwarded: 0, error: 'Conteúdo da memória vazio.' },
+            };
+          }
+          const audited = appendDecisionAudit(
+            { ...serverState, memories: [mem, ...serverState.memories] },
+            {
+              toolName: 'save_memory',
+              humanLabel: mem.scope === 'temporary' ? 'Contexto temporário' : 'Memória salva',
+              summary: mem.content,
+              ok: true,
+              timestamp: nowIso,
+            },
+          );
+          return {
+            nextState: recordCommandKey(audited, cleanIdemKey),
+            shouldPersist: true,
+            result: { ok: true, xpAwarded: 0, message: 'Memória salva.' },
+          };
+        }
+
+        case 'toggle_pin_memory': {
+          const nextState = recordCommandKey(
+            {
+              ...serverState,
+              memories: serverState.memories.map((m) =>
+                m.id === cmd.memoryId ? { ...m, pinned: !m.pinned } : m,
+              ),
+            },
+            cleanIdemKey,
+          );
+          return {
+            nextState,
+            shouldPersist: true,
+            result: { ok: true, xpAwarded: 0, message: 'Fixação da memória atualizada.' },
+          };
+        }
+
+        case 'delete_memory': {
+          const nextState = recordCommandKey(
+            {
+              ...serverState,
+              memories: serverState.memories.filter((m) => m.id !== cmd.memoryId),
+            },
+            cleanIdemKey,
+          );
+          return {
+            nextState,
+            shouldPersist: true,
+            result: { ok: true, xpAwarded: 0, message: 'Memória removida.' },
+          };
+        }
+
+        case 'toggle_xp_protection': {
+          const next: GutoState = {
+            ...serverState,
+            xpProtection: cmd.active
+              ? {
+                  active: true,
+                  reason: cmd.reason || 'Proteção ativada manualmente na Casa do GUTO.',
+                  activatedAt: nowIso,
+                  activatedBy: 'user',
+                }
+              : { active: false },
+          };
+          const audited = appendDecisionAudit(next, {
+            toolName: 'set_xp_protection',
+            humanLabel: 'Proteção de XP',
+            summary: cmd.active
+              ? `Reserva protegida (${cmd.reason || 'sem ganho nem perda de XP'}).`
+              : 'Proteção de XP encerrada.',
+            ok: true,
+            timestamp: nowIso,
+          });
+          return {
+            nextState: recordCommandKey(audited, cleanIdemKey),
+            shouldPersist: true,
+            result: { ok: true, xpAwarded: 0, message: cmd.active ? 'Proteção ativada.' : 'Proteção encerrada.' },
+          };
+        }
+
+        case 'update_settings': {
+          const s = cmd.settings;
+          const nextSettings: GoalSettings = {
+            ...serverState.settings,
+            userName:
+              typeof s.userName === 'string' && s.userName.trim()
+                ? s.userName.trim().slice(0, 60)
+                : serverState.settings.userName,
+            objective: s.objective ?? serverState.settings.objective,
+            dailyCalories:
+              typeof s.dailyCalories === 'number' && Number.isFinite(s.dailyCalories)
+                ? Math.max(1000, Math.min(6000, Math.round(s.dailyCalories)))
+                : serverState.settings.dailyCalories,
+            proteinGrams:
+              typeof s.proteinGrams === 'number' && Number.isFinite(s.proteinGrams)
+                ? Math.max(40, Math.min(400, Math.round(s.proteinGrams)))
+                : serverState.settings.proteinGrams,
+            carbsGrams:
+              typeof s.carbsGrams === 'number' && Number.isFinite(s.carbsGrams)
+                ? Math.max(20, Math.min(800, Math.round(s.carbsGrams)))
+                : serverState.settings.carbsGrams,
+            fatGrams:
+              typeof s.fatGrams === 'number' && Number.isFinite(s.fatGrams)
+                ? Math.max(20, Math.min(250, Math.round(s.fatGrams)))
+                : serverState.settings.fatGrams,
+            waterMl:
+              typeof s.waterMl === 'number' && Number.isFinite(s.waterMl)
+                ? Math.max(1000, Math.min(8000, Math.round(s.waterMl)))
+                : serverState.settings.waterMl,
+            preferredWorkoutWindow:
+              typeof s.preferredWorkoutWindow === 'string' && s.preferredWorkoutWindow.trim()
+                ? s.preferredWorkoutWindow.trim().slice(0, 40)
+                : serverState.settings.preferredWorkoutWindow,
+            gymEnvironment:
+              typeof s.gymEnvironment === 'string' && s.gymEnvironment.trim()
+                ? s.gymEnvironment.trim().slice(0, 80)
+                : serverState.settings.gymEnvironment,
+            theme: s.theme ?? serverState.settings.theme,
+            voiceEnabled:
+              typeof s.voiceEnabled === 'boolean'
+                ? s.voiceEnabled
+                : serverState.settings.voiceEnabled,
+            language: s.language ?? serverState.settings.language,
+          };
+          const nextState = recordCommandKey(
+            {
+              ...serverState,
+              settings: nextSettings,
+              duoName:
+                typeof cmd.duoName === 'string' && cmd.duoName.trim()
+                  ? cmd.duoName.trim().slice(0, 60)
+                  : serverState.duoName,
+            },
+            cleanIdemKey,
+          );
+          return {
+            nextState,
+            shouldPersist: true,
+            result: { ok: true, xpAwarded: 0, message: 'Preferências salvas.' },
+          };
+        }
+
+        case 'update_onboarding': {
+          let next: GutoState = serverState;
+          if (cmd.replayActivation) {
+            next = {
+              ...next,
+              activation: { ...next.activation, completed: false, currentStep: 1 },
+            };
+          }
+          if (cmd.language) {
+            next = {
+              ...next,
+              settings: { ...next.settings, language: cmd.language },
+            };
+          }
+          if (cmd.consentAccepted) {
+            next = {
+              ...next,
+              activation: {
+                ...next.activation,
+                healthDataAccepted: true,
+                termsAccepted: true,
+                consentAcceptedAt: nowIso,
+                currentStep: cmd.step ?? 4,
+              },
+            };
+          }
+          if (typeof cmd.userName === 'string' && cmd.userName.trim()) {
+            next = {
+              ...next,
+              settings: { ...next.settings, userName: cmd.userName.trim().slice(0, 60) },
+              activation: { ...next.activation, currentStep: cmd.step ?? 5 },
+            };
+          }
+          if (cmd.calibration && cmd.objective) {
+            next = applyInitialCalibration(next, cmd.calibration, cmd.objective);
+            if (preInterpretedFoodRestrictions && preInterpretedFoodRestrictions.items.length > 0) {
+              next = updateCalibrationProfileAndReevaluate(
+                next,
+                {
+                  dietaryRestrictions: cmd.calibration.dietaryRestrictions,
+                  eatsEverything: cmd.calibration.eatsEverything,
+                  interpretedFoodRestrictions: preInterpretedFoodRestrictions.items,
+                },
+                'calibration',
+              );
+            }
+            next = {
+              ...next,
+              activation: { ...next.activation, currentStep: cmd.step ?? 6 },
+            };
+          } else if (cmd.step) {
+            next = {
+              ...next,
+              activation: { ...next.activation, currentStep: cmd.step },
+            };
+          }
+          return {
+            nextState: recordCommandKey(next, cleanIdemKey),
+            shouldPersist: true,
+            result: { ok: true, xpAwarded: 0, message: 'Ativação atualizada.' },
+          };
+        }
+      }
+    },
+  });
+
+  return {
+    ok: outcome.result.ok,
+    persisted: outcome.persisted,
+    idempotentReplay: outcome.result.idempotentReplay,
+    state: outcome.state,
+    xpAwarded: outcome.result.xpAwarded,
+    message: outcome.result.message,
+    error: outcome.result.error,
+    attempts: outcome.attempts,
+  };
+}
+
+export interface TransactionalStreamEvent {
+  event: 'phase' | 'action' | 'delta' | 'done' | 'error';
+  data: Record<string, unknown>;
+}
+
+/**
+ * Núcleo transacional honesto para SSE:
+ * - Lê SEMPRE o estado oficial do servidor (PostgreSQL) via `runWithServerRevisionReevaluation`.
+ * - Acumula ações de ferramenta (`action`) e fragmentos de resposta (`delta`) em buffer em memória.
+ * - SOMENTE emite `action`, `delta` e `done` (`persisted: true`) DEPOIS que a persistência oficial
+ *   com `saveWithRevisionCheck` for confirmada no PostgreSQL.
+ * - Em caso de conflito de revisão, descarta o buffer da tentativa obsoleta, relê o estado oficial
+ *   atualizado e reavalia o turno do zero.
+ * - Em caso de falha de persistência, NENHUMA ação ou texto confirmando sucesso é emitido ao usuário:
+ *   emite exclusivamente `event: error` com `persisted: false`.
+ */
+export async function executeHonestTransactionalStreamTurn<
+  TTurnResult extends {
+    reply: string;
+    nextState: GutoState;
+    actions: unknown[];
+    createdProposals: unknown[];
+    modelsUsed: string[];
+    latencyMs: number;
+  },
+>(params: {
+  userId: string;
+  expectedRevision?: number;
+  repository?: GutoRepository;
+  runTurn: (
+    officialState: GutoState,
+    callbacks: {
+      onToolAction: (action: {
+        toolName: string;
+        humanLabel: string;
+        ok: boolean;
+        summary: string;
+      }) => void;
+      onTextDelta: (delta: string) => void;
+    },
+  ) => Promise<TTurnResult>;
+  emit: (event: TransactionalStreamEvent['event'], data: Record<string, unknown>) => void;
+}): Promise<{ ok: boolean; persisted: boolean }> {
+  const streamStartedAt = Date.now();
+  params.emit('phase', { status: 'thinking', startedAt: streamStartedAt });
+
+  try {
+    let bufferedActions: Array<{
+      toolName: string;
+      humanLabel: string;
+      ok: boolean;
+      summary: string;
+    }> = [];
+    let bufferedDeltas: string[] = [];
+
+    const outcome = await runWithServerRevisionReevaluation<TTurnResult>({
+      userId: params.userId,
+      repository: params.repository ?? serverFileGutoRepository,
+      expectedRevision: params.expectedRevision,
+      execute: async (officialServerState) => {
+        bufferedActions = [];
+        bufferedDeltas = [];
+
+        const turnResult = await params.runTurn(officialServerState, {
+          onToolAction: (action) => {
+            bufferedActions.push({
+              toolName: action.toolName,
+              humanLabel: action.humanLabel,
+              ok: action.ok,
+              summary: action.summary,
+            });
+          },
+          onTextDelta: (delta) => {
+            if (delta) bufferedDeltas.push(delta);
+          },
+        });
+
+        return {
+          nextState: turnResult.nextState,
+          shouldPersist: true,
+          result: turnResult,
+        };
+      },
+    });
+
+    // COMMIT NO POSTGRESQL CONFIRMADO! Agora é honesto emitir ações, resposta e estado final.
+    for (const action of bufferedActions) {
+      params.emit('action', { ...action, persisted: true });
+    }
+
+    const firstEmitAt = Date.now();
+    params.emit('phase', {
+      status: 'streaming',
+      ttftMs: firstEmitAt - streamStartedAt,
+      persisted: true,
+    });
+
+    let streamedChunks = 0;
+    if (bufferedDeltas.length > 0) {
+      for (const delta of bufferedDeltas) {
+        streamedChunks += 1;
+        params.emit('delta', { text: delta, chunkIndex: streamedChunks, ts: Date.now() });
+      }
+    } else if (outcome.result.reply) {
+      streamedChunks = 1;
+      params.emit('delta', { text: outcome.result.reply, chunkIndex: 1, ts: Date.now() });
+    }
+
+    params.emit('done', {
+      reply: outcome.result.reply,
+      nextState: outcome.state,
+      actions: outcome.result.actions,
+      createdProposals: outcome.result.createdProposals,
+      modelsUsed: outcome.result.modelsUsed,
+      latencyMs: outcome.result.latencyMs,
+      ttftMs: firstEmitAt - streamStartedAt,
+      streamedChunks,
+      attempts: outcome.attempts,
+      persisted: outcome.persisted,
+    });
+
+    return { ok: true, persisted: outcome.persisted };
+  } catch (err) {
+    if (err instanceof RevisionConflictError) {
+      params.emit('error', {
+        conflict: true,
+        persisted: false,
+        message: err.message,
+        serverState: err.serverState,
+      });
+      return { ok: false, persisted: false };
+    }
+    params.emit('error', {
+      persisted: false,
+      message:
+        err instanceof Error
+          ? err.message
+          : 'Não consegui gravar essa mudança no banco oficial. Nada foi confirmado — tente novamente.',
+    });
+    return { ok: false, persisted: false };
+  }
+}

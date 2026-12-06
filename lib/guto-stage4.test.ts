@@ -43,6 +43,8 @@ test('9.2 Low-signal greeting "Oi" returns ZERO unrelated memories', async () =>
       status: 'active',
       content: 'Trabalha até tarde às quartas-feiras',
       createdAt: '2026-06-01T10:00:00Z',
+      pinned: false,
+      source: 'manual',
     },
   ];
   const res = await retrieveRelevantMemories({
@@ -67,14 +69,15 @@ test('9.3 Progression does NOT progress on 1/3 completed sets AND applies earned
       exerciseId: 'ex-bench',
       exerciseName: 'Supino reto com halteres',
       date: '2026-06-10',
-      equipment: 'halter',
       repRangeLow: 8,
       repRangeHigh: 12,
-      difficulty: 'NA_MEDIDA',
+      difficulty: 'BOA',
+      cause: null,
+      pain: false,
       sets: [
-        { setNumber: 1, reps: 12, loadKg: 24, completed: true, techniqueType: 'NORMAL' },
-        { setNumber: 2, reps: 0, loadKg: 24, completed: false, techniqueType: 'NORMAL' },
-        { setNumber: 3, reps: 0, loadKg: 24, completed: false, techniqueType: 'NORMAL' },
+        { setNumber: 1, reps: 12, loadKg: 24, completed: true, techniqueType: 'STRAIGHT_SET' },
+        { setNumber: 2, reps: 0, loadKg: 24, completed: false, techniqueType: 'STRAIGHT_SET' },
+        { setNumber: 3, reps: 0, loadKg: 24, completed: false, techniqueType: 'STRAIGHT_SET' },
       ],
     },
   });
@@ -83,9 +86,9 @@ test('9.3 Progression does NOT progress on 1/3 completed sets AND applies earned
   assert.equal(incomplete.recommendedNextLoadKg, 24);
 
   // Now complete ALL prescribed sets at top of rep range -> progresses AND applies to next applicable session
-  const baseState = createInitialGutoState('2026-06-08'); // Monday
+  const baseState = advanceStateToDate(createInitialGutoState('2026-06-07'), '2026-06-08'); // Monday built from weeklyPlan
   const firstEx = baseState.workout.exercises[0];
-  const originalPlanLoad = baseState.weeklyPlan.days.find((d) => d.dayOfWeek === 1)?.exercises[0]?.weightKg;
+  const originalPlanLoad = baseState.weeklyPlan.days.find((d) => d.dayOfWeek === 1)?.exercises[0]?.sets[0]?.weightKg;
   const prescribedSetsCount = firstEx.sets.length;
 
   const exec = executeGutoCapability(baseState, 'evaluate_exercise_progression', {
@@ -93,7 +96,7 @@ test('9.3 Progression does NOT progress on 1/3 completed sets AND applies earned
     equipment: firstEx.equipment,
     repRangeLow: 8,
     repRangeHigh: 12,
-    difficulty: 'NA_MEDIDA',
+    difficulty: 'BOA',
     sets: Array.from({ length: prescribedSetsCount }, () => ({
       reps: 12,
       loadKg: firstEx.sets[0].weightKg,
@@ -106,7 +109,7 @@ test('9.3 Progression does NOT progress on 1/3 completed sets AND applies earned
 
   // Advance to next Monday (2026-06-15): next session receives learned load, weeklyPlan base untouched!
   const nextMonday = advanceStateToDate(exec.nextState, '2026-06-15');
-  const nextWeekPlanLoad = nextMonday.weeklyPlan.days.find((d) => d.dayOfWeek === 1)?.exercises[0]?.weightKg;
+  const nextWeekPlanLoad = nextMonday.weeklyPlan.days.find((d) => d.dayOfWeek === 1)?.exercises[0]?.sets[0]?.weightKg;
   assert.equal(nextWeekPlanLoad, originalPlanLoad, 'Coach weeklyPlan base must remain intact');
   assert.ok(
     nextMonday.workout.exercises[0].sets[0].weightKg > (originalPlanLoad ?? 0),

@@ -5,6 +5,7 @@ import {
   isTrustedOrigin,
   resolveRequestSession,
 } from '@/lib/guto-auth';
+import { runWithServerRevisionReevaluation } from '@/lib/guto-commands';
 import {
   compileDuoMarkdownBrain,
   lintCognitiveMap,
@@ -18,7 +19,7 @@ import {
   syncCognitiveEmbeddingsForState,
 } from '@/lib/guto-cognitive-map';
 import { getResolvedEmbeddingModel } from '@/lib/guto-memory';
-import { serverFileGutoRepository } from '@/lib/guto-storage';
+import { RevisionConflictError, serverFileGutoRepository } from '@/lib/guto-storage';
 import {
   isCloudSqlConfigured,
   persistCognitiveEmbeddingsInPostgres,
@@ -65,7 +66,7 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   try {
     if (!isTrustedOrigin(req)) {
-      return NextResponse.json({ ok: false, error: 'Origem não autorizada.' }, { status: 403 });
+      return NextResponse.json({ ok: false, persisted: false, error: 'Origem não autorizada.' }, { status: 403 });
     }
 
     const body = (await req.json()) as {
@@ -84,104 +85,161 @@ export async function POST(req: NextRequest) {
     const session = await resolveRequestSession(req);
     const access = authorizeStudentAccess(session, userId);
     if (!access.allowed) {
-      return NextResponse.json({ ok: false, error: access.reason }, { status: access.status });
+      return NextResponse.json({ ok: false, persisted: false, error: access.reason }, { status: access.status });
     }
 
-    const state = await serverFileGutoRepository.load(userId);
-    if (!state) {
-      return NextResponse.json({ ok: false, error: 'Dupla não encontrada.' }, { status: 404 });
+    const exists = await serverFileGutoRepository.load(userId);
+    if (!exists) {
+      return NextResponse.json({ ok: false, persisted: false, error: 'Dupla não encontrada.' }, { status: 404 });
     }
 
     if (body.action === 'recover') {
-      const recovered = recoverInterruptedAssimilations(state, { staleThresholdMs: 0 });
-      const saved =
-        recovered.recoveredIds.length > 0
-          ? await serverFileGutoRepository.save(userId, recovered.nextState)
-          : state;
+      const outcome = await runWithServerRevisionReevaluation({
+        userId,
+        execute: async (state) => {
+          const recovered = recoverInterruptedAssimilations(state, { staleThresholdMs: 0 });
+          return {
+            nextState: recovered.nextState,
+            shouldPersist: recovered.recoveredIds.length > 0,
+            result: recovered.recoveredIds,
+          };
+        },
+      });
       return NextResponse.json({
         ok: true,
-        recoveredEpisodeIds: recovered.recoveredIds,
-        cognitiveMap: saved.cognitiveMap ?? null,
+        persisted: outcome.persisted,
+        recoveredEpisodeIds: outcome.result,
+        cognitiveMap: outcome.state.cognitiveMap ?? null,
       });
     }
 
     if (body.action === 'capture_episode') {
       const rawExcerpt = typeof body.rawExcerpt === 'string' ? body.rawExcerpt : '';
-      const captured = captureCognitiveEpisode(state, {
-        rawExcerpt,
-        date: body.date ?? state.activeDate,
-        source: 'chat',
+      const outcome = await runWithServerRevisionReevaluation<{
+        captured: ReturnType<typeof captureCognitiveEpisode>['captured'];
+        skippedReason?: string;
+      }>({
+        userId,
+        execute: async (state) => {
+          const captured = captureCognitiveEpisode(state, {
+            rawExcerpt,
+            date: body.date ?? state.activeDate,
+            source: 'chat',
+          });
+          return {
+            nextState: captured.nextState,
+            shouldPersist: Boolean(captured.captured),
+            result: { captured: captured.captured, skippedReason: captured.skippedReason },
+          };
+        },
       });
-      const saved = captured.captured
-        ? await serverFileGutoRepository.save(userId, captured.nextState)
-        : state;
       return NextResponse.json({
         ok: true,
-        captured: captured.captured,
-        skippedReason: captured.skippedReason,
-        state: saved,
+        persisted: outcome.persisted,
+        captured: outcome.result.captured,
+        skippedReason: outcome.result.skippedReason,
+        state: outcome.state,
       });
     }
 
     if (body.action === 'retract_episode') {
       const episodeId = typeof body.episodeId === 'string' ? body.episodeId : '';
       const reason = typeof body.reason === 'string' ? body.reason : 'Retratado pelo usuário.';
-      const res = retractEpisodeAndCascade(state, episodeId, reason);
-      const saved = res.retractedEpisode
-        ? await serverFileGutoRepository.save(userId, res.nextState)
-        : state;
+      const outcome = await runWithServerRevisionReevaluation({
+        userId,
+        execute: async (state) => {
+          const res = retractEpisodeAndCascade(state, episodeId, reason);
+          return {
+            nextState: res.nextState,
+            shouldPersist: Boolean(res.retractedEpisode),
+            result: {
+              retractedEpisode: res.retractedEpisode,
+              affectedLearningIds: res.affectedLearningIds,
+            },
+          };
+        },
+      });
       return NextResponse.json({
         ok: true,
-        retractedEpisode: res.retractedEpisode,
-        affectedLearningIds: res.affectedLearningIds,
-        cognitiveMap: saved.cognitiveMap ?? null,
+        persisted: outcome.persisted,
+        retractedEpisode: outcome.result.retractedEpisode,
+        affectedLearningIds: outcome.result.affectedLearningIds,
+        cognitiveMap: outcome.state.cognitiveMap ?? null,
       });
     }
 
     const ai = getGeminiServerClient();
     if (!ai) {
       return NextResponse.json(
-        { ok: false, error: 'GEMINI_API_KEY indisponível no servidor.' },
+        { ok: false, persisted: false, error: 'GEMINI_API_KEY indisponível no servidor.' },
         { status: 503 },
       );
     }
 
     const mode = body.action === 'rem_review' || body.mode === 'rem_review' ? 'rem_review' : 'incremental';
-    const result = await runCognitiveConsolidationWithGemini({
-      state,
-      ai,
-      force: Boolean(body.force),
-      mode,
-      maxBatchSize: typeof body.maxBatchSize === 'number' ? body.maxBatchSize : undefined,
-      onClaimBatchPersisted: async (claimedState) => {
-        await serverFileGutoRepository.save(userId, claimedState);
+    const outcome = await runWithServerRevisionReevaluation({
+      userId,
+      execute: async (state) => {
+        let currentRev = state.revision;
+        const result = await runCognitiveConsolidationWithGemini({
+          state,
+          ai,
+          force: Boolean(body.force),
+          mode,
+          maxBatchSize: typeof body.maxBatchSize === 'number' ? body.maxBatchSize : undefined,
+          onClaimBatchPersisted: async (claimedState) => {
+            const savedClaim = await serverFileGutoRepository.saveWithRevisionCheck(
+              userId,
+              claimedState,
+              currentRev,
+            );
+            currentRev = savedClaim.revision;
+          },
+        });
+        const shouldSave =
+          result.ran &&
+          (result.episodesProcessed > 0 ||
+            result.recoveredEpisodeIds.length > 0 ||
+            result.createdLearnings.length > 0 ||
+            result.updatedLearnings.length > 0 ||
+            result.retractedLearnings.length > 0 ||
+            result.upsertedRelations.length > 0 ||
+            result.livingProfileUpdated);
+        if (!shouldSave) {
+          return { nextState: state, shouldPersist: false, result };
+        }
+        // Persist directly against the latest claimed revision if claim happened
+        if (currentRev !== state.revision) {
+          const savedFinal = await serverFileGutoRepository.saveWithRevisionCheck(
+            userId,
+            result.nextState,
+            currentRev,
+          );
+          return { nextState: savedFinal, shouldPersist: false, result };
+        }
+        return {
+          nextState: result.nextState,
+          shouldPersist: true,
+          result,
+        };
       },
     });
-    const shouldSave =
-      result.ran &&
-      (result.episodesProcessed > 0 ||
-        result.recoveredEpisodeIds.length > 0 ||
-        result.createdLearnings.length > 0 ||
-        result.updatedLearnings.length > 0 ||
-        result.retractedLearnings.length > 0 ||
-        result.upsertedRelations.length > 0 ||
-        result.livingProfileUpdated);
-    const saved = shouldSave
-      ? await serverFileGutoRepository.save(userId, result.nextState)
-      : state;
 
+    const latestSaved = (await serverFileGutoRepository.load(userId)) ?? outcome.state;
+    const result = outcome.result;
     let embeddingsPersisted = { learningsUpdated: 0, relationsUpdated: 0 };
-    if (isCloudSqlConfigured() && (shouldSave || Boolean(body.force))) {
+    if (isCloudSqlConfigured() && (outcome.persisted || result.episodesProcessed > 0 || Boolean(body.force))) {
       embeddingsPersisted = await syncCognitiveEmbeddingsForState({
         ai,
         userId,
-        state: saved,
+        state: latestSaved,
         persistEmbeddings: persistCognitiveEmbeddingsInPostgres,
       });
     }
 
     return NextResponse.json({
       ok: true,
+      persisted: outcome.persisted || result.episodesProcessed > 0,
       ran: result.ran,
       mode: result.mode,
       reason: result.reason,
@@ -199,11 +257,17 @@ export async function POST(req: NextRequest) {
       updatedLearnings: result.updatedLearnings,
       retractedLearnings: result.retractedLearnings,
       upsertedRelations: result.upsertedRelations,
-      cognitiveMap: saved.cognitiveMap ?? null,
+      cognitiveMap: latestSaved.cognitiveMap ?? null,
     });
   } catch (err) {
+    if (err instanceof RevisionConflictError) {
+      return NextResponse.json(
+        { ok: false, conflict: true, persisted: false, error: err.message, serverState: err.serverState },
+        { status: 409 },
+      );
+    }
     return NextResponse.json(
-      { ok: false, error: err instanceof Error ? err.message : 'Erro na consolidação cognitiva.' },
+      { ok: false, persisted: false, error: err instanceof Error ? err.message : 'Erro na consolidação cognitiva.' },
       { status: 500 },
     );
   }

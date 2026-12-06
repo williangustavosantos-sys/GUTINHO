@@ -6,78 +6,80 @@ import {
   isTrustedOrigin,
   resolveRequestSession,
 } from '@/lib/guto-auth';
-import {
-  reconcileClientStateWithServer,
-  validateGutoStateSnapshot,
-} from '@/lib/guto-engine';
-import { RevisionConflictError, serverFileGutoRepository } from '@/lib/guto-storage';
+import { runWithServerRevisionReevaluation } from '@/lib/guto-commands';
+import { RevisionConflictError } from '@/lib/guto-storage';
 import { fetchLocalWeatherForCity } from '@/lib/guto-weather';
 
 export async function POST(req: NextRequest) {
   try {
     if (!isTrustedOrigin(req)) {
-      return NextResponse.json({ error: 'Origem não autorizada.' }, { status: 403 });
+      return NextResponse.json({ ok: false, persisted: false, error: 'Origem não autorizada.' }, { status: 403 });
     }
 
-    const body = (await req.json()) as { state?: unknown };
-    const validatedClientState = validateGutoStateSnapshot(body.state);
-    if (!validatedClientState) {
-      return NextResponse.json({ error: 'Estado inválido.' }, { status: 400 });
-    }
+    const body = (await req.json()) as {
+      userId?: string;
+      expectedRevision?: number;
+      state?: { access?: { userId?: string }; revision?: number };
+    };
 
-    const userId = validatedClientState.access.userId;
     const session = await resolveRequestSession(req);
+    const userId =
+      typeof body.userId === 'string' && body.userId.trim()
+        ? body.userId.trim()
+        : typeof body.state?.access?.userId === 'string' && body.state.access.userId.trim()
+          ? body.state.access.userId.trim()
+          : session?.userId ?? '';
+
+    if (!userId) {
+      return NextResponse.json(
+        { ok: false, persisted: false, error: 'Identificação da Dupla obrigatória.' },
+        { status: 400 },
+      );
+    }
+
     const access = authorizeStudentAccess(session, userId);
     if (!access.allowed) {
-      return NextResponse.json({ error: access.reason }, { status: access.status });
+      return NextResponse.json({ ok: false, persisted: false, error: access.reason }, { status: access.status });
     }
 
-    const serverState = await serverFileGutoRepository.load(userId);
-    const reconciled = reconcileClientStateWithServer(serverState, validatedClientState);
-    if (reconciled.conflict) {
-      return NextResponse.json(
-        {
-          ok: false,
-          conflict: true,
-          error: reconciled.reason,
-          serverState: reconciled.authoritativeState,
-        },
-        { status: 409 },
-      );
-    }
-
-    const baseState = reconciled.authoritativeState;
     const ai = getGeminiServerClient();
     const runner = ai ? createGeminiModelRunner(ai) : null;
+    const expectedRevision =
+      typeof body.expectedRevision === 'number'
+        ? body.expectedRevision
+        : typeof body.state?.revision === 'number'
+          ? body.state.revision
+          : undefined;
 
-    const city = baseState.activation.calibration.city?.trim() ?? '';
-    const weather = city
-      ? await fetchLocalWeatherForCity(city, baseState.activation.calibration.country)
-      : null;
+    const outcome = await runWithServerRevisionReevaluation<Awaited<ReturnType<typeof runProactiveCheck>>>({
+      userId,
+      expectedRevision,
+      execute: async (officialServerState) => {
+        const city = officialServerState.activation.calibration.city?.trim() ?? '';
+        const weather = city
+          ? await fetchLocalWeatherForCity(city, officialServerState.activation.calibration.country)
+          : null;
 
-    const result = await runProactiveCheck({
-      state: baseState,
-      modelRunner: runner,
-      weather,
+        const result = await runProactiveCheck({
+          state: officialServerState,
+          modelRunner: runner,
+          weather,
+        });
+
+        const shouldPersist = result.contacted || result.triggersEvaluated.length > 0;
+        return {
+          nextState: result.nextState,
+          shouldPersist,
+          result,
+        };
+      },
     });
 
-    // Persiste tanto contato quanto silêncio avaliado (deduplicação sobrevive a reinícios!)
-    let persistedState = result.nextState;
-    let persisted = false;
-    if (result.contacted || result.triggersEvaluated.length > 0) {
-      persistedState = await serverFileGutoRepository.saveWithRevisionCheck(
-        userId,
-        result.nextState,
-        serverState?.revision,
-      );
-      persisted = true;
-    }
-
     return NextResponse.json({
-      ...result,
-      decision: result.contacted ? 'contacted' : 'silent',
-      nextState: persistedState,
-      persisted,
+      ...outcome.result,
+      decision: outcome.result.contacted ? 'contacted' : 'silent',
+      nextState: outcome.state,
+      persisted: outcome.persisted,
     });
   } catch (err: unknown) {
     if (err instanceof RevisionConflictError) {
@@ -95,13 +97,13 @@ export async function POST(req: NextRequest) {
     const raw = err instanceof Error ? err.message : '';
     if (raw.includes('429') || raw.includes('RESOURCE_EXHAUSTED')) {
       return NextResponse.json(
-        { error: 'Limite momentâneo de requisições do Gemini atingido ao avaliar proatividade.' },
+        { ok: false, persisted: false, error: 'Limite momentâneo de requisições do Gemini atingido ao avaliar proatividade.' },
         { status: 429 },
       );
     }
     if (raw.includes('503') || raw.includes('UNAVAILABLE')) {
       return NextResponse.json(
-        { error: 'Gemini momentaneamente indisponível ao avaliar proatividade.' },
+        { ok: false, persisted: false, error: 'Gemini momentaneamente indisponível ao avaliar proatividade.' },
         { status: 503 },
       );
     }

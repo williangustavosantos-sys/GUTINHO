@@ -25,6 +25,9 @@ import {
   collectAllConfirmedFoodExclusions,
   hasMaterialPendingFoodSafetyBlock,
 } from './guto-memory';
+import { runWithServerRevisionReevaluation } from './guto-commands';
+import { validateExercisesMediaPrescribability } from './guto-exercise-catalog';
+import { interpretFoodDeclarationsSemantically } from './guto-food-safety';
 import { buildPersonalizedWeeklyPlan, buildWorkoutSessionForDate } from './guto-plans';
 import { createCleanOnboardingState, getLocalIsoDate } from './guto-seed';
 import { serverFileGutoRepository } from './guto-storage';
@@ -784,90 +787,110 @@ export async function updateStudentOfficialWeeklyPlanByCoach(params: {
   note?: string;
   modality?: 'professional' | 'collaboration';
 }): Promise<CoachStudentSafeView | null> {
-  const state = await serverFileGutoRepository.load(params.userId);
-  if (!state) return null;
+  const existingCheck = await serverFileGutoRepository.load(params.userId);
+  if (!existingCheck) return null;
 
-  const nowIso = new Date().toISOString();
-  const existingCoach = state.access.linkedProfessionals.find((p) => p.role === 'treinador');
-  const modality = params.modality ?? 'professional';
-  const nextWeeklyPlan: WeeklyTrainingPlan = {
-    updatedAt: nowIso,
-    prescribedBy: 'coach',
-    modality,
-    coachId: existingCoach?.id ?? 'coach-studio',
-    coachName: params.coachName,
-    sourceLabel: params.planName.trim() || state.weeklyPlan.sourceLabel,
-    lockedByProfessional: true,
-    allowSessionAdaptation: true,
-    needsProfessionalReview: false,
-    reviewReason: undefined,
-    days: params.days,
-  };
+  const outcome = await runWithServerRevisionReevaluation<{ safetyWarnings: string[] }>({
+    userId: params.userId,
+    execute: async (state) => {
+      const nowIso = new Date().toISOString();
+      const existingCoach = state.access.linkedProfessionals.find((p) => p.role === 'treinador');
+      const modality = params.modality ?? 'professional';
+      const nextWeeklyPlan: WeeklyTrainingPlan = {
+        updatedAt: nowIso,
+        prescribedBy: 'coach',
+        modality,
+        coachId: existingCoach?.id ?? 'coach-studio',
+        coachName: params.coachName,
+        sourceLabel: params.planName.trim() || state.weeklyPlan.sourceLabel,
+        lockedByProfessional: true,
+        allowSessionAdaptation: true,
+        needsProfessionalReview: false,
+        reviewReason: undefined,
+        days: params.days,
+      };
 
-  // Diagnóstico determinístico de segurança frente às limitações físicas declaradas
-  const activeLimitations = [
-    ...(state.operationalFacts ?? [])
-      .filter((f) => f.factType === 'PHYSICAL_CONSTRAINT' && !f.supersededAt)
-      .map((f) => f.summary),
-    ...(state.activation.calibration.limitations ? [state.activation.calibration.limitations] : []),
-  ];
-  const safetyWarnings: string[] = [];
-  if (activeLimitations.length > 0) {
-    for (const day of params.days) {
-      if (day.isRestDay) continue;
-      const risks = scanSessionBiomechanicalRisks(day.exercises, activeLimitations);
-      for (const r of risks) {
-        safetyWarnings.push(`${day.title} · ${r.exerciseName}: ${r.reason}`);
-      }
-    }
-  }
-
-  const refreshedTodayWorkout =
-    state.workout.status === 'concluido'
-      ? state.workout
-      : buildWorkoutSessionForDate(nextWeeklyPlan, state.activeDate, state.settings.objective);
-
-  const hasCoachEntry = state.access.linkedProfessionals.some(
-    (p) => p.role === 'treinador' && p.name === params.coachName,
-  );
-  const nextProfessionals = hasCoachEntry
-    ? state.access.linkedProfessionals
-    : [
-        ...state.access.linkedProfessionals,
-        {
-          id: existingCoach?.id ?? generateDeterministicId('coach'),
-          role: 'treinador' as const,
-          name: params.coachName,
-          canAccessDuplaConversation: false as const,
-        },
+      // Diagnóstico determinístico de segurança frente às limitações físicas declaradas
+      const activeLimitations = [
+        ...(state.operationalFacts ?? [])
+          .filter((f) => f.factType === 'PHYSICAL_CONSTRAINT' && !f.supersededAt)
+          .map((f) => f.summary),
+        ...(state.activation.calibration.limitations ? [state.activation.calibration.limitations] : []),
       ];
+      const safetyWarnings: string[] = [];
+      if (activeLimitations.length > 0) {
+        for (const day of params.days) {
+          if (day.isRestDay) continue;
+          const risks = scanSessionBiomechanicalRisks(day.exercises, activeLimitations);
+          for (const r of risks) {
+            safetyWarnings.push(`${day.title} · ${r.exerciseName}: ${r.reason}`);
+          }
+        }
+      }
 
-  let nextState: GutoState = {
-    ...state,
-    weeklyPlan: nextWeeklyPlan,
-    workout: refreshedTodayWorkout,
-    access: {
-      ...state.access,
-      linkedProfessionals: nextProfessionals,
+      // Honestidade de mídia física (P2): sinaliza exercícios sem vídeo MP4 físico válido
+      const allPrescribed = params.days
+        .filter((d) => !d.isRestDay)
+        .flatMap((d) => d.exercises.map((e) => ({ kbId: e.kbId, name: e.name })));
+      const mediaCheck = validateExercisesMediaPrescribability(allPrescribed);
+      if (!mediaCheck.valid) {
+        safetyWarnings.push(
+          `Mídia pendente: ${mediaCheck.missingMediaExercises.length} exercício(s) ainda sem vídeo MP4 físico oficial transferido (${mediaCheck.missingMediaExercises
+            .slice(0, 3)
+            .map((e) => e.name)
+            .join(', ')}).`,
+        );
+      }
+
+      const refreshedTodayWorkout =
+        state.workout.status === 'concluido'
+          ? state.workout
+          : buildWorkoutSessionForDate(nextWeeklyPlan, state.activeDate, state.settings.objective);
+
+      const hasCoachEntry = state.access.linkedProfessionals.some(
+        (p) => p.role === 'treinador' && p.name === params.coachName,
+      );
+      const nextProfessionals = hasCoachEntry
+        ? state.access.linkedProfessionals
+        : [
+            ...state.access.linkedProfessionals,
+            {
+              id: existingCoach?.id ?? generateDeterministicId('coach'),
+              role: 'treinador' as const,
+              name: params.coachName,
+              canAccessDuplaConversation: false as const,
+            },
+          ];
+
+      let nextState: GutoState = {
+        ...state,
+        weeklyPlan: nextWeeklyPlan,
+        workout: refreshedTodayWorkout,
+        access: {
+          ...state.access,
+          linkedProfessionals: nextProfessionals,
+        },
+      };
+
+      nextState = appendCoachAdaptationAlert(nextState, {
+        date: state.activeDate,
+        kind: 'workout_adapted',
+        originalTitle: refreshedTodayWorkout.title,
+        summary:
+          params.note?.trim() ||
+          `${params.coachName} atualizou o plano semanal (${modality === 'collaboration' ? 'Colaboração GUTO + Coach' : 'Profissional'}): "${nextWeeklyPlan.sourceLabel}".`,
+        appliedChanges: [`Plano semanal (${modality}): ${nextWeeklyPlan.sourceLabel}`],
+        preservesOriginalPrescription: true,
+        acknowledgedByCoach: true,
+      });
+
+      return { nextState, shouldPersist: true, result: { safetyWarnings } };
     },
-  };
-
-  nextState = appendCoachAdaptationAlert(nextState, {
-    date: state.activeDate,
-    kind: 'workout_adapted',
-    originalTitle: refreshedTodayWorkout.title,
-    summary:
-      params.note?.trim() ||
-      `${params.coachName} atualizou o plano semanal (${modality === 'collaboration' ? 'Colaboração GUTO + Coach' : 'Profissional'}): "${nextWeeklyPlan.sourceLabel}".`,
-    appliedChanges: [`Plano semanal (${modality}): ${nextWeeklyPlan.sourceLabel}`],
-    preservesOriginalPrescription: true,
-    acknowledgedByCoach: true,
   });
 
-  await serverFileGutoRepository.save(params.userId, nextState);
   const view = await getCoachStudentView(params.userId);
   if (!view) return null;
-  return { ...view, safetyWarnings };
+  return { ...view, safetyWarnings: outcome.result.safetyWarnings };
 }
 
 /**
@@ -876,43 +899,48 @@ export async function updateStudentOfficialWeeklyPlanByCoach(params: {
 export async function generateGutoWeeklyPlanForStudent(params: {
   userId: string;
 }): Promise<CoachStudentSafeView | null> {
-  const state = await serverFileGutoRepository.load(params.userId);
-  if (!state) return null;
+  const existing = await serverFileGutoRepository.load(params.userId);
+  if (!existing) return null;
 
-  const built = buildPersonalizedWeeklyPlan({
-    objective: state.settings.objective,
-    calibration: state.activation.calibration,
-    language: state.settings.language,
+  await runWithServerRevisionReevaluation({
+    userId: params.userId,
+    execute: async (state) => {
+      const built = buildPersonalizedWeeklyPlan({
+        objective: state.settings.objective,
+        calibration: state.activation.calibration,
+        language: state.settings.language,
+      });
+      const nextWeeklyPlan: WeeklyTrainingPlan = {
+        ...built,
+        prescribedBy: 'guto',
+        modality: 'guto',
+        lockedByProfessional: false,
+        allowSessionAdaptation: true,
+        needsProfessionalReview: false,
+        sourceLabel: `Plano GUTO (${state.settings.objective})`,
+      };
+      const refreshedTodayWorkout =
+        state.workout.status === 'concluido'
+          ? state.workout
+          : buildWorkoutSessionForDate(nextWeeklyPlan, state.activeDate, state.settings.objective);
+
+      const nextState = appendDecisionAudit(
+        {
+          ...state,
+          weeklyPlan: nextWeeklyPlan,
+          workout: refreshedTodayWorkout,
+        },
+        {
+          toolName: 'generate_workout_guto',
+          humanLabel: 'Treino GUTO gerado',
+          summary: `Plano semanal gerado pelo GUTO (${nextWeeklyPlan.sourceLabel}).`,
+          ok: true,
+          timestamp: new Date().toISOString(),
+        },
+      );
+      return { nextState, shouldPersist: true, result: true };
+    },
   });
-  const nextWeeklyPlan: WeeklyTrainingPlan = {
-    ...built,
-    prescribedBy: 'guto',
-    modality: 'guto',
-    lockedByProfessional: false,
-    allowSessionAdaptation: true,
-    needsProfessionalReview: false,
-    sourceLabel: `Plano GUTO (${state.settings.objective})`,
-  };
-  const refreshedTodayWorkout =
-    state.workout.status === 'concluido'
-      ? state.workout
-      : buildWorkoutSessionForDate(nextWeeklyPlan, state.activeDate, state.settings.objective);
-
-  const nextState = appendDecisionAudit(
-    {
-      ...state,
-      weeklyPlan: nextWeeklyPlan,
-      workout: refreshedTodayWorkout,
-    },
-    {
-      toolName: 'generate_workout_guto',
-      humanLabel: 'Treino GUTO gerado',
-      summary: `Plano semanal gerado pelo GUTO (${nextWeeklyPlan.sourceLabel}).`,
-      ok: true,
-      timestamp: new Date().toISOString(),
-    },
-  );
-  await serverFileGutoRepository.save(params.userId, nextState);
   return getCoachStudentView(params.userId);
 }
 
@@ -923,34 +951,40 @@ export async function proposeGutoWorkoutCollaborationDraft(params: {
   userId: string;
   summary?: string;
 }): Promise<{ view: CoachStudentSafeView; draft: PrescriptionCollaborationDraft } | null> {
-  const state = await serverFileGutoRepository.load(params.userId);
-  if (!state) return null;
+  const existing = await serverFileGutoRepository.load(params.userId);
+  if (!existing) return null;
 
-  const nowIso = new Date().toISOString();
-  const built = buildPersonalizedWeeklyPlan({
-    objective: state.settings.objective,
-    calibration: state.activation.calibration,
-    language: state.settings.language,
+  const outcome = await runWithServerRevisionReevaluation<PrescriptionCollaborationDraft>({
+    userId: params.userId,
+    execute: async (state) => {
+      const nowIso = new Date().toISOString();
+      const built = buildPersonalizedWeeklyPlan({
+        objective: state.settings.objective,
+        calibration: state.activation.calibration,
+        language: state.settings.language,
+      });
+      const draft: PrescriptionCollaborationDraft = {
+        id: generateDeterministicId('collab-w'),
+        domain: 'workout',
+        status: 'pending_review',
+        proposedBy: 'guto',
+        proposedAt: nowIso,
+        rationale:
+          params.summary?.trim() ||
+          `Rascunho colaborativo GUTO (${state.settings.objective}) pronto para revisão do Coach.`,
+        weeklyPlanDays: built.days,
+      };
+
+      const nextState: GutoState = {
+        ...state,
+        collaborationDrafts: [draft, ...(state.collaborationDrafts ?? [])].slice(0, 20),
+      };
+      return { nextState, shouldPersist: true, result: draft };
+    },
   });
-  const draft: PrescriptionCollaborationDraft = {
-    id: generateDeterministicId('collab-w'),
-    domain: 'workout',
-    status: 'pending_review',
-    proposedBy: 'guto',
-    proposedAt: nowIso,
-    rationale:
-      params.summary?.trim() ||
-      `Rascunho colaborativo GUTO (${state.settings.objective}) pronto para revisão do Coach.`,
-    weeklyPlanDays: built.days,
-  };
 
-  const nextState: GutoState = {
-    ...state,
-    collaborationDrafts: [draft, ...(state.collaborationDrafts ?? [])].slice(0, 20),
-  };
-  await serverFileGutoRepository.save(params.userId, nextState);
   const view = await getCoachStudentView(params.userId);
-  return view ? { view, draft } : null;
+  return view ? { view, draft: outcome.result } : null;
 }
 
 /**
@@ -967,52 +1001,73 @@ export async function updateStudentOfficialDietByProfessional(params: {
   | { ok: true; view: CoachStudentSafeView }
   | { ok: false; status: number; error: string; violations?: Array<{ slotLabel: string; foodName: string; foodKey: string; reason: string }> }
 > {
-  const state = await serverFileGutoRepository.load(params.userId);
-  if (!state) return { ok: false, status: 404, error: 'Aluno não encontrado.' };
+  const existing = await serverFileGutoRepository.load(params.userId);
+  if (!existing) return { ok: false, status: 404, error: 'Aluno não encontrado.' };
 
-  // Hard-guard de segurança alimentar: nenhuma prescrição pode violar alergias/restrições confirmadas do aluno!
-  const confirmedExclusions = collectAllConfirmedFoodExclusions(state);
-  const safety = validateDietPlanAgainstRestrictions(params.slots, confirmedExclusions);
-  if (!safety.valid) {
-    return {
-      ok: false,
-      status: 422,
-      error: `Prescrição bloqueada por restrição alimentar confirmada do aluno: ${safety.violations
-        .map((v) => `${v.foodName} (${v.slotLabel}): ${v.reason}`)
-        .join('; ')}.`,
-      violations: safety.violations,
-    };
+  const outcome = await runWithServerRevisionReevaluation<
+    | { ok: true }
+    | {
+        ok: false;
+        status: number;
+        error: string;
+        violations?: Array<{ slotLabel: string; foodName: string; foodKey: string; reason: string }>;
+      }
+  >({
+    userId: params.userId,
+    execute: async (state) => {
+      // Hard-guard fail-closed de segurança alimentar: nenhuma prescrição pode violar restrições confirmadas nem introduzir alimento não verificado!
+      const confirmedExclusions = collectAllConfirmedFoodExclusions(state);
+      const safety = validateDietPlanAgainstRestrictions(params.slots, confirmedExclusions);
+      if (!safety.valid) {
+        return {
+          nextState: state,
+          shouldPersist: false,
+          result: {
+            ok: false,
+            status: 422,
+            error: `Prescrição bloqueada por restrição alimentar confirmada do aluno: ${safety.violations
+              .map((v) => `${v.foodName} (${v.slotLabel}): ${v.reason}`)
+              .join('; ')}.`,
+            violations: safety.violations,
+          },
+        };
+      }
+
+      const nowIso = new Date().toISOString();
+      const modality = params.modality ?? 'professional';
+      const nextDietPlan: OfficialDietPlan = {
+        updatedAt: nowIso,
+        prescribedBy: 'nutritionist',
+        modality,
+        authorId: params.authorId,
+        authorName: params.authorName,
+        lockedByProfessional: true,
+        needsProfessionalReview: false,
+        reviewReason: undefined,
+        sourceLabel: params.sourceLabel.trim() || `Dieta Oficial (${params.authorName})`,
+        slots: params.slots,
+      };
+
+      const nextState = appendDecisionAudit(
+        {
+          ...state,
+          dietPlan: nextDietPlan,
+        },
+        {
+          toolName: 'update_official_diet',
+          humanLabel: 'Dieta profissional publicada',
+          summary: `${params.authorName} publicou "${nextDietPlan.sourceLabel}" (${modality}).`,
+          ok: true,
+          timestamp: nowIso,
+        },
+      );
+      return { nextState, shouldPersist: true, result: { ok: true } };
+    },
+  });
+
+  if (!outcome.result.ok) {
+    return outcome.result;
   }
-
-  const nowIso = new Date().toISOString();
-  const modality = params.modality ?? 'professional';
-  const nextDietPlan: OfficialDietPlan = {
-    updatedAt: nowIso,
-    prescribedBy: 'nutritionist',
-    modality,
-    authorId: params.authorId,
-    authorName: params.authorName,
-    lockedByProfessional: true,
-    needsProfessionalReview: false,
-    reviewReason: undefined,
-    sourceLabel: params.sourceLabel.trim() || `Dieta Oficial (${params.authorName})`,
-    slots: params.slots,
-  };
-
-  const nextState = appendDecisionAudit(
-    {
-      ...state,
-      dietPlan: nextDietPlan,
-    },
-    {
-      toolName: 'update_official_diet',
-      humanLabel: 'Dieta profissional publicada',
-      summary: `${params.authorName} publicou "${nextDietPlan.sourceLabel}" (${modality}).`,
-      ok: true,
-      timestamp: nowIso,
-    },
-  );
-  await serverFileGutoRepository.save(params.userId, nextState);
   const view = await getCoachStudentView(params.userId, { includeNutritionSafety: true });
   if (!view) return { ok: false, status: 404, error: 'Aluno não encontrado.' };
   return { ok: true, view };
@@ -1027,65 +1082,82 @@ export async function generateGutoDietForStudent(params: {
   | { ok: true; view: CoachStudentSafeView }
   | { ok: false; status: number; error: string }
 > {
-  const state = await serverFileGutoRepository.load(params.userId);
-  if (!state) return { ok: false, status: 404, error: 'Aluno não encontrado.' };
+  const existing = await serverFileGutoRepository.load(params.userId);
+  if (!existing) return { ok: false, status: 404, error: 'Aluno não encontrado.' };
 
-  const block = hasMaterialPendingFoodSafetyBlock(state);
-  if (block.blocked) {
-    const terms = block.pendingItems.map((i) => `"${i.rawText}"`).join(', ');
-    return {
-      ok: false,
-      status: 422,
-      error: `Restrição alimentar pendente de esclarecimento (${terms}) antes de gerar dieta segura.`,
-    };
-  }
+  const outcome = await runWithServerRevisionReevaluation<
+    { ok: true } | { ok: false; status: number; error: string }
+  >({
+    userId: params.userId,
+    execute: async (state) => {
+      const block = hasMaterialPendingFoodSafetyBlock(state);
+      if (block.blocked) {
+        const terms = block.pendingItems.map((i) => `"${i.rawText}"`).join(', ');
+        return {
+          nextState: state,
+          shouldPersist: false,
+          result: {
+            ok: false,
+            status: 422,
+            error: `Restrição alimentar pendente de esclarecimento (${terms}) antes de gerar dieta segura.`,
+          },
+        };
+      }
 
-  const cal = state.activation.calibration;
-  const activeTrainingDays = state.weeklyPlan.days.filter((d) => !d.isRestDay).length || 3;
-  const target = calculateNutritionTargetV2({
-    sex: cal.sex,
-    age: cal.age,
-    weightKg: cal.weightKg,
-    heightCm: cal.heightCm,
-    weeklyFrequency: activeTrainingDays,
-    objective: state.settings.objective,
-  });
-  const exclusions = collectAllConfirmedFoodExclusions(state);
-  const solved = await generateFullDayPlanWithHighs({
-    target,
-    restrictionsAndExclusions: exclusions,
-    language: state.settings.language,
-  });
-  if (!solved.ok || solved.slots.length === 0) {
-    return {
-      ok: false,
-      status: 422,
-      error: 'Não foi possível gerar uma dieta viável com as restrições atuais.',
-    };
-  }
+      const cal = state.activation.calibration;
+      const activeTrainingDays = state.weeklyPlan.days.filter((d) => !d.isRestDay).length || 3;
+      const target = calculateNutritionTargetV2({
+        sex: cal.sex,
+        age: cal.age,
+        weightKg: cal.weightKg,
+        heightCm: cal.heightCm,
+        weeklyFrequency: activeTrainingDays,
+        objective: state.settings.objective,
+      });
+      const exclusions = collectAllConfirmedFoodExclusions(state);
+      const solved = await generateFullDayPlanWithHighs({
+        target,
+        restrictionsAndExclusions: exclusions,
+        language: state.settings.language,
+      });
+      if (!solved.ok || solved.slots.length === 0) {
+        return {
+          nextState: state,
+          shouldPersist: false,
+          result: {
+            ok: false,
+            status: 422,
+            error: 'Não foi possível gerar uma dieta viável com as restrições atuais.',
+          },
+        };
+      }
 
-  const nowIso = new Date().toISOString();
-  const nextState: GutoState = {
-    ...state,
-    settings: {
-      ...state.settings,
-      dailyCalories: target.calories.target,
-      proteinGrams: target.proteinGrams.target,
-      carbsGrams: target.carbsGrams.target,
-      fatGrams: target.fatGrams.target,
+      const nowIso = new Date().toISOString();
+      const nextState: GutoState = {
+        ...state,
+        settings: {
+          ...state.settings,
+          dailyCalories: target.calories.target,
+          proteinGrams: target.proteinGrams.target,
+          carbsGrams: target.carbsGrams.target,
+          fatGrams: target.fatGrams.target,
+        },
+        dietPlan: {
+          updatedAt: nowIso,
+          prescribedBy: 'guto',
+          modality: 'guto',
+          authorName: 'GUTO',
+          lockedByProfessional: false,
+          needsProfessionalReview: false,
+          sourceLabel: 'Plano GUTO otimizado via HiGHS (USDA/TACO · porções 5g)',
+          slots: solved.slots,
+        },
+      };
+      return { nextState, shouldPersist: true, result: { ok: true } };
     },
-    dietPlan: {
-      updatedAt: nowIso,
-      prescribedBy: 'guto',
-      modality: 'guto',
-      authorName: 'GUTO',
-      lockedByProfessional: false,
-      needsProfessionalReview: false,
-      sourceLabel: 'Plano GUTO otimizado via HiGHS (USDA/TACO · porções 5g)',
-      slots: solved.slots,
-    },
-  };
-  await serverFileGutoRepository.save(params.userId, nextState);
+  });
+
+  if (!outcome.result.ok) return outcome.result;
   const view = await getCoachStudentView(params.userId, { includeNutritionSafety: true });
   return view ? { ok: true, view } : { ok: false, status: 404, error: 'Aluno não encontrado.' };
 }
@@ -1100,60 +1172,84 @@ export async function proposeGutoDietCollaborationDraft(params: {
   | { ok: true; view: CoachStudentSafeView; draft: PrescriptionCollaborationDraft }
   | { ok: false; status: number; error: string }
 > {
-  const state = await serverFileGutoRepository.load(params.userId);
-  if (!state) return { ok: false, status: 404, error: 'Aluno não encontrado.' };
+  const existing = await serverFileGutoRepository.load(params.userId);
+  if (!existing) return { ok: false, status: 404, error: 'Aluno não encontrado.' };
 
-  const block = hasMaterialPendingFoodSafetyBlock(state);
-  if (block.blocked) {
-    const terms = block.pendingItems.map((i) => `"${i.rawText}"`).join(', ');
-    return {
-      ok: false,
-      status: 422,
-      error: `Pendência alimentar (${terms}) impede rascunho de dieta.`,
-    };
-  }
+  const outcome = await runWithServerRevisionReevaluation<
+    | { ok: true; draft: PrescriptionCollaborationDraft }
+    | { ok: false; status: number; error: string }
+  >({
+    userId: params.userId,
+    execute: async (state) => {
+      const block = hasMaterialPendingFoodSafetyBlock(state);
+      if (block.blocked) {
+        const terms = block.pendingItems.map((i) => `"${i.rawText}"`).join(', ');
+        return {
+          nextState: state,
+          shouldPersist: false,
+          result: {
+            ok: false,
+            status: 422,
+            error: `Pendência alimentar (${terms}) impede rascunho de dieta.`,
+          },
+        };
+      }
 
-  const cal = state.activation.calibration;
-  const activeTrainingDays = state.weeklyPlan.days.filter((d) => !d.isRestDay).length || 3;
-  const target = calculateNutritionTargetV2({
-    sex: cal.sex,
-    age: cal.age,
-    weightKg: cal.weightKg,
-    heightCm: cal.heightCm,
-    weeklyFrequency: activeTrainingDays,
-    objective: state.settings.objective,
+      const cal = state.activation.calibration;
+      const activeTrainingDays = state.weeklyPlan.days.filter((d) => !d.isRestDay).length || 3;
+      const target = calculateNutritionTargetV2({
+        sex: cal.sex,
+        age: cal.age,
+        weightKg: cal.weightKg,
+        heightCm: cal.heightCm,
+        weeklyFrequency: activeTrainingDays,
+        objective: state.settings.objective,
+      });
+      const exclusions = collectAllConfirmedFoodExclusions(state);
+      const solved = await generateFullDayPlanWithHighs({
+        target,
+        restrictionsAndExclusions: exclusions,
+        language: state.settings.language,
+      });
+      if (!solved.ok || solved.slots.length === 0) {
+        return {
+          nextState: state,
+          shouldPersist: false,
+          result: {
+            ok: false,
+            status: 422,
+            error: 'HiGHS não encontrou combinação segura para o rascunho.',
+          },
+        };
+      }
+
+      const nowIso = new Date().toISOString();
+      const draft: PrescriptionCollaborationDraft = {
+        id: generateDeterministicId('collab-d'),
+        domain: 'diet',
+        status: 'pending_review',
+        proposedBy: 'guto',
+        proposedAt: nowIso,
+        rationale:
+          params.summary?.trim() ||
+          'Rascunho alimentar HiGHS gerado pelo GUTO aguardando revisão do nutricionista.',
+        dietSlots: solved.slots,
+        dietTotals: solved.totals,
+      };
+
+      const nextState: GutoState = {
+        ...state,
+        collaborationDrafts: [draft, ...(state.collaborationDrafts ?? [])].slice(0, 20),
+      };
+      return { nextState, shouldPersist: true, result: { ok: true, draft } };
+    },
   });
-  const exclusions = collectAllConfirmedFoodExclusions(state);
-  const solved = await generateFullDayPlanWithHighs({
-    target,
-    restrictionsAndExclusions: exclusions,
-    language: state.settings.language,
-  });
-  if (!solved.ok || solved.slots.length === 0) {
-    return { ok: false, status: 422, error: 'HiGHS não encontrou combinação segura para o rascunho.' };
-  }
 
-  const nowIso = new Date().toISOString();
-  const draft: PrescriptionCollaborationDraft = {
-    id: generateDeterministicId('collab-d'),
-    domain: 'diet',
-    status: 'pending_review',
-    proposedBy: 'guto',
-    proposedAt: nowIso,
-    rationale:
-      params.summary?.trim() ||
-      'Rascunho alimentar HiGHS gerado pelo GUTO aguardando revisão do nutricionista.',
-    dietSlots: solved.slots,
-    dietTotals: solved.totals,
-  };
-
-  const nextState: GutoState = {
-    ...state,
-    collaborationDrafts: [draft, ...(state.collaborationDrafts ?? [])].slice(0, 20),
-  };
-  await serverFileGutoRepository.save(params.userId, nextState);
+  if (!outcome.result.ok) return outcome.result;
   const view = await getCoachStudentView(params.userId, { includeNutritionSafety: true });
-  return view ? { ok: true, view, draft } : { ok: false, status: 404, error: 'Aluno não encontrado.' };
+  return view
+    ? { ok: true, view, draft: outcome.result.draft }
+    : { ok: false, status: 404, error: 'Aluno não encontrado.' };
 }
 
 /**
@@ -1192,21 +1288,27 @@ export async function publishCollaborationDraft(params: {
       note: `${params.reviewerName} revisou e publicou o rascunho colaborativo.`,
     });
     if (!publishedView) return { ok: false, status: 404, error: 'Aluno não encontrado.' };
-    const latest = await serverFileGutoRepository.load(params.userId);
-    if (latest) {
-      latest.collaborationDrafts = (latest.collaborationDrafts ?? []).map((d) =>
-        d.id === params.draftId
-          ? {
-              ...d,
-              status: 'published',
-              reviewedById: params.reviewerId,
-              reviewedByName: params.reviewerName,
-              reviewedAt: nowIso,
-            }
-          : d,
-      );
-      await serverFileGutoRepository.save(params.userId, latest);
-    }
+    await runWithServerRevisionReevaluation({
+      userId: params.userId,
+      execute: async (latest) => ({
+        nextState: {
+          ...latest,
+          collaborationDrafts: (latest.collaborationDrafts ?? []).map((d) =>
+            d.id === params.draftId
+              ? {
+                  ...d,
+                  status: 'published' as const,
+                  reviewedById: params.reviewerId,
+                  reviewedByName: params.reviewerName,
+                  reviewedAt: nowIso,
+                }
+              : d,
+          ),
+        },
+        shouldPersist: true,
+        result: true,
+      }),
+    });
     const finalView = await getCoachStudentView(params.userId);
     return finalView ? { ok: true, view: finalView } : { ok: false, status: 404, error: 'Aluno não encontrado.' };
   }
@@ -1226,21 +1328,27 @@ export async function publishCollaborationDraft(params: {
   });
   if (!dietRes.ok) return dietRes;
 
-  const latest = await serverFileGutoRepository.load(params.userId);
-  if (latest) {
-    latest.collaborationDrafts = (latest.collaborationDrafts ?? []).map((d) =>
-      d.id === params.draftId
-        ? {
-            ...d,
-            status: 'published',
-            reviewedById: params.reviewerId,
-            reviewedByName: params.reviewerName,
-            reviewedAt: nowIso,
-          }
-        : d,
-    );
-    await serverFileGutoRepository.save(params.userId, latest);
-  }
+  await runWithServerRevisionReevaluation({
+    userId: params.userId,
+    execute: async (latest) => ({
+      nextState: {
+        ...latest,
+        collaborationDrafts: (latest.collaborationDrafts ?? []).map((d) =>
+          d.id === params.draftId
+            ? {
+                ...d,
+                status: 'published' as const,
+                reviewedById: params.reviewerId,
+                reviewedByName: params.reviewerName,
+                reviewedAt: nowIso,
+              }
+            : d,
+        ),
+      },
+      shouldPersist: true,
+      result: true,
+    }),
+  });
   const finalView = await getCoachStudentView(params.userId, { includeNutritionSafety: true });
   return finalView ? { ok: true, view: finalView } : { ok: false, status: 404, error: 'Aluno não encontrado.' };
 }
@@ -1257,21 +1365,36 @@ export async function updateStudentCalibrationByProfessional(params: {
   naoComoText?: string;
   eatsEverything?: boolean;
 }): Promise<CoachStudentSafeView | null> {
-  const state = await serverFileGutoRepository.load(params.userId);
-  if (!state) return null;
-  const nextState = updateCalibrationProfileAndReevaluate(
-    state,
-    {
-      age: params.age,
-      weightKg: params.weightKg,
-      heightCm: params.heightCm,
-      limitations: params.limitations,
-      dietaryRestrictions: params.naoComoText,
-      eatsEverything: params.eatsEverything,
+  const existing = await serverFileGutoRepository.load(params.userId);
+  if (!existing) return null;
+
+  const semantic =
+    params.naoComoText && params.naoComoText.trim().length > 0 && params.eatsEverything !== true
+      ? await interpretFoodDeclarationsSemantically(params.naoComoText, {
+          language: existing.settings.language,
+          source: 'studio',
+        })
+      : null;
+
+  await runWithServerRevisionReevaluation({
+    userId: params.userId,
+    execute: async (state) => {
+      const nextState = updateCalibrationProfileAndReevaluate(
+        state,
+        {
+          age: params.age,
+          weightKg: params.weightKg,
+          heightCm: params.heightCm,
+          limitations: params.limitations,
+          dietaryRestrictions: params.naoComoText,
+          eatsEverything: params.eatsEverything,
+          interpretedFoodRestrictions: semantic?.items,
+        },
+        'studio',
+      );
+      return { nextState, shouldPersist: true, result: true };
     },
-    'studio',
-  );
-  await serverFileGutoRepository.save(params.userId, nextState);
+  });
   return getCoachStudentView(params.userId, { includeNutritionSafety: true });
 }
 
@@ -1325,46 +1448,48 @@ export async function detachStudentToIndividual(params: {
     await writeStudioDirectory(dir);
 
     // Preserva autoria histórica original nas prescrições, liberando apenas trava para futuras atualizações
-    const nextState = appendDecisionAudit(
-      {
-        ...state,
-        access: {
-          ...state.access,
-          tenantId: 'org-guto-individual',
-          tenantName: 'GUTO Individual',
-          linkedProfessionals: [
-            {
-              id: internalCoach?.id ?? 'coach-guto-individual',
-              role: 'treinador',
-              name: internalCoach?.name ?? 'Acompanhamento Individual GUTO',
-              canAccessDuplaConversation: false,
+    const detachedOutcome = await runWithServerRevisionReevaluation({
+      userId: params.userId,
+      execute: async (latestState) => {
+        const nextState = appendDecisionAudit(
+          {
+            ...latestState,
+            access: {
+              ...latestState.access,
+              tenantId: 'org-guto-individual',
+              tenantName: 'GUTO Individual',
+              linkedProfessionals: [
+                {
+                  id: internalCoach?.id ?? 'coach-guto-individual',
+                  role: 'treinador',
+                  name: internalCoach?.name ?? 'Acompanhamento Individual GUTO',
+                  canAccessDuplaConversation: false,
+                },
+              ],
             },
-          ],
-        },
-        weeklyPlan: {
-          ...state.weeklyPlan,
-          // Autoria original preservada (`prescribedBy`, `coachId`, `coachName` intactos!), trava removida
-          lockedByProfessional: false,
-          allowSessionAdaptation: true,
-        },
-        dietPlan: {
-          ...state.dietPlan,
-          // Autoria original preservada (`prescribedBy`, `authorId`, `authorName` intactos!), trava removida
-          lockedByProfessional: false,
-        },
-        membershipHistory: [transition, ...(state.membershipHistory ?? [])],
+            weeklyPlan: {
+              ...latestState.weeklyPlan,
+              lockedByProfessional: false,
+              allowSessionAdaptation: true,
+            },
+            dietPlan: {
+              ...latestState.dietPlan,
+              lockedByProfessional: false,
+            },
+            membershipHistory: [transition, ...(latestState.membershipHistory ?? [])],
+          },
+          {
+            toolName: 'detach_to_individual',
+            humanLabel: 'Transição para GUTO Individual',
+            summary: `Dupla preservada (${latestState.duoName ?? `GUTO & ${latestState.settings.userName}`}); vínculo anterior (${transition.previousOrgName ?? transition.previousOrgId}) revogado mantendo autoria histórica.`,
+            ok: true,
+            timestamp: nowIso,
+          },
+        );
+        return { nextState, shouldPersist: true, result: true };
       },
-      {
-        toolName: 'detach_to_individual',
-        humanLabel: 'Transição para GUTO Individual',
-        summary: `Dupla preservada (${state.duoName ?? `GUTO & ${state.settings.userName}`}); vínculo anterior (${transition.previousOrgName ?? transition.previousOrgId}) revogado mantendo autoria histórica.`,
-        ok: true,
-        timestamp: nowIso,
-      },
-    );
-
-    const persisted = await serverFileGutoRepository.save(params.userId, nextState);
-    return { ok: true, student, transition, state: persisted };
+    });
+    return { ok: true, student, transition, state: detachedOutcome.state };
   });
 }
 
@@ -1495,14 +1620,20 @@ export async function acknowledgeCoachAlert(
   userId: string,
   alertId: string,
 ): Promise<CoachStudentSafeView | null> {
-  const state = await serverFileGutoRepository.load(userId);
-  if (!state) return null;
-  const nextState: GutoState = {
-    ...state,
-    coachAlerts: state.coachAlerts.map((a) =>
-      a.id === alertId ? { ...a, acknowledgedByCoach: true } : a,
-    ),
-  };
-  await serverFileGutoRepository.save(userId, nextState);
+  const existing = await serverFileGutoRepository.load(userId);
+  if (!existing) return null;
+  await runWithServerRevisionReevaluation({
+    userId,
+    execute: async (state) => ({
+      nextState: {
+        ...state,
+        coachAlerts: state.coachAlerts.map((a) =>
+          a.id === alertId ? { ...a, acknowledgedByCoach: true } : a,
+        ),
+      },
+      shouldPersist: true,
+      result: true,
+    }),
+  });
   return getCoachStudentView(userId);
 }

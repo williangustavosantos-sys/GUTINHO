@@ -271,7 +271,7 @@ test('applyInitialCalibration calculates Mifflin-St Jeor macros and persists per
       age: 31,
       weightKg: 64,
       heightCm: 168,
-      fitnessLevel: 'ativo',
+      fitnessLevel: 'treinando',
       limitations: 'Condromalácia no joelho esquerdo',
       trainingLocation: 'Academia do condomínio',
     },

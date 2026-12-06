@@ -39,7 +39,7 @@ function makeTestState(userId: string, name: string, activeDate = '2026-05-15'):
   const base = createCleanOnboardingState({
     userId,
     language: 'pt-BR',
-    activeDate,
+    dateIso: activeDate,
   });
   const baseMap = ensureCognitiveMap(base);
   return {
@@ -72,10 +72,11 @@ test('SQLite WAL ACID persistence survives DB close/reopen, isolates 2 Duos, enf
       source: 'chat',
       forceCapture: true,
     }).nextState;
+    const duoAMap = ensureCognitiveMap(duoA);
     duoA = {
       ...duoA,
       cognitiveMap: {
-        ...duoA.cognitiveMap,
+        ...duoAMap,
         learnings: [
           {
             id: 'lrn-alpha-1',
@@ -83,7 +84,7 @@ test('SQLite WAL ACID persistence survives DB close/reopen, isolates 2 Duos, enf
             statement: 'Evitar agachamento profundo enquanto houver desconforto no joelho direito.',
             contextCondition: 'dia de pernas',
             status: 'consolidated',
-            supportingEpisodeIds: [duoA.cognitiveMap.episodes[0].id],
+            supportingEpisodeIds: [duoAMap.episodes[0].id],
             contradictingEpisodeIds: [],
             validFrom: '2026-05-15',
             createdAt: '2026-05-15T09:00:00.000Z',
@@ -97,7 +98,7 @@ test('SQLite WAL ACID persistence survives DB close/reopen, isolates 2 Duos, enf
             subject: 'Meu joelho direito',
             relation: 'limita',
             object: 'agachamento profundo',
-            evidenceEpisodeIds: [duoA.cognitiveMap.episodes[0].id],
+            evidenceEpisodeIds: [duoAMap.episodes[0].id],
             validFrom: '2026-05-15',
             recordedAt: '2026-05-15T09:00:00.000Z',
           },
@@ -139,6 +140,7 @@ test('SQLite WAL ACID persistence survives DB close/reopen, isolates 2 Duos, enf
     assert.ok(loadedB);
     assert.equal(loadedA.settings.userName, 'Carlos');
     assert.equal(loadedB.settings.userName, 'Marina');
+    assert.ok(loadedA.cognitiveMap);
     assert.equal(loadedA.cognitiveMap.learnings.length, 1);
     assert.equal(loadedA.cognitiveMap.relations.length, 1);
 
@@ -262,7 +264,8 @@ test('GBrain RRF hybrid fusion, Khoj domain scoping, and adversarial stale-fact 
     forceCapture: true,
   }).nextState;
 
-  const epId = ep.cognitiveMap.episodes[0].id;
+  const epMap = ensureCognitiveMap(ep);
+  const epId = epMap.episodes[0].id;
   const activeLearning: CognitiveLearning = {
     id: 'lrn-active',
     domain: 'nutrition',
@@ -292,7 +295,7 @@ test('GBrain RRF hybrid fusion, Khoj domain scoping, and adversarial stale-fact 
   const withCognitive: GutoState = {
     ...ep,
     cognitiveMap: {
-      ...ep.cognitiveMap,
+      ...epMap,
       learnings: [activeLearning, retractedLearning],
       relations: [
         {
@@ -332,7 +335,7 @@ test('Consolidate relation upsert uses canonical entity deduplication without du
     source: 'chat',
     forceCapture: true,
   }).nextState;
-  const epId = captured.cognitiveMap.episodes[0].id;
+  const epId = ensureCognitiveMap(captured).episodes[0].id;
 
   const mockAi = {
     models: {
@@ -371,6 +374,7 @@ test('Consolidate relation upsert uses canonical entity deduplication without du
   });
 
   assert.equal(res.ran, true);
+  assert.ok(res.nextState.cognitiveMap);
   assert.equal(res.nextState.cognitiveMap.relations.length, 1);
   assert.equal(res.upsertedRelations.length, 2); // first insert + second canonical merge (NOT duplicated twice per op)
 });
@@ -393,7 +397,7 @@ test('LLM Wiki cognitive lint catches integrity issues and compiles portable Mar
       },
     ],
     cognitiveMap: {
-      ...base.cognitiveMap,
+      ...ensureCognitiveMap(base),
       episodes: [
         {
           id: 'ep-stuck-meant',
@@ -482,7 +486,7 @@ test('Pi Agent Core / Anthropic Productivity bounded Hot/Deep context & Katip PI
   const stateWithLearnings: GutoState = {
     ...state,
     cognitiveMap: {
-      ...state.cognitiveMap,
+      ...ensureCognitiveMap(state),
       learnings,
     },
   };

@@ -105,12 +105,14 @@ test('Fidelity P1: 20+ simultaneous distinct restrictions outside top-k, "plango
   // HiGHS solver honors confirmed exclusions and validateDietPlanAgainstRestrictions catches violations
   const solved = await generateFullDayPlanWithHighs({
     target: {
-      calories: 2000,
-      proteinGrams: 120,
-      carbsGrams: 220,
-      fatGrams: 60,
-      fiberGrams: 28,
-      tolerancePct: 0.08,
+      bmr: 1650,
+      activityFactor: 1.55,
+      tdee: 2550,
+      calories: { min: 1840, target: 2000, max: 2160 },
+      proteinGrams: { min: 110, target: 120, max: 135 },
+      carbsGrams: { min: 195, target: 220, max: 245 },
+      fatGrams: { min: 48, target: 60, max: 72 },
+      fiberGrams: { min: 22, target: 28 },
     },
     restrictionsAndExclusions: ['amendoim', 'frango', 'camarão', 'leite'],
     language: 'pt-BR',
@@ -171,7 +173,7 @@ test('Fidelity P2 & P3: Canonical +30/-20 XP, +100 Pacto buffer excluded from pe
   // F08: Opportunistic workout on rest day gives 0 extra XP and preserves HYDRATION official mission
   const opp = completeOfficialDailyMission(state, {
     type: 'WORKOUT',
-    outcome: 'opportunistic',
+    outcome: 'completed',
     opportunisticLabel: 'Treino de noite mesmo sendo descanso',
   });
   assert.equal(opp.xpAwarded, 0);
@@ -202,17 +204,17 @@ test('Fidelity P2 & P3: Canonical +30/-20 XP, +100 Pacto buffer excluded from pe
         endTime: '20:30',
         title: 'Futebol com amigos',
         category: 'pessoal' as const,
+        priority: 'media' as const,
         status: 'pendente' as const,
+        source: 'manual' as const,
       },
     ],
     proactivePlannedActions: [
       {
         id: 'pa-futebol-1',
-        kind: 'post_event_check' as const,
-        triggerDate: '2026-06-14',
-        triggerTime: '21:00',
-        headline: 'Perguntar como foi o futebol',
-        detail: 'Checar energia pós-jogo',
+        kind: 'post_event_outcome' as const,
+        scheduledDate: '2026-06-14',
+        summary: 'Perguntar como foi o futebol e checar energia pós-jogo',
         commitmentId: 'cmt-futebol-1',
         status: 'planned' as const,
         createdAt: '2026-06-14T10:00:00Z',

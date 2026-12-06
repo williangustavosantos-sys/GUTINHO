@@ -1949,10 +1949,98 @@ export const ValidatedExerciseCatalog: CatalogExercise[] = [
 // Gate15A B1/B2: an isometric hold is intentionally still. Its one-frame
 // MP4 is valid as a static POSTURE reference; time progression must not be
 // required for this demonstration type. Exercise technique is a separate review.
-export function isOfficialExercisePrescribable(exercise: CatalogExercise): boolean {
-  return exercise.videoProvider === "local" &&
-    exercise.videoUrl.startsWith("/exercise/visuals/") &&
-    exercise.videoUrl.endsWith(".mp4");
+export type ExerciseMediaVerifier = (videoUrl: string) => boolean;
+
+/**
+ * Verificação FÍSICA real do arquivo MP4 de demonstração em `public/exercise/visuals/`.
+ * Nunca fabrica mídia falsa nem assume que o caminho em catálogo existe sem checagem física.
+ * Em ambiente Node.js verifica existência real e tamanho > 0 bytes via `process.getBuiltinModule`.
+ * Em navegador sem `mediaVerifier` explícito falha fechado (`false`).
+ */
+export function hasValidPhysicalExerciseMedia(
+  videoUrl: string | undefined | null,
+  options?: { mediaVerifier?: ExerciseMediaVerifier },
+): boolean {
+  if (!videoUrl || typeof videoUrl !== "string") return false;
+  if (!videoUrl.startsWith("/exercise/visuals/") || !videoUrl.endsWith(".mp4")) return false;
+  if (videoUrl.includes("..") || videoUrl.includes("\\")) return false;
+
+  if (options?.mediaVerifier) {
+    return Boolean(options.mediaVerifier(videoUrl));
+  }
+
+  // Server-side real filesystem check using Node 22+ built-in module loader (zero client bundler impact)
+  if (typeof process !== "undefined" && typeof process.getBuiltinModule === "function") {
+    try {
+      const nodeFs = process.getBuiltinModule("node:fs") as
+        | { existsSync(p: string): boolean; statSync(p: string): { isFile(): boolean; size: number } }
+        | undefined;
+      const nodePath = process.getBuiltinModule("node:path") as
+        | { join(...parts: string[]): string; normalize(p: string): string }
+        | undefined;
+      if (!nodeFs || !nodePath) return false;
+      const publicRoot = nodePath.join(process.cwd(), "public");
+      const cleaned = nodePath.normalize(videoUrl).replace(/^(\.\.(\/|\\|$))+/, "");
+      const fullPath = nodePath.join(publicRoot, cleaned);
+      if (!fullPath.startsWith(publicRoot)) return false;
+      if (!nodeFs.existsSync(fullPath)) return false;
+      const stat = nodeFs.statSync(fullPath);
+      return stat.isFile() && stat.size > 0;
+    } catch {
+      return false;
+    }
+  }
+
+  return false;
+}
+
+/**
+ * Regra de produto (P2): NENHUM exercício pode ser considerado prescritível oficialmente
+ * sem vídeo MP4 físico válido disponível no ambiente.
+ */
+export function isOfficialExercisePrescribable(
+  exercise: CatalogExercise,
+  options?: { mediaVerifier?: ExerciseMediaVerifier },
+): boolean {
+  return (
+    exercise.videoProvider === "local" &&
+    hasValidPhysicalExerciseMedia(exercise.videoUrl, options)
+  );
+}
+
+export function validateExercisesMediaPrescribability(
+  exercises: Array<{ kbId?: string; name: string }>,
+  options?: { mediaVerifier?: ExerciseMediaVerifier },
+): {
+  valid: boolean;
+  prescribableCount: number;
+  missingMediaExercises: Array<{ kbId?: string; name: string; videoUrl?: string }>;
+} {
+  const missingMediaExercises: Array<{ kbId?: string; name: string; videoUrl?: string }> = [];
+  let prescribableCount = 0;
+
+  for (const ex of exercises) {
+    const catalogEntry = ex.kbId ? getCatalogById(ex.kbId) : undefined;
+    if (!catalogEntry) {
+      missingMediaExercises.push({ kbId: ex.kbId, name: ex.name });
+      continue;
+    }
+    if (!isOfficialExercisePrescribable(catalogEntry, options)) {
+      missingMediaExercises.push({
+        kbId: catalogEntry.id,
+        name: ex.name,
+        videoUrl: catalogEntry.videoUrl,
+      });
+      continue;
+    }
+    prescribableCount += 1;
+  }
+
+  return {
+    valid: missingMediaExercises.length === 0,
+    prescribableCount,
+    missingMediaExercises,
+  };
 }
 
 
@@ -2366,7 +2454,12 @@ export function validateExerciseSubstitute(
  */
 export function suggestExerciseSubstitutes(
   id: string,
-  options: { location?: CatalogLocation; userRiskTags?: string[]; userBodyRegion?: string } = {}
+  options: {
+    location?: CatalogLocation;
+    userRiskTags?: string[];
+    userBodyRegion?: string;
+    mediaVerifier?: ExerciseMediaVerifier;
+  } = {}
 ): string[] {
   const ex = getCatalogById(id);
   if (!ex) return [];
@@ -2378,11 +2471,10 @@ export function suggestExerciseSubstitutes(
     : getCatalogByGroup(ex.muscleGroup).filter((c) => c.id !== id);
 
   const filtered = candidates.filter((c) => {
-    // Require official media, but never demand movement from an isometric hold.
-    if (!isOfficialExercisePrescribable(c)) return false;
+    // Require verified physical official media — never prescribe an exercise without valid MP4!
+    if (!isOfficialExercisePrescribable(c, { mediaVerifier: options.mediaVerifier })) return false;
     if (!validateExerciseSubstitute(ex, c).valid) return false;
     if (options.location && !getExerciseLocations(c).includes(options.location)) return false;
-    // Video is mandatory: every official candidate must carry validated media.
     if (!c.videoUrl) return false;
     return true;
   });

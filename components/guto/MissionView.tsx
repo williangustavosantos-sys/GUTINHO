@@ -58,21 +58,25 @@ function loadExerciseMediaMap(): Promise<Record<string, ExerciseMediaInfo>> {
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         const map: Record<string, ExerciseMediaInfo> = {};
-        if (data?.exercises && Array.isArray(data.exercises)) {
-          for (const ex of data.exercises as Array<{
-            id?: string;
-            name?: string;
-            videoUrl?: string | null;
-            hasPhysicalMedia?: boolean;
-          }>) {
-            if (!ex.id) continue;
-            map[ex.id] = {
-              kbId: ex.id,
-              name: ex.name ?? ex.id,
-              videoUrl: ex.videoUrl ?? null,
-              hasPhysicalMedia: Boolean(ex.hasPhysicalMedia),
-            };
-          }
+        const rawList = Array.isArray(data?.catalog)
+          ? data.catalog
+          : Array.isArray(data?.exercises)
+            ? data.exercises
+            : [];
+        for (const ex of rawList as Array<{
+          id?: string;
+          name?: string;
+          videoUrl?: string | null;
+          hasPhysicalMedia?: boolean;
+          prescribable?: boolean;
+        }>) {
+          if (!ex.id) continue;
+          map[ex.id] = {
+            kbId: ex.id,
+            name: ex.name ?? ex.id,
+            videoUrl: ex.videoUrl ?? null,
+            hasPhysicalMedia: Boolean(ex.hasPhysicalMedia && (ex.prescribable ?? true)),
+          };
         }
         cachedExerciseMediaMap = map;
         return map;
@@ -92,13 +96,15 @@ interface MissionViewProps {
     suggestedWeightKg?: number,
   ) => void;
   onResetAdaptation: () => void;
-  onFinalizeWorkout: (outcome?: DailyMissionOutcome) => void;
+  onFinalizeWorkout: (
+    outcome?: DailyMissionOutcome,
+  ) => Promise<{ ok: boolean; xpAwarded: number; error?: string } | void> | void;
   onCompleteOfficialMission?: (params: {
     type?: DailyMissionType;
     outcome?: DailyMissionOutcome;
     opportunistic?: boolean;
     note?: string;
-  }) => void;
+  }) => Promise<{ ok: boolean; xpAwarded: number; error?: string } | void> | void;
   onAskGuto?: (prompt: string) => void;
   onNavigate?: (tab: AppTab) => void;
 }
@@ -279,9 +285,21 @@ export default function MissionView({
     );
   };
 
-  const handleFinalize = () => {
+  const handleFinalize = async () => {
     if (!confirmCompleted || isRestDay) return;
-    onFinalizeWorkout(selectedOutcome);
+    const result = await onFinalizeWorkout(selectedOutcome);
+    if (result && !result.ok) {
+      setFeedback(
+        result.error ??
+          (lang === 'it-IT'
+            ? 'Impossibile salvare sul server ufficiale. Riprova.'
+            : lang === 'en-US'
+              ? 'Could not save to the official server. Please try again.'
+              : 'Não foi possível salvar no servidor oficial. Nada foi confirmado.'),
+      );
+      return;
+    }
+    const awardedXp = result?.xpAwarded ?? 0;
     setFeedback(
       state.xpProtection.active
         ? lang === 'it-IT'
@@ -289,17 +307,17 @@ export default function MissionView({
           : lang === 'en-US'
             ? 'Mission completed (XP protected).'
             : 'Missão concluída (XP protegido).'
-        : isAlreadyValidated
+        : isAlreadyValidated || awardedXp <= 0
           ? lang === 'it-IT'
-            ? 'Missione ufficiale di oggi già completata.'
+            ? 'Missione ufficiale di oggi già registrata.'
             : lang === 'en-US'
-              ? 'Today’s official mission is already completed.'
-              : 'Missão oficial de hoje já concluída.'
+              ? 'Today’s official mission is recorded.'
+              : 'Missão oficial de hoje registrada.'
           : lang === 'it-IT'
-            ? 'Missione ufficiale completata! +30 XP nella riserva della Coppia.'
+            ? `Missione ufficiale completata! +${awardedXp} XP nella riserva della Coppia.`
             : lang === 'en-US'
-              ? 'Official mission completed! +30 XP added to Duo reserve.'
-              : 'Missão oficial concluída! +30 XP na reserva da Dupla.',
+              ? `Official mission completed! +${awardedXp} XP added to Duo reserve.`
+              : `Missão oficial concluída! +${awardedXp} XP na reserva da Dupla.`,
     );
   };
 

@@ -15,10 +15,16 @@ import {
   type DailyMissionType,
 } from './guto-time-and-bond';
 import {
+  collectAllConfirmedFoodExclusions,
+  hasMaterialPendingFoodSafetyBlock,
   mergeStructuredFoodRestrictions,
   parseNaoComoRestrictions,
   upsertOperationalFact,
 } from './guto-memory';
+import {
+  UNIFIED_FOOD_CATALOG,
+  validateDietPlanAgainstRestrictions,
+} from './guto-highs-nutrition';
 import {
   computeSafeConvertedLoad,
   lookupExerciseInKb,
@@ -43,9 +49,11 @@ import type {
   EvolutionStageInfo,
   ExecutedToolAudit,
   FitnessObjective,
+  FoodRestrictionItem,
   GutoState,
   MealCategory,
   MemoryCategory,
+  PrescribedFoodItem,
   ProactivePlannedAction,
   MemoryEntry,
   NutritionSummary,
@@ -365,6 +373,62 @@ export function completeOfficialDailyMission(
     ...working,
     dailyMissions: nextMissions,
   };
+
+  // P1 Single-Event Canonical Reconciliation:
+  // When an Official WORKOUT Mission is completed in good faith (completed, partial, or interrupted_adapted),
+  // reconcile workout.status, validatedWorkoutDates, and workoutHistory in ONE atomic transition
+  // so Missão, Arena, Avatar, and Percurso NEVER diverge!
+  if (resolvedType === 'WORKOUT' && grantsMerit) {
+    const alreadyValidatedDate = working.validatedWorkoutDates.includes(date);
+    const reconciledWorkout: WorkoutSession = {
+      ...working.workout,
+      status: 'concluido',
+      validatedAt: working.workout.validatedAt ?? nowIso,
+      adaptationReason: params?.note ?? working.workout.adaptationReason,
+      exercises:
+        outcome === 'completed'
+          ? working.workout.exercises.map((ex) => ({
+              ...ex,
+              sets: ex.sets.map((s) => ({ ...s, completed: true })),
+            }))
+          : working.workout.exercises,
+    };
+    const workoutSummary = calculateWorkoutSummary(reconciledWorkout);
+    const wasAdapted =
+      outcome !== 'completed' ||
+      Boolean(reconciledWorkout.adaptedForMinutes) ||
+      reconciledWorkout.exercises.some((e) => Boolean(e.adaptedFromName));
+
+    const existingTodayHistory = (working.workoutHistory ?? []).find((h) => h.date === date);
+    const reconciledHistoryEntry: WorkoutHistoryEntry = existingTodayHistory ?? {
+      id: generateDeterministicId('wh'),
+      date,
+      title: reconciledWorkout.title,
+      status: 'concluido',
+      durationMin: reconciledWorkout.durationMin,
+      baseDurationMin: reconciledWorkout.baseDurationMin,
+      adapted: wasAdapted,
+      adaptationSummary: params?.note ?? reconciledWorkout.adaptationReason,
+      completedSets: workoutSummary.completedSets,
+      totalSets: workoutSummary.totalSets,
+      tonnageKg: workoutSummary.completedTonnageKg,
+      validatedAt: nowIso,
+    };
+
+    working = {
+      ...working,
+      workout: reconciledWorkout,
+      validatedWorkoutDates: alreadyValidatedDate
+        ? working.validatedWorkoutDates
+        : [...working.validatedWorkoutDates, date],
+      workoutHistory: existingTodayHistory
+        ? working.workoutHistory
+        : [
+            reconciledHistoryEntry,
+            ...(working.workoutHistory ?? []).filter((h) => h.date !== date),
+          ].slice(0, 60),
+    };
+  }
 
   const labelByType: Record<DailyMissionType, string> = {
     WORKOUT: 'Missão de Treino',
@@ -957,13 +1021,24 @@ export function cancelOrRescheduleCommitmentWithCascade(
     nextEndTime?: string;
     reason?: string;
   },
-): { ok: boolean; nextState: GutoState; invalidatedActionsCount: number; message: string } {
+): {
+  ok: boolean;
+  nextState: GutoState;
+  invalidatedActionsCount: number;
+  resolvedMemoriesCount: number;
+  restoredWorkout: boolean;
+  revertedXpProtection: boolean;
+  message: string;
+} {
   const target = state.commitments.find((c) => c.id === params.commitmentId);
   if (!target) {
     return {
       ok: false,
       nextState: state,
       invalidatedActionsCount: 0,
+      resolvedMemoriesCount: 0,
+      restoredWorkout: false,
+      revertedXpProtection: false,
       message: 'Compromisso não encontrado.',
     };
   }
@@ -993,12 +1068,21 @@ export function cancelOrRescheduleCommitmentWithCascade(
           ),
         );
 
+  const normTargetTitle = normalizeText(target.title);
+  const targetKeyPrefix = normTargetTitle.slice(0, Math.min(14, normTargetTitle.length));
+
+  // 1) Invalidate dependent proactive planned actions (match by commitmentId OR legacy linkedCommitmentId/summary)
   let invalidatedActionsCount = 0;
   const existingPlanned = Array.isArray(state.proactivePlannedActions)
     ? state.proactivePlannedActions
     : [];
   let nextPlanned: ProactivePlannedAction[] = existingPlanned.map((act) => {
-    if (act.commitmentId === target.id && act.status === 'planned') {
+    const legacyLinkedId = (act as ProactivePlannedAction & { linkedCommitmentId?: string }).linkedCommitmentId;
+    const isLinked =
+      act.commitmentId === target.id ||
+      legacyLinkedId === target.id ||
+      (targetKeyPrefix.length >= 5 && normalizeText(act.summary).includes(targetKeyPrefix));
+    if (isLinked && act.status === 'planned') {
       invalidatedActionsCount += 1;
       return {
         ...act,
@@ -1038,21 +1122,131 @@ export function cancelOrRescheduleCommitmentWithCascade(
     nextPlanned = [...rescheduledActions, ...nextPlanned].slice(0, 80);
   }
 
-  // Clear stale handledTriggerKeys bound to this commitment so rescheduled events re-evaluate cleanly
+  // 2) Clear stale handledTriggerKeys bound to this commitment so rescheduled events re-evaluate cleanly
   const nextHandledKeys = (state.proactive?.handledTriggerKeys ?? []).filter(
     (k) => !k.includes(target.id),
   );
 
-  // If XP protection was activated specifically for this cancelled trip/commitment, revert it cleanly
+  // 3) Revert XP protection (and PROTECTED daily mission) if bound to this cancelled commitment
+  const xpProtWithCommitment = state.xpProtection as typeof state.xpProtection & {
+    commitmentId?: string;
+  };
   const shouldRevertProtection =
     params.action === 'cancel' &&
     state.xpProtection.active &&
-    Boolean(state.xpProtection.reason) &&
-    normalizeText(state.xpProtection.reason ?? '').includes(normalizeText(target.title).slice(0, 12));
+    (xpProtWithCommitment.commitmentId === target.id ||
+      (Boolean(state.xpProtection.reason) &&
+        targetKeyPrefix.length >= 4 &&
+        normalizeText(state.xpProtection.reason ?? '').includes(targetKeyPrefix)));
 
   const nextXpProtection = shouldRevertProtection
     ? { active: false, reason: undefined, activatedAt: undefined, reviewAfterDate: undefined }
     : state.xpProtection;
+
+  const nextDailyMissions =
+    shouldRevertProtection && Array.isArray(state.dailyMissions)
+      ? state.dailyMissions.map((m) =>
+          m.status === 'PROTECTED' &&
+          (m.operationalDay === target.date || m.operationalDay === state.activeDate)
+            ? { ...m, status: 'OPEN' as const, protectedReason: undefined }
+            : m,
+        )
+      : state.dailyMissions;
+
+  // 4) Resolve dependent temporary memories referencing the cancelled/moved commitment
+  let resolvedMemoriesCount = 0;
+  const nextMemories = state.memories.map((mem) => {
+    if (mem.status !== 'active') return mem;
+    const normMem = normalizeText(mem.content);
+    const mentionsCommitment =
+      targetKeyPrefix.length >= 5 && normMem.includes(targetKeyPrefix);
+    const isAgendaOrTemporary =
+      mem.scope === 'temporary' || Boolean(mem.expiresAt);
+    if (mentionsCommitment && isAgendaOrTemporary) {
+      resolvedMemoriesCount += 1;
+      if (params.action === 'cancel') {
+        return {
+          ...mem,
+          status: 'resolved' as const,
+          resolvedAt: nowIso,
+          expiresAt: state.activeDate,
+        };
+      }
+      const movedDate = params.nextDate ?? target.date;
+      return {
+        ...mem,
+        content: `${mem.content} (remarcado para ${movedDate})`,
+        expiresAt: movedDate,
+      };
+    }
+    return mem;
+  });
+
+  // 5) Supersede dependent session-scoped operational facts referencing this commitment
+  const nextFacts = (state.operationalFacts ?? []).map((fact) => {
+    if (fact.supersededAt) return fact;
+    const matchesFact =
+      fact.scope === 'session' &&
+      targetKeyPrefix.length >= 5 &&
+      (normalizeText(fact.summary).includes(targetKeyPrefix) ||
+        fact.canonicalKey.includes(target.id));
+    if (matchesFact && params.action === 'cancel') {
+      return {
+        ...fact,
+        supersededAt: nowIso,
+        validTo: state.activeDate,
+      };
+    }
+    return fact;
+  });
+
+  // 6) Re-evaluate today's workout adaptation if today's pending workout was adapted specifically for this commitment
+  let nextWorkout = state.workout;
+  let restoredWorkout = false;
+  const affectsTodayWorkout =
+    state.workout.status !== 'concluido' &&
+    Boolean(state.workout.adaptedForMinutes || state.workout.adaptationReason) &&
+    (target.date === state.activeDate || state.workout.adaptedForCommitmentId === target.id) &&
+    (params.action === 'cancel' || (params.nextDate !== undefined && params.nextDate !== state.activeDate));
+
+  if (affectsTodayWorkout) {
+    const reasonNorm = normalizeText(state.workout.adaptationReason ?? '');
+    const adaptedDueToCommitment =
+      state.workout.adaptedForCommitmentId === target.id ||
+      (targetKeyPrefix.length >= 4 && reasonNorm.includes(targetKeyPrefix));
+
+    if (adaptedDueToCommitment) {
+      const rebuilt = buildWorkoutSessionForDate(
+        state.weeklyPlan,
+        state.activeDate,
+        state.settings.objective,
+      );
+      nextWorkout = {
+        ...rebuilt,
+        durationMin: state.workout.baseDurationMin || rebuilt.baseDurationMin,
+        baseDurationMin: state.workout.baseDurationMin || rebuilt.baseDurationMin,
+        adaptedForMinutes: undefined,
+        adaptationReason: undefined,
+        adaptedForCommitmentId: undefined,
+        status: rebuilt.status === 'descanso' ? 'descanso' : 'pendente',
+      };
+      restoredWorkout = true;
+    }
+  }
+
+  const affectedDate = params.action === 'reschedule' ? (params.nextDate ?? target.date) : target.date;
+  const remainingConflicts = detectScheduleConflicts(nextCommitments, affectedDate);
+  const updatedFreeWindows = calculateFreeWindows(nextCommitments, affectedDate);
+
+  const cascadeDetails = [
+    `${invalidatedActionsCount} ação(ões) proativa(s) dependente(s) invalidada(s)`,
+    shouldRevertProtection ? 'proteção de XP revertida' : null,
+    resolvedMemoriesCount > 0 ? `${resolvedMemoriesCount} memória(s) temporária(s) atualizada(s)` : null,
+    restoredWorkout ? `treino de hoje restaurado para ${nextWorkout.durationMin} min` : null,
+    `${remainingConflicts.length} conflito(s) restante(s), ${updatedFreeWindows.length} janela(s) livre(s) em ${affectedDate}`,
+  ]
+    .filter(Boolean)
+    .join('; ');
 
   const updated = appendDecisionAudit(
     {
@@ -1060,6 +1254,10 @@ export function cancelOrRescheduleCommitmentWithCascade(
       commitments: nextCommitments,
       proactivePlannedActions: nextPlanned,
       xpProtection: nextXpProtection,
+      dailyMissions: nextDailyMissions,
+      memories: nextMemories,
+      operationalFacts: nextFacts,
+      workout: nextWorkout,
       proactive: {
         ...state.proactive,
         handledTriggerKeys: nextHandledKeys,
@@ -1070,8 +1268,8 @@ export function cancelOrRescheduleCommitmentWithCascade(
       humanLabel: params.action === 'cancel' ? 'Compromisso cancelado (cascata)' : 'Compromisso remarcado (cascata)',
       summary:
         params.action === 'cancel'
-          ? `"${target.title}" cancelado; ${invalidatedActionsCount} ação(ões) proativa(s) dependente(s) invalidada(s).`
-          : `"${target.title}" movido para ${params.nextDate ?? target.date}; ações dependentes atualizadas.`,
+          ? `"${target.title}" cancelado (${cascadeDetails}).`
+          : `"${target.title}" movido para ${params.nextDate ?? target.date} (${cascadeDetails}).`,
       ok: true,
       timestamp: nowIso,
       xpAwarded: 0,
@@ -1082,10 +1280,13 @@ export function cancelOrRescheduleCommitmentWithCascade(
     ok: true,
     nextState: updated,
     invalidatedActionsCount,
+    resolvedMemoriesCount,
+    restoredWorkout,
+    revertedXpProtection: shouldRevertProtection,
     message:
       params.action === 'cancel'
-        ? `Compromisso "${target.title}" cancelado e ações dependentes invalidadas.`
-        : `Compromisso "${target.title}" remarcado para ${params.nextDate ?? target.date}.`,
+        ? `Compromisso "${target.title}" cancelado e consequências dependentes reavaliadas (${cascadeDetails}).`
+        : `Compromisso "${target.title}" remarcado para ${params.nextDate ?? target.date} (${cascadeDetails}).`,
   };
 }
 
@@ -1215,13 +1416,72 @@ export function commitProposal(
   }
 
   if (proposal.type === 'update_official_diet') {
-    const mealCategory = (payload.mealCategory as MealCategory) ?? 'almoco';
+    // P0 Food Safety Hard Gate on ALL diet proposal commits
+    const pendingBlock = hasMaterialPendingFoodSafetyBlock(working);
+    if (pendingBlock.blocked) {
+      return {
+        ok: false,
+        nextState: state,
+        message: `Alteração alimentar bloqueada: existe restrição pendente de esclarecimento (${pendingBlock.pendingItems.map((i) => i.rawText).join(', ')}).`,
+      };
+    }
+
+    const confirmedExclusions = collectAllConfirmedFoodExclusions(working);
+    const mealCategory = ((payload.mealCategory ?? payload.slotCategory) as MealCategory) ?? 'almoco';
+
+    // Support direct slot replacement (`newItems`) as well as single-food substitution (`substituteFood`)
+    if (Array.isArray(payload.newItems) && payload.newItems.length > 0) {
+      const candidateItems = payload.newItems as PrescribedFoodItem[];
+      const targetSlot = working.dietPlan.slots.find((s) => s.category === mealCategory);
+      const nextSlots = working.dietPlan.slots.map((slot) =>
+        slot.category === mealCategory ? { ...slot, items: candidateItems } : slot,
+      );
+      const safetyCheck = validateDietPlanAgainstRestrictions(
+        [{ category: mealCategory, label: targetSlot?.label ?? mealCategory, targetTime: targetSlot?.targetTime ?? '12:00', items: candidateItems }],
+        confirmedExclusions,
+      );
+      if (!safetyCheck.valid) {
+        return {
+          ok: false,
+          nextState: state,
+          message: `Substituição alimentar bloqueada por segurança alimentar: ${safetyCheck.violations.map((v) => v.reason).join(' ')}`,
+        };
+      }
+
+      working = {
+        ...working,
+        dietPlan: {
+          ...working.dietPlan,
+          updatedAt: nowIso,
+          slots: nextSlots,
+        },
+      };
+      working = appendDecisionAudit(working, {
+        toolName: 'commit_proposal',
+        humanLabel: 'Dieta oficial atualizada',
+        summary: `Slot ${mealCategory} atualizado após validação de segurança alimentar.`,
+        ok: true,
+        timestamp: nowIso,
+      });
+      return {
+        ok: true,
+        nextState: working,
+        message: `Dieta oficial atualizada no slot ${mealCategory}.`,
+      };
+    }
+
     const originalFoodQuery = String(payload.originalFood ?? '');
     const substituteFoodQuery = String(payload.substituteFood ?? '');
     const substituteGrams = Number(payload.substituteGrams ?? 0);
 
+    const unifiedMatch = UNIFIED_FOOD_CATALOG.find(
+      (f) =>
+        f.id === substituteFoodQuery ||
+        normalizeText(f.namesByLanguage['pt-BR']) === normalizeText(substituteFoodQuery) ||
+        f.aliases.some((a) => normalizeText(a) === normalizeText(substituteFoodQuery)),
+    );
     const subFood = lookupFoodInTable(substituteFoodQuery);
-    if (!subFood || !Number.isFinite(substituteGrams) || substituteGrams <= 0) {
+    if ((!subFood && !unifiedMatch) || !Number.isFinite(substituteGrams) || substituteGrams <= 0) {
       return { ok: false, nextState: state, message: 'Substituição alimentar inválida.' };
     }
 
@@ -1239,12 +1499,36 @@ export function commitProposal(
       };
     }
 
-    const newMacros = computeMacrosForGrams(subFood, substituteGrams);
+    const newItem: PrescribedFoodItem = unifiedMatch
+      ? {
+          ...originalItem,
+          foodKey: unifiedMatch.id,
+          name: unifiedMatch.namesByLanguage[working.settings.language] ?? unifiedMatch.namesByLanguage['pt-BR'],
+          grams: Math.max(15, Math.round(substituteGrams / 5) * 5),
+          calories: Math.round((unifiedMatch.nutritionPer100g.calories * Math.max(15, Math.round(substituteGrams / 5) * 5)) / 100),
+          proteinGrams: Math.round((unifiedMatch.nutritionPer100g.proteinGrams * Math.max(15, Math.round(substituteGrams / 5) * 5)) / 100),
+          carbsGrams: Math.round((unifiedMatch.nutritionPer100g.carbsGrams * Math.max(15, Math.round(substituteGrams / 5) * 5)) / 100),
+          fatGrams: Math.round((unifiedMatch.nutritionPer100g.fatGrams * Math.max(15, Math.round(substituteGrams / 5) * 5)) / 100),
+        }
+      : (() => {
+          const newMacros = computeMacrosForGrams(subFood!, substituteGrams);
+          return {
+            ...originalItem,
+            foodKey: subFood!.key,
+            name: subFood!.name,
+            grams: newMacros.grams,
+            calories: newMacros.calories,
+            proteinGrams: Math.round(newMacros.proteinGrams),
+            carbsGrams: Math.round(newMacros.carbsGrams),
+            fatGrams: Math.round(newMacros.fatGrams),
+          };
+        })();
+
     const bounds = validateNutritionalPortionBounds({
       originalGrams: originalItem.grams,
-      substituteGrams: newMacros.grams,
+      substituteGrams: newItem.grams,
       originalCalories: originalItem.calories,
-      substituteCalories: newMacros.calories,
+      substituteCalories: newItem.calories,
     });
     if (!bounds.ok) {
       return {
@@ -1254,24 +1538,31 @@ export function commitProposal(
       };
     }
 
+    // Fail-closed allergen / restriction check BEFORE applying substitution!
+    const safetyCheck = validateDietPlanAgainstRestrictions(
+      [
+        {
+          category: mealCategory,
+          label: slotFound?.label ?? mealCategory,
+          targetTime: slotFound?.targetTime ?? '12:00',
+          items: [newItem],
+        },
+      ],
+      confirmedExclusions,
+    );
+    if (!safetyCheck.valid) {
+      return {
+        ok: false,
+        nextState: state,
+        message: `Substituição alimentar bloqueada por segurança alimentar: ${safetyCheck.violations.map((v) => v.reason).join(' ')}`,
+      };
+    }
+
     const nextSlots = working.dietPlan.slots.map((slot) => {
       if (slot.category !== mealCategory) return slot;
       return {
         ...slot,
-        items: slot.items.map((item) =>
-          item.id === originalItem.id
-            ? {
-                ...item,
-                foodKey: subFood.key,
-                name: subFood.name,
-                grams: newMacros.grams,
-                calories: newMacros.calories,
-                proteinGrams: Math.round(newMacros.proteinGrams),
-                carbsGrams: Math.round(newMacros.carbsGrams),
-                fatGrams: Math.round(newMacros.fatGrams),
-              }
-            : item,
-        ),
+        items: slot.items.map((item) => (item.id === originalItem.id ? newItem : item)),
       };
     });
 
@@ -1286,14 +1577,14 @@ export function commitProposal(
     working = appendDecisionAudit(working, {
       toolName: 'commit_proposal',
       humanLabel: 'Dieta oficial atualizada',
-      summary: `Substituição permanente aplicada: ${subFood.name} (${newMacros.grams}g) no ${mealCategory}.`,
+      summary: `Substituição permanente aplicada: ${newItem.name} (${newItem.grams}g) no ${mealCategory}.`,
       ok: true,
       timestamp: nowIso,
     });
     return {
       ok: true,
       nextState: working,
-      message: `Dieta oficial atualizada com ${subFood.name} (${newMacros.grams}g).`,
+      message: `Dieta oficial atualizada com ${newItem.name} (${newItem.grams}g).`,
     };
   }
 
@@ -1749,14 +2040,19 @@ export function completeActivationPacto(
  */
 export function updateCalibrationProfileAndReevaluate(
   state: GutoState,
-  patch: Partial<BodyCalibration> & { objective?: FitnessObjective; userName?: string },
+  patch: Partial<BodyCalibration> & {
+    objective?: FitnessObjective;
+    userName?: string;
+    interpretedFoodRestrictions?: FoodRestrictionItem[];
+  },
   source: 'calibration' | 'chat' | 'settings' | 'studio' = 'settings',
 ): GutoState {
   const nowIso = new Date().toISOString();
   const prevCal = state.activation.calibration;
+  const { interpretedFoodRestrictions, ...calPatch } = patch;
   const nextCal: BodyCalibration = {
     ...prevCal,
-    ...patch,
+    ...calPatch,
     eatsEverything:
       patch.dietaryRestrictions !== undefined
         ? patch.dietaryRestrictions.trim().length === 0
@@ -1770,12 +2066,26 @@ export function updateCalibrationProfileAndReevaluate(
     state.settings.language,
   );
 
-  // Re-parse single "NÃO COMO" into individual structured items
+  // Use semantically interpreted food restrictions when provided (Gemini structured output),
+  // falling back to the hardened clause-aware parser cleanly.
   const nextFoodRestrictions = nextCal.eatsEverything
     ? (state.foodRestrictions ?? []).map((r) => ({ ...r, status: 'retracted' as const, retractedAt: nowIso }))
-    : parseNaoComoRestrictions(nextCal.dietaryRestrictions, source, nowIso);
+    : interpretedFoodRestrictions !== undefined
+      ? interpretedFoodRestrictions
+      : parseNaoComoRestrictions(nextCal.dietaryRestrictions, source, nowIso);
 
-  let nextFacts = Array.isArray(state.operationalFacts) ? [...state.operationalFacts] : [];
+  let nextFacts = Array.isArray(state.operationalFacts)
+    ? state.operationalFacts.map((f) => {
+        if (
+          (patch.dietaryRestrictions !== undefined || patch.eatsEverything !== undefined) &&
+          (f.factType === 'FOOD_CONSTRAINT' || f.factType === 'FOOD_EXCLUSION') &&
+          !f.supersededAt
+        ) {
+          return { ...f, supersededAt: nowIso, validTo: state.activeDate };
+        }
+        return f;
+      })
+    : [];
   const syncFact = (
     factType: NonNullable<GutoState['operationalFacts']>[number]['factType'],
     canonicalKey: string,
@@ -1824,9 +2134,14 @@ export function updateCalibrationProfileAndReevaluate(
         fr.classification === 'allergy' || fr.classification === 'intolerance'
           ? 'FOOD_CONSTRAINT'
           : 'FOOD_EXCLUSION',
-        `food_${fr.normalizedTarget}`,
+        `food:${fr.normalizedTarget}`,
         `${fr.normalizedTarget} (${fr.classification})`,
-        { target: fr.normalizedTarget, classification: fr.classification, rawText: fr.rawText },
+        {
+          target: fr.normalizedTarget,
+          allergenCategory: fr.allergenCategory,
+          classification: fr.classification,
+          rawText: fr.rawText,
+        },
       );
     }
   }
@@ -1866,6 +2181,13 @@ export function updateCalibrationProfileAndReevaluate(
           })
         : state.weeklyPlan;
 
+  const confirmedRestrictionTargets = nextFoodRestrictions
+    .filter((r) => r.status === 'confirmed')
+    .map((r) => r.normalizedTarget);
+  const currentDietViolatesNewRestrictions =
+    confirmedRestrictionTargets.length > 0 &&
+    !validateDietPlanAgainstRestrictions(state.dietPlan.slots, confirmedRestrictionTargets).valid;
+
   const nextDietPlan =
     materialChange && isProDiet
       ? {
@@ -1873,7 +2195,13 @@ export function updateCalibrationProfileAndReevaluate(
           needsProfessionalReview: true,
           reviewReason: 'Perfil/restrições alimentares atualizados — revisar prescrição nutricional.',
         }
-      : state.dietPlan;
+      : currentDietViolatesNewRestrictions
+        ? buildPersonalizedDietPlan({
+            calibration: nextCal,
+            settings: state.settings,
+            confirmedExclusions: confirmedRestrictionTargets,
+          })
+        : state.dietPlan;
 
   return appendDecisionAudit(
     {
@@ -2374,6 +2702,11 @@ export function validateGutoStateSnapshot(raw: unknown): GutoState | null {
     validatedWorkoutDates: Array.isArray(candidate.validatedWorkoutDates)
       ? (candidate.validatedWorkoutDates as string[])
       : [],
+    appliedCommandKeys: Array.isArray(candidate.appliedCommandKeys)
+      ? (candidate.appliedCommandKeys as unknown[])
+          .filter((k): k is string => typeof k === 'string' && k.trim().length > 0)
+          .slice(-300)
+      : [],
     decisionLog: normalizedDecisionLog,
     access:
       rawAccess && typeof rawAccess.userId === 'string'
@@ -2391,11 +2724,15 @@ export interface ServerStateReconciliationResult {
 }
 
 /**
- * Autoridade única no servidor para estado e progressão:
+ * Autoridade única no servidor para estado e verdade oficial da Dupla:
  * 1) Concorrência otimista por `revision`: rejeita escrita obsoleta com conflito (HTTP 409).
- * 2) Progressão (xpTotal, xpByDate, xpEventKeys, validatedWorkoutDates) NUNCA é aceita cegamente do cliente:
- *    o servidor recalcula o XP permitido apenas a partir de marcos reais novos (treino concluído hoje,
- *    refeição nova por categoria ou água nova no dia) com idempotência estrita.
+ * 2) NUNCA usa o snapshot do cliente como base indiscriminada (`{ ...clientState }`).
+ *    Quando já existe estado no servidor, a reconciliação parte ESTRITAMENTE de `serverState`,
+ *    aceitando apenas preferências cosméticas de interface (tema, voz, idioma, janela/ambiente)
+ *    e preservando integralmente todos os domínios autoritativos da Dupla (XP, missões, treinos,
+ *    dieta, restrições alimentares, compromissos, memórias, mapa cognitivo, proatividade, pacto,
+ *    acesso, alertas de coach e histórico). Mutações reais de domínio DEVEM passar por comandos
+ *    explicitos validados no servidor (`POST /api/state` ou rotas de domínio dedicadas).
  */
 export function reconcileClientStateWithServer(
   serverState: GutoState | null,
@@ -2440,87 +2777,83 @@ export function reconcileClientStateWithServer(
     };
   }
 
-  // Inicia a reconciliação sempre preservando a progressão autoritativa e memória cognitiva do servidor
-  let authoritative: GutoState = {
-    ...clientState,
+  // Detecção explícita de tentativa de adulteração de domínios pertencentes ao servidor
+  const tamperingReasons: string[] = [];
+  if (clientState.xpTotal > serverState.xpTotal) {
+    tamperingReasons.push(
+      `XP do cliente (${clientState.xpTotal}) ignorado; servidor manteve ${serverState.xpTotal} XP autoritativos`,
+    );
+  }
+  const serverFoodCount = serverState.foodRestrictions?.length ?? 0;
+  const clientFoodCount = clientState.foodRestrictions?.length ?? 0;
+  if (serverFoodCount > clientFoodCount) {
+    tamperingReasons.push('tentativa de apagar restrições alimentares oficiais bloqueada');
+  }
+  const serverProactiveCount = serverState.proactivePlannedActions?.length ?? 0;
+  const clientProactiveCount = clientState.proactivePlannedActions?.length ?? 0;
+  if (serverProactiveCount > clientProactiveCount) {
+    tamperingReasons.push('tentativa de apagar ações proativas planejadas bloqueada');
+  }
+  if (
+    clientState.access.tenantId !== serverState.access.tenantId ||
+    clientState.access.tenantName !== serverState.access.tenantName ||
+    clientState.access.userId !== serverState.access.userId ||
+    JSON.stringify(clientState.access.linkedProfessionals) !==
+      JSON.stringify(serverState.access.linkedProfessionals)
+  ) {
+    tamperingReasons.push('tentativa de alterar vínculo/plano de acesso pelo cliente bloqueada');
+  }
+  if (
+    JSON.stringify(clientState.dietPlan.slots) !== JSON.stringify(serverState.dietPlan.slots) ||
+    clientState.dietPlan.modality !== serverState.dietPlan.modality
+  ) {
+    tamperingReasons.push('alteração direta da dieta oficial via snapshot bloqueada');
+  }
+  if (
+    JSON.stringify(clientState.weeklyPlan.days) !== JSON.stringify(serverState.weeklyPlan.days) ||
+    clientState.weeklyPlan.modality !== serverState.weeklyPlan.modality
+  ) {
+    tamperingReasons.push('alteração direta do plano semanal via snapshot bloqueada');
+  }
+  if (
+    (clientState.dailyMissions?.length ?? 0) !== (serverState.dailyMissions?.length ?? 0) ||
+    JSON.stringify(clientState.dailyMissions ?? []) !== JSON.stringify(serverState.dailyMissions ?? [])
+  ) {
+    tamperingReasons.push('alteração direta de missões oficiais via snapshot bloqueada');
+  }
+  if (
+    (clientState.validatedWorkoutDates?.length ?? 0) > (serverState.validatedWorkoutDates?.length ?? 0)
+  ) {
+    tamperingReasons.push('injeção direta de treinos validados via snapshot bloqueada');
+  }
+  if (
+    clientState.duoName !== serverState.duoName ||
+    clientState.pacto.statement !== serverState.pacto.statement ||
+    clientState.pacto.active !== serverState.pacto.active
+  ) {
+    tamperingReasons.push('alteração direta de identidade/pacto da Dupla via snapshot bloqueada');
+  }
+
+  // Parte ESTRITAMENTE do estado oficial do servidor; mescla somente preferências de UI seguras.
+  const authoritative: GutoState = {
+    ...serverState,
     revision: serverState.revision + 1,
-    xpTotal: serverState.xpTotal,
-    xpByDate: { ...serverState.xpByDate },
-    xpEventKeys: [...serverState.xpEventKeys],
-    validatedWorkoutDates: [...serverState.validatedWorkoutDates],
-    cognitiveMap:
-      serverState.cognitiveMap &&
-      (!clientState.cognitiveMap ||
-        (serverState.cognitiveMap.episodes.length >= clientState.cognitiveMap.episodes.length &&
-          serverState.cognitiveMap.learnings.length >= clientState.cognitiveMap.learnings.length))
-        ? serverState.cognitiveMap
-        : clientState.cognitiveMap,
-    learnedLoadsByExercise: {
-      ...(serverState.learnedLoadsByExercise ?? {}),
-      ...(clientState.learnedLoadsByExercise ?? {}),
+    settings: {
+      ...serverState.settings,
+      theme: clientState.settings.theme,
+      voiceEnabled: clientState.settings.voiceEnabled,
+      language: clientState.settings.language,
+      preferredWorkoutWindow: clientState.settings.preferredWorkoutWindow,
+      gymEnvironment: clientState.settings.gymEnvironment,
     },
   };
 
-  // Recalcula ganhos legítimos de XP somente se houve evento real novo no estado do cliente
-  const today = authoritative.activeDate;
-  const newlySealedPacto =
-    clientState.pacto.active &&
-    !serverState.pacto.active &&
-    !authoritative.xpEventKeys.includes('pacto:initial_reserve') &&
-    authoritative.xpTotal === 0;
-  if (newlySealedPacto) {
-    const pactoRes = awardIdempotentXp(
-      authoritative,
-      'pacto:initial_reserve',
-      PACTO_INITIAL_XP_RESERVE,
-      today,
-      { recordAsPeriodicMerit: false },
-    );
-    authoritative = {
-      ...pactoRes.nextState,
-      pactoBufferDate: today,
-    };
-  }
-
-  // Canonical single daily official merit authority (+30 XP max once per operational day):
-  // - Completing planned workout OR official daily mission (WORKOUT / HYDRATION / DIET) by good-faith.
-  // - ZERO extra XP for water glasses, individual meals, commitments, streak bonuses, or avatar taps.
-  const clientTodayMission = (clientState.dailyMissions ?? []).find((m) => m.operationalDay === today);
-  const serverTodayMission = (serverState.dailyMissions ?? []).find((m) => m.operationalDay === today);
-  const newlyCompletedWorkout =
-    clientState.workout.status === 'concluido' &&
-    !serverState.validatedWorkoutDates.includes(today);
-  const newlyCompletedDailyMission =
-    clientTodayMission?.status === 'COMPLETED' &&
-    serverTodayMission?.status !== 'COMPLETED';
-
-  if (newlyCompletedWorkout) {
-    authoritative = {
-      ...authoritative,
-      validatedWorkoutDates: Array.from(new Set([...authoritative.validatedWorkoutDates, today])),
-    };
-    const mRes = completeOfficialDailyMission(authoritative, {
-      type: 'WORKOUT',
-      outcome: clientState.workout.adaptedForMinutes ? 'interrupted_adapted' : 'completed',
-      opportunisticLabel: `Treino adicional: ${clientState.workout.title}`,
-    });
-    authoritative = mRes.nextState;
-  } else if (newlyCompletedDailyMission && clientTodayMission) {
-    const mRes = completeOfficialDailyMission(authoritative, {
-      type: clientTodayMission.type,
-      outcome: clientTodayMission.outcome ?? 'completed',
-    });
-    authoritative = mRes.nextState;
-  }
-
-  const tamperingRejected = clientState.xpTotal > authoritative.xpTotal + 25;
+  const tamperingRejected = tamperingReasons.length > 0;
 
   return {
     ok: true,
     tamperingRejected,
-    reason: tamperingRejected
-      ? `Tentativa de alterar XP pelo cliente (${clientState.xpTotal}) ignorada; servidor manteve ${authoritative.xpTotal} XP autoritativos.`
-      : undefined,
+    reason: tamperingRejected ? `${tamperingReasons.join('; ')}.` : undefined,
     authoritativeState: authoritative,
   };
 }

@@ -27,37 +27,18 @@ import { createInitialGutoState, getLocalIsoDate } from '@/lib/guto-seed';
 import {
   getNavLabels,
   getPhase2Copy,
-  getProposalConfirmationLine,
-  getProposalRejectionLine,
 } from '@/lib/guto-i18n';
 import {
-  getActiveOperationalFacts,
-  resolveFoodRestrictionClarification,
-} from '@/lib/guto-memory';
-import { buildWorkoutSessionForDate } from '@/lib/guto-plans';
-import {
-  adaptWorkoutForMinutes,
   advanceStateToDate,
-  appendDecisionAudit,
-  applyInitialCalibration,
   calculateEvolutionStage,
   calculateNutritionSummary,
   calculateStreakDays,
   calculateWorkoutSummary,
-  cancelOrRescheduleCommitmentWithCascade,
-  commitProposal,
-  completeActivationPacto,
-  completeOfficialDailyMission,
   detectScheduleConflicts,
-  finalizeWorkoutSession,
   generateDeterministicId,
-  getActiveMemories,
-  rejectProposal,
-  sortCommitmentsChronologically,
-  swapWorkoutExercise,
-  updateCalibrationProfileAndReevaluate,
   validateGutoStateSnapshot,
 } from '@/lib/guto-engine';
+import type { DuoDomainCommand } from '@/lib/guto-commands';
 import type {
   AppLanguage,
   AppTab,
@@ -131,14 +112,10 @@ export default function GutoApp({
   const [evolutionBanner, setEvolutionBanner] = useState<string | null>(null);
   const [hasHydratedServer, setHasHydratedServer] = useState(loadedFromServer);
   const proactiveCheckedRef = useRef(false);
-  const skipNextServerSyncRef = useRef(false);
   const latestStateRef = useRef<GutoState>(state);
   const serverRevisionByUserRef = useRef<Map<string, number>>(
     new Map([[initialState.access.userId, initialState.revision]]),
   );
-  const syncInFlightRef = useRef(false);
-  const syncPendingRef = useRef(false);
-  const syncTimerRef = useRef<number | null>(null);
   const isPhase2Active = state.activation.completed || autoStart;
 
   useEffect(() => {
@@ -228,7 +205,7 @@ export default function GutoApp({
     };
   }, [loadedFromServer]);
 
-  // Persist unified operational reality to localStorage and race-free serialized server sync
+  // Mirror server-confirmed state to localStorage as read-only cache (NEVER pushes blind client snapshots via PUT)
   useEffect(() => {
     if (!hasHydratedServer) return;
     if (state.access.userId === 'pending-onboarding') return;
@@ -237,109 +214,9 @@ export default function GutoApp({
     } catch {
       // Ignore quota errors gracefully
     }
-
-    if (skipNextServerSyncRef.current) {
-      skipNextServerSyncRef.current = false;
-      return;
-    }
-
-    const flushServerSync = () => {
-      if (syncInFlightRef.current) {
-        syncPendingRef.current = true;
-        return;
-      }
-      const snapshot = latestStateRef.current;
-      const uid = snapshot.access.userId;
-      if (!uid || uid === 'pending-onboarding') return;
-
-      const effectiveRevision = Math.max(
-        snapshot.revision,
-        serverRevisionByUserRef.current.get(uid) ?? 0,
-      );
-      const payloadState: GutoState =
-        effectiveRevision !== snapshot.revision
-          ? { ...snapshot, revision: effectiveRevision }
-          : snapshot;
-
-      syncInFlightRef.current = true;
-      syncPendingRef.current = false;
-
-      void fetch('/api/state', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ state: payloadState }),
-      })
-        .then(async (res) => {
-          const payload = (await res.json()) as {
-            ok?: boolean;
-            conflict?: boolean;
-            state?: GutoState;
-            serverState?: GutoState;
-          };
-          if (res.status === 409 && payload.serverState) {
-            const validated = validateGutoStateSnapshot(payload.serverState);
-            if (validated) {
-              serverRevisionByUserRef.current.set(validated.access.userId, validated.revision);
-              // Only replace local state if user is not mid-onboarding step progression
-              if (latestStateRef.current.activation.completed || !validated.activation.completed) {
-                skipNextServerSyncRef.current = true;
-                setState(validated);
-              }
-            }
-            return;
-          }
-          if (res.ok && payload.state) {
-            serverRevisionByUserRef.current.set(
-              payload.state.access.userId,
-              payload.state.revision,
-            );
-            const cur = latestStateRef.current;
-            if (
-              cur.access.userId === payload.state.access.userId &&
-              (payload.state.revision !== cur.revision ||
-                payload.state.xpTotal !== cur.xpTotal)
-            ) {
-              skipNextServerSyncRef.current = true;
-              setState((prev) => ({
-                ...prev,
-                revision: Math.max(prev.revision, payload.state!.revision),
-                xpTotal: payload.state!.xpTotal,
-                xpByDate: payload.state!.xpByDate,
-                xpEventKeys: payload.state!.xpEventKeys,
-                validatedWorkoutDates: payload.state!.validatedWorkoutDates,
-              }));
-            }
-          }
-        })
-        .catch(() => {
-          // Local persistence still preserves continuity
-        })
-        .finally(() => {
-          syncInFlightRef.current = false;
-          if (syncPendingRef.current) {
-            syncPendingRef.current = false;
-            flushServerSync();
-          }
-        });
-    };
-
-    if (syncTimerRef.current !== null) {
-      window.clearTimeout(syncTimerRef.current);
-    }
-    syncTimerRef.current = window.setTimeout(() => {
-      syncTimerRef.current = null;
-      flushServerSync();
-    }, 450);
-
-    return () => {
-      if (syncTimerRef.current !== null) {
-        window.clearTimeout(syncTimerRef.current);
-        syncTimerRef.current = null;
-      }
-    };
   }, [state, hasHydratedServer]);
 
-  // Event-driven proactive check once Phase 2 is active (0 LLM calls if no trigger!)
+  // Event-driven proactive check once Phase 2 is active (server loads official PostgreSQL state!)
   useEffect(() => {
     if (!hasHydratedServer || !isPhase2Active || proactiveCheckedRef.current) return;
     proactiveCheckedRef.current = true;
@@ -347,10 +224,15 @@ export default function GutoApp({
     let cancelled = false;
     async function runInitialProactiveCheck() {
       try {
+        const uid = latestStateRef.current.access.userId;
+        if (!uid || uid === 'pending-onboarding') return;
         const res = await fetch('/api/guto/proactive', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ state: latestStateRef.current }),
+          body: JSON.stringify({
+            userId: uid,
+            expectedRevision: latestStateRef.current.revision,
+          }),
         });
         if (!res.ok || cancelled) return;
         const data = (await res.json()) as {
@@ -360,7 +242,7 @@ export default function GutoApp({
         if (!cancelled && data.nextState) {
           const validated = validateGutoStateSnapshot(data.nextState);
           if (validated) {
-            skipNextServerSyncRef.current = true;
+            serverRevisionByUserRef.current.set(validated.access.userId, validated.revision);
             setState(validated);
           }
         }
@@ -407,25 +289,118 @@ export default function GutoApp({
     }
   };
 
-  const applyStateWithEvolutionCheck = (updater: (prev: GutoState) => GutoState) => {
-    setState((prev) => {
-      const prevStage = calculateEvolutionStage(prev.xpTotal);
-      const next = updater(prev);
-      const nextStage = calculateEvolutionStage(next.xpTotal);
-      if (nextStage.level > prevStage.level) {
-        const lang = next.settings.language;
-        setAvatarMood('celebrating');
-        setEvolutionBanner(
-          lang === 'it-IT'
-            ? `GUTO è salito allo stadio ${nextStage.label} (${next.xpTotal} XP nella riserva)!`
-            : lang === 'en-US'
-              ? `GUTO evolved to stage ${nextStage.label} (${next.xpTotal} XP in reserve)!`
-              : `GUTO evoluiu para o estágio ${nextStage.label} (${next.xpTotal} XP na reserva)!`,
-        );
-        setTimeout(() => setAvatarMood('idle'), 3200);
+  const applyConfirmedServerState = (nextServerState: GutoState, celebrateOnXp = false) => {
+    const prev = latestStateRef.current;
+    const prevStage = calculateEvolutionStage(prev.xpTotal);
+    const nextStage = calculateEvolutionStage(nextServerState.xpTotal);
+    serverRevisionByUserRef.current.set(nextServerState.access.userId, nextServerState.revision);
+    setState(nextServerState);
+
+    if (nextStage.level > prevStage.level) {
+      const lang = nextServerState.settings.language;
+      setAvatarMood('celebrating');
+      setEvolutionBanner(
+        lang === 'it-IT'
+          ? `GUTO è salito allo stadio ${nextStage.label} (${nextServerState.xpTotal} XP nella riserva)!`
+          : lang === 'en-US'
+            ? `GUTO evolved to stage ${nextStage.label} (${nextServerState.xpTotal} XP in reserve)!`
+            : `GUTO evoluiu para o estágio ${nextStage.label} (${nextServerState.xpTotal} XP na reserva)!`,
+      );
+      setTimeout(() => setAvatarMood('idle'), 3200);
+    } else if (celebrateOnXp && nextServerState.xpTotal > prev.xpTotal) {
+      setAvatarMood('celebrating');
+      setTimeout(() => setAvatarMood('idle'), 2400);
+    }
+  };
+
+  /**
+   * Canal autoritativo único para mutações da UI:
+   * envia comando explícito para `POST /api/state`, aguarda `persisted: true` do PostgreSQL
+   * e NUNCA comemora nem substitui a verdade oficial antes da gravação real.
+   */
+  const dispatchServerCommand = async (
+    command: DuoDomainCommand,
+    options?: {
+      celebrateOnSuccess?: boolean;
+      celebrateOnXp?: boolean;
+      idempotencyKey?: string;
+    },
+  ): Promise<{ ok: boolean; persisted: boolean; xpAwarded: number; error?: string; state?: GutoState }> => {
+    const snapshot = latestStateRef.current;
+    const uid = snapshot.access.userId;
+    if (!uid || uid === 'pending-onboarding') {
+      return { ok: false, persisted: false, xpAwarded: 0, error: 'Sessão da Dupla ainda não iniciada.' };
+    }
+
+    const expectedRevision = Math.max(
+      snapshot.revision,
+      serverRevisionByUserRef.current.get(uid) ?? 0,
+    );
+    const idemKey = options?.idempotencyKey ?? generateDeterministicId(`cmd-${command.type}`);
+
+    try {
+      const res = await fetch('/api/state', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          userId: uid,
+          command,
+          expectedRevision,
+          idempotencyKey: idemKey,
+        }),
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        persisted?: boolean;
+        conflict?: boolean;
+        state?: GutoState;
+        serverState?: GutoState;
+        xpAwarded?: number;
+        error?: string;
+      };
+
+      if (res.status === 409 && data.serverState) {
+        const validated = validateGutoStateSnapshot(data.serverState);
+        if (validated) {
+          serverRevisionByUserRef.current.set(validated.access.userId, validated.revision);
+          setState(validated);
+        }
+        const conflictMsg =
+          data.error ?? 'Estado sincronizado com atualização mais recente do servidor.';
+        setEvolutionBanner(conflictMsg);
+        return { ok: false, persisted: false, xpAwarded: 0, error: conflictMsg };
       }
-      return next;
-    });
+
+      if (!res.ok || !data.ok || !data.persisted || !data.state) {
+        const errMsg =
+          data.error ?? 'Não foi possível salvar a alteração no servidor oficial. Nada foi confirmado.';
+        setAvatarMood('alert');
+        setEvolutionBanner(errMsg);
+        setTimeout(() => setAvatarMood('idle'), 2400);
+        return { ok: false, persisted: false, xpAwarded: 0, error: errMsg };
+      }
+
+      const validated = validateGutoStateSnapshot(data.state);
+      if (validated) {
+        applyConfirmedServerState(validated, Boolean(options?.celebrateOnXp));
+        if (options?.celebrateOnSuccess) {
+          setAvatarMood('celebrating');
+          setTimeout(() => setAvatarMood('idle'), 2000);
+        }
+      }
+      return {
+        ok: true,
+        persisted: true,
+        xpAwarded: data.xpAwarded ?? 0,
+        state: validated ?? data.state,
+      };
+    } catch {
+      const errMsg = 'Falha de conexão ao salvar no servidor oficial. Tente novamente.';
+      setAvatarMood('alert');
+      setEvolutionBanner(errMsg);
+      setTimeout(() => setAvatarMood('idle'), 2400);
+      return { ok: false, persisted: false, xpAwarded: 0, error: errMsg };
+    }
   };
 
   const handleAvatarInteract = () => {
@@ -496,16 +471,14 @@ export default function GutoApp({
   };
 
   const handleToggleVoice = () => {
-    setState((prev) => {
-      const nextVoice = !prev.settings.voiceEnabled;
-      if (!nextVoice && typeof window !== 'undefined' && 'speechSynthesis' in window) {
-        window.speechSynthesis.cancel();
-        setIsSpeaking(false);
-      }
-      return {
-        ...prev,
-        settings: { ...prev.settings, voiceEnabled: nextVoice },
-      };
+    const nextVoice = !latestStateRef.current.settings.voiceEnabled;
+    if (!nextVoice && typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+      setIsSpeaking(false);
+    }
+    void dispatchServerCommand({
+      type: 'update_settings',
+      settings: { voiceEnabled: nextVoice },
     });
   };
 
@@ -517,18 +490,18 @@ export default function GutoApp({
       timestamp: new Date().toISOString(),
     };
     const streamingMsgId = generateDeterministicId('msg-g');
+    const prevSnapshot = latestStateRef.current;
 
-    const historyForApi = state.messages
+    const historyForApi = prevSnapshot.messages
       .filter((m) => !m.error)
       .slice(-6)
       .map((m) => ({ role: m.role, content: m.content }));
 
-    const snapshotWithUserMsg: GutoState = {
-      ...state,
-      messages: [...state.messages, userMsg],
-    };
-
-    setState(snapshotWithUserMsg);
+    // Show user's outgoing message locally while awaiting server-persisted GUTO turn
+    setState((prev) => ({
+      ...prev,
+      messages: [...prev.messages, userMsg],
+    }));
     setIsAiLoading(true);
     setAvatarMood('thinking');
 
@@ -537,8 +510,9 @@ export default function GutoApp({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          userId: prevSnapshot.access.userId,
+          expectedRevision: prevSnapshot.revision,
           message,
-          state: snapshotWithUserMsg,
           history: historyForApi,
           activeTab,
         }),
@@ -555,6 +529,7 @@ export default function GutoApp({
           nextState?: GutoState;
           actions?: ExecutedToolAudit[];
           createdProposals?: PendingProposal[];
+          persisted?: boolean;
         } | null = null;
         let streamError: string | null = null;
 
@@ -618,12 +593,13 @@ export default function GutoApp({
                   nextState?: GutoState;
                   actions?: ExecutedToolAudit[];
                   createdProposals?: PendingProposal[];
+                  persisted?: boolean;
                 };
               } else if (eventName === 'error') {
                 streamError =
                   typeof parsed.message === 'string'
                     ? parsed.message
-                    : 'Erro durante o streaming da resposta.';
+                    : 'Erro ao gravar a resposta no banco oficial.';
               }
             } catch {
               // Ignore malformed SSE frame
@@ -631,7 +607,11 @@ export default function GutoApp({
           }
         }
 
-        if (streamDonePayload && (streamDonePayload.reply || accumulatedReply)) {
+        if (
+          streamDonePayload &&
+          streamDonePayload.persisted === true &&
+          (streamDonePayload.reply || accumulatedReply)
+        ) {
           const finalText = streamDonePayload.reply || accumulatedReply;
           const finalMsg: DuplaMessage = {
             id: streamingMsgId,
@@ -641,21 +621,26 @@ export default function GutoApp({
             proposalIds: streamDonePayload.createdProposals?.map((p) => p.id),
             timestamp: new Date().toISOString(),
           };
-          skipNextServerSyncRef.current = true;
-          applyStateWithEvolutionCheck((prev) => {
-            const mergedBase = streamDonePayload?.nextState ?? prev;
-            const filtered = prev.messages.filter((m) => m.id !== streamingMsgId);
-            return {
-              ...mergedBase,
-              messages: [...filtered, finalMsg],
-            };
-          });
+          const validatedNext = streamDonePayload.nextState
+            ? validateGutoStateSnapshot(streamDonePayload.nextState)
+            : null;
+          if (validatedNext) {
+            const mergedMsgs = validatedNext.messages.some((m) => m.content === finalText && m.role === 'guto')
+              ? validatedNext.messages
+              : [...validatedNext.messages, finalMsg];
+            applyConfirmedServerState({ ...validatedNext, messages: mergedMsgs });
+          } else {
+            setState((prev) => ({
+              ...prev,
+              messages: [...prev.messages.filter((m) => m.id !== streamingMsgId), finalMsg],
+            }));
+          }
           setAvatarMood(
             (streamDonePayload.actions ?? streamedActions).some((a) => a.ok)
               ? 'celebrating'
               : 'happy',
           );
-          speakIfEnabled(finalText, state.settings.voiceEnabled, state.settings.language);
+          speakIfEnabled(finalText, prevSnapshot.settings.voiceEnabled, prevSnapshot.settings.language);
           setTimeout(() => setAvatarMood('idle'), 2400);
           return;
         }
@@ -682,8 +667,9 @@ export default function GutoApp({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          userId: prevSnapshot.access.userId,
+          expectedRevision: prevSnapshot.revision,
           message,
-          state: snapshotWithUserMsg,
           history: historyForApi,
           activeTab,
         }),
@@ -694,12 +680,13 @@ export default function GutoApp({
         nextState?: GutoState;
         actions?: ExecutedToolAudit[];
         createdProposals?: PendingProposal[];
+        persisted?: boolean;
         error?: string;
       };
 
-      if (!res.ok || !data.reply) {
+      if (!res.ok || !data.persisted || !data.reply) {
         const errorText =
-          data.error ?? 'Não foi possível concluir a solicitação com a inteligência do GUTO.';
+          data.error ?? 'Não foi possível salvar e concluir a solicitação no servidor oficial.';
         const errMsg: DuplaMessage = {
           id: generateDeterministicId('msg-e'),
           role: 'guto',
@@ -721,24 +708,28 @@ export default function GutoApp({
         timestamp: new Date().toISOString(),
       };
 
-      skipNextServerSyncRef.current = true;
-      applyStateWithEvolutionCheck((prev) => {
-        const mergedBase = data.nextState ?? prev;
-        return {
-          ...mergedBase,
+      const validatedNext = data.nextState ? validateGutoStateSnapshot(data.nextState) : null;
+      if (validatedNext) {
+        const mergedMsgs = validatedNext.messages.some((m) => m.content === data.reply && m.role === 'guto')
+          ? validatedNext.messages
+          : [...validatedNext.messages, gutoMsg];
+        applyConfirmedServerState({ ...validatedNext, messages: mergedMsgs });
+      } else {
+        setState((prev) => ({
+          ...prev,
           messages: [...prev.messages, gutoMsg],
-        };
-      });
+        }));
+      }
 
       setAvatarMood(data.actions?.some((a) => a.ok) ? 'celebrating' : 'happy');
-      speakIfEnabled(data.reply, state.settings.voiceEnabled, state.settings.language);
+      speakIfEnabled(data.reply, prevSnapshot.settings.voiceEnabled, prevSnapshot.settings.language);
       setTimeout(() => setAvatarMood('idle'), 2400);
     } catch {
       const errMsg: DuplaMessage = {
         id: generateDeterministicId('msg-e'),
         role: 'guto',
         content: '',
-        error: 'Falha de rede ao consultar o GUTO. As funções locais continuam operando.',
+        error: 'Falha de rede ao consultar o servidor oficial. Nenhuma alteração foi confirmada.',
         timestamp: new Date().toISOString(),
       };
       setState((prev) => ({
@@ -754,10 +745,14 @@ export default function GutoApp({
   const handleTriggerProactiveCheck = async () => {
     setIsEvaluatingProactive(true);
     try {
+      const snapshot = latestStateRef.current;
       const res = await fetch('/api/guto/proactive', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ state: latestStateRef.current }),
+        body: JSON.stringify({
+          userId: snapshot.access.userId,
+          expectedRevision: snapshot.revision,
+        }),
       });
       if (!res.ok) return;
       const data = (await res.json()) as {
@@ -768,8 +763,7 @@ export default function GutoApp({
       if (data.nextState) {
         const validated = validateGutoStateSnapshot(data.nextState);
         if (validated) {
-          skipNextServerSyncRef.current = true;
-          setState(validated);
+          applyConfirmedServerState(validated);
         }
       }
       if (data.contacted || data.decision === 'contacted') {
@@ -781,71 +775,25 @@ export default function GutoApp({
     }
   };
 
-  // Explicit user authorization handlers for Tier 3 Consent Proposals
+  // Explicit user authorization handlers for Tier 3 Consent Proposals (server-authoritative)
   const handleConfirmProposal = (proposalId: string) => {
-    applyStateWithEvolutionCheck((prev) => {
-      const result = commitProposal(prev, proposalId);
-      if (!result.ok) {
-        const errMsg: DuplaMessage = {
-          id: generateDeterministicId('msg-p'),
-          role: 'guto',
-          content: result.message,
-          timestamp: new Date().toISOString(),
-        };
-        return { ...prev, messages: [...prev.messages, errMsg] };
-      }
-      const confirmMsg: DuplaMessage = {
-        id: generateDeterministicId('msg-p'),
-        role: 'guto',
-        content: getProposalConfirmationLine(prev.settings.language, result.message),
-        timestamp: new Date().toISOString(),
-      };
-      return {
-        ...result.nextState,
-        messages: [...result.nextState.messages, confirmMsg],
-      };
-    });
-    setAvatarMood('celebrating');
-    setTimeout(() => setAvatarMood('idle'), 2000);
+    void dispatchServerCommand(
+      { type: 'confirm_proposal', proposalId },
+      { celebrateOnSuccess: true },
+    );
   };
 
   const handleRejectProposal = (proposalId: string) => {
-    setState((prev) => {
-      const target = prev.proposals.find((p) => p.id === proposalId);
-      const next = rejectProposal(prev, proposalId);
-      if (!target) return next;
-      const replyMsg: DuplaMessage = {
-        id: generateDeterministicId('msg-r'),
-        role: 'guto',
-        content: getProposalRejectionLine(prev.settings.language, target.title),
-        timestamp: new Date().toISOString(),
-      };
-      return {
-        ...next,
-        messages: [...next.messages, replyMsg],
-      };
-    });
+    void dispatchServerCommand({ type: 'reject_proposal', proposalId });
   };
 
-  // Deterministic mutation handlers (100% aligned with server-authoritative idempotent XP)
+  // Authoritative domain mutation handlers (ONLY confirmed after PostgreSQL commit)
   const handleUpdateWorkout = (nextWorkout: WorkoutSession) => {
-    setState((prev) => ({ ...prev, workout: nextWorkout }));
+    void dispatchServerCommand({ type: 'update_workout_session', workout: nextWorkout });
   };
 
   const handleAdaptWorkoutMinutes = (minutes: number) => {
-    setState((prev) => {
-      const adapted = adaptWorkoutForMinutes(prev.workout, minutes);
-      return appendDecisionAudit(
-        { ...prev, workout: adapted },
-        {
-          toolName: 'adapt_today_workout',
-          humanLabel: 'Treino adaptado',
-          summary: `Sessão de hoje ajustada para ${adapted.durationMin} min (base ${adapted.baseDurationMin} min preservada).`,
-          ok: true,
-          timestamp: new Date().toISOString(),
-        },
-      );
-    });
+    void dispatchServerCommand({ type: 'adapt_workout_minutes', minutes });
   };
 
   const handleSwapExercise = (
@@ -853,198 +801,73 @@ export default function GutoApp({
     replacementKbId: string,
     suggestedWeightKg?: number,
   ) => {
-    setState((prev) => {
-      const hasPain =
-        getActiveMemories(prev, { category: 'limitacao', includeNeedsFollowUp: true }).length > 0 ||
-        getActiveOperationalFacts(prev.operationalFacts, prev.activeDate, {
-          factType: 'PHYSICAL_CONSTRAINT',
-        }).length > 0;
-      const swapped = swapWorkoutExercise(prev.workout, {
-        targetExerciseQuery: targetExerciseName,
-        replacementKbIdOrName: replacementKbId,
-        suggestedWeightKg,
-        hasPain,
-      });
-      if (!swapped.ok) return prev;
-      return appendDecisionAudit(
-        { ...prev, workout: swapped.nextWorkout },
-        {
-          toolName: 'adapt_today_workout',
-          humanLabel: 'Exercício adaptado',
-          summary: `"${swapped.replacedName}" trocado por "${swapped.replacementName}" na sessão de hoje.`,
-          ok: true,
-          timestamp: new Date().toISOString(),
-        },
-      );
+    void dispatchServerCommand({
+      type: 'swap_workout_exercise',
+      targetExerciseName,
+      replacementKbId,
+      suggestedWeightKg,
     });
   };
 
   const handleResetWorkoutAdaptation = () => {
-    setState((prev) => {
-      const fresh = buildWorkoutSessionForDate(
-        prev.weeklyPlan,
-        prev.activeDate,
-        prev.settings.objective,
-      );
-      return {
-        ...prev,
-        workout: {
-          ...fresh,
-          status: prev.workout.status === 'concluido' ? 'concluido' : fresh.status,
-        },
-      };
-    });
+    void dispatchServerCommand({ type: 'reset_workout_adaptation' });
   };
 
-  const handleFinalizeWorkout = (outcome: DailyMissionOutcome = 'completed') => {
-    let awarded = 0;
-    applyStateWithEvolutionCheck((prev) => {
-      if (prev.workout.status === 'descanso' || prev.workout.exercises.length === 0) {
-        return prev;
-      }
-      if (outcome !== 'completed') {
-        const res = completeOfficialDailyMission(prev, {
-          type: 'WORKOUT',
-          outcome,
-        });
-        awarded = res.xpAwarded;
-        return res.nextState;
-      }
-      const { nextState, xpAwarded } = finalizeWorkoutSession(prev);
-      awarded = xpAwarded;
-      return nextState;
-    });
-    if (awarded > 0) {
-      setAvatarMood('celebrating');
-      setTimeout(() => setAvatarMood('idle'), 2600);
-    }
+  const handleFinalizeWorkout = async (
+    outcome: DailyMissionOutcome = 'completed',
+  ): Promise<{ ok: boolean; xpAwarded: number; error?: string }> => {
+    const res = await dispatchServerCommand(
+      { type: 'finalize_workout', outcome },
+      { celebrateOnXp: true },
+    );
+    return { ok: res.ok && res.persisted, xpAwarded: res.xpAwarded, error: res.error };
   };
 
-  const handleCompleteOfficialMission = (params: {
+  const handleCompleteOfficialMission = async (params: {
     type?: DailyMissionType;
     outcome?: DailyMissionOutcome;
     opportunistic?: boolean;
     note?: string;
-  }) => {
-    let awarded = 0;
-    applyStateWithEvolutionCheck((prev) => {
-      const res = completeOfficialDailyMission(prev, {
-        type: params.type,
+  }): Promise<{ ok: boolean; xpAwarded: number; error?: string }> => {
+    const res = await dispatchServerCommand(
+      {
+        type: 'complete_official_mission',
+        missionType: params.type,
         outcome: params.outcome,
-        opportunisticLabel: params.opportunistic
-          ? (params.note ?? 'Treino oportunista')
-          : undefined,
+        opportunistic: params.opportunistic,
         note: params.note,
-      });
-      awarded = res.xpAwarded;
-      return appendDecisionAudit(res.nextState, {
-        toolName: 'complete_official_mission',
-        humanLabel: params.opportunistic ? 'Treino oportunista' : 'Missão oficial',
-        summary: params.opportunistic
-          ? 'Treino oportunista registrado preservando a missão oficial de hoje (+0 XP extra).'
-          : `Missão oficial (${res.mission.type}) concluída em boa-fé${res.xpAwarded > 0 ? ` (+${res.xpAwarded} XP)` : ''}.`,
-        ok: true,
-        timestamp: new Date().toISOString(),
-        xpAwarded: res.xpAwarded,
-      });
-    });
-    if (awarded > 0) {
-      setAvatarMood('celebrating');
-      setTimeout(() => setAvatarMood('idle'), 2400);
-    }
+      },
+      { celebrateOnXp: true },
+    );
+    return { ok: res.ok && res.persisted, xpAwarded: res.xpAwarded, error: res.error };
   };
 
   const handleAddMeal = (meal: MealEntry) => {
-    setState((prev) =>
-      appendDecisionAudit(
-        { ...prev, meals: [...prev.meals, meal] },
-        {
-          toolName: 'log_daily_intake',
-          humanLabel: 'Refeição registrada',
-          summary: `${meal.name} (${meal.calories} kcal · ${meal.proteinGrams}g P)`,
-          ok: true,
-          timestamp: new Date().toISOString(),
-          xpAwarded: 0,
-        },
-      ),
-    );
+    void dispatchServerCommand({ type: 'add_meal', meal });
   };
 
   const handleDeleteMeal = (mealId: string) => {
-    setState((prev) => ({
-      ...prev,
-      meals: prev.meals.filter((m) => m.id !== mealId),
-    }));
+    void dispatchServerCommand({ type: 'delete_meal', mealId });
   };
 
   const handleAddWater = (amountMl: number) => {
-    setState((prev) => {
-      const current = prev.waterByDate[prev.activeDate] ?? 0;
-      return {
-        ...prev,
-        waterByDate: { ...prev.waterByDate, [prev.activeDate]: current + amountMl },
-      };
-    });
+    void dispatchServerCommand({ type: 'add_water', amountMl });
   };
 
   const handleAddCommitment = (commitment: Commitment) => {
-    setState((prev) => {
-      const withCmt: GutoState = {
-        ...prev,
-        commitments: sortCommitmentsChronologically([...prev.commitments, commitment]),
-      };
-      return appendDecisionAudit(withCmt, {
-        toolName: 'schedule_commitment',
-        humanLabel: 'Agenda atualizada',
-        summary: `${commitment.title} (${commitment.date} · ${commitment.startTime}–${commitment.endTime})`,
-        ok: true,
-        timestamp: new Date().toISOString(),
-      });
-    });
+    void dispatchServerCommand({ type: 'add_commitment', commitment });
   };
 
   const handleToggleCommitment = (commitmentId: string) => {
-    setState((prev) => {
-      const target = prev.commitments.find((c) => c.id === commitmentId);
-      if (!target) return prev;
-      const nextStatus = target.status === 'concluido' ? 'pendente' : 'concluido';
-      const next: GutoState = {
-        ...prev,
-        commitments: prev.commitments.map((c) =>
-          c.id === commitmentId ? { ...c, status: nextStatus } : c,
-        ),
-      };
-      if (nextStatus === 'concluido') {
-        return appendDecisionAudit(next, {
-          toolName: 'update_commitment_status',
-          humanLabel: 'Compromisso concluído',
-          summary: target.title,
-          ok: true,
-          timestamp: new Date().toISOString(),
-          xpAwarded: 0,
-        });
-      }
-      return next;
-    });
+    void dispatchServerCommand({ type: 'toggle_commitment', commitmentId });
   };
 
   const handleDeleteCommitment = (commitmentId: string) => {
-    setState((prev) => {
-      const cascaded = cancelOrRescheduleCommitmentWithCascade(prev, {
-        commitmentId,
-        action: 'cancel',
-        reason: 'Removido pelo usuário no Percurso',
-      });
-      if (cascaded.ok) {
-        return {
-          ...cascaded.nextState,
-          commitments: cascaded.nextState.commitments.filter((c) => c.id !== commitmentId),
-        };
-      }
-      return {
-        ...prev,
-        commitments: prev.commitments.filter((c) => c.id !== commitmentId),
-      };
+    void dispatchServerCommand({
+      type: 'cancel_or_delete_commitment',
+      commitmentId,
+      removeFromList: true,
+      reason: 'Removido pelo usuário no Percurso',
     });
   };
 
@@ -1056,20 +879,15 @@ export default function GutoApp({
     naoComoText?: string;
     eatsEverything?: boolean;
   }) => {
-    setState((prev) =>
-      updateCalibrationProfileAndReevaluate(
-        prev,
-        {
-          age: patch.age,
-          weightKg: patch.weightKg,
-          heightCm: patch.heightCm,
-          limitations: patch.limitations,
-          dietaryRestrictions: patch.naoComoText,
-          eatsEverything: patch.eatsEverything,
-        },
-        'settings',
-      ),
-    );
+    void dispatchServerCommand({
+      type: 'update_calibration',
+      age: patch.age,
+      weightKg: patch.weightKg,
+      heightCm: patch.heightCm,
+      limitations: patch.limitations,
+      naoComoText: patch.naoComoText,
+      eatsEverything: patch.eatsEverything,
+    });
   };
 
   const handleResolveFoodRestriction = (
@@ -1077,39 +895,11 @@ export default function GutoApp({
     resolution: 'confirm' | 'remove',
     canonicalName?: string,
   ) => {
-    setState((prev) => {
-      const list = prev.foodRestrictions ?? [];
-      const normNeedle = idOrRawText.toLowerCase().trim();
-      const matched = list.find(
-        (i) =>
-          i.id === idOrRawText ||
-          i.normalizedTarget.toLowerCase() === normNeedle ||
-          i.rawText.toLowerCase().trim() === normNeedle,
-      );
-      if (!matched) return prev;
-
-      const nextList = resolveFoodRestrictionClarification({
-        existing: list,
-        restrictionId: matched.id,
-        action: resolution === 'remove' ? 'retract' : 'confirm',
-        resolvedTarget: canonicalName,
-      });
-      const confirmedText = nextList
-        .filter((i) => i.status === 'confirmed')
-        .map((i) => i.normalizedTarget)
-        .join(', ');
-      return {
-        ...prev,
-        foodRestrictions: nextList,
-        activation: {
-          ...prev.activation,
-          calibration: {
-            ...prev.activation.calibration,
-            eatsEverything: confirmedText.length === 0,
-            dietaryRestrictions: confirmedText || '',
-          },
-        },
-      };
+    void dispatchServerCommand({
+      type: 'resolve_food_restriction',
+      idOrRawText,
+      resolution,
+      canonicalName,
     });
   };
 
@@ -1119,181 +909,152 @@ export default function GutoApp({
   };
 
   const handleAddMemory = (memory: MemoryEntry) => {
-    setState((prev) => {
-      const withMem: GutoState = { ...prev, memories: [memory, ...prev.memories] };
-      return appendDecisionAudit(withMem, {
-        toolName: 'save_memory',
-        humanLabel: memory.scope === 'temporary' ? 'Contexto temporário' : 'Memória salva',
-        summary: memory.content,
-        ok: true,
-        timestamp: new Date().toISOString(),
-      });
-    });
+    void dispatchServerCommand({ type: 'add_memory', memory });
   };
 
   const handleTogglePinMemory = (memoryId: string) => {
-    setState((prev) => ({
-      ...prev,
-      memories: prev.memories.map((m) => (m.id === memoryId ? { ...m, pinned: !m.pinned } : m)),
-    }));
+    void dispatchServerCommand({ type: 'toggle_pin_memory', memoryId });
   };
 
   const handleDeleteMemory = (memoryId: string) => {
-    setState((prev) => ({
-      ...prev,
-      memories: prev.memories.filter((m) => m.id !== memoryId),
-    }));
+    void dispatchServerCommand({ type: 'delete_memory', memoryId });
   };
 
   const handleToggleXpProtection = (active: boolean, reason?: string) => {
-    setState((prev) => {
-      const nowIso = new Date().toISOString();
-      const next: GutoState = {
-        ...prev,
-        xpProtection: active
-          ? {
-              active: true,
-              reason: reason || 'Proteção ativada manualmente na Casa do GUTO.',
-              activatedAt: nowIso,
-              activatedBy: 'user',
-            }
-          : { active: false },
-      };
-      return appendDecisionAudit(next, {
-        toolName: 'set_xp_protection',
-        humanLabel: 'Proteção de XP',
-        summary: active
-          ? `Reserva protegida (${reason || 'sem ganho nem perda de XP'}).`
-          : 'Proteção de XP encerrada.',
-        ok: true,
-        timestamp: nowIso,
-      });
-    });
+    void dispatchServerCommand({ type: 'toggle_xp_protection', active, reason });
   };
 
   const handleUpdateSettings = (nextSettings: GoalSettings) => {
-    setState((prev) => ({ ...prev, settings: nextSettings }));
+    void dispatchServerCommand({ type: 'update_settings', settings: nextSettings });
   };
 
   // Phase 1 Activation Flow handlers (Telas 01–06)
   const handleSelectLanguage = (language: AppLanguage) => {
-    setState((prev) => ({
-      ...prev,
-      settings: { ...prev.settings, language },
-    }));
+    if (latestStateRef.current.access.userId === 'pending-onboarding') {
+      setState((prev) => ({ ...prev, settings: { ...prev.settings, language } }));
+      return;
+    }
+    void dispatchServerCommand({ type: 'update_onboarding', language });
   };
 
   const handleStepChange = (step: OnboardingStep) => {
-    setState((prev) => ({
-      ...prev,
-      activation: { ...prev.activation, currentStep: step },
-    }));
+    if (latestStateRef.current.access.userId === 'pending-onboarding') {
+      setState((prev) => ({ ...prev, activation: { ...prev.activation, currentStep: step } }));
+      return;
+    }
+    void dispatchServerCommand({ type: 'update_onboarding', step });
   };
 
   const handleCompleteLogin = (redeemedState: GutoState) => {
-    skipNextServerSyncRef.current = true;
+    serverRevisionByUserRef.current.set(redeemedState.access.userId, redeemedState.revision);
     setState(redeemedState);
   };
 
   const handleConfirmConsent = () => {
-    setState((prev) => ({
-      ...prev,
-      activation: {
-        ...prev.activation,
-        healthDataAccepted: true,
-        termsAccepted: true,
-        consentAcceptedAt: new Date().toISOString(),
-        currentStep: 4,
-      },
-    }));
+    if (latestStateRef.current.access.userId === 'pending-onboarding') {
+      setState((prev) => ({
+        ...prev,
+        activation: {
+          ...prev.activation,
+          healthDataAccepted: true,
+          termsAccepted: true,
+          consentAcceptedAt: new Date().toISOString(),
+          currentStep: 4,
+        },
+      }));
+      return;
+    }
+    void dispatchServerCommand({ type: 'update_onboarding', consentAccepted: true, step: 4 });
   };
 
   const handleSetPartnerName = (name: string) => {
-    setState((prev) => ({
-      ...prev,
-      settings: { ...prev.settings, userName: name },
-      activation: { ...prev.activation, currentStep: 5 },
-    }));
+    if (latestStateRef.current.access.userId === 'pending-onboarding') {
+      setState((prev) => ({
+        ...prev,
+        settings: { ...prev.settings, userName: name },
+        activation: { ...prev.activation, currentStep: 5 },
+      }));
+      return;
+    }
+    void dispatchServerCommand({ type: 'update_onboarding', userName: name, step: 5 });
   };
 
   const handleSaveCalibration = (calibration: BodyCalibration, objective: FitnessObjective) => {
-    setState((prev) => {
-      const calibrated = applyInitialCalibration(prev, calibration, objective);
-      return {
-        ...calibrated,
-        activation: { ...calibrated.activation, currentStep: 6 },
-      };
+    void dispatchServerCommand({
+      type: 'update_onboarding',
+      calibration,
+      objective,
+      step: 6,
     });
   };
 
   const prefetchedPactoStateRef = useRef<GutoState | null>(null);
-  const pactoFetchInFlightRef = useRef<boolean>(false);
+  const pactoFetchInFlightRef = useRef<Promise<GutoState | null> | null>(null);
 
-  const startFirstContactPrefetch = () => {
-    if (pactoFetchInFlightRef.current) return;
-    pactoFetchInFlightRef.current = true;
+  const startFirstContactPrefetch = (): Promise<GutoState | null> => {
+    if (pactoFetchInFlightRef.current) return pactoFetchInFlightRef.current;
     prefetchedPactoStateRef.current = null;
     const snapshotBeforePacto = latestStateRef.current;
 
-    void fetch('/api/guto/first-contact', {
+    const promise = fetch('/api/guto/first-contact', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ state: snapshotBeforePacto }),
+      body: JSON.stringify({
+        userId: snapshotBeforePacto.access.userId,
+        calibration: snapshotBeforePacto.activation.calibration,
+        objective: snapshotBeforePacto.settings.objective,
+        userName: snapshotBeforePacto.settings.userName,
+        language: snapshotBeforePacto.settings.language,
+      }),
     })
       .then(async (res) => {
-        if (!res.ok) return;
-        const data = (await res.json()) as { ok?: boolean; nextState?: GutoState };
-        if (data.ok && data.nextState) {
+        if (!res.ok) return null;
+        const data = (await res.json()) as {
+          ok?: boolean;
+          persisted?: boolean;
+          nextState?: GutoState;
+        };
+        if (data.ok && data.persisted && data.nextState) {
           const validated = validateGutoStateSnapshot(data.nextState);
           if (validated) {
             prefetchedPactoStateRef.current = validated;
-            // If user already tapped "Começar Jornada" and entered Phase 2, apply seamlessly now
-            if (latestStateRef.current.activation.completed) {
-              skipNextServerSyncRef.current = true;
-              setState((curr) => {
-                const userHasSpoken = curr.messages.some((m) => m.role === 'user');
-                if (userHasSpoken) return curr;
-                return validated;
-              });
-            }
+            return validated;
           }
         }
+        return null;
       })
-      .catch(() => {
-        // Localized deterministic birth message already displayed
-      })
+      .catch(() => null)
       .finally(() => {
-        pactoFetchInFlightRef.current = false;
+        pactoFetchInFlightRef.current = null;
       });
+
+    pactoFetchInFlightRef.current = promise;
+    return promise;
   };
 
   const handleConfirmPacto = () => {
-    const readyState = prefetchedPactoStateRef.current;
-    if (readyState) {
-      skipNextServerSyncRef.current = true;
-      setState(readyState);
+    void (async () => {
+      const readyState =
+        prefetchedPactoStateRef.current ?? (await startFirstContactPrefetch());
+      if (!readyState) {
+        setEvolutionBanner(
+          'Não foi possível gravar o Pacto no servidor oficial. Tente confirmar novamente.',
+        );
+        return;
+      }
       prefetchedPactoStateRef.current = null;
-    } else {
-      setState((prev) => completeActivationPacto(prev));
-      startFirstContactPrefetch();
-    }
-    setActiveTab('guto');
-    setAvatarMood('celebrating');
-    setTimeout(() => setAvatarMood('idle'), 2600);
+      applyConfirmedServerState(readyState);
+      setActiveTab('guto');
+      setAvatarMood('celebrating');
+      setTimeout(() => setAvatarMood('idle'), 2600);
+    })();
   };
 
   const handleReplayActivation = () => {
     setSettingsOpen(false);
     prefetchedPactoStateRef.current = null;
-    pactoFetchInFlightRef.current = false;
-    setState((prev) => ({
-      ...prev,
-      activation: {
-        ...prev.activation,
-        completed: false,
-        currentStep: 1,
-      },
-    }));
+    pactoFetchInFlightRef.current = null;
+    void dispatchServerCommand({ type: 'update_onboarding', replayActivation: true, step: 1 });
   };
 
   // Phase 1 Gate: Telas 01–06 NEVER render the main Phase 2 top bar or 6-item bottom menu!

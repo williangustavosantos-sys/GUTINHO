@@ -100,6 +100,7 @@ export interface WorkoutSession {
   baseDurationMin: number;
   adaptedForMinutes?: number;
   adaptationReason?: string;
+  adaptedForCommitmentId?: string;
   prescribedBy?: 'guto_initial' | 'coach' | 'guto' | 'collaboration';
   coachName?: string;
   activeExerciseId?: string;
@@ -213,11 +214,31 @@ export type FoodRestrictionStatus =
   | 'pending_clarification'
   | 'retracted';
 
+export type FoodAllergenCategory =
+  | 'milk_protein'
+  | 'lactose'
+  | 'peanut'
+  | 'tree_nut'
+  | 'gluten'
+  | 'egg'
+  | 'soy'
+  | 'fish'
+  | 'shellfish'
+  | 'meat'
+  | 'pork'
+  | 'red_meat'
+  | 'poultry'
+  | 'specific_food'
+  | 'ethical'
+  | 'unknown';
+
 export interface FoodRestrictionItem {
   id: string;
   rawText: string;
   normalizedTarget: string;
+  allergenCategory?: FoodAllergenCategory;
   classification: FoodRestrictionClassification;
+  temporality?: 'permanent' | 'temporary';
   status: FoodRestrictionStatus;
   contradictsId?: string;
   contradictionNote?: string;
@@ -648,6 +669,7 @@ export interface GutoState {
   xpTotal: number;
   xpByDate: Record<string, number>;
   xpEventKeys: string[]; // Idempotency ledger preventing duplicate XP farming
+  appliedCommandKeys?: string[]; // Idempotency ledger preventing duplicate authoritative mutations
   validatedWorkoutDates: string[];
   decisionLog: ExecutedToolAudit[];
   access: AccessContext;

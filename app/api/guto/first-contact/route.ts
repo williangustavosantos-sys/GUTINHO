@@ -6,7 +6,14 @@ import {
   isTrustedOrigin,
   resolveRequestSession,
 } from '@/lib/guto-auth';
-import { completeActivationPacto, validateGutoStateSnapshot } from '@/lib/guto-engine';
+import { runWithServerRevisionReevaluation } from '@/lib/guto-commands';
+import {
+  applyInitialCalibration,
+  completeActivationPacto,
+  updateCalibrationProfileAndReevaluate,
+  validateGutoStateSnapshot,
+} from '@/lib/guto-engine';
+import { interpretFoodDeclarationsSemantically } from '@/lib/guto-food-safety';
 import {
   calculateNutritionTargetV2,
   generateFullDayPlanWithHighs,
@@ -16,9 +23,9 @@ import {
   getActiveOperationalFacts,
   hasMaterialPendingFoodSafetyBlock,
 } from '@/lib/guto-memory';
-import { serverFileGutoRepository } from '@/lib/guto-storage';
+import { RevisionConflictError, serverFileGutoRepository } from '@/lib/guto-storage';
 import { getOperationalDateForTimezone } from '@/lib/guto-time-and-bond';
-import type { GutoState } from '@/lib/guto-types';
+import type { BodyCalibration, FitnessObjective, GutoState } from '@/lib/guto-types';
 
 export const runtime = 'nodejs';
 
@@ -113,79 +120,181 @@ async function applyHighsInitialDietToState(state: GutoState): Promise<{
 export async function POST(req: NextRequest) {
   try {
     if (!isTrustedOrigin(req)) {
-      return NextResponse.json({ ok: false, error: 'Origem não autorizada.' }, { status: 403 });
+      return NextResponse.json({ ok: false, persisted: false, error: 'Origem não autorizada.' }, { status: 403 });
     }
 
-    const body = (await req.json()) as { state?: unknown };
-    const validated = validateGutoStateSnapshot(body.state);
-    if (!validated) {
+    const body = (await req.json()) as {
+      userId?: string;
+      calibration?: BodyCalibration;
+      objective?: FitnessObjective;
+      userName?: string;
+      language?: GutoState['settings']['language'];
+      state?: unknown;
+    };
+
+    const session = await resolveRequestSession(req);
+    const validatedOptional = body.state ? validateGutoStateSnapshot(body.state) : null;
+    const userId =
+      typeof body.userId === 'string' && body.userId.trim()
+        ? body.userId.trim()
+        : validatedOptional?.access.userId ?? session?.userId ?? '';
+
+    if (!userId) {
       return NextResponse.json(
-        { ok: false, error: 'Estado da Dupla inválido para gerar primeiro contato.' },
+        { ok: false, persisted: false, error: 'Identificação da Dupla obrigatória para primeiro contato.' },
         { status: 400 },
       );
     }
 
-    const session = await resolveRequestSession(req);
-    const access = authorizeStudentAccess(session, validated.access.userId);
+    const access = authorizeStudentAccess(session, userId);
     if (!access.allowed) {
-      return NextResponse.json({ ok: false, error: access.reason }, { status: access.status });
+      return NextResponse.json({ ok: false, persisted: false, error: access.reason }, { status: access.status });
     }
 
-    // Anchor Duo birth to the canonical 04:00 operational day for the user's timezone
-    const opDate = getOperationalDateForTimezone(new Date(), validated.timezone);
-    const anchoredState: GutoState = {
-      ...validated,
-      activeDate: opDate,
-      duoCreatedAt: validated.duoCreatedAt ?? opDate,
-    };
+    // Garante que a Dupla exista no servidor (ou semeia de forma segura somente se ainda inexistente)
+    const existingServer = await serverFileGutoRepository.load(userId);
+    if (!existingServer) {
+      if (!validatedOptional) {
+        return NextResponse.json(
+          { ok: false, persisted: false, error: 'Estado da Dupla não encontrado no servidor.' },
+          { status: 404 },
+        );
+      }
+      await serverFileGutoRepository.saveWithRevisionCheck(userId, validatedOptional, undefined);
+    }
 
-    // Solve mathematically consistent initial diet plan via HiGHS LP at Duo birth
-    const { state: highsCalibratedState, highsApplied, highsTotals } =
-      await applyHighsInitialDietToState(anchoredState);
+    const incomingCalibration = body.calibration ?? validatedOptional?.activation.calibration;
+    const incomingObjective = body.objective ?? validatedOptional?.settings.objective;
+    const incomingUserName = body.userName ?? validatedOptional?.settings.userName;
+    const incomingLanguage = body.language ?? validatedOptional?.settings.language;
+
+    // Interpretação semântica via Gemini das declarações alimentares antes do pacto
+    const rawDietaryText =
+      incomingCalibration && !incomingCalibration.eatsEverything
+        ? incomingCalibration.dietaryRestrictions?.trim() ?? ''
+        : '';
+    const semanticFood =
+      rawDietaryText.length > 0
+        ? await interpretFoodDeclarationsSemantically(rawDietaryText, {
+            language: incomingLanguage ?? existingServer?.settings.language ?? 'pt-BR',
+            source: 'calibration',
+          })
+        : null;
 
     const ai = getGeminiServerClient();
-    if (!ai) {
-      const fallbackState = completeActivationPacto(highsCalibratedState);
-      const persisted = await serverFileGutoRepository.save(
-        fallbackState.access.userId,
-        fallbackState,
-      );
-      return NextResponse.json({
-        ok: true,
-        greeting: fallbackState.messages[0]?.content ?? '',
-        usedGemini: false,
-        highsInitialDietApplied: highsApplied,
-        highsInitialDietTotals: highsTotals,
-        nextState: persisted,
-      });
-    }
 
-    const runner = createGeminiModelRunner(ai);
-    const generated = await generateFirstContactGreeting({
-      state: highsCalibratedState,
-      modelRunner: runner,
+    const outcome = await runWithServerRevisionReevaluation<{
+      greeting: string;
+      usedGemini: boolean;
+      highsApplied: boolean;
+      highsTotals?: { calories: number; proteinGrams: number; carbsGrams: number; fatGrams: number; fiberGrams: number };
+      modelsUsed?: string[];
+      usage?: unknown;
+      latencyMs?: number;
+    }>({
+      userId,
+      execute: async (officialServerState) => {
+        // Parte ESTRITAMENTE do estado oficial no servidor; aplica calibragem declarada de onboarding se fornecida
+        let baseState: GutoState = officialServerState;
+        if (incomingLanguage) {
+          baseState = { ...baseState, settings: { ...baseState.settings, language: incomingLanguage } };
+        }
+        if (incomingUserName && incomingUserName.trim()) {
+          baseState = {
+            ...baseState,
+            settings: { ...baseState.settings, userName: incomingUserName.trim().slice(0, 60) },
+          };
+        }
+        if (incomingCalibration && incomingObjective) {
+          baseState = applyInitialCalibration(baseState, incomingCalibration, incomingObjective);
+          if (semanticFood && semanticFood.items.length > 0) {
+            baseState = updateCalibrationProfileAndReevaluate(
+              baseState,
+              {
+                dietaryRestrictions: incomingCalibration.dietaryRestrictions,
+                eatsEverything: incomingCalibration.eatsEverything,
+                interpretedFoodRestrictions: semanticFood.items,
+              },
+              'calibration',
+            );
+          }
+        }
+
+        const opDate = getOperationalDateForTimezone(new Date(), baseState.timezone);
+        const anchoredState: GutoState = {
+          ...baseState,
+          activeDate: opDate,
+          duoCreatedAt: baseState.duoCreatedAt ?? opDate,
+        };
+
+        const { state: highsCalibratedState, highsApplied, highsTotals } =
+          await applyHighsInitialDietToState(anchoredState);
+
+        if (!ai) {
+          const fallbackState = completeActivationPacto(highsCalibratedState);
+          return {
+            nextState: fallbackState,
+            shouldPersist: true,
+            result: {
+              greeting: fallbackState.messages[0]?.content ?? '',
+              usedGemini: false,
+              highsApplied,
+              highsTotals,
+            },
+          };
+        }
+
+        const runner = createGeminiModelRunner(ai);
+        const generated = await generateFirstContactGreeting({
+          state: highsCalibratedState,
+          modelRunner: runner,
+        });
+        const finalizedState = completeActivationPacto(highsCalibratedState, generated.reply);
+        return {
+          nextState: finalizedState,
+          shouldPersist: true,
+          result: {
+            greeting: generated.reply,
+            usedGemini: true,
+            highsApplied,
+            highsTotals,
+            modelsUsed: generated.modelsUsed,
+            usage: generated.usage,
+            latencyMs: generated.latencyMs,
+          },
+        };
+      },
     });
-    const finalizedState = completeActivationPacto(highsCalibratedState, generated.reply);
-    const persisted = await serverFileGutoRepository.save(
-      finalizedState.access.userId,
-      finalizedState,
-    );
 
     return NextResponse.json({
       ok: true,
-      greeting: generated.reply,
-      usedGemini: true,
-      highsInitialDietApplied: highsApplied,
-      highsInitialDietTotals: highsTotals,
-      modelsUsed: generated.modelsUsed,
-      usage: generated.usage,
-      latencyMs: generated.latencyMs,
-      nextState: persisted,
+      persisted: outcome.persisted,
+      greeting: outcome.result.greeting,
+      usedGemini: outcome.result.usedGemini,
+      highsInitialDietApplied: outcome.result.highsApplied,
+      highsInitialDietTotals: outcome.result.highsTotals,
+      modelsUsed: outcome.result.modelsUsed,
+      usage: outcome.result.usage,
+      latencyMs: outcome.result.latencyMs,
+      nextState: outcome.state,
     });
   } catch (err) {
+    if (err instanceof RevisionConflictError) {
+      return NextResponse.json(
+        {
+          ok: false,
+          conflict: true,
+          persisted: false,
+          error: err.message,
+          serverState: err.serverState,
+        },
+        { status: 409 },
+      );
+    }
     return NextResponse.json(
       {
         ok: false,
+        persisted: false,
         error:
           err instanceof Error
             ? err.message

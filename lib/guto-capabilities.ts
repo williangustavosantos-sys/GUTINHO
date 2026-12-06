@@ -41,6 +41,7 @@ import {
   resolveFoodRestrictionClarification,
   upsertOperationalFact,
 } from './guto-memory';
+import { interpretFoodDeclarationsSemantically } from './guto-food-safety';
 import {
   getDayOfWeekIndex,
   getLocalizedWeekdayNameByIndex,
@@ -917,6 +918,40 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
 
       const target = matches[0];
       const nowIso = new Date().toISOString();
+
+      if (targetStatus === 'cancelado') {
+        const cascaded = cancelOrRescheduleCommitmentWithCascade(state, {
+          commitmentId: target.id,
+          action: 'cancel',
+          reason: 'Cancelado via conversa com o GUTO',
+        });
+        if (!cascaded.ok) {
+          return {
+            nextState: state,
+            result: { ok: false, summary: cascaded.message, error: cascaded.message },
+          };
+        }
+        return {
+          nextState: cascaded.nextState,
+          result: {
+            ok: true,
+            humanLabel: 'Compromisso cancelado (cascata reavaliada)',
+            summary: cascaded.message,
+            data: {
+              commitmentId: target.id,
+              title: target.title,
+              status: 'cancelado',
+              cascade: {
+                invalidatedActionsCount: cascaded.invalidatedActionsCount,
+                resolvedMemoriesCount: cascaded.resolvedMemoriesCount,
+                restoredWorkout: cascaded.restoredWorkout,
+                revertedXpProtection: cascaded.revertedXpProtection,
+              },
+            },
+          },
+        };
+      }
+
       const nextCommitments = state.commitments.map((c) =>
         c.id === target.id ? { ...c, status: targetStatus as 'concluido' | 'cancelado' } : c,
       );
@@ -927,7 +962,7 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
           { ...state, commitments: nextCommitments },
           {
             toolName: 'resolve_commitment_status',
-            humanLabel: targetStatus === 'concluido' ? 'Compromisso encerrado' : 'Compromisso cancelado',
+            humanLabel: 'Compromisso encerrado',
             summary,
             ok: true,
             timestamp: nowIso,
@@ -935,7 +970,7 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
         ),
         result: {
           ok: true,
-          humanLabel: targetStatus === 'concluido' ? 'Compromisso encerrado' : 'Compromisso cancelado',
+          humanLabel: 'Compromisso encerrado',
           summary,
           data: { commitmentId: target.id, title: target.title, status: targetStatus },
         },
@@ -3431,6 +3466,52 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
           data: {
             flaggedProfessionalPlans,
             pendingFoodClarifications,
+          },
+        },
+      };
+    },
+    executeAsync: async (state, args) => {
+      const naoComoText = asString(args.naoComoText) ?? undefined;
+      const eatsEverything =
+        typeof args.eatsEverything === 'boolean' ? args.eatsEverything : undefined;
+      const semantic =
+        naoComoText && naoComoText.trim().length > 0 && eatsEverything !== true
+          ? await interpretFoodDeclarationsSemantically(naoComoText, {
+              language: state.settings.language,
+              source: 'chat',
+            })
+          : null;
+
+      const nextState = updateCalibrationProfileAndReevaluate(
+        state,
+        {
+          age: asNumber(args.age) ?? undefined,
+          weightKg: asNumber(args.weightKg) ?? undefined,
+          heightCm: asNumber(args.heightCm) ?? undefined,
+          limitations: asString(args.limitations) ?? undefined,
+          dietaryRestrictions: naoComoText,
+          eatsEverything,
+          interpretedFoodRestrictions: semantic?.items,
+        },
+        'chat',
+      );
+      const pendingFoodClarifications = (nextState.foodRestrictions ?? [])
+        .filter((r) => r.status === 'pending_clarification')
+        .map((r) => r.rawText);
+      const flaggedProfessionalPlans = Boolean(
+        nextState.weeklyPlan.needsProfessionalReview ||
+          nextState.dietPlan.needsProfessionalReview,
+      );
+      return {
+        nextState,
+        result: {
+          ok: true,
+          humanLabel: 'Calibragem atualizada',
+          summary: 'Perfil de calibragem atualizado e reavaliado com interpretação semântica.',
+          data: {
+            flaggedProfessionalPlans,
+            pendingFoodClarifications,
+            semanticInterpreterUsedLlm: semantic?.mode === 'gemini_semantic',
           },
         },
       };

@@ -6,7 +6,11 @@ import {
   isTrustedOrigin,
   resolveRequestSession,
 } from '@/lib/guto-auth';
-import { ValidatedExerciseCatalog } from '@/lib/guto-exercise-catalog';
+import {
+  hasValidPhysicalExerciseMedia,
+  isOfficialExercisePrescribable,
+  ValidatedExerciseCatalog,
+} from '@/lib/guto-exercise-catalog';
 import {
   getStudioDirectory,
   resolveCoachRecordForSession,
@@ -16,13 +20,17 @@ import {
 
 export const runtime = 'nodejs';
 
-function checkPublicMediaExists(relativeUrl: string): boolean {
+function checkCustomPublicMediaExists(relativeUrl: string): boolean {
   if (!relativeUrl || !relativeUrl.startsWith('/')) return false;
+  if (relativeUrl.startsWith('/exercise/visuals/')) {
+    return hasValidPhysicalExerciseMedia(relativeUrl);
+  }
   const cleaned = path.normalize(relativeUrl).replace(/^(\.\.(\/|\\|$))+/, '');
   const fullPath = path.join(process.cwd(), 'public', cleaned);
   if (!fullPath.startsWith(path.join(process.cwd(), 'public'))) return false;
   try {
-    return fs.existsSync(fullPath) && fs.statSync(fullPath).isFile();
+    const stat = fs.statSync(fullPath);
+    return stat.isFile() && stat.size > 0;
   } catch {
     return false;
   }
@@ -30,8 +38,8 @@ function checkPublicMediaExists(relativeUrl: string): boolean {
 
 /**
  * Banco GUTO de Exercícios:
- * - GET: lista os 89 exercícios oficiais com verificação FÍSICA real da presença do MP4 em `public/`,
- *   mais os exercícios personalizados enviados por Coaches (pendentes/aprovados).
+ * - GET: lista os 89 exercícios oficiais com verificação FÍSICA real da presença do MP4 em `public/`
+ *   e marca `prescribable: false` para qualquer exercício sem vídeo MP4 físico válido.
  * - POST:
  *   - `submit_custom` (Coach): envia exercício personalizado (MP4 ≤30s, ≤12MB, ≤720p, sem áudio).
  *   - `review_custom` (Admin): aprova ou rejeita entrada no Banco GUTO.
@@ -39,27 +47,39 @@ function checkPublicMediaExists(relativeUrl: string): boolean {
 export async function GET() {
   try {
     const dir = await getStudioDirectory();
-    const catalog = ValidatedExerciseCatalog.map((ex) => ({
-      id: ex.id,
-      muscleGroup: ex.muscleGroup,
-      name: ex.canonicalNamePt,
-      namesByLanguage: ex.namesByLanguage,
-      videoUrl: ex.videoUrl,
-      hasPhysicalMedia: checkPublicMediaExists(ex.videoUrl),
-      locations: ex.locations ?? [],
-      tags: ex.tags ?? [],
-    }));
+    const catalog = ValidatedExerciseCatalog.map((ex) => {
+      const hasPhysicalMedia = hasValidPhysicalExerciseMedia(ex.videoUrl);
+      const prescribable = isOfficialExercisePrescribable(ex);
+      return {
+        id: ex.id,
+        muscleGroup: ex.muscleGroup,
+        name: ex.canonicalNamePt,
+        namesByLanguage: ex.namesByLanguage,
+        videoUrl: ex.videoUrl,
+        hasPhysicalMedia,
+        prescribable,
+        locations: ex.locations ?? [],
+        tags: ex.tags ?? [],
+      };
+    });
     const physicalMediaPresentCount = catalog.filter((c) => c.hasPhysicalMedia).length;
-    const customExercises = (dir.customExercises ?? []).map((item) => ({
-      ...item,
-      hasPhysicalMedia: checkPublicMediaExists(item.videoUrl),
-    }));
+    const prescribableCount = catalog.filter((c) => c.prescribable).length;
+    const customExercises = (dir.customExercises ?? []).map((item) => {
+      const hasPhysicalMedia = checkCustomPublicMediaExists(item.videoUrl);
+      return {
+        ...item,
+        hasPhysicalMedia,
+        prescribable: item.status === 'approved' && hasPhysicalMedia,
+      };
+    });
 
     return NextResponse.json({
       ok: true,
       totalCatalog: catalog.length,
       physicalMediaPresentCount,
+      prescribableCount,
       missingMediaCount: catalog.length - physicalMediaPresentCount,
+      blockedPendingMediaCount: catalog.length - prescribableCount,
       catalog,
       customExercises,
     });

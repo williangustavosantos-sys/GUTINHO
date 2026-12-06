@@ -21,6 +21,7 @@ import {
   persistCognitiveEmbeddingsInPostgres,
   releaseSchedulerLease,
 } from '../src/db/guto-pg-repository.ts';
+import type { GutoState } from './guto-types';
 
 export type SweepTriggerSource = 'cloud_scheduler' | 'background_scheduler' | 'manual_api';
 
@@ -221,127 +222,207 @@ export async function runServerProactiveSweep(options?: {
         continue;
       }
 
-      const tz = loaded.timezone ?? 'America/Sao_Paulo';
-      const currentOperationalDate = getOperationalDateForTimezone(now, tz);
       let workingState = loaded;
+      let expectedRev = loaded.revision;
       let rolledDayFrom: string | undefined;
-
-      if (currentOperationalDate > workingState.activeDate) {
-        rolledDayFrom = workingState.activeDate;
-        workingState = advanceStateToDate(workingState, currentOperationalDate);
-        rolledDaysCount += 1;
-      }
-
-      // Evaluate deterministic relationship lifecycle (never mutates user data)
-      const currentLifecycle = workingState.relationshipLifecycle ?? {
-        state: 'ACTIVE' as const,
-        lastPresenceDay: workingState.activeDate,
-        consecutiveAbsenceDays: 0,
-        enteredStateAt: nowIso,
-        lastEvaluatedAt: nowIso,
-      };
-      const lifecycleEval = evaluateRelationshipLifecycle(
-        currentLifecycle,
-        workingState.activeDate,
-        nowIso,
-      );
-      if (
-        lifecycleEval.transitioned ||
-        lifecycleEval.snapshot.consecutiveAbsenceDays !== currentLifecycle.consecutiveAbsenceDays
-      ) {
-        workingState = {
-          ...workingState,
-          relationshipLifecycle: lifecycleEval.snapshot,
-        };
-      }
-
-      // Assimilation-state & periodic REM cognitive consolidation (OWED -> MEANT persisted BEFORE Gemini -> LIVED / REFUSED)
       let cognitiveConsolidatedEpisodes = 0;
       let remSynthesized = false;
       let embeddingsBackfilled = 0;
-      const cogMap = workingState.cognitiveMap;
-      const hasPendingCognitive =
-        (cogMap?.episodes.some(
-          (e) =>
-            !e.retracted &&
-            (getEpisodeAssimilationState(e) === 'OWED' ||
-              getEpisodeAssimilationState(e) === 'MEANT'),
-        ) ??
-          false) ||
-        (cogMap?.learnings.some((l) => l.needsRevalidation && l.status !== 'retracted') ?? false);
-      const lastRemMs = cogMap?.lastRemSynthesisAt ? Date.parse(cogMap.lastRemSynthesisAt) : 0;
-      const remDue =
-        (cogMap?.learnings.some((l) => l.status !== 'retracted') ?? false) &&
-        (!lastRemMs || now.getTime() - lastRemMs >= 7 * 86_400_000);
+      let check: Awaited<ReturnType<typeof runProactiveCheck>> | null = null;
+      let persistedState: GutoState = loaded;
+      let didPersist = false;
+      let persistenceFailedReason: string | undefined;
 
-      if (options?.runCognitiveConsolidation !== false && ai && (hasPendingCognitive || remDue)) {
-        const consolidationMode = remDue && !hasPendingCognitive ? 'rem_review' : 'incremental';
-        const consolidated = await runCognitiveConsolidationWithGemini({
-          state: workingState,
-          ai,
-          mode: consolidationMode,
-          onClaimBatchPersisted: async (claimedState) => {
-            await serverFileGutoRepository.save(userId, claimedState);
-          },
-        }).catch(() => null);
+      // Reavaliação transacional com concorrência otimista (`saveWithRevisionCheck`) ANTES de qualquer Web Push:
+      // se a gravação no PostgreSQL falhar ou der conflito não resolvido, NENHUM Web Push é disparado!
+      for (let attempt = 1; attempt <= 2; attempt += 1) {
+        const latestLoaded = attempt === 1 ? loaded : await serverFileGutoRepository.load(userId);
+        if (!latestLoaded || !latestLoaded.activation.completed) {
+          check = null;
+          break;
+        }
+        workingState = latestLoaded;
+        expectedRev = latestLoaded.revision;
+        rolledDayFrom = undefined;
+        cognitiveConsolidatedEpisodes = 0;
+        remSynthesized = false;
+
+        const currentOpDate = getOperationalDateForTimezone(now, workingState.timezone ?? 'America/Sao_Paulo');
+        if (currentOpDate > workingState.activeDate) {
+          rolledDayFrom = workingState.activeDate;
+          workingState = advanceStateToDate(workingState, currentOpDate);
+          if (attempt === 1) rolledDaysCount += 1;
+        }
+
+        const currentLifecycle = workingState.relationshipLifecycle ?? {
+          state: 'ACTIVE' as const,
+          lastPresenceDay: workingState.activeDate,
+          consecutiveAbsenceDays: 0,
+          enteredStateAt: nowIso,
+          lastEvaluatedAt: nowIso,
+        };
+        const lifecycleEval = evaluateRelationshipLifecycle(
+          currentLifecycle,
+          workingState.activeDate,
+          nowIso,
+        );
         if (
-          consolidated?.ran &&
-          (consolidated.episodesProcessed > 0 ||
-            consolidated.recoveredEpisodeIds.length > 0 ||
-            consolidated.updatedLearnings.length > 0 ||
-            consolidated.livingProfileUpdated)
+          lifecycleEval.transitioned ||
+          lifecycleEval.snapshot.consecutiveAbsenceDays !== currentLifecycle.consecutiveAbsenceDays
         ) {
-          workingState = consolidated.nextState;
-          cognitiveConsolidatedEpisodes = consolidated.episodesProcessed;
-          remSynthesized = consolidationMode === 'rem_review' || consolidated.livingProfileUpdated;
+          workingState = {
+            ...workingState,
+            relationshipLifecycle: lifecycleEval.snapshot,
+          };
+        }
+
+        const cogMap = workingState.cognitiveMap;
+        const hasPendingCognitive =
+          (cogMap?.episodes.some(
+            (e) =>
+              !e.retracted &&
+              (getEpisodeAssimilationState(e) === 'OWED' ||
+                getEpisodeAssimilationState(e) === 'MEANT'),
+          ) ??
+            false) ||
+          (cogMap?.learnings.some((l) => l.needsRevalidation && l.status !== 'retracted') ?? false);
+        const lastRemMs = cogMap?.lastRemSynthesisAt ? Date.parse(cogMap.lastRemSynthesisAt) : 0;
+        const remDue =
+          (cogMap?.learnings.some((l) => l.status !== 'retracted') ?? false) &&
+          (!lastRemMs || now.getTime() - lastRemMs >= 7 * 86_400_000);
+
+        if (options?.runCognitiveConsolidation !== false && ai && (hasPendingCognitive || remDue)) {
+          const consolidationMode = remDue && !hasPendingCognitive ? 'rem_review' : 'incremental';
+          const consolidated = await runCognitiveConsolidationWithGemini({
+            state: workingState,
+            ai,
+            mode: consolidationMode,
+            onClaimBatchPersisted: async (claimedState) => {
+              const claimed = await serverFileGutoRepository.saveWithRevisionCheck(
+                userId,
+                claimedState,
+                expectedRev,
+              );
+              expectedRev = claimed.revision;
+            },
+          }).catch(() => null);
+          if (
+            consolidated?.ran &&
+            (consolidated.episodesProcessed > 0 ||
+              consolidated.recoveredEpisodeIds.length > 0 ||
+              consolidated.updatedLearnings.length > 0 ||
+              consolidated.livingProfileUpdated)
+          ) {
+            workingState = consolidated.nextState;
+            cognitiveConsolidatedEpisodes = consolidated.episodesProcessed;
+            remSynthesized = consolidationMode === 'rem_review' || consolidated.livingProfileUpdated;
+          }
+        }
+
+        const city = workingState.activation.calibration.city?.trim() ?? '';
+        const weather =
+          options?.fetchWeather !== false && city
+            ? await fetchLocalWeatherForCity(city, workingState.activation.calibration.country).catch(
+                () => null,
+              )
+            : null;
+
+        const evaluatedCheck = await runProactiveCheck({
+          state: workingState,
+          modelRunner: runner,
+          weather,
+          now,
+          enforceQuietHours,
+        });
+
+        const shouldPersist =
+          Boolean(rolledDayFrom) ||
+          lifecycleEval.transitioned ||
+          cognitiveConsolidatedEpisodes > 0 ||
+          remSynthesized ||
+          evaluatedCheck.contacted ||
+          evaluatedCheck.triggersEvaluated.length > 0;
+
+        if (!shouldPersist) {
+          check = evaluatedCheck;
+          persistedState = workingState;
+          didPersist = false;
+          break;
+        }
+
+        try {
+          // HONESTIDADE OPERACIONAL: persiste oficialmente ANTES de disparar Web Push!
+          persistedState = await serverFileGutoRepository.saveWithRevisionCheck(
+            userId,
+            evaluatedCheck.nextState,
+            expectedRev,
+          );
+          check = { ...evaluatedCheck, nextState: persistedState };
+          didPersist = true;
+          persistenceFailedReason = undefined;
+          break;
+        } catch (err) {
+          const isRevConflict = err instanceof Error && err.name === 'RevisionConflictError';
+          if (isRevConflict && attempt < 2) {
+            continue;
+          }
+          persistenceFailedReason =
+            err instanceof Error ? err.message : 'Falha ao persistir varredura no PostgreSQL.';
+          check = null;
+          didPersist = false;
+          break;
         }
       }
 
-      const city = workingState.activation.calibration.city?.trim() ?? '';
-      const weather =
-        options?.fetchWeather !== false && city
-          ? await fetchLocalWeatherForCity(city, workingState.activation.calibration.country).catch(
-              () => null,
-            )
-          : null;
-
-      const check = await runProactiveCheck({
-        state: workingState,
-        modelRunner: runner,
-        weather,
-        now,
-        enforceQuietHours,
-      });
+      if (!check) {
+        results.push({
+          userId,
+          operationalDate: workingState.activeDate,
+          rolledDayFrom,
+          bondState: workingState.relationshipLifecycle?.state ?? 'ACTIVE',
+          decision: 'skipped',
+          triggersCount: 0,
+          llmCalled: false,
+          webPushDelivered: 0,
+          webPushAttempted: 0,
+          reason: persistenceFailedReason ?? 'Persistência oficial não concluída; nenhum push enviado.',
+        });
+        continue;
+      }
 
       let webPushDelivered = 0;
       let webPushAttempted = 0;
 
-      if (check.contacted && check.proactiveMessage) {
+      // SOMENTE dispara Web Push depois de persistência confirmada no PostgreSQL!
+      if (didPersist && check.contacted && check.proactiveMessage) {
         const pushRes = await sendWebPushToUser(userId, {
-          title: `GUTO & ${workingState.settings.userName}`,
+          title: `GUTO & ${persistedState.settings.userName}`,
           body: check.proactiveMessage.content.slice(0, 180),
           url: '/',
-          tag: `guto-${workingState.activeDate}`,
+          tag: `guto-${persistedState.activeDate}`,
         });
         webPushDelivered = pushRes.delivered;
         webPushAttempted = pushRes.attempted;
         totalPushDelivered += pushRes.delivered;
 
-        if (pushRes.delivered > 0 && check.nextState.proactive.queuedPushOutbox?.length) {
-          check.nextState.proactive.queuedPushOutbox[0].delivered = true;
+        if (pushRes.delivered > 0 && persistedState.proactive.queuedPushOutbox?.length) {
+          const markedOutbox = persistedState.proactive.queuedPushOutbox.map((entry, idx) =>
+            idx === 0 ? { ...entry, delivered: true } : entry,
+          );
+          await serverFileGutoRepository
+            .saveWithRevisionCheck(
+              userId,
+              {
+                ...persistedState,
+                proactive: {
+                  ...persistedState.proactive,
+                  queuedPushOutbox: markedOutbox,
+                },
+              },
+              persistedState.revision,
+            )
+            .catch(() => null);
         }
-      }
-
-      const shouldPersist =
-        Boolean(rolledDayFrom) ||
-        lifecycleEval.transitioned ||
-        cognitiveConsolidatedEpisodes > 0 ||
-        remSynthesized ||
-        check.contacted ||
-        check.triggersEvaluated.length > 0;
-
-      if (shouldPersist) {
-        await serverFileGutoRepository.save(userId, check.nextState);
       }
 
       // After consolidation in PostgreSQL, pre-populate pgvector embeddings for freshly consolidated learnings/relations
@@ -349,7 +430,7 @@ export async function runServerProactiveSweep(options?: {
         const persistedEmb = await syncCognitiveEmbeddingsForState({
           ai,
           userId,
-          state: check.nextState,
+          state: persistedState,
           persistEmbeddings: persistCognitiveEmbeddingsInPostgres,
         }).catch(() => ({ learningsUpdated: 0, relationsUpdated: 0 }));
         embeddingsBackfilled = persistedEmb.learningsUpdated + persistedEmb.relationsUpdated;
@@ -360,13 +441,13 @@ export async function runServerProactiveSweep(options?: {
       } else {
         silent += 1;
       }
-      queuedPushCount += check.nextState.proactive.queuedPushOutbox?.length ?? 0;
+      queuedPushCount += persistedState.proactive.queuedPushOutbox?.length ?? 0;
 
       results.push({
         userId,
-        operationalDate: workingState.activeDate,
+        operationalDate: persistedState.activeDate,
         rolledDayFrom,
-        bondState: check.nextState.relationshipLifecycle?.state ?? 'ACTIVE',
+        bondState: persistedState.relationshipLifecycle?.state ?? 'ACTIVE',
         decision: check.contacted ? 'contacted' : 'silent',
         triggersCount: check.triggersEvaluated.length,
         llmCalled: check.aiCallsCount > 0,

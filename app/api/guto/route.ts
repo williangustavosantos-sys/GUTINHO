@@ -6,23 +6,22 @@ import {
   isTrustedOrigin,
   resolveRequestSession,
 } from '@/lib/guto-auth';
-import {
-  reconcileClientStateWithServer,
-  validateGutoStateSnapshot,
-} from '@/lib/guto-engine';
+import { runWithServerRevisionReevaluation } from '@/lib/guto-commands';
 import { RevisionConflictError, serverFileGutoRepository } from '@/lib/guto-storage';
-import type { AppTab } from '@/lib/guto-types';
+import type { AppTab, GutoState } from '@/lib/guto-types';
 import { fetchLocalWeatherForCity } from '@/lib/guto-weather';
 
 export async function POST(req: NextRequest) {
   try {
     if (!isTrustedOrigin(req)) {
-      return NextResponse.json({ error: 'Origem não autorizada.' }, { status: 403 });
+      return NextResponse.json({ ok: false, persisted: false, error: 'Origem não autorizada.' }, { status: 403 });
     }
 
     const body = (await req.json()) as {
       message?: unknown;
-      state?: unknown;
+      userId?: unknown;
+      expectedRevision?: unknown;
+      state?: { access?: { userId?: string }; revision?: number };
       history?: Array<{ role: 'user' | 'guto'; content: string }>;
       activeTab?: AppTab;
       allowWebSearch?: boolean;
@@ -31,30 +30,40 @@ export async function POST(req: NextRequest) {
     const userMessage = typeof body.message === 'string' ? body.message.trim() : '';
     if (!userMessage) {
       return NextResponse.json(
-        { error: 'Escreva uma mensagem para falar com o GUTO.' },
+        { ok: false, persisted: false, error: 'Escreva uma mensagem para falar com o GUTO.' },
         { status: 400 },
       );
     }
 
-    const validatedClientState = validateGutoStateSnapshot(body.state);
-    if (!validatedClientState) {
-      return NextResponse.json(
-        { error: 'Estado da Dupla inválido nesta requisição.' },
-        { status: 400 },
-      );
-    }
-
-    const userId = validatedClientState.access.userId;
     const session = await resolveRequestSession(req);
+    const userId =
+      typeof body.userId === 'string' && body.userId.trim()
+        ? body.userId.trim()
+        : typeof body.state?.access?.userId === 'string' && body.state.access.userId.trim()
+          ? body.state.access.userId.trim()
+          : session?.userId ?? '';
+
+    if (!userId) {
+      return NextResponse.json(
+        { ok: false, persisted: false, error: 'Identificação da Dupla obrigatória.' },
+        { status: 400 },
+      );
+    }
+
     const access = authorizeStudentAccess(session, userId);
     if (!access.allowed) {
-      return NextResponse.json({ error: access.reason }, { status: access.status });
+      return NextResponse.json(
+        { ok: false, persisted: false, error: access.reason },
+        { status: access.status },
+      );
     }
 
     const ai = getGeminiServerClient();
     if (!ai) {
       return NextResponse.json(
         {
+          ok: false,
+          persisted: false,
           error:
             'A inteligência contextual do GUTO precisa da chave GEMINI_API_KEY configurada em Settings > Secrets. Todas as funções determinísticas do aplicativo continuam funcionando normalmente.',
         },
@@ -62,49 +71,46 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Autoridade única no servidor: reconcilia contra o estado persistido antes de acionar a IA
-    const serverState = await serverFileGutoRepository.load(userId);
-    const reconciled = reconcileClientStateWithServer(serverState, validatedClientState);
-    if (reconciled.conflict) {
-      return NextResponse.json(
-        {
-          ok: false,
-          conflict: true,
-          error: reconciled.reason,
-          serverState: reconciled.authoritativeState,
-        },
-        { status: 409 },
-      );
-    }
+    const expectedRevision =
+      typeof body.expectedRevision === 'number'
+        ? body.expectedRevision
+        : typeof body.state?.revision === 'number'
+          ? body.state.revision
+          : undefined;
 
-    const baseState = reconciled.authoritativeState;
-    const city = baseState.activation.calibration.city?.trim() ?? '';
-
-    const result = await runGutoTurn({
-      state: baseState,
-      userMessage,
-      history: body.history,
-      activeTab: body.activeTab,
-      modelRunner: createGeminiModelRunner(ai),
-      embeddingClient: ai,
-      allowWebSearch: Boolean(body.allowWebSearch),
-      resolveLiveWeather: city
-        ? () => fetchLocalWeatherForCity(city, baseState.activation.calibration.country)
-        : undefined,
+    // Autoridade operacional única: SEMPRE parte do estado oficial persistido no PostgreSQL
+    // (ignora body.state do navegador) e reavalia integralmente em caso de conflito de revisão.
+    const outcome = await runWithServerRevisionReevaluation<Awaited<ReturnType<typeof runGutoTurn>>>({
+      userId,
+      expectedRevision,
+      execute: async (officialServerState: GutoState) => {
+        const city = officialServerState.activation.calibration.city?.trim() ?? '';
+        const turnResult = await runGutoTurn({
+          state: officialServerState,
+          userMessage,
+          history: body.history,
+          activeTab: body.activeTab,
+          modelRunner: createGeminiModelRunner(ai),
+          embeddingClient: ai,
+          allowWebSearch: Boolean(body.allowWebSearch),
+          resolveLiveWeather: city
+            ? () => fetchLocalWeatherForCity(city, officialServerState.activation.calibration.country)
+            : undefined,
+        });
+        return {
+          nextState: turnResult.nextState,
+          shouldPersist: true,
+          result: turnResult,
+        };
+      },
     });
 
-    // Persistência honesta: NUNCA engole erro de gravação fingindo que salvou!
-    const persistedState = await serverFileGutoRepository.saveWithRevisionCheck(
-      userId,
-      result.nextState,
-      serverState?.revision,
-    );
-
+    // Honestidade operacional: só retorna sucesso e resposta ao cliente DEPOIS do commit no PostgreSQL!
     return NextResponse.json({
-      ...result,
-      nextState: persistedState,
-      persisted: true,
-      tamperingRejected: Boolean(reconciled.tamperingRejected),
+      ...outcome.result,
+      nextState: outcome.state,
+      persisted: outcome.persisted,
+      attempts: outcome.attempts,
     });
   } catch (err: unknown) {
     if (err instanceof RevisionConflictError) {
@@ -123,6 +129,8 @@ export async function POST(req: NextRequest) {
     if (raw.includes('429') || raw.includes('RESOURCE_EXHAUSTED')) {
       return NextResponse.json(
         {
+          ok: false,
+          persisted: false,
           error:
             'Limite momentâneo de requisições da API do Gemini atingido. Aguarde alguns segundos e tente novamente.',
           providerStatus: 429,
@@ -134,6 +142,8 @@ export async function POST(req: NextRequest) {
     if (raw.includes('503') || raw.includes('UNAVAILABLE')) {
       return NextResponse.json(
         {
+          ok: false,
+          persisted: false,
           error:
             'O serviço do Gemini está momentaneamente sobrecarregado. Nenhuma alteração foi forjada — tente novamente em instantes.',
         },

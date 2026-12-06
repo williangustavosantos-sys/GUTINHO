@@ -1,4 +1,4 @@
-import loadHighs from 'highs';
+import type loadHighs from 'highs';
 import { normalizeText } from './guto-training-kb';
 import type { AppLanguage, BiologicalSex, FitnessObjective, MealCategory, PrescribedMealSlot } from './guto-types';
 
@@ -38,10 +38,14 @@ export interface UnifiedFoodItem {
   dietaryProperties: {
     containsGluten: boolean;
     containsLactose: boolean;
+    containsMilkProtein?: boolean;
     containsEgg: boolean;
     containsMeat: boolean;
     containsFish: boolean;
     containsSoy: boolean;
+    containsPeanut?: boolean;
+    containsTreeNuts?: boolean;
+    containsShellfish?: boolean;
     strictGlutenFreeEligible: boolean;
   };
   role: FoodRole;
@@ -172,7 +176,7 @@ export const UNIFIED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
     source: 'USDA_FOODDATA_CENTRAL',
     sourceRecordId: 'USDA-whey-iso',
     nutritionPer100g: { calories: 375, proteinGrams: 85.0, carbsGrams: 3.5, fatGrams: 1.5, fiberGrams: 0 },
-    dietaryProperties: { containsGluten: false, containsLactose: false, containsEgg: false, containsMeat: false, containsFish: false, containsSoy: false, strictGlutenFreeEligible: true },
+    dietaryProperties: { containsGluten: false, containsLactose: false, containsMilkProtein: true, containsEgg: false, containsMeat: false, containsFish: false, containsSoy: false, strictGlutenFreeEligible: true },
     role: 'protein_primary',
     minGrams: 0,
     maxGrams: 60,
@@ -186,7 +190,7 @@ export const UNIFIED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
     source: 'USDA_FOODDATA_CENTRAL',
     sourceRecordId: '170903',
     nutritionPer100g: { calories: 59, proteinGrams: 10.2, carbsGrams: 3.6, fatGrams: 0.4, fiberGrams: 0 },
-    dietaryProperties: { containsGluten: false, containsLactose: true, containsEgg: false, containsMeat: false, containsFish: false, containsSoy: false, strictGlutenFreeEligible: true },
+    dietaryProperties: { containsGluten: false, containsLactose: true, containsMilkProtein: true, containsEgg: false, containsMeat: false, containsFish: false, containsSoy: false, strictGlutenFreeEligible: true },
     role: 'dairy',
     minGrams: 0,
     maxGrams: 300,
@@ -200,7 +204,7 @@ export const UNIFIED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
     source: 'USDA_FOODDATA_CENTRAL',
     sourceRecordId: 'USDA-soy-yogurt',
     nutritionPer100g: { calories: 52, proteinGrams: 4.0, carbsGrams: 2.5, fatGrams: 2.3, fiberGrams: 0.6 },
-    dietaryProperties: { containsGluten: false, containsLactose: false, containsEgg: false, containsMeat: false, containsFish: false, containsSoy: true, strictGlutenFreeEligible: true },
+    dietaryProperties: { containsGluten: false, containsLactose: false, containsMilkProtein: false, containsEgg: false, containsMeat: false, containsFish: false, containsSoy: true, strictGlutenFreeEligible: true },
     role: 'dairy',
     minGrams: 0,
     maxGrams: 250,
@@ -214,7 +218,7 @@ export const UNIFIED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
     source: 'USDA_FOODDATA_CENTRAL',
     sourceRecordId: '173417',
     nutritionPer100g: { calories: 72, proteinGrams: 12.4, carbsGrams: 2.7, fatGrams: 1.0, fiberGrams: 0 },
-    dietaryProperties: { containsGluten: false, containsLactose: true, containsEgg: false, containsMeat: false, containsFish: false, containsSoy: false, strictGlutenFreeEligible: true },
+    dietaryProperties: { containsGluten: false, containsLactose: true, containsMilkProtein: true, containsEgg: false, containsMeat: false, containsFish: false, containsSoy: false, strictGlutenFreeEligible: true },
     role: 'dairy',
     minGrams: 0,
     maxGrams: 200,
@@ -456,7 +460,7 @@ export const UNIFIED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
     source: 'USDA_FOODDATA_CENTRAL',
     sourceRecordId: '170567',
     nutritionPer100g: { calories: 579, proteinGrams: 21.2, carbsGrams: 21.6, fatGrams: 49.9, fiberGrams: 12.5 },
-    dietaryProperties: { containsGluten: false, containsLactose: false, containsEgg: false, containsMeat: false, containsFish: false, containsSoy: false, strictGlutenFreeEligible: true },
+    dietaryProperties: { containsGluten: false, containsLactose: false, containsMilkProtein: false, containsEgg: false, containsMeat: false, containsFish: false, containsSoy: false, containsTreeNuts: true, strictGlutenFreeEligible: true },
     role: 'fat',
     minGrams: 0,
     maxGrams: 45,
@@ -570,33 +574,49 @@ export function filterUnifiedCatalogByFacts(
 
   const isVegan = /\b(vegan|vegano|vegana|100% vegetal|plant based)\b/.test(joined);
   const isVegetarian = /\b(vegetarian|vegetariano|vegetariana)\b/.test(joined);
+  // STRICT DISTINCTION:
+  // - milkProteinFree (leite, milk, latte, milk_protein, dairy, laticinios, caseina, whey, vegan):
+  //   blocks ALL dairy proteins INCLUDING whey_isolate (zero lactose)!
+  // - lactoseFree (lactose, lattosio):
+  //   blocks ONLY containsLactose (so whey_isolate zero-lactose remains safe for lactose intolerance!).
+  const milkProteinFree =
+    isVegan ||
+    /\b(milk_protein|milk protein|proteina do leite|proteinas do leite|proteine del latte|caseina|casein|whey|leite|latte|dairy|laticinio|laticinios|latticini|milk|queijo|formaggio|cheese|iogurte|yogurt|manteiga|butter)\b/.test(
+      joined,
+    );
   const lactoseFree =
-    isVegan || /\b(lactose|lattosio|leite|latte|dairy|laticinio|laticinios|milk)\b/.test(joined);
+    milkProteinFree || /\b(lactose|lattosio|sem lactose|senza lattosio|lactose[- ]free)\b/.test(joined);
   const glutenFree = /\b(gluten|glutine|celiac|celiaco|celiaca|trigo|wheat)\b/.test(joined);
   const noEgg = isVegan || /\b(ovo|ovos|uovo|uova|egg|eggs)\b/.test(joined);
   const noMeat = isVegan || isVegetarian || /\b(sem carne|no meat|senza carne)\b/.test(joined);
   const noFish =
     isVegan || isVegetarian || /\b(peixe|peixes|pesce|fish)\b/.test(joined);
   const soyFree = /\b(soja|soia|soy|tofu)\b/.test(joined);
-  const noPeanut = /\b(amendoim|peanut|peanuts|arachidi)\b/.test(joined);
-  const noTreeNuts = /\b(oleaginosas|castanha|castanhas|amendoa|amendoas|nozes|almond|almonds|mandorle|walnut|nuts)\b/.test(joined);
-  const noRedMeat = /\b(carne vermelha|carne bovina|boi|patinho|manzo|beef|red meat|bresaola)\b/.test(joined);
-  const noPoultry = /\b(frango|pollo|chicken|peru|turkey)\b/.test(joined);
+  const noPeanut = /\b(amendoim|peanut|peanuts|arachidi|arachide)\b/.test(joined);
+  const noTreeNuts = /\b(tree_nut|tree nut|oleaginosas|castanha|castanhas|amendoa|amendoas|nozes|almond|almonds|mandorle|walnut|nuts)\b/.test(joined);
+  const noShellfish = /\b(shellfish|frutos do mar|camarao|shrimp|crostacei|marisco)\b/.test(joined);
+  const noRedMeat = /\b(red_meat|carne vermelha|carne bovina|boi|patinho|manzo|beef|red meat|bresaola)\b/.test(joined);
+  const noPoultry = /\b(poultry|frango|pollo|chicken|peru|turkey)\b/.test(joined);
 
   return foods.filter((food) => {
     const dp = food.dietaryProperties;
+    if (milkProteinFree && (dp.containsMilkProtein || dp.containsLactose)) return false;
     if (lactoseFree && dp.containsLactose) return false;
     if (glutenFree && !dp.strictGlutenFreeEligible) return false;
     if (noEgg && dp.containsEgg) return false;
     if (noMeat && dp.containsMeat) return false;
     if (noFish && dp.containsFish) return false;
     if (soyFree && dp.containsSoy) return false;
+    if (noPeanut && dp.containsPeanut) return false;
+    if (noTreeNuts && dp.containsTreeNuts) return false;
+    if (noShellfish && dp.containsShellfish) return false;
 
     const foodBlob = normalizeText(
       [food.id.replace(/_/g, ' '), ...Object.values(food.namesByLanguage), ...food.aliases].join(' '),
     );
     if (noPeanut && /\b(amendoim|peanut|arachidi)\b/.test(foodBlob)) return false;
     if (noTreeNuts && /\b(amendoa|amendoas|almond|mandorle|castanha|nozes|nuts)\b/.test(foodBlob)) return false;
+    if (noShellfish && /\b(camarao|shrimp|marisco|shellfish|lula|polvo|lagosta)\b/.test(foodBlob)) return false;
     if (noRedMeat && (food.id === 'lean_beef' || food.id === 'bresaola')) return false;
     if (noPoultry && food.id === 'chicken_breast') return false;
 
@@ -630,9 +650,14 @@ export interface DietRestrictionViolation {
 }
 
 /**
- * Deterministic hard-guard for ALL diet paths (GUTO HiGHS, substitution, regeneration,
- * AND professional/collaboration prescription saves).
- * Never lets a confirmed allergy/intolerance/restriction slip into any official diet.
+ * Deterministic FAIL-CLOSED hard-guard for ALL diet paths (GUTO HiGHS, substitution,
+ * regeneration, proposal commit, AND professional/collaboration prescription saves).
+ *
+ * Security invariants:
+ * 1. Never lets a confirmed allergy/intolerance/restriction slip into any official diet.
+ * 2. Distinguishes milk_protein/leite (blocks whey_isolate) vs lactose intolerance (allows whey_isolate).
+ * 3. FAIL-CLOSED: When active restrictions exist, ANY food whose composition is NOT verified
+ *    in UNIFIED_FOOD_CATALOG is REJECTED instead of silently approved by lack of keyword match!
  */
 export function validateDietPlanAgainstRestrictions(
   slots: readonly PrescribedMealSlot[],
@@ -646,41 +671,29 @@ export function validateDietPlanAgainstRestrictions(
     filterUnifiedCatalogByFacts(UNIFIED_FOOD_CATALOG, restrictionsAndExclusions).map((f) => f.id),
   );
   const catalogById = new Map(UNIFIED_FOOD_CATALOG.map((f) => [f.id, f]));
-  const joinedRest = normalizeText(restrictionsAndExclusions.join(' | '));
   const violations: DietRestrictionViolation[] = [];
 
   for (const slot of slots) {
     for (const item of slot.items) {
       const catalogItem = catalogById.get(item.foodKey);
-      if (catalogItem && !eligibleIds.has(catalogItem.id)) {
+      if (!catalogItem) {
+        // FAIL-CLOSED: never approve food of unknown/unverified composition when restrictions are active!
+        violations.push({
+          slotLabel: slot.label,
+          foodName: item.name,
+          foodKey: item.foodKey,
+          reason: `Composição alergênica não verificada para "${item.name}" (${item.foodKey}). Com restrições alimentares ativas, alimentos fora do catálogo oficial verificado não podem ser aprovados (fail-closed).`,
+        });
+        continue;
+      }
+
+      if (!eligibleIds.has(catalogItem.id)) {
         violations.push({
           slotLabel: slot.label,
           foodName: item.name,
           foodKey: item.foodKey,
           reason: `"${item.name}" viola restrição/exclusão alimentar confirmada do aluno.`,
         });
-        continue;
-      }
-
-      // Also check custom / non-catalog food names against restriction terms directly
-      const itemNorm = normalizeText(`${item.name} ${item.foodKey.replace(/_/g, ' ')}`);
-      for (const raw of restrictionsAndExclusions) {
-        const rTokens = normalizeText(raw)
-          .split(/\s+/)
-          .filter((t) => t.length >= 3 && !['nao', 'sem', 'como', 'gosto', 'alergia', 'intolerancia', 'allergy', 'preference', 'ethical', 'intolerance'].includes(t));
-        const hit = rTokens.find((tok) => {
-          const escaped = tok.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-          return new RegExp(`(^|\\s)${escaped}(\\s|$)`).test(itemNorm);
-        });
-        if (hit && joinedRest) {
-          violations.push({
-            slotLabel: slot.label,
-            foodName: item.name,
-            foodKey: item.foodKey,
-            reason: `"${item.name}" corresponde à restrição confirmada "${raw}".`,
-          });
-          break;
-        }
       }
     }
   }
@@ -726,7 +739,12 @@ export interface HighsSolveResult {
 let cachedHighsPromise: Promise<Awaited<ReturnType<typeof loadHighs>>> | null = null;
 function getHighsInstance() {
   if (!cachedHighsPromise) {
-    cachedHighsPromise = loadHighs();
+    cachedHighsPromise = import(/* webpackIgnore: true */ 'highs').then((mod) => {
+      const loader =
+        (mod as unknown as { default?: typeof loadHighs }).default ??
+        (mod as unknown as typeof loadHighs);
+      return loader();
+    });
   }
   return cachedHighsPromise;
 }

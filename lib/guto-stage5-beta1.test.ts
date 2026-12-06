@@ -393,13 +393,15 @@ test('Beta1-7: Google Drive least-privilege drive.file isolation + 403 non-GUTO 
   richState.xpTotal = 1480;
   richState.learnedLoadsByExercise = {
     'ex-supino': {
-      exerciseId: 'ex-supino',
+      exerciseKey: 'ex-supino',
       exerciseName: 'Supino reto com halteres',
-      loadKg: 26,
-      repRangeLow: 8,
-      repRangeHigh: 12,
-      updatedAt: '2026-06-20',
-      reason: 'Double progression atingida',
+      previousLoadKg: 24,
+      nextLoadKg: 26,
+      decision: 'PROGRESS',
+      reasonCode: 'DOUBLE_PROGRESSION_EARNED',
+      repTarget: '8-12',
+      updatedOnDate: '2026-06-20',
+      updatedAt: '2026-06-20T12:00:00Z',
     },
   };
   richState.cognitiveMap = {
@@ -478,7 +480,7 @@ test('Beta1-7: Google Drive least-privilege drive.file isolation + 403 non-GUTO 
   if (restored.ok) {
     assert.equal(restored.state.settings.userName, 'Camila');
     assert.equal(restored.state.xpTotal, 1480);
-    assert.equal(restored.state.learnedLoadsByExercise?.['ex-supino']?.loadKg, 26);
+    assert.equal(restored.state.learnedLoadsByExercise?.['ex-supino']?.nextLoadKg, 26);
     assert.equal(restored.state.cognitiveMap?.episodes.length, 1);
     assert.equal(restored.state.cognitiveMap?.episodes[0].assimilationState, 'LIVED');
     assert.equal(restored.state.cognitiveMap?.learnings.length, 1);

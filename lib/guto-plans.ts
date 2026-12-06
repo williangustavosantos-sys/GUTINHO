@@ -1,7 +1,12 @@
 import { computeMacrosForGrams, lookupFoodInTable } from './guto-nutrition-kb';
 import { extractLimitationFlags, lookupExerciseInKb, normalizeText } from './guto-training-kb';
 import { getExerciseName, ValidatedExerciseCatalog } from './guto-exercise-catalog';
-import { UNIFIED_FOOD_CATALOG } from './guto-food-catalog';
+import {
+  filterUnifiedCatalogByFacts,
+  UNIFIED_FOOD_CATALOG,
+  type UnifiedFoodItem,
+} from './guto-highs-nutrition';
+import { parseNaoComoRestrictions } from './guto-memory';
 import type {
   AppLanguage,
   BodyCalibration,
@@ -23,23 +28,23 @@ const WEEKDAY_NAMES: Record<AppLanguage, ReadonlyArray<string>> = {
 };
 
 const KB_TO_CATALOG_ID: Record<string, string> = {
-  'flexao-inclinada-controle': 'ex_incline_push_up',
-  'supino-maquina-convergente': 'ex_chest_press_machine',
-  'supino-halteres-neutro': 'ex_dumbbell_bench_press',
-  'remada-unilateral-halter': 'ex_single_arm_dumbbell_row',
-  'remada-maquina-peito-apoiado': 'ex_chest_supported_row',
-  'remada-curvada-barra': 'ex_barbell_row',
-  'elevacao-lateral-cabo': 'ex_cable_lateral_raise',
-  'desenvolvimento-halteres': 'ex_dumbbell_shoulder_press',
-  'puxada-frontal-neutra': 'ex_neutral_grip_lat_pulldown',
-  'agachamento-peso-corporal': 'ex_bodyweight_squat',
-  'leg-press-45': 'ex_leg_press',
-  'agachamento-goblet': 'ex_goblet_squat',
-  'elevacao-pelvica': 'ex_glute_bridge',
-  'mesa-flexora': 'ex_lying_leg_curl',
-  'stiff-halteres': 'ex_romanian_deadlift_dumbbell',
-  'prancha-isometrica': 'ex_plank',
-  'pallof-press-cabo': 'ex_pallof_press',
+  'flexao-inclinada-controle': 'flexao',
+  'supino-maquina-convergente': 'supino_reto_maquina',
+  'supino-halteres-neutro': 'supino_reto_fechado_halter',
+  'remada-unilateral-halter': 'serrote',
+  'remada-maquina-peito-apoiado': 'remada_neutra_maquina',
+  'remada-curvada-barra': 'remada_cavalinho',
+  'elevacao-lateral-cabo': 'elevacao_lateral_halter_sentado',
+  'desenvolvimento-halteres': 'desenvolvimento_sentado',
+  'puxada-frontal-neutra': 'puxada_frente',
+  'agachamento-peso-corporal': 'agachamento_livre',
+  'leg-press-45': 'legpress_45',
+  'agachamento-goblet': 'agachamento_halter_frente',
+  'elevacao-pelvica': 'elevacao_quadril_barra_solo',
+  'mesa-flexora': 'posterior_deitado_maquina',
+  'stiff-halteres': 'posterior_maquina',
+  'prancha-isometrica': 'prancha_isometrica',
+  'pallof-press-cabo': 'perdigueiro',
 };
 
 const LOCALIZED_EXERCISE_FALLBACKS: Record<string, Record<AppLanguage, string>> = {
@@ -499,16 +504,38 @@ const FOOD_KEY_TO_UNIFIED_ID: Record<string, string> = {
   brocolis_cozido: 'broccoli',
 };
 
+function makeUnifiedPrescribedItem(
+  id: string,
+  item: UnifiedFoodItem,
+  grams: number,
+  language: AppLanguage = 'pt-BR',
+): PrescribedFoodItem {
+  const practical = Math.max(15, Math.round(grams / 5) * 5);
+  return {
+    id,
+    foodKey: item.id,
+    name: item.namesByLanguage[language] ?? item.namesByLanguage['pt-BR'],
+    grams: practical,
+    calories: Math.round((item.nutritionPer100g.calories * practical) / 100),
+    proteinGrams: Math.round((item.nutritionPer100g.proteinGrams * practical) / 100),
+    carbsGrams: Math.round((item.nutritionPer100g.carbsGrams * practical) / 100),
+    fatGrams: Math.round((item.nutritionPer100g.fatGrams * practical) / 100),
+  };
+}
+
 function makePrescribedItem(
   id: string,
   foodKey: string,
   grams: number,
   language: AppLanguage = 'pt-BR',
 ): PrescribedFoodItem {
+  const unifiedId = FOOD_KEY_TO_UNIFIED_ID[foodKey] ?? foodKey;
+  const unified = UNIFIED_FOOD_CATALOG.find((f) => f.id === unifiedId);
+  if (unified) {
+    return makeUnifiedPrescribedItem(id, unified, grams, language);
+  }
   const rec = lookupFoodInTable(foodKey);
-  const unifiedId = FOOD_KEY_TO_UNIFIED_ID[foodKey];
-  const unified = unifiedId ? UNIFIED_FOOD_CATALOG.find((f) => f.id === unifiedId) : undefined;
-  const localizedFoodName = unified?.namesByLanguage[language] ?? rec?.name ?? foodKey;
+  const localizedFoodName = rec?.name ?? foodKey;
 
   if (!rec) {
     return {
@@ -536,38 +563,85 @@ function makePrescribedItem(
   };
 }
 
+function pickFirstEligibleFood(
+  eligible: readonly UnifiedFoodItem[],
+  preferredIds: readonly string[],
+  fallbackRole?: UnifiedFoodItem['role'],
+): UnifiedFoodItem | null {
+  for (const id of preferredIds) {
+    const found = eligible.find((f) => f.id === id);
+    if (found) return found;
+  }
+  if (fallbackRole) {
+    const byRole = eligible.find((f) => f.role === fallbackRole);
+    if (byRole) return byRole;
+  }
+  return eligible[0] ?? null;
+}
+
 /**
- * Constrói plano alimentar demonstrativo escalado às metas reais (Mifflin-St Jeor)
- * e respeitando restrições declaradas (vegetariano, sem lactose, sem glúten, sem peixe) e cultura (IT/BR/US).
+ * Constrói plano alimentar inicial escalado às metas reais (Mifflin-St Jeor)
+ * filtrando TODOS os alimentos pelo catálogo verificado USDA/TACO via `filterUnifiedCatalogByFacts`,
+ * diferenciando rigorosamente `milk_protein` (alergia a leite -> bloqueia whey) vs `lactose`
+ * e respeitando TODAS as restrições confirmadas (sem nunca selecionar item proibido ou não verificado).
  */
 export function buildPersonalizedDietPlan(params: {
   calibration: BodyCalibration;
   settings: Pick<GoalSettings, 'dailyCalories' | 'proteinGrams' | 'carbsGrams' | 'fatGrams' | 'language'>;
+  confirmedExclusions?: readonly string[];
 }): OfficialDietPlan {
   const { calibration, settings } = params;
   const lang = settings.language;
-  const restNorm = normalizeText(calibration.eatsEverything ? '' : calibration.dietaryRestrictions || '');
-  const isVegetarian = restNorm.includes('vegetar') || restNorm.includes('vegan') || restNorm.includes('sem carne');
-  const noLactose = restNorm.includes('lactos') || restNorm.includes('leite') || restNorm.includes('lattosio') || restNorm.includes('dairy');
-  const noGluten = restNorm.includes('gluten') || restNorm.includes('glutine') || restNorm.includes('celiac');
-  const noFish = restNorm.includes('peixe') || restNorm.includes('tilapia') || restNorm.includes('pesce') || restNorm.includes('fish');
-  const isItalian = lang === 'it-IT' || normalizeText(calibration.country || '').includes('ital');
 
+  const exclusions: string[] =
+    params.confirmedExclusions !== undefined
+      ? [...params.confirmedExclusions]
+      : calibration.eatsEverything || !calibration.dietaryRestrictions?.trim()
+        ? []
+        : parseNaoComoRestrictions(calibration.dietaryRestrictions, 'calibration')
+            .filter((r) => r.status === 'confirmed')
+            .map((r) => r.normalizedTarget);
+
+  const eligible = filterUnifiedCatalogByFacts(UNIFIED_FOOD_CATALOG, exclusions);
+  const isItalian = lang === 'it-IT' || normalizeText(calibration.country || '').includes('ital');
   const scale = Math.max(0.65, Math.min(1.55, settings.dailyCalories / 2150));
 
-  const breakfastCarb = noGluten ? 'aveia_flocos' : 'pao_fermentacao_natural';
-  const lunchCarb = isItalian && !noGluten ? 'macarrao_cozido' : 'arroz_cozido';
-  const lunchProt = isVegetarian ? 'tofu_firme' : 'frango_grelhado';
-  const lunchLegume = isItalian ? 'lentilha_cozida' : 'feijao_cozido';
-  const snackProt = noLactose ? 'whey_isolado' : 'iogurte_grego';
-  const dinnerProt = isVegetarian
-    ? 'ovos_inteiros'
-    : noFish
-      ? 'frango_grelhado'
-      : isItalian
-        ? 'salmao_grelhado'
-        : 'tilapia_grelhada';
-  const dinnerCarb = isItalian ? 'batata_inglesa_cozida' : 'batata_doce_cozida';
+  const pick = (ids: readonly string[], role?: UnifiedFoodItem['role']) =>
+    pickFirstEligibleFood(eligible, ids, role);
+
+  const breakfastProt = pick(['eggs', 'greek_yogurt', 'soy_yogurt', 'tofu', 'whey_isolate'], 'protein_primary');
+  const breakfastCarb = pick(isItalian ? ['whole_bread', 'tapioca', 'oats', 'rice'] : ['whole_bread', 'oats', 'tapioca', 'rice'], 'carb_primary');
+  const breakfastFruit = pick(['banana', 'apple'], 'fruit');
+
+  const lunchCarb = pick(isItalian ? ['pasta', 'rice', 'potato', 'sweet_potato'] : ['rice', 'potato', 'sweet_potato', 'cassava'], 'carb_primary');
+  const lunchLegume = pick(isItalian ? ['lentils', 'chickpeas', 'beans'] : ['beans', 'lentils', 'chickpeas'], 'legume');
+  const lunchProt = pick(['chicken_breast', 'lean_beef', 'tilapia', 'tofu', 'eggs'], 'protein_primary');
+  const lunchVeg = pick(['broccoli'], 'vegetable');
+
+  const snackProt = pick(['greek_yogurt', 'whey_isolate', 'soy_yogurt', 'eggs', 'tofu'], 'protein_primary');
+  const snackCarb = pick(['oats', 'tapioca', 'whole_bread', 'banana', 'apple'], 'carb_primary');
+
+  const dinnerProt = pick(
+    isItalian
+      ? ['salmon', 'tilapia', 'chicken_breast', 'tofu', 'eggs']
+      : ['tilapia', 'chicken_breast', 'lean_beef', 'tofu', 'eggs'],
+    'protein_primary',
+  );
+  const dinnerCarb = pick(isItalian ? ['potato', 'sweet_potato', 'rice'] : ['sweet_potato', 'potato', 'rice'], 'carb_primary');
+  const dinnerVeg = pick(['broccoli'], 'vegetable');
+
+  const buildItems = (
+    entries: Array<{ id: string; item: UnifiedFoodItem | null; grams: number }>,
+  ): PrescribedFoodItem[] => {
+    const out: PrescribedFoodItem[] = [];
+    const usedIds = new Set<string>();
+    for (const entry of entries) {
+      if (!entry.item || usedIds.has(entry.item.id)) continue;
+      usedIds.add(entry.item.id);
+      out.push(makeUnifiedPrescribedItem(entry.id, entry.item, entry.grams, lang));
+    }
+    return out;
+  };
 
   const slotLabels =
     lang === 'it-IT'
@@ -602,41 +676,45 @@ export function buildPersonalizedDietPlan(params: {
         category: 'cafe',
         label: slotLabels.cafe,
         targetTime: '08:00',
-        items: [
-          makePrescribedItem('dp-cafe-1', 'ovos_inteiros', 120 * scale, lang),
-          makePrescribedItem('dp-cafe-2', breakfastCarb, (noGluten ? 55 : 70) * scale, lang),
-          makePrescribedItem('dp-cafe-3', 'banana_prata', 90 * scale, lang),
-        ],
+        items: buildItems([
+          { id: 'dp-cafe-1', item: breakfastProt, grams: (breakfastProt?.typicalGrams ?? 120) * scale },
+          { id: 'dp-cafe-2', item: breakfastCarb, grams: (breakfastCarb?.typicalGrams ?? 65) * scale },
+          { id: 'dp-cafe-3', item: breakfastFruit, grams: 90 * scale },
+        ]),
       },
       {
         category: 'almoco',
         label: slotLabels.almoco,
         targetTime: '12:45',
-        items: [
-          makePrescribedItem('dp-alm-1', lunchCarb, 140 * scale, lang),
-          makePrescribedItem('dp-alm-2', lunchLegume, 90 * scale, lang),
-          makePrescribedItem('dp-alm-3', lunchProt, (isVegetarian ? 180 : 150) * scale, lang),
-          makePrescribedItem('dp-alm-4', 'brocolis_cozido', 120, lang),
-        ],
+        items: buildItems([
+          { id: 'dp-alm-1', item: lunchCarb, grams: 140 * scale },
+          { id: 'dp-alm-2', item: lunchLegume, grams: 90 * scale },
+          { id: 'dp-alm-3', item: lunchProt, grams: 150 * scale },
+          { id: 'dp-alm-4', item: lunchVeg, grams: 120 },
+        ]),
       },
       {
         category: 'lanche',
         label: slotLabels.lanche,
         targetTime: '16:15',
-        items: [
-          makePrescribedItem('dp-lan-1', snackProt, (noLactose ? 30 : 170) * scale, lang),
-          makePrescribedItem('dp-lan-2', 'aveia_flocos', 45 * scale, lang),
-        ],
+        items: buildItems([
+          {
+            id: 'dp-lan-1',
+            item: snackProt,
+            grams: (snackProt?.id === 'whey_isolate' ? 30 : (snackProt?.typicalGrams ?? 150)) * scale,
+          },
+          { id: 'dp-lan-2', item: snackCarb, grams: (snackCarb?.typicalGrams ?? 50) * scale },
+        ]),
       },
       {
         category: 'jantar',
         label: slotLabels.jantar,
         targetTime: '20:00',
-        items: [
-          makePrescribedItem('dp-jan-1', dinnerProt, 150 * scale, lang),
-          makePrescribedItem('dp-jan-2', dinnerCarb, 190 * scale, lang),
-          makePrescribedItem('dp-jan-3', 'brocolis_cozido', 120, lang),
-        ],
+        items: buildItems([
+          { id: 'dp-jan-1', item: dinnerProt, grams: 150 * scale },
+          { id: 'dp-jan-2', item: dinnerCarb, grams: 190 * scale },
+          { id: 'dp-jan-3', item: dinnerVeg, grams: 120 },
+        ]),
       },
     ],
   };

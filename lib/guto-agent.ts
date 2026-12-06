@@ -998,26 +998,23 @@ export async function runProactiveCheck(params: {
     maxRounds: 3,
   });
 
-  const nextHandled = Array.from(
-    new Set([
-      ...turn.nextState.proactive.handledTriggerKeys,
-      ...scan.triggers.map((t) => t.key),
-    ]),
-  ).slice(-120);
-
   const executedPlannedIds = new Set(
     scan.triggers
       .filter((t) => t.kind === 'planned_action_due' && t.key.startsWith('planned:'))
       .map((t) => t.key.slice('planned:'.length)),
   );
-  const updatedPlannedActions = (turn.nextState.proactivePlannedActions ?? []).map((act) =>
-    executedPlannedIds.has(act.id) && act.status === 'planned'
-      ? { ...act, status: 'executed' as const, resolvedAt: nowIso }
-      : act,
-  );
 
   if (turn.stayedSilent || !turn.reply) {
     const reason = turn.silenceReason ?? 'GUTO avaliou o contexto e optou por manter silêncio.';
+    // Silêncio proativo NUNCA pode marcar uma ação planejada como 'executed' nem consumir sua chave `planned:*`!
+    const nonPlannedHandled = Array.from(
+      new Set([
+        ...turn.nextState.proactive.handledTriggerKeys,
+        ...scan.triggers
+          .filter((t) => t.kind !== 'planned_action_due')
+          .map((t) => t.key),
+      ]),
+    ).slice(-120);
     return {
       contacted: false,
       aiCallsCount: turn.aiCallsCount,
@@ -1033,10 +1030,10 @@ export async function runProactiveCheck(params: {
       latencyMs: Date.now() - startedAt,
       nextState: {
         ...turn.nextState,
-        proactivePlannedActions: updatedPlannedActions,
+        proactivePlannedActions: turn.nextState.proactivePlannedActions ?? [],
         proactive: {
           ...turn.nextState.proactive,
-          handledTriggerKeys: nextHandled,
+          handledTriggerKeys: nonPlannedHandled,
           lastEvaluatedAt: nowIso,
           lastDecision: 'silent',
           lastSilenceReason: reason,
@@ -1044,6 +1041,19 @@ export async function runProactiveCheck(params: {
       },
     };
   }
+
+  const nextHandled = Array.from(
+    new Set([
+      ...turn.nextState.proactive.handledTriggerKeys,
+      ...scan.triggers.map((t) => t.key),
+    ]),
+  ).slice(-120);
+
+  const updatedPlannedActions = (turn.nextState.proactivePlannedActions ?? []).map((act) =>
+    executedPlannedIds.has(act.id) && act.status === 'planned'
+      ? { ...act, status: 'executed' as const, resolvedAt: nowIso }
+      : act,
+  );
 
   const proactiveMessage: DuplaMessage = {
     id: generateDeterministicId('msg-pro'),
