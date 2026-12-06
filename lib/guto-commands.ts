@@ -3,6 +3,7 @@ import {
   adaptWorkoutForMinutes,
   appendDecisionAudit,
   applyInitialCalibration,
+  authorizeMissionCompletion,
   cancelOrRescheduleCommitmentWithCascade,
   commitProposal,
   completeOfficialDailyMission,
@@ -892,8 +893,11 @@ export async function executeAuthoritativeDuoCommand(params: {
               },
             };
           }
-          // Area 5: NEVER silently default omitted/unknown outcome to 'completed'.
-          if (!cmd.outcome || cmd.outcome === 'unknown') {
+          const workoutAuth = authorizeMissionCompletion({
+            outcome: cmd.outcome,
+            authority: { kind: 'ui_confirmation', actorId },
+          });
+          if (!workoutAuth.allowed || !cmd.outcome || cmd.outcome === 'unknown') {
             return {
               nextState: serverState,
               shouldPersist: false,
@@ -901,6 +905,7 @@ export async function executeAuthoritativeDuoCommand(params: {
                 ok: false,
                 xpAwarded: 0,
                 error:
+                  workoutAuth.reason ??
                   'Confirmação explícita obrigatória (completed, interrupted_adapted, partial, interrupted ou not_done).',
               },
             };
@@ -938,6 +943,24 @@ export async function executeAuthoritativeDuoCommand(params: {
         }
 
         case 'complete_official_mission': {
+          const missionAuth = authorizeMissionCompletion({
+            outcome: cmd.outcome,
+            opportunistic: cmd.opportunistic,
+            authority: { kind: 'ui_confirmation', actorId },
+          });
+          if (!missionAuth.allowed) {
+            return {
+              nextState: serverState,
+              shouldPersist: false,
+              result: {
+                ok: false,
+                xpAwarded: 0,
+                error:
+                  missionAuth.reason ??
+                  'Resultado da missão não confirmado (unknown). Nenhuma conclusão ou XP foi atribuído.',
+              },
+            };
+          }
           const res = completeOfficialDailyMission(serverState, {
             type: cmd.missionType,
             outcome: cmd.outcome,
@@ -947,18 +970,6 @@ export async function executeAuthoritativeDuoCommand(params: {
               : undefined,
             note: cmd.note,
           });
-          if (!cmd.opportunistic && res.mission.outcome === 'unknown') {
-            return {
-              nextState: serverState,
-              shouldPersist: false,
-              result: {
-                ok: false,
-                xpAwarded: 0,
-                error:
-                  'Resultado da missão não confirmado (unknown). Nenhuma conclusão ou XP foi atribuído.',
-              },
-            };
-          }
           const audited = appendDecisionAudit(res.nextState, {
             toolName: 'complete_official_mission',
             humanLabel: cmd.opportunistic ? 'Treino oportunista' : 'Missão oficial',

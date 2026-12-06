@@ -27,7 +27,9 @@ const WEEKDAY_NAMES: Record<AppLanguage, ReadonlyArray<string>> = {
   'en-US': ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'],
 };
 
-const KB_TO_CATALOG_ID: Record<string, string> = {
+export const KB_TO_CATALOG_ID: Record<string, string> = {
+  'supino-reto-barra': 'supino_reto',
+  'supino-inclinado-halteres': 'supino_inclinado_halter',
   'flexao-inclinada-controle': 'flexao',
   'supino-maquina-convergente': 'supino_reto_maquina',
   'supino-halteres-neutro': 'supino_reto_fechado_halter',

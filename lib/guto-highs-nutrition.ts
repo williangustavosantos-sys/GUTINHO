@@ -646,7 +646,22 @@ export interface DietRestrictionViolation {
   slotLabel: string;
   foodName: string;
   foodKey: string;
+  restrictedToken: string;
   reason: string;
+}
+
+function findViolatedRestrictionToken(
+  food: UnifiedFoodItem,
+  restrictionsAndExclusions: readonly string[],
+): string {
+  const matched: string[] = [];
+  for (const token of restrictionsAndExclusions) {
+    if (!token.trim()) continue;
+    if (filterUnifiedCatalogByFacts([food], [token]).length === 0) {
+      matched.push(token.trim());
+    }
+  }
+  return matched.length > 0 ? matched.join(', ') : (restrictionsAndExclusions[0] ?? food.id);
 }
 
 /**
@@ -709,17 +724,20 @@ export function validateDietPlanAgainstRestrictions(
           slotLabel: slot.label,
           foodName: item.name,
           foodKey: item.foodKey,
+          restrictedToken: item.foodKey || item.name,
           reason: `Composição alergênica não verificada para "${item.name}" (${item.foodKey}). Com restrições alimentares ativas, alimentos fora do catálogo oficial verificado não podem ser aprovados (fail-closed).`,
         });
         continue;
       }
 
       if (!eligibleIds.has(catalogItem.id)) {
+        const restrictedToken = findViolatedRestrictionToken(catalogItem, restrictionsAndExclusions);
         violations.push({
           slotLabel: slot.label,
           foodName: item.name,
           foodKey: item.foodKey,
-          reason: `"${item.name}" viola restrição/exclusão alimentar confirmada do aluno.`,
+          restrictedToken,
+          reason: `"${item.name}" viola restrição/exclusão alimentar confirmada do aluno (${restrictedToken}).`,
         });
       }
     }

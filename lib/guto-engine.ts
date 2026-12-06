@@ -872,23 +872,21 @@ export function evaluateDietPlanSafetyStatus(state: GutoState): DietSafetyStatus
   };
 }
 
-export type MissionCompletionAuthorizationInput =
+export type MissionCompletionAuthority =
+  | { kind: 'ui_confirmation'; actorId?: string }
   | {
-      outcome: DailyMissionOutcome | 'unknown' | undefined;
-      opportunistic?: boolean;
-      authority: { kind: 'ui_confirmation'; actorId?: string };
-    }
-  | {
-      outcome: DailyMissionOutcome | 'unknown' | undefined;
-      opportunistic?: boolean;
-      authority: {
-        kind: 'model_turn';
-        mode: 'chat' | 'proactive';
-        turnUserMessage: string;
-        userDeclarationQuote?: string;
-        declarationType?: string;
-      };
+      kind: 'model_turn';
+      mode: 'chat' | 'proactive';
+      turnUserMessage: string;
+      userDeclarationQuote?: string;
+      declarationType?: string;
     };
+
+export interface MissionCompletionAuthorizationInput {
+  outcome: DailyMissionOutcome | 'unknown' | undefined;
+  opportunistic?: boolean;
+  authority: MissionCompletionAuthority;
+}
 
 export interface MissionCompletionAuthorizationResult {
   allowed: boolean;
@@ -897,7 +895,37 @@ export interface MissionCompletionAuthorizationResult {
 }
 
 const CLAUSE_GRAMMATICAL_NEGATION_RE =
-  /(?:^|\s)(?:nao|n|nem|nunca|jamais|not|didn'?t|did\s+not|don'?t|do\s+not|haven'?t|have\s+not|couldn'?t|could\s+not|never|non|mai)(?=\s|$)/i;
+  /(?:^|\s)(?:nao|n|nem|nunca|jamais|sem|not|didn'?t|did\s+not|don'?t|do\s+not|haven'?t|have\s+not|couldn'?t|could\s+not|never|without|non|mai|senza)(?=\s|$)/i;
+
+const CLAUSE_FUTURE_OR_INTENT_RE =
+  /(?:^|\s)(?:vou|irei|quero|queria|pretendo|planejo|amanha|se\s+eu|going\s+to|gonna|will|want\s+to|plan\s+to|tomorrow|if\s+i|voglio|vorrei|andro|domani|se\s+finisco|devo|dovrei)(?=\s|$)/i;
+
+const CLAUSE_RESTRICTIVE_OR_PARTIAL_RE =
+  /(?:^|\s)(?:apenas|somente|metade|parcial|parcialmente|incompleto|incompleta|quase|interrompi|interrompido|parei|abandonei|desisti|faltou|faltam|falta|aquecimento|alongamento|only|half|part\s+of|partially|almost|stopped|quit|skipped|unfinished|incomplete|warm\s*-?\s*up|warmup|stretching|solo|soltanto|appena|parziale|parzialmente|quasi|interrotto|fermato|fermata|manca|mancano|riscaldamento)(?=\s|$)|\bso\s+(?:o|a|os|as|um|uma|uns|umas|fiz|consegui|deu|parte|metade|aquecimento|alongamento|\d+)\b/i;
+
+const RAW_ITALIAN_HALF_RE = /\bmetà\b/i;
+
+const THIRD_PARTY_PRONOUN_SUBJECT_RE =
+  /^(?:ele|ela|eles|elas|he|she|they|lui|lei|loro)\b/i;
+
+const THIRD_PARTY_PERSON_NOUN =
+  '(?:irmao|irma|amigo|amiga|marido|esposa|namorado|namorada|companheiro|companheira|filho|filha|pai|mae|primo|prima|colega|parceiro|parceira|personal|coach|treinador|vizinho|vizinha|brother|sister|friend|husband|wife|boyfriend|girlfriend|partner|son|daughter|dad|father|mom|mother|coworker|colleague|trainer|neighbor|fratello|sorella|amico|amica|marito|moglie|fidanzato|fidanzata|compagno|compagna|figlio|figlia|padre|madre|collega|vicino)';
+
+const THIRD_PARTY_SUBJECT_PHRASE_RE = new RegExp(
+  `(?:^|\\s)(?:meu|minha|meus|minhas|seu|sua|o|a|um|uma|my|his|her|their|the|mio|mia|il\\s+mio|la\\s+mia|suo|sua)\\s+${THIRD_PARTY_PERSON_NOUN}(?=\\s|$)`,
+  'i',
+);
+
+const COMITATIVE_THIRD_PARTY_RE = new RegExp(
+  `(?:^|\\s)(?:com|with|con)\\s+(?:o\\s+|a\\s+|il\\s+|la\\s+)?(?:meu|minha|meus|minhas|seu|sua|my|his|her|their|mio|mia|suo|sua)?\\s*${THIRD_PARTY_PERSON_NOUN}(?=\\s|$)`,
+  'i',
+);
+
+const THIRD_PARTY_SINGULAR_VERB_RE =
+  /(?:^|\s)(?:terminou|concluiu|finalizou|completou|fez|cumpriu|treinou|ha\s+finito|ha\s+completato|ha\s+concluso|ha\s+fatto|si\s+e\s+allenat[oa])(?=\s|$)/i;
+
+const COMPLETION_PREDICATE_RE =
+  /(?:^|\s)(?:terminei|conclui|finalizei|fechei|completei|cumpri|bati|treinei|zerei|bebi|alcancei|feito|feita|concluido|concluida|finalizado|finalizada|completo|completa|pago|finished|completed|done|worked\s+out|crushed|wrapped\s+up|hit\s+my|met\s+my|drank\s+my|finito|completato|concluso|chiuso|allenato|allenata|raggiunto|bevuto)(?=\s|$)|\b(?:fiz|did|fatto)\s+(?:o\s+treino|todo|tudo|a\s+sessao|a\s+missao|a\s+hidratacao|a\s+dieta|my\s+workout|the\s+workout|today'?s\s+workout|l'?allenamento|il\s+workout|tutto)\b/i;
 
 function normalizeCompletionQuote(text: string): string {
   return normalizeText(text)
@@ -906,22 +934,49 @@ function normalizeCompletionQuote(text: string): string {
     .trim();
 }
 
-function splitMessageIntoStructuralClauses(rawMessage: string): string[] {
-  return rawMessage
-    .split(/(?:[.!?\n;]+|\s+\b(?:mas|porem|porém|ma|però|pero|but|however)\b\s+)/i)
-    .map((c) => c.trim())
-    .filter((c) => c.length > 0);
+function splitMessageIntoStructuralClauses(rawMessage: string): Array<{ raw: string; endsWithQuestion: boolean }> {
+  const results: Array<{ raw: string; endsWithQuestion: boolean }> = [];
+  const primarySegments = rawMessage.match(/[^.!?\n;]+[.!?\n;]*/g) ?? [rawMessage];
+  for (const seg of primarySegments) {
+    const endsWithQuestion = seg.trim().endsWith('?');
+    const stripped = seg.replace(/[.!?\n;]+$/g, '').trim();
+    if (!stripped) continue;
+    const conjParts = stripped
+      .split(/\s+\b(?:mas|porem|porém|ma|però|pero|but|however)\b\s+/i)
+      .map((c) => c.trim())
+      .filter((c) => c.length > 0);
+    for (let idx = 0; idx < conjParts.length; idx += 1) {
+      results.push({
+        raw: conjParts[idx],
+        endsWithQuestion: endsWithQuestion && idx === conjParts.length - 1,
+      });
+    }
+  }
+  return results;
+}
+
+function hasThirdPartySubject(normClause: string): boolean {
+  if (THIRD_PARTY_PRONOUN_SUBJECT_RE.test(normClause)) return true;
+  if (THIRD_PARTY_SINGULAR_VERB_RE.test(normClause)) return true;
+  if (THIRD_PARTY_SUBJECT_PHRASE_RE.test(normClause) && !COMITATIVE_THIRD_PARTY_RE.test(normClause)) {
+    return true;
+  }
+  return false;
+}
+
+function hasPartialOrRestrictiveScope(rawClause: string, normClause: string): boolean {
+  return CLAUSE_RESTRICTIVE_OR_PARTIAL_RE.test(normClause) || RAW_ITALIAN_HALF_RE.test(rawClause);
 }
 
 /**
  * Portão único de autoridade operacional para conclusão de treino/missão e concessão de mérito (+30 XP).
- * Impede que uma ferramenta ou modelo invente uma vitória sem evidência vinculada:
+ * Impede que uma ferramenta ou modelo invente uma vitória sem evidência material vinculada:
  * - Confirmação explícita da interface (`ui_confirmation`) sempre autoriza desfechos explícitos.
  * - Em turno do modelo (`model_turn`), desfechos que concedem mérito (`completed` | `interrupted_adapted`)
- *   EXIGEM citação literal do usuário ancorada em fronteira de cláusula da mensagem deste turno
- *   (impedindo citação fabricada ou recorte no meio da frase que amputa negação) e sem cláusula
- *   posterior não-revertida que negue a conclusão.
- * - Sem listas de palavras-chave de domínio e sem segundo interpretador semântico.
+ *   EXIGEM citação literal do usuário ancorada em fronteira de cláusula da mensagem deste turno e
+ *   verificação estrutural/gramatical em 5 eixos (polaridade, modo/tempo, sujeito em 1ª pessoa,
+ *   completude vs escopo parcial/restritivo e predicado explícito de conclusão), sem lista rígida de frases.
+ * - Preserva o relato explícito de boa-fé (sem exigir foto, GPS, registro de séries ou confirmação repetida).
  */
 export function authorizeMissionCompletion(
   params: MissionCompletionAuthorizationInput,
@@ -1006,19 +1061,22 @@ export function authorizeMissionCompletion(
   const clauses = splitMessageIntoStructuralClauses(rawTurnMsg);
   let matchedClauseIndex = -1;
   for (let i = 0; i < clauses.length; i += 1) {
-    const normClause = normalizeCompletionQuote(clauses[i]);
+    const normClause = normalizeCompletionQuote(clauses[i].raw);
     if (!normClause) continue;
     if (normClause === normQuote || normClause.startsWith(`${normQuote} `)) {
       matchedClauseIndex = i;
       break;
     }
-    // Also allow matching after a comma/colon boundary inside the clause when the prefix has no negation
-    const subParts = clauses[i].split(/[,:]+/).map((p) => p.trim()).filter(Boolean);
+    // Also allow matching after a comma/colon boundary inside the clause when the prefix has no negation/third-party
+    const subParts = clauses[i].raw.split(/[,:]+/).map((p) => p.trim()).filter(Boolean);
     for (let j = 0; j < subParts.length; j += 1) {
       const normSub = normalizeCompletionQuote(subParts[j]);
       if (normSub === normQuote || normSub.startsWith(`${normQuote} `)) {
-        const prefixBeforeSub = subParts.slice(0, j).join(' ');
-        if (!CLAUSE_GRAMMATICAL_NEGATION_RE.test(normalizeCompletionQuote(prefixBeforeSub))) {
+        const prefixBeforeSub = normalizeCompletionQuote(subParts.slice(0, j).join(' '));
+        if (
+          !CLAUSE_GRAMMATICAL_NEGATION_RE.test(prefixBeforeSub) &&
+          !hasThirdPartySubject(prefixBeforeSub)
+        ) {
           matchedClauseIndex = i;
           break;
         }
@@ -1036,8 +1094,10 @@ export function authorizeMissionCompletion(
     };
   }
 
-  // Grammatical negation guard on the matched clause and any subsequent non-overridden clause in the same turn
-  const matchedClauseNorm = normalizeCompletionQuote(clauses[matchedClauseIndex]);
+  const matchedClause = clauses[matchedClauseIndex];
+  const matchedClauseNorm = normalizeCompletionQuote(matchedClause.raw);
+
+  // Axis 1: Grammatical negation guard on the matched clause
   if (CLAUSE_GRAMMATICAL_NEGATION_RE.test(matchedClauseNorm)) {
     return {
       allowed: false,
@@ -1047,17 +1107,61 @@ export function authorizeMissionCompletion(
     };
   }
 
-  // If a later clause in the same turn introduces grammatical negation without a subsequent affirmative clause,
-  // do not allow cherry-picking an earlier clause (e.g. "Fiz só o aquecimento e fui embora. Não terminei o treino.").
+  // Axis 2: Interrogative / future / hypothetical mood guard
+  if (matchedClause.endsWithQuestion || CLAUSE_FUTURE_OR_INTENT_RE.test(matchedClauseNorm)) {
+    return {
+      allowed: false,
+      requiresExplicitUserConfirmation: true,
+      reason:
+        'A declaração está em forma interrogativa, futura ou hipotética e não comprova conclusão realizada — esclareça ou peça confirmação na interface.',
+    };
+  }
+
+  // Axis 3: Grammatical person / third-party subject guard (e.g. "Meu irmão terminou o treino")
+  if (hasThirdPartySubject(matchedClauseNorm)) {
+    return {
+      allowed: false,
+      requiresExplicitUserConfirmation: true,
+      reason:
+        'A declaração refere-se à ação de outra pessoa (sujeito de 3ª pessoa) e não à conclusão pela própria pessoa da Dupla — 0 XP atribuído.',
+    };
+  }
+
+  // Axis 4: Completeness / restrictive partial scope guard (e.g. "Fiz só o aquecimento", "Fiz metade")
+  if (hasPartialOrRestrictiveScope(matchedClause.raw, matchedClauseNorm)) {
+    return {
+      allowed: false,
+      requiresExplicitUserConfirmation: true,
+      reason:
+        'A declaração indica execução parcial ou restrita (ex.: apenas aquecimento ou parte da sessão) — registre como partial (0 XP) ou esclareça antes de concluir.',
+    };
+  }
+
+  // Axis 5: Explicit completion/fulfillment predicate guard (blocks ambiguous non-completion remarks)
+  if (!COMPLETION_PREDICATE_RE.test(matchedClauseNorm)) {
+    return {
+      allowed: false,
+      requiresExplicitUserConfirmation: true,
+      reason:
+        'Falta evidência material de conclusão explícita na declaração do usuário — esclareça ou solicite confirmação pela interface.',
+    };
+  }
+
+  // Trailing-clause guard: do not allow cherry-picking an earlier clause when a subsequent clause
+  // negates or restricts completion (e.g. "Treinei hoje, mas parei na metade" / "Fui treinar. Não terminei.").
   const trailingClauses = clauses.slice(matchedClauseIndex + 1);
   if (trailingClauses.length > 0) {
-    const lastClauseNorm = normalizeCompletionQuote(trailingClauses[trailingClauses.length - 1]);
-    if (CLAUSE_GRAMMATICAL_NEGATION_RE.test(lastClauseNorm)) {
+    const lastClause = trailingClauses[trailingClauses.length - 1];
+    const lastClauseNorm = normalizeCompletionQuote(lastClause.raw);
+    if (
+      CLAUSE_GRAMMATICAL_NEGATION_RE.test(lastClauseNorm) ||
+      hasPartialOrRestrictiveScope(lastClause.raw, lastClauseNorm)
+    ) {
       return {
         allowed: false,
         requiresExplicitUserConfirmation: true,
         reason:
-          'A mensagem do usuário termina negando a conclusão da sessão — vitória bloqueada e 0 XP atribuído.',
+          'A mensagem do usuário termina negando ou restringindo a conclusão da sessão — vitória bloqueada e 0 XP atribuído.',
       };
     }
   }
@@ -1534,7 +1638,7 @@ export function countWorkoutsInIsoWeek(validatedDates: string[], activeDate: str
 
 export function finalizeWorkoutSession(
   state: GutoState,
-  options?: { operationalDate?: string },
+  options?: { operationalDate?: string; adapted?: boolean },
 ): { nextState: GutoState; xpAwarded: number; alreadyValidated: boolean; blockedByProtection: boolean } {
   const targetDate = options?.operationalDate?.trim() || state.activeDate;
   const isCurrentActiveDay = targetDate === state.activeDate;
@@ -1552,6 +1656,8 @@ export function finalizeWorkoutSession(
 
   const summary = calculateWorkoutSummary(completedWorkout);
   const wasAdapted =
+    Boolean(options?.adapted) ||
+    state.workout.status === 'adaptado' ||
     Boolean(completedWorkout.adaptedForMinutes) ||
     completedWorkout.exercises.some((e) => Boolean(e.adaptedFromName));
 
@@ -1579,9 +1685,6 @@ export function finalizeWorkoutSession(
     ...state,
     workout: isCurrentActiveDay ? completedWorkout : state.workout,
     workoutHistory: nextHistory,
-    validatedWorkoutDates: alreadyValidated
-      ? state.validatedWorkoutDates
-      : [...state.validatedWorkoutDates, targetDate],
   };
 
   let xpAwarded = 0;
@@ -1595,7 +1698,12 @@ export function finalizeWorkoutSession(
       opportunisticLabel: `Treino adicional: ${completedWorkout.title}`,
       note: wasAdapted ? `Adaptado para ${completedWorkout.durationMin} min` : undefined,
     });
-    nextState = missionRes.nextState;
+    nextState = {
+      ...missionRes.nextState,
+      validatedWorkoutDates: missionRes.nextState.validatedWorkoutDates.includes(targetDate)
+        ? missionRes.nextState.validatedWorkoutDates
+        : [...missionRes.nextState.validatedWorkoutDates, targetDate],
+    };
     xpAwarded = missionRes.xpAwarded;
     blockedByProtection = missionRes.blockedByProtection;
 

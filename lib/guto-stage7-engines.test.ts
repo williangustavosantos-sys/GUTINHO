@@ -112,10 +112,10 @@ test('SQLite WAL ACID persistence survives DB close/reopen, isolates 2 Duos, enf
       forceCapture: true,
     }).nextState;
 
-    // Concurrent writes for two separate Duos
+    // Concurrent writes for two separate Duos (initial creation uses expectedRevision undefined)
     const [resA, resB] = await Promise.all([
-      saveDuoToSqliteTransactional('user-duo-alpha', duoA, 0, dbPath),
-      saveDuoToSqliteTransactional('user-duo-beta', duoB, 0, dbPath),
+      saveDuoToSqliteTransactional('user-duo-alpha', duoA, undefined, dbPath),
+      saveDuoToSqliteTransactional('user-duo-beta', duoB, undefined, dbPath),
     ]);
 
     assert.equal(resA.ok, true);
@@ -123,12 +123,22 @@ test('SQLite WAL ACID persistence survives DB close/reopen, isolates 2 Duos, enf
     if (resA.ok) assert.equal(resA.state.revision, 1);
     if (resB.ok) assert.equal(resB.state.revision, 1);
 
-    // Optimistic concurrency lock prevents stale overwrites
-    const staleConflict = await saveDuoToSqliteTransactional('user-duo-alpha', duoA, 0, dbPath);
+    // Invalid revision 0 must still be rejected by optimistic concurrency validator
+    await assert.rejects(
+      () => saveDuoToSqliteTransactional('user-duo-alpha', duoA, 0, dbPath),
+      /Revisão esperada \(expectedRevision\) inválida/,
+    );
+
+    // Advance duoA to revision 2, then verify stale expectedRevision=1 produces conflict
+    const resA2 = await saveDuoToSqliteTransactional('user-duo-alpha', duoA, 1, dbPath);
+    assert.equal(resA2.ok, true);
+    if (resA2.ok) assert.equal(resA2.state.revision, 2);
+
+    const staleConflict = await saveDuoToSqliteTransactional('user-duo-alpha', duoA, 1, dbPath);
     assert.equal(staleConflict.ok, false);
     if (!staleConflict.ok) {
       assert.equal('conflict' in staleConflict && staleConflict.conflict, true);
-      assert.equal(staleConflict.serverState.revision, 1);
+      assert.equal(staleConflict.serverState.revision, 2);
     }
 
     // Simulate process restart by closing DB handle and reopening fresh

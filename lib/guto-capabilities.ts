@@ -91,6 +91,7 @@ import {
   calculateNutritionTargetV2,
   generateFullDayPlanWithHighs,
   rebalanceRemainingDayWithHighs,
+  UNIFIED_FOOD_CATALOG,
   validateDietPlanAgainstRestrictions,
 } from './guto-highs-nutrition';
 
@@ -1732,19 +1733,21 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
       }
 
       const stateForFinalize: GutoState =
-        outcome === 'interrupted_adapted' && !state.workout.adapted
+        outcome === 'interrupted_adapted' && state.workout.status !== 'adaptado'
           ? {
               ...state,
               workout: {
                 ...state.workout,
-                adapted: true,
+                status: 'adaptado',
                 adaptationReason:
                   state.workout.adaptationReason ?? note ?? 'Sessão adaptada concluída pelo usuário',
               },
             }
           : state;
 
-      const res = finalizeWorkoutSession(stateForFinalize);
+      const res = finalizeWorkoutSession(stateForFinalize, {
+        adapted: outcome === 'interrupted_adapted',
+      });
       return {
         nextState: res.nextState,
         result: {
@@ -1929,15 +1932,25 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
 
       const confirmedExclusions = collectAllConfirmedFoodExclusions(state);
       if (confirmedExclusions.length > 0) {
+        const normSubQuery = normalizeText(substituteFood);
+        const unifiedSubMatch = UNIFIED_FOOD_CATALOG.find(
+          (f) =>
+            normalizeText(f.id) === normSubQuery ||
+            Object.values(f.namesByLanguage).some((n) => normalizeText(n) === normSubQuery) ||
+            f.aliases.some((a) => normalizeText(a) === normSubQuery),
+        );
+        const tableSubMatch = lookupFoodInTable(substituteFood);
+        const resolvedFoodKey = unifiedSubMatch?.id ?? tableSubMatch?.key ?? normSubQuery;
         const subSafetyCheck = validateDietPlanAgainstRestrictions(
           [
             {
-              id: 'sub-check',
               category: 'almoco',
               label: 'Substituição proposta',
-              time: '12:00',
+              targetTime: '12:00',
               items: [
                 {
+                  id: 'sub-check-item',
+                  foodKey: resolvedFoodKey,
                   name: substituteFood,
                   grams: 100,
                   calories: 100,
@@ -2052,18 +2065,37 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
         lactoseRestricted,
       });
 
+      const isPrescriptionSuspended = dietSafety.suspended;
+      const recommendationMode = isPrescriptionSuspended
+        ? 'safe_verifiable_alternative_only'
+        : 'active_prescription_substitution';
+
       return {
         nextState: state,
         result: {
           ok: calc.ok,
-          humanLabel: 'Equivalência calculada',
+          humanLabel: isPrescriptionSuspended
+            ? 'Alternativa segura verificável (prescrição suspensa)'
+            : 'Equivalência calculada',
           summary:
             calc.ok && calc.original && calc.substitute
-              ? `${calc.original.grams}g de ${calc.original.name} -> ~${calc.substitute.grams}g de ${calc.substitute.name}. ${calc.honestEquivalenceNote ?? ''}`
+              ? isPrescriptionSuspended
+                ? `Prescrição oficial suspensa por segurança; como alternativa isolada verificada contra suas restrições ativas, ${calc.original.grams}g de ${calc.original.name} equivalem a ~${calc.substitute.grams}g de ${calc.substitute.name}. ${calc.honestEquivalenceNote ?? ''}`
+                : `${calc.original.grams}g de ${calc.original.name} -> ~${calc.substitute.grams}g de ${calc.substitute.name}. ${calc.honestEquivalenceNote ?? ''}`
               : calc.error ?? 'Não foi possível calcular a substituição.',
           error: calc.error,
           data: {
             ...calc,
+            dietSafetyStatus: isPrescriptionSuspended ? 'suspended' : 'active',
+            recommendationMode,
+            verifiedSafeAgainstRestrictions: true,
+            usableAsActivePrescriptionRecommendation: !isPrescriptionSuspended,
+            ...(isPrescriptionSuspended
+              ? {
+                  suspendedPrescriptionNotice:
+                    'A prescrição alimentar oficial está suspensa por segurança. Este cálculo oferece apenas uma alternativa isolada verificada contra as restrições ativas, sem recomendar o plano suspenso.',
+                }
+              : {}),
             sourceOfGrams,
             officialSlotCategory: officialItem?.slotCategory,
             ...(matchedExclusion

@@ -1,6 +1,16 @@
 {
-  "ready": false,
-  "source": "procedural_canvas_2d",
-  "note": "Aguardando transferência de mascot-animator.zip e das 4 artes oficiais (baby, teen, adult, supreme) para /public/assets/avatar/.",
-  "stages": {}
+  "version": "2026.12.01-beta1",
+  "ready": true,
+  "source": "guto_studio_canvas_2d",
+  "engine": "lib/guto-studio-canvas.js",
+  "embeddedAssetCount": 16,
+  "irreversibleDeathEnabled": false,
+  "rendererGeneratesXp": false,
+  "note": "Motor modular oficial Guto Studio Canvas 2D com as 4 artes aprovadas (baby, teen, adult, supreme). Renderização somente-leitura do estado oficial da Dupla.",
+  "stages": {
+    "baby": "embedded://guto-studio-canvas/baby",
+    "teen": "embedded://guto-studio-canvas/teen",
+    "adult": "embedded://guto-studio-canvas/adult",
+    "supreme": "embedded://guto-studio-canvas/supreme"
+  }
 }

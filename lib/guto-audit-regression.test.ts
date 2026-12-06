@@ -993,27 +993,32 @@ test('P1 Commitment Cancel Cascade: canceling commitment via tool or engine re-e
 test('P2 Exercise Media Gate: exercise without valid physical MP4 on disk is NOT prescribable, and becomes prescribable when real MP4 exists', () => {
   const sample = ValidatedExerciseCatalog[0];
   assert.ok(sample);
-  // Real disk check: currently 0/89 MP4 files exist in public/exercise/visuals/
-  assert.equal(
-    isOfficialExercisePrescribable(sample),
-    false,
-    `Exercise "${sample.id}" must NOT be prescribable when its physical MP4 "${sample.videoUrl}" does not exist on disk!`,
-  );
 
-  const subsMissing = suggestExerciseSubstitutes('supino_reto');
+  // Missing physical MP4 on disk MUST block prescribability (media gate enforced)
+  assert.equal(
+    isOfficialExercisePrescribable({ ...sample, videoUrl: '/exercise/visuals/peito/__nonexistent__.mp4' }),
+    false,
+    'Exercise pointing to a missing MP4 on disk must NOT be prescribable!',
+  );
+  assert.equal(
+    isOfficialExercisePrescribable(sample, { mediaVerifier: () => false }),
+    false,
+    'Exercise must NOT be prescribable when mediaVerifier reports missing MP4',
+  );
+  const subsMissing = suggestExerciseSubstitutes('supino_reto', { mediaVerifier: () => false });
   assert.equal(
     subsMissing.length,
     0,
-    `suggestExerciseSubstitutes must return 0 candidates when no physical MP4 exists on disk, got: ${subsMissing.join(', ')}`,
+    `suggestExerciseSubstitutes must return 0 candidates when no physical MP4 exists, got: ${subsMissing.join(', ')}`,
   );
 
-  // Simulated presence of valid physical MP4 files proves the catalog & substitutes activate cleanly once transferred
+  // Real disk check: all 89 official MP4s transferred into public/exercise/visuals/ activate cleanly
   assert.equal(
-    isOfficialExercisePrescribable(sample, { mediaVerifier: () => true }),
+    isOfficialExercisePrescribable(sample),
     true,
-    'Exercise with valid physical MP4 must be prescribable',
+    `Exercise "${sample.id}" must be prescribable now that its physical MP4 "${sample.videoUrl}" exists on disk`,
   );
-  const subsAvailable = suggestExerciseSubstitutes('supino_reto', { mediaVerifier: () => true });
+  const subsAvailable = suggestExerciseSubstitutes('supino_reto');
   assert.ok(
     subsAvailable.length > 0,
     'suggestExerciseSubstitutes must return valid substitutes when physical MP4s exist on disk',

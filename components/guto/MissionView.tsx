@@ -32,6 +32,7 @@ import {
 } from '@/lib/guto-engine';
 import { getPhase2Copy } from '@/lib/guto-i18n';
 import { getActiveOperationalFacts } from '@/lib/guto-memory';
+import { KB_TO_CATALOG_ID } from '@/lib/guto-plans';
 import { findCompatibleExerciseAlternatives } from '@/lib/guto-training-kb';
 import type {
   AppTab,
@@ -191,7 +192,17 @@ export default function MissionView({
   }, [feedback]);
 
   const focusedExercise = workout.exercises.find((e) => e.id === focusedExerciseId) ?? null;
-  const focusedMedia = focusedExercise?.kbId ? mediaMap[focusedExercise.kbId] ?? null : null;
+  const resolvedFocusedCatalogId = focusedExercise
+    ? (focusedExercise.catalogId ??
+      (focusedExercise.kbId ? KB_TO_CATALOG_ID[focusedExercise.kbId] : undefined) ??
+      focusedExercise.kbId ??
+      undefined)
+    : undefined;
+  const focusedMedia = resolvedFocusedCatalogId
+    ? (mediaMap[resolvedFocusedCatalogId] ??
+      mediaMap[resolvedFocusedCatalogId.replace(/-/g, '_')] ??
+      null)
+    : null;
 
   const alternatives =
     focusedExercise && swapOpen

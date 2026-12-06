@@ -237,6 +237,7 @@ export function createInitialGutoState(dateIso: string = getLocalIsoDate()): Gut
         {
           id: 'ex-supino',
           kbId: 'supino-reto-barra',
+          catalogId: 'supino_reto',
           name: 'Supino reto com barra',
           muscleGroup: 'Peitoral',
           movementPattern: 'horizontal_push',
@@ -252,6 +253,7 @@ export function createInitialGutoState(dateIso: string = getLocalIsoDate()): Gut
         {
           id: 'ex-remada',
           kbId: 'remada-curvada-barra',
+          catalogId: 'remada_cavalinho',
           name: 'Remada curvada pronada',
           muscleGroup: 'Costas',
           movementPattern: 'horizontal_pull',
@@ -267,6 +269,7 @@ export function createInitialGutoState(dateIso: string = getLocalIsoDate()): Gut
         {
           id: 'ex-desenv',
           kbId: 'desenvolvimento-halteres',
+          catalogId: 'desenvolvimento_sentado',
           name: 'Desenvolvimento com halteres',
           muscleGroup: 'Ombros',
           movementPattern: 'vertical_push',
@@ -281,6 +284,7 @@ export function createInitialGutoState(dateIso: string = getLocalIsoDate()): Gut
         {
           id: 'ex-barra',
           kbId: 'puxada-frontal-neutra',
+          catalogId: 'puxada_frente',
           name: 'Puxada frontal neutra',
           muscleGroup: 'Costas',
           movementPattern: 'vertical_pull',
