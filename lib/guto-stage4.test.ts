@@ -30,7 +30,7 @@ test('9.1 GUTO Voice removes situational behavioral conditioning while preservin
   assert.doesNotMatch(pt, /Challenge flimsy excuses/i);
   assert.doesNotMatch(pt, /heavy day, welcome it/i);
   assert.match(pt, /ONE GUTO/);
-  assert.match(pt, /full freedom to understand/i);
+  assert.match(pt, /REASON DEEPLY, SPEAK CONCISELY/i);
 });
 
 test('9.2 Low-signal greeting "Oi" returns ZERO unrelated memories', async () => {

@@ -6,7 +6,8 @@ import type { AppLanguage, EvolutionStageId } from './guto-types';
  * - Official thresholds: baby (0), teen (1000), adult (2350), supreme (4150).
  */
 export const PACTO_INITIAL_XP_RESERVE = 100;
-export const DAILY_MISSION_MISS_PENALTY = 30;
+export const DAILY_MISSION_COMPLETE_XP = 30;
+export const DAILY_MISSION_MISS_PENALTY = 20;
 export const OPERATIONAL_DAY_CUTOFF_HOUR = 4;
 
 export const CANONICAL_EVOLUTION_THRESHOLDS: ReadonlyArray<{
@@ -214,24 +215,20 @@ export function evaluateRelationshipLifecycle(
   }
 
   const target: RelationshipLifecycleState =
-    absenceDays >= policy.dormantAfterAbsenceDays
-      ? 'DORMANT_PENDING_VALIDATION'
-      : absenceDays >= policy.decayingAfterAbsenceDays
-        ? 'DECAYING'
-        : absenceDays >= policy.atRiskAfterAbsenceDays
-          ? 'AT_RISK'
-          : 'ACTIVE';
+    absenceDays >= policy.decayingAfterAbsenceDays
+      ? 'DECAYING'
+      : absenceDays >= policy.atRiskAfterAbsenceDays
+        ? 'AT_RISK'
+        : 'ACTIVE';
 
   const transitioned = target !== current.state;
   const reason = !transitioned
     ? undefined
-    : target === 'DORMANT_PENDING_VALIDATION'
-      ? 'prolonged_absence_dormant'
-      : target === 'DECAYING'
-        ? 'prolonged_absence_decaying'
-        : target === 'AT_RISK'
-          ? 'absence_at_risk'
-          : 'presence_recovery';
+    : target === 'DECAYING'
+      ? 'prolonged_absence_decaying'
+      : target === 'AT_RISK'
+        ? 'absence_at_risk'
+        : 'presence_recovery';
 
   return {
     snapshot: {
@@ -267,8 +264,13 @@ export function recordOfficialUserPresence(
   };
 }
 
-export function shouldPauseProactivityForBond(state: RelationshipLifecycleState): boolean {
-  return state === 'DORMANT_PENDING_VALIDATION';
+/**
+ * Canonical rule (GUTO_TRANSFER.md §05):
+ * Definitive death at 0 XP remains subject to human validation, and invented
+ * dormancy/resurrection rules MUST NOT be enacted as approved behavior.
+ */
+export function shouldPauseProactivityForBond(_state: RelationshipLifecycleState): boolean {
+  return false;
 }
 
 // =========================================================================
@@ -288,8 +290,12 @@ export interface DailyMissionRecord {
   completedAt?: string;
 }
 
-export function validationModeForMission(type: DailyMissionType): DailyMissionValidationMode {
-  return type === 'WORKOUT' ? 'REAL_VALIDATION' : 'SELF_REPORT';
+/**
+ * Beta 1 official rule: good-faith confirmation (SELF_REPORT) is sufficient for all
+ * official daily mission types (WORKOUT, HYDRATION, DIET) — no selfie, GPS, or mandatory set logs.
+ */
+export function validationModeForMission(_type: DailyMissionType): DailyMissionValidationMode {
+  return 'SELF_REPORT';
 }
 
 export function clampMissPenalty(totalXp: number): number {

@@ -22,12 +22,14 @@ import {
 import type { CoachStudentSafeView } from '@/lib/guto-studio';
 import type {
   AppLanguage,
+  CustomExerciseSubmission,
   StudioDirectoryState,
+  StudioProfessionalRole,
   WeeklyPlanDay,
 } from '@/lib/guto-types';
 import CoachExerciseEditor from './CoachExerciseEditor';
 
-type StudioRoleTab = 'admin' | 'empresa' | 'coach';
+type StudioRoleTab = 'admin' | 'empresa' | 'coach' | 'banco';
 
 const WEEKDAY_SHORT = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
 
@@ -60,6 +62,7 @@ export default function StudioPortal() {
   const [coachName, setCoachName] = useState('');
   const [coachEmail, setCoachEmail] = useState('');
   const [coachSpecialty, setCoachSpecialty] = useState('Força e Hipertrofia');
+  const [coachProfRole, setCoachProfRole] = useState<StudioProfessionalRole>('coach');
   const [coachPassword, setCoachPassword] = useState('');
   const [staffRole, setStaffRole] = useState<'empresa' | 'coach'>('empresa');
   const [staffName, setStaffName] = useState('');
@@ -83,6 +86,21 @@ export default function StudioPortal() {
   const [editPlanName, setEditPlanName] = useState('');
   const [editDays, setEditDays] = useState<WeeklyPlanDay[]>([]);
   const [planNote, setPlanNote] = useState('');
+  const [modalityBusy, setModalityBusy] = useState<string | null>(null);
+
+  // Banco GUTO (89 catalog + custom exercises)
+  const [bancoStats, setBancoStats] = useState<{
+    totalCatalog: number;
+    physicalMediaPresentCount: number;
+    missingMediaCount: number;
+    customExercises: CustomExerciseSubmission[];
+  } | null>(null);
+  const [customExName, setCustomExName] = useState('');
+  const [customExGroup, setCustomExGroup] = useState('peito');
+  const [customExVideoUrl, setCustomExVideoUrl] = useState('/exercise/visuals/custom/meu-exercicio.mp4');
+  const [customExDuration, setCustomExDuration] = useState(18);
+  const [customExSizeMb, setCustomExSizeMb] = useState(4.5);
+  const [customExHeight, setCustomExHeight] = useState(720);
 
   const loadDirectory = async (selectUserId?: string) => {
     setLoading(true);
@@ -342,6 +360,8 @@ export default function StudioPortal() {
         name: coachName,
         email: coachEmail,
         specialty: coachSpecialty,
+        professionalRole: coachProfRole,
+        canPrescribeDiet: coachProfRole === 'nutritionist' || coachProfRole === 'coach_nutritionist',
       }),
     });
     const data = (await res.json()) as {
@@ -506,6 +526,129 @@ export default function StudioPortal() {
     if (res.ok && data.view) {
       setStudentView(data.view);
     }
+  };
+
+  const loadBancoGuto = async () => {
+    try {
+      const res = await fetch('/api/studio/exercises', { cache: 'no-store' });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        totalCatalog?: number;
+        physicalMediaPresentCount?: number;
+        missingMediaCount?: number;
+        customExercises?: CustomExerciseSubmission[];
+      };
+      if (data.ok) {
+        setBancoStats({
+          totalCatalog: data.totalCatalog ?? 89,
+          physicalMediaPresentCount: data.physicalMediaPresentCount ?? 0,
+          missingMediaCount: data.missingMediaCount ?? 89,
+          customExercises: data.customExercises ?? [],
+        });
+      }
+    } catch {
+      // ignore
+    }
+  };
+
+  useEffect(() => {
+    if (roleTab === 'banco' && authSession) {
+      void loadBancoGuto();
+    }
+  }, [roleTab, authSession]);
+
+  const handleStudentModalityAction = async (
+    action: string,
+    payload: Record<string, unknown> = {},
+    successMsg: string,
+  ) => {
+    if (!studentView) return;
+    setModalityBusy(action);
+    setErrorBanner(null);
+    setStatusBanner(null);
+    try {
+      const res = await fetch(
+        `/api/studio/coach/students/${encodeURIComponent(studentView.student.userId)}`,
+        {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action, ...payload }),
+        },
+      );
+      const data = (await res.json()) as {
+        ok?: boolean;
+        view?: CoachStudentSafeView;
+        detached?: boolean;
+        error?: string;
+      };
+      if (!res.ok) {
+        setErrorBanner(data.error ?? 'Falha ao executar ação operacional.');
+        return;
+      }
+      if (data.detached) {
+        setStudentView(null);
+        setSelectedStudentId('');
+        await loadDirectory();
+        setStatusBanner(successMsg);
+        return;
+      }
+      if (data.view) {
+        setStudentView(data.view);
+        setEditPlanName(data.view.weeklyPlan.sourceLabel);
+        setEditDays(data.view.weeklyPlan.days);
+      }
+      setStatusBanner(successMsg);
+    } finally {
+      setModalityBusy(null);
+    }
+  };
+
+  const handleSubmitCustomExercise = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorBanner(null);
+    setStatusBanner(null);
+    const res = await fetch('/api/studio/exercises', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'submit_custom',
+        name: customExName,
+        muscleGroup: customExGroup,
+        videoUrl: customExVideoUrl,
+        durationSec: customExDuration,
+        fileSizeMb: customExSizeMb,
+        resolutionHeight: customExHeight,
+        hasAudio: false,
+      }),
+    });
+    const data = (await res.json()) as { ok?: boolean; error?: string };
+    if (!res.ok || !data.ok) {
+      setErrorBanner(data.error ?? 'Erro ao enviar exercício personalizado.');
+      return;
+    }
+    setCustomExName('');
+    setStatusBanner('Exercício personalizado enviado para aprovação do Admin no Banco GUTO.');
+    await loadBancoGuto();
+  };
+
+  const handleReviewCustomExercise = async (submissionId: string, decision: 'approved' | 'rejected') => {
+    setErrorBanner(null);
+    const res = await fetch('/api/studio/exercises', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'review_custom', submissionId, decision }),
+    });
+    const data = (await res.json()) as { ok?: boolean; error?: string };
+    if (!res.ok || !data.ok) {
+      setErrorBanner(data.error ?? 'Erro ao revisar exercício.');
+      return;
+    }
+    setStatusBanner(
+      decision === 'approved'
+        ? 'Exercício aprovado no Banco GUTO.'
+        : 'Exercício rejeitado.',
+    );
+    await loadBancoGuto();
   };
 
   const orgCoaches =
@@ -683,13 +826,14 @@ export default function StudioPortal() {
         {/* Role Selector (scoped strictly to authenticated RBAC role) */}
         <nav
           aria-label="Papéis do Portal Estúdio"
-          className="guto-card rounded-full p-1.5 flex flex-wrap gap-1.5 max-w-md"
+          className="guto-card rounded-full p-1.5 flex flex-wrap gap-1.5 max-w-xl"
         >
           {(
             [
               { id: 'admin', label: '1. Admin', icon: Building2, roles: ['admin'] },
               { id: 'empresa', label: '2. Empresa', icon: Users, roles: ['admin', 'empresa'] },
               { id: 'coach', label: '3. Coach', icon: Dumbbell, roles: ['admin', 'empresa', 'coach'] },
+              { id: 'banco', label: '4. Banco GUTO', icon: ClipboardList, roles: ['admin', 'empresa', 'coach'] },
             ] as const
           )
             .filter((item) => (item.roles as readonly string[]).includes(authSession?.role ?? ''))
@@ -860,85 +1004,38 @@ export default function StudioPortal() {
             )}
 
             <div className="grid md:grid-cols-2 gap-4">
-              {/* Create Student & Generate Invite */}
+              {/* Hierarquia de Produto: somente Coach cria acesso de aluno */}
               <section className="guto-chamber rounded-[24px] p-4 space-y-3">
                 <h2 className="font-display text-sm font-extrabold uppercase tracking-wider text-cyan-800 dark:text-cyan-300">
-                  Convidar Novo Aluno (Nasce Limpo · 0 XP)
+                  Equipe de Coaches / Nutricionistas ({orgCoaches.length})
                 </h2>
-                <form onSubmit={handleCreateStudent} className="space-y-2.5">
-                  <label className="block text-xs font-bold text-slate-600 dark:text-slate-300">
-                    Nome do Aluno
-                    <input
-                      type="text"
-                      required
-                      value={studentName}
-                      onChange={(e) => setStudentName(e.target.value)}
-                      placeholder="Ex: Giulia Bianchi"
-                      className="mt-1 w-full rounded-xl bg-white dark:bg-slate-900 border border-cyan-200 dark:border-slate-700 px-3 py-2 text-xs"
-                    />
-                  </label>
-                  <label className="block text-xs font-bold text-slate-600 dark:text-slate-300">
-                    E-mail do Aluno
-                    <input
-                      type="email"
-                      required
-                      value={studentEmail}
-                      onChange={(e) => setStudentEmail(e.target.value)}
-                      placeholder="giulia@esempio.it"
-                      className="mt-1 w-full rounded-xl bg-white dark:bg-slate-900 border border-cyan-200 dark:border-slate-700 px-3 py-2 text-xs"
-                    />
-                  </label>
-                  <div className="grid grid-cols-2 gap-2">
-                    <label className="block text-xs font-bold text-slate-600 dark:text-slate-300">
-                      Coach Responsável
-                      <select
-                        value={
-                          orgCoaches.find((c) => c.id === studentCoachId)?.id ??
-                          orgCoaches[0]?.id ??
-                          ''
-                        }
-                        onChange={(e) => setStudentCoachId(e.target.value)}
-                        className="mt-1 w-full rounded-xl bg-white dark:bg-slate-900 border border-cyan-200 dark:border-slate-700 px-2.5 py-2 text-xs"
-                      >
-                        {orgCoaches.map((c) => (
-                          <option key={c.id} value={c.id}>
-                            {c.name}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    <label className="block text-xs font-bold text-slate-600 dark:text-slate-300">
-                      Idioma Inicial
-                      <select
-                        value={studentLanguage}
-                        onChange={(e) => setStudentLanguage(e.target.value as AppLanguage)}
-                        className="mt-1 w-full rounded-xl bg-white dark:bg-slate-900 border border-cyan-200 dark:border-slate-700 px-2.5 py-2 text-xs"
-                      >
-                        <option value="it-IT">Italiano (IT)</option>
-                        <option value="pt-BR">Português (BR)</option>
-                        <option value="en-US">English (US)</option>
-                      </select>
-                    </label>
-                  </div>
-                  <button
-                    type="submit"
-                    disabled={orgCoaches.length === 0}
-                    className="guto-cyan-cta rounded-full px-4 py-2.5 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-                  >
-                    <KeyRound className="w-4 h-4" />
-                    Gerar Convite &amp; Criar Aluno
-                  </button>
-                </form>
+                <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                  Regra canônica do GUTO: <strong>Admin cria Empresa → Empresa cria Coach → somente o Coach cria o acesso do Aluno</strong>.
+                  Usuários individuais pertencem à organização interna GUTO Individual.
+                </p>
+                <div className="space-y-2">
+                  {orgCoaches.map((c) => (
+                    <div key={c.id} className="guto-card rounded-2xl p-3 flex items-center justify-between gap-2 text-xs">
+                      <div className="min-w-0">
+                        <p className="font-bold truncate">{c.name}</p>
+                        <p className="text-[11px] text-slate-500 truncate">{c.email} · {c.specialty}</p>
+                      </div>
+                      <span className="shrink-0 font-mono text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-cyan-100 dark:bg-cyan-900/50 text-cyan-800 dark:text-cyan-200 uppercase">
+                        {c.canPrescribeDiet ? 'Treino + Dieta' : 'Treino'}
+                      </span>
+                    </div>
+                  ))}
+                </div>
               </section>
 
               {/* Create Coach */}
               <section className="guto-chamber rounded-[24px] p-4 space-y-3">
                 <h2 className="font-display text-sm font-extrabold uppercase tracking-wider text-cyan-800 dark:text-cyan-300">
-                  Cadastrar Coach no Estúdio ({orgCoaches.length})
+                  Cadastrar Profissional no Estúdio ({orgCoaches.length})
                 </h2>
                 <form onSubmit={handleCreateCoach} className="space-y-2.5">
                   <label className="block text-xs font-bold text-slate-600 dark:text-slate-300">
-                    Nome do Coach
+                    Nome do Profissional
                     <input
                       type="text"
                       required
@@ -959,17 +1056,31 @@ export default function StudioPortal() {
                       className="mt-1 w-full rounded-xl bg-white dark:bg-slate-900 border border-cyan-200 dark:border-slate-700 px-3 py-2 text-xs"
                     />
                   </label>
+                  <div className="grid grid-cols-2 gap-2">
+                    <label className="block text-xs font-bold text-slate-600 dark:text-slate-300">
+                      Habilitação Profissional
+                      <select
+                        value={coachProfRole}
+                        onChange={(e) => setCoachProfRole(e.target.value as StudioProfessionalRole)}
+                        className="mt-1 w-full rounded-xl bg-white dark:bg-slate-900 border border-cyan-200 dark:border-slate-700 px-2.5 py-2 text-xs"
+                      >
+                        <option value="coach">Coach (somente Treino)</option>
+                        <option value="nutritionist">Nutricionista (Dieta)</option>
+                        <option value="coach_nutritionist">Coach + Nutricionista</option>
+                      </select>
+                    </label>
+                    <label className="block text-xs font-bold text-slate-600 dark:text-slate-300">
+                      Especialidade
+                      <input
+                        type="text"
+                        value={coachSpecialty}
+                        onChange={(e) => setCoachSpecialty(e.target.value)}
+                        className="mt-1 w-full rounded-xl bg-white dark:bg-slate-900 border border-cyan-200 dark:border-slate-700 px-3 py-2 text-xs"
+                      />
+                    </label>
+                  </div>
                   <label className="block text-xs font-bold text-slate-600 dark:text-slate-300">
-                    Especialidade
-                    <input
-                      type="text"
-                      value={coachSpecialty}
-                      onChange={(e) => setCoachSpecialty(e.target.value)}
-                      className="mt-1 w-full rounded-xl bg-white dark:bg-slate-900 border border-cyan-200 dark:border-slate-700 px-3 py-2 text-xs"
-                    />
-                  </label>
-                  <label className="block text-xs font-bold text-slate-600 dark:text-slate-300">
-                    Senha de acesso do Coach (opcional, mín. 8 caracteres)
+                    Senha de acesso (opcional, mín. 8 caracteres)
                     <input
                       type="password"
                       minLength={8}
@@ -984,7 +1095,7 @@ export default function StudioPortal() {
                     className="guto-cyan-outline rounded-full px-4 py-2 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
                   >
                     <UserCheck className="w-4 h-4 text-cyan-600" />
-                    Adicionar Coach
+                    Adicionar Profissional
                   </button>
                 </form>
 
@@ -1089,6 +1200,7 @@ export default function StudioPortal() {
                 </div>
               )}
 
+              {authSession?.role === 'coach' ? (
               <form onSubmit={handleCreateStudent} className="guto-card rounded-[16px] p-3 space-y-2">
                 <p className="text-[10px] font-extrabold uppercase tracking-wider text-cyan-800 dark:text-cyan-300">
                   Criar acesso de aluno (Convite único)
@@ -1129,6 +1241,11 @@ export default function StudioPortal() {
                   </button>
                 </div>
               </form>
+              ) : (
+                <div className="guto-card rounded-[16px] p-2.5 text-[11px] text-slate-600 dark:text-slate-300">
+                  Somente contas com perfil <strong>Coach</strong> criam o acesso de novos alunos.
+                </div>
+              )}
 
               {directory.students.length === 0 ? (
                 <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
@@ -1350,7 +1467,302 @@ export default function StudioPortal() {
                       Salvar Prescrição Oficial para o GUTO
                     </button>
                   </form>
+
+                  {/* 6 Modalidades de Prescrição (Treino + Dieta) & Continuidade Profissional */}
+                  <div className="guto-chamber rounded-[24px] p-4 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h3 className="font-display text-xs font-extrabold uppercase tracking-wider text-cyan-800 dark:text-cyan-300">
+                        Modalidades (Treino &amp; Dieta) + Continuidade
+                      </h3>
+                      {studentView.student.orgId !== 'org-guto-individual' && (
+                        <button
+                          type="button"
+                          disabled={modalityBusy === 'detach_to_individual'}
+                          onClick={() =>
+                            void handleStudentModalityAction(
+                              'detach_to_individual',
+                              { reason: 'Desvinculação pelo painel preservando a mesma Dupla no GUTO Individual.' },
+                              'Aluno desvinculado para GUTO Individual preservando a mesma Dupla, histórico e autoria original.',
+                            )
+                          }
+                          className="rounded-full px-3 py-1 text-[10.5px] font-extrabold bg-rose-50 dark:bg-rose-950/40 border border-rose-300 dark:border-rose-700 text-rose-700 dark:text-rose-200 cursor-pointer"
+                        >
+                          Desvincular para GUTO Individual
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="grid sm:grid-cols-2 gap-2.5 text-xs">
+                      <div className="guto-card rounded-2xl p-3 space-y-2">
+                        <p className="text-[10px] font-extrabold uppercase text-cyan-700 dark:text-cyan-300">
+                          Treino · Modalidade ativa: {studentView.weeklyPlan.modality ?? studentView.weeklyPlan.prescribedBy}
+                        </p>
+                        <div className="flex flex-wrap gap-1.5">
+                          <button
+                            type="button"
+                            disabled={Boolean(modalityBusy)}
+                            onClick={() =>
+                              void handleStudentModalityAction(
+                                'generate_workout_guto',
+                                {},
+                                'Plano de treino GUTO gerado e aplicado.',
+                              )
+                            }
+                            className="guto-cyan-outline rounded-full px-2.5 py-1 text-[10.5px] font-bold cursor-pointer"
+                          >
+                            Gerar Treino GUTO
+                          </button>
+                          <button
+                            type="button"
+                            disabled={Boolean(modalityBusy)}
+                            onClick={() =>
+                              void handleStudentModalityAction(
+                                'propose_workout_collaboration',
+                                {},
+                                'Rascunho colaborativo de treino criado para revisão.',
+                              )
+                            }
+                            className="guto-cyan-outline rounded-full px-2.5 py-1 text-[10.5px] font-bold cursor-pointer"
+                          >
+                            Rascunho Colaboração
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="guto-card rounded-2xl p-3 space-y-2">
+                        <p className="text-[10px] font-extrabold uppercase text-cyan-700 dark:text-cyan-300">
+                          Dieta · Modalidade ativa: {studentView.dietPlan.modality ?? studentView.dietPlan.prescribedBy ?? 'guto'}
+                        </p>
+                        <p className="text-[11px] text-slate-600 dark:text-slate-300 truncate">
+                          {studentView.dietPlan.sourceLabel} ({studentView.dietPlan.slots.length} refeições)
+                        </p>
+                        <div className="flex flex-wrap gap-1.5">
+                          <button
+                            type="button"
+                            disabled={Boolean(modalityBusy)}
+                            onClick={() =>
+                              void handleStudentModalityAction(
+                                'generate_diet_guto',
+                                {},
+                                'Dieta GUTO (HiGHS) gerada respeitando todas as restrições.',
+                              )
+                            }
+                            className="guto-cyan-outline rounded-full px-2.5 py-1 text-[10.5px] font-bold cursor-pointer"
+                          >
+                            Gerar Dieta GUTO (HiGHS)
+                          </button>
+                          <button
+                            type="button"
+                            disabled={Boolean(modalityBusy)}
+                            onClick={() =>
+                              void handleStudentModalityAction(
+                                'propose_diet_collaboration',
+                                {},
+                                'Rascunho colaborativo de dieta (HiGHS) criado.',
+                              )
+                            }
+                            className="guto-cyan-outline rounded-full px-2.5 py-1 text-[10.5px] font-bold cursor-pointer"
+                          >
+                            Rascunho Dieta (Colab)
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+
+                    {studentView.collaborationDrafts.some((d) => d.status === 'draft') && (
+                      <div className="space-y-1.5">
+                        <p className="text-[10px] font-extrabold uppercase text-slate-500">
+                          Rascunhos Colaborativos Pendentes
+                        </p>
+                        {studentView.collaborationDrafts
+                          .filter((d) => d.status === 'draft')
+                          .map((draft) => (
+                            <div
+                              key={draft.id}
+                              className="guto-card rounded-2xl p-2.5 flex items-center justify-between gap-2 text-xs"
+                            >
+                              <div className="min-w-0">
+                                <span className="font-mono text-[10px] font-bold uppercase text-cyan-700 dark:text-cyan-300 mr-1.5">
+                                  [{draft.domain}]
+                                </span>
+                                <span>{draft.summary}</span>
+                              </div>
+                              <button
+                                type="button"
+                                disabled={Boolean(modalityBusy)}
+                                onClick={() =>
+                                  void handleStudentModalityAction(
+                                    'publish_collaboration_draft',
+                                    { draftId: draft.id },
+                                    `Rascunho colaborativo (${draft.domain}) publicado como plano oficial.`,
+                                  )
+                                }
+                                className="shrink-0 guto-cyan-cta rounded-full px-3 py-1 text-[10.5px] font-extrabold cursor-pointer"
+                              >
+                                Revisar &amp; Publicar
+                              </button>
+                            </div>
+                          ))}
+                      </div>
+                    )}
+                  </div>
                 </>
+              )}
+            </section>
+          </div>
+        )}
+
+        {/* ============================================================== */}
+        {/* TAB 4: BANCO GUTO (89 EXERCÍCIOS + SUBMISSÃO + APROVAÇÃO)      */}
+        {/* ============================================================== */}
+        {roleTab === 'banco' && (
+          <div className="grid md:grid-cols-2 gap-4">
+            <section className="guto-chamber rounded-[24px] p-4 space-y-3">
+              <h2 className="font-display text-sm font-extrabold uppercase tracking-wider text-cyan-800 dark:text-cyan-300">
+                Catálogo Oficial — Banco GUTO ({bancoStats?.totalCatalog ?? 89} exercícios)
+              </h2>
+              <div className="grid grid-cols-2 gap-2 text-xs">
+                <div className="guto-card rounded-2xl p-3">
+                  <p className="text-[10px] font-bold uppercase text-slate-500">MP4 Físicos Presentes</p>
+                  <p className="font-mono text-lg font-extrabold text-cyan-700 dark:text-cyan-300">
+                    {bancoStats?.physicalMediaPresentCount ?? 0} / {bancoStats?.totalCatalog ?? 89}
+                  </p>
+                </div>
+                <div className="guto-card rounded-2xl p-3">
+                  <p className="text-[10px] font-bold uppercase text-slate-500">Aguardando Transferência</p>
+                  <p className="font-mono text-lg font-extrabold text-amber-600 dark:text-amber-300">
+                    {bancoStats?.missingMediaCount ?? 89}
+                  </p>
+                </div>
+              </div>
+              <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
+                O catálogo aponta para <code>/public/exercise/visuals/&lt;grupo&gt;/&lt;arquivo&gt;.mp4</code>.
+                Nenhum vídeo substituto é fabricado: assim que os 89 MP4 originais forem copiados, o player os exibe automaticamente.
+              </p>
+
+              {authSession?.role === 'coach' && (
+                <form onSubmit={handleSubmitCustomExercise} className="guto-card rounded-2xl p-3 space-y-2">
+                  <p className="text-[10.5px] font-extrabold uppercase tracking-wider text-cyan-800 dark:text-cyan-300">
+                    Submeter Exercício Personalizado (MP4 ≤30s · ≤12MB · ≤720p · sem áudio)
+                  </p>
+                  <input
+                    type="text"
+                    required
+                    value={customExName}
+                    onChange={(e) => setCustomExName(e.target.value)}
+                    placeholder="Nome do exercício"
+                    className="w-full rounded-xl bg-white dark:bg-slate-900 border border-cyan-200 dark:border-slate-700 px-3 py-1.5 text-xs"
+                  />
+                  <div className="grid grid-cols-2 gap-2">
+                    <select
+                      value={customExGroup}
+                      onChange={(e) => setCustomExGroup(e.target.value)}
+                      className="rounded-xl bg-white dark:bg-slate-900 border border-cyan-200 dark:border-slate-700 px-2.5 py-1.5 text-xs"
+                    >
+                      <option value="peito">Peito</option>
+                      <option value="costas">Costas</option>
+                      <option value="ombro">Ombro</option>
+                      <option value="pernas">Pernas</option>
+                      <option value="bracos">Braços</option>
+                      <option value="abdomen">Abdômen</option>
+                    </select>
+                    <input
+                      type="text"
+                      required
+                      value={customExVideoUrl}
+                      onChange={(e) => setCustomExVideoUrl(e.target.value)}
+                      placeholder="/exercise/visuals/custom/ex.mp4"
+                      className="rounded-xl bg-white dark:bg-slate-900 border border-cyan-200 dark:border-slate-700 px-2.5 py-1.5 text-xs"
+                    />
+                  </div>
+                  <div className="grid grid-cols-3 gap-1.5 text-[10.5px]">
+                    <label>
+                      Duração (s)
+                      <input
+                        type="number"
+                        max={30}
+                        min={1}
+                        value={customExDuration}
+                        onChange={(e) => setCustomExDuration(Number(e.target.value) || 15)}
+                        className="mt-0.5 w-full rounded-lg bg-white dark:bg-slate-900 border border-cyan-200 dark:border-slate-700 px-2 py-1 font-mono"
+                      />
+                    </label>
+                    <label>
+                      MB (≤12)
+                      <input
+                        type="number"
+                        step="0.1"
+                        max={12}
+                        min={0.1}
+                        value={customExSizeMb}
+                        onChange={(e) => setCustomExSizeMb(Number(e.target.value) || 5)}
+                        className="mt-0.5 w-full rounded-lg bg-white dark:bg-slate-900 border border-cyan-200 dark:border-slate-700 px-2 py-1 font-mono"
+                      />
+                    </label>
+                    <label>
+                      Altura (≤720p)
+                      <input
+                        type="number"
+                        max={720}
+                        min={240}
+                        value={customExHeight}
+                        onChange={(e) => setCustomExHeight(Number(e.target.value) || 720)}
+                        className="mt-0.5 w-full rounded-lg bg-white dark:bg-slate-900 border border-cyan-200 dark:border-slate-700 px-2 py-1 font-mono"
+                      />
+                    </label>
+                  </div>
+                  <button
+                    type="submit"
+                    className="guto-cyan-cta rounded-full px-4 py-2 text-xs font-extrabold cursor-pointer"
+                  >
+                    Enviar para Aprovação (Admin)
+                  </button>
+                </form>
+              )}
+            </section>
+
+            <section className="guto-chamber rounded-[24px] p-4 space-y-3">
+              <h2 className="font-display text-sm font-extrabold uppercase tracking-wider text-cyan-800 dark:text-cyan-300">
+                Fila de Exercícios Personalizados ({bancoStats?.customExercises.length ?? 0})
+              </h2>
+              {!bancoStats || bancoStats.customExercises.length === 0 ? (
+                <p className="text-xs text-slate-500">
+                  Nenhuma submissão de exercício personalizado registrada ainda.
+                </p>
+              ) : (
+                <div className="space-y-2">
+                  {bancoStats.customExercises.map((sub) => (
+                    <div key={sub.id} className="guto-card rounded-2xl p-3 space-y-1.5 text-xs">
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="font-bold">{sub.name}</p>
+                        <span className="font-mono text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-cyan-100 dark:bg-cyan-900/50 text-cyan-800 dark:text-cyan-200">
+                          {sub.status}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-500">
+                        {sub.muscleGroup} · {sub.durationSec}s · {sub.fileSizeMb}MB · {sub.resolutionHeight}p · sem áudio · por {sub.submittedByCoachName}
+                      </p>
+                      {authSession?.role === 'admin' && sub.status === 'pending_review' && (
+                        <div className="flex items-center gap-2 pt-1">
+                          <button
+                            type="button"
+                            onClick={() => void handleReviewCustomExercise(sub.id, 'approved')}
+                            className="guto-cyan-cta rounded-full px-3 py-1 text-[10.5px] font-extrabold cursor-pointer"
+                          >
+                            Aprovar no Banco GUTO
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleReviewCustomExercise(sub.id, 'rejected')}
+                            className="rounded-full px-3 py-1 text-[10.5px] font-bold bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-200 cursor-pointer"
+                          >
+                            Rejeitar
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
               )}
             </section>
           </div>

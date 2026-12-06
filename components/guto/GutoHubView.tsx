@@ -188,6 +188,7 @@ export default function GutoHubView({
             <GutoAvatar
               stage={evolution.id}
               mood={effectiveMood}
+              xpTotal={state.xpTotal}
               xpProtected={state.xpProtection.active}
               size="xs"
               onInteract={onAvatarInteract}

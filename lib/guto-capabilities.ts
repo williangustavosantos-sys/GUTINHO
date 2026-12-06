@@ -3,12 +3,13 @@ import {
   adaptWorkoutForMinutes,
   appendCoachAdaptationAlert,
   appendDecisionAudit,
-  awardIdempotentXp,
   calculateEvolutionStage,
   calculateFreeWindows,
   calculateNutritionSummary,
   calculateStreakDays,
   calculateWorkoutSummary,
+  cancelOrRescheduleCommitmentWithCascade,
+  completeOfficialDailyMission,
   detectScheduleConflicts,
   finalizeWorkoutSession,
   formatMinutesToTime,
@@ -16,7 +17,9 @@ import {
   getActiveMemories,
   getMemoriesNeedingFollowUp,
   parseTimeToMinutes,
+  resolveOfficialDailyMission,
   swapWorkoutExercise,
+  updateCalibrationProfileAndReevaluate,
 } from './guto-engine';
 import {
   findCompatibleExerciseAlternatives,
@@ -30,9 +33,12 @@ import {
   validateNutritionalPortionBounds,
 } from './guto-nutrition-kb';
 import {
+  collectAllConfirmedFoodExclusions,
   getActiveOperationalFacts,
   getFactImpactDomains,
+  hasMaterialPendingFoodSafetyBlock,
   OPERATIONAL_FACT_TYPES,
+  resolveFoodRestrictionClarification,
   upsertOperationalFact,
 } from './guto-memory';
 import {
@@ -1832,9 +1838,6 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
           ...working,
           waterByDate: { ...working.waterByDate, [working.activeDate]: nextWater },
         };
-        const xpRes = awardIdempotentXp(working, `water:${working.activeDate}`, 5, working.activeDate);
-        working = xpRes.nextState;
-        totalXp += xpRes.appliedDelta;
         parts.push(`+${Math.round(waterMl)} ml de água (${nextWater} ml hoje)`);
       }
 
@@ -1869,14 +1872,6 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
           isTemporarySubstitution: Boolean(args.isTemporarySubstitution),
         };
         working = { ...working, meals: [...working.meals, entry] };
-        const xpRes = awardIdempotentXp(
-          working,
-          `meal:${working.activeDate}:${category}`,
-          10,
-          working.activeDate,
-        );
-        working = xpRes.nextState;
-        totalXp += xpRes.appliedDelta;
         parts.push(`refeição "${entry.name}" (${entry.calories} kcal)`);
       }
 
@@ -1898,7 +1893,7 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
         summary,
         ok: true,
         timestamp: new Date().toISOString(),
-        xpAwarded: totalXp,
+        xpAwarded: 0,
       });
 
       return {
@@ -1907,7 +1902,7 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
           ok: true,
           humanLabel: 'Consumo registrado',
           summary,
-          xpAwarded: totalXp,
+          xpAwarded: 0,
           data: { nutritionSummary: calculateNutritionSummary(working) },
         },
       };
@@ -2148,15 +2143,21 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
       const remainingCarbs = Math.max(0, state.settings.carbsGrams - projectedCarbs);
       const remainingFat = Math.max(0, state.settings.fatGrams - projectedFat);
 
-      const restrictionsAndExclusions = [
-        ...getActiveOperationalFacts(state.operationalFacts, state.activeDate)
-          .filter((f) => f.factType === 'FOOD_CONSTRAINT' || f.factType === 'FOOD_EXCLUSION')
-          .map((f) => f.summary),
-        ...getActiveMemories(state, { category: 'restricao' }).map((m) => m.content),
-        ...(state.activation.calibration.eatsEverything
-          ? []
-          : [state.activation.calibration.dietaryRestrictions || '']),
-      ].filter(Boolean);
+      const safetyBlock = hasMaterialPendingFoodSafetyBlock(state);
+      if (safetyBlock.blocked) {
+        return {
+          nextState: state,
+          result: {
+            ok: false,
+            humanLabel: 'Esclarecimento alimentar pendente',
+            summary: safetyBlock.reason ?? 'Há restrições alimentares pendentes de esclarecimento antes de montar cardápio.',
+            error: `Bloqueio de segurança alimentar: esclareça primeiro com o usuário (${safetyBlock.pendingItems.map((i) => i.rawText).join(', ')}).`,
+            data: { pendingFoodClarifications: safetyBlock.pendingItems },
+          },
+        };
+      }
+
+      const restrictionsAndExclusions = collectAllConfirmedFoodExclusions(state);
 
       const highs = await rebalanceRemainingDayWithHighs({
         remainingCalories: Math.max(300, remainingCalories),
@@ -2631,22 +2632,31 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
       },
     }),
     executeAsync: async (state, args) => {
+      const safetyBlock = hasMaterialPendingFoodSafetyBlock(state);
+      if (safetyBlock.blocked) {
+        return {
+          nextState: state,
+          result: {
+            ok: false,
+            humanLabel: 'Esclarecimento alimentar pendente',
+            summary:
+              safetyBlock.reason ??
+              'Há restrições alimentares pendentes de esclarecimento antes de gerar ou otimizar dieta.',
+            error: `Não é seguro gerar dieta enquanto houver item pendente ou contradição alimentar: ${safetyBlock.pendingItems
+              .map((i) => `${i.rawText}${i.contradictionNote ? ` (${i.contradictionNote})` : ''}`)
+              .join('; ')}. Pergunte diretamente ao usuário antes.`,
+            data: { pendingFoodClarifications: safetyBlock.pendingItems },
+          },
+        };
+      }
+
       const mode = asString(args.mode) === 'full_day_plan' ? 'full_day_plan' : 'rebalance_remaining_day';
       const extraExclusions = Array.isArray(args.extraExclusions)
         ? args.extraExclusions.filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
         : [];
 
       const restrictionsAndExclusions = Array.from(
-        new Set([
-          ...getActiveOperationalFacts(state.operationalFacts, state.activeDate)
-            .filter((f) => f.factType === 'FOOD_CONSTRAINT' || f.factType === 'FOOD_EXCLUSION')
-            .map((f) => f.summary),
-          ...getActiveMemories(state, { category: 'restricao' }).map((m) => m.content),
-          ...(state.activation.calibration.eatsEverything
-            ? []
-            : [state.activation.calibration.dietaryRestrictions || '']),
-          ...extraExclusions,
-        ].filter(Boolean)),
+        new Set([...collectAllConfirmedFoodExclusions(state), ...extraExclusions].filter(Boolean)),
       );
 
       if (mode === 'full_day_plan') {
@@ -3009,6 +3019,345 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
               ? `Mapa Cognitivo pesquisado para "${query}".`
               : `Nível "${level ?? 'all'}" do Mapa Cognitivo consultado.`,
           data: data as Record<string, unknown>,
+        },
+      };
+    },
+  },
+
+  {
+    name: 'complete_official_mission',
+    domain: 'core',
+    permission: 'safe_autonomous',
+    humanLabel: 'Missão Oficial concluída',
+    declaration: {
+      name: 'complete_official_mission',
+      description:
+        'Registra a conclusão em boa-fé da Missão Oficial única do dia (WORKOUT, HYDRATION ou DIET, +30 XP no máximo uma vez por dia) ou registra treino oportunista em dia de descanso/hidratação preservando a hidratação (+0 XP extra se a missão do dia já foi concluída).',
+      parameters: {
+        type: Type.OBJECT,
+        properties: {
+          missionType: {
+            type: Type.STRING,
+            description: 'WORKOUT, HYDRATION ou DIET. Opcional: assume a missão oficial de hoje.',
+          },
+          outcome: {
+            type: Type.STRING,
+            description: 'completed, partial, interrupted_adapted ou not_done.',
+          },
+          opportunistic: {
+            type: Type.BOOLEAN,
+            description: 'true quando o usuário faz um treino extra/oportunista em dia cuja missão oficial era HYDRATION ou DIET.',
+          },
+          note: {
+            type: Type.STRING,
+            description: 'Observação curta do desfecho real.',
+          },
+        },
+      },
+    },
+    execute: (state, args) => {
+      const rawType = asString(args.missionType)?.toUpperCase();
+      const missionType =
+        rawType === 'WORKOUT' || rawType === 'HYDRATION' || rawType === 'DIET'
+          ? rawType
+          : resolveOfficialDailyMission(state).type;
+      const rawOutcome = asString(args.outcome);
+      const outcome =
+        rawOutcome === 'partial' ||
+        rawOutcome === 'interrupted_adapted' ||
+        rawOutcome === 'not_done'
+          ? rawOutcome
+          : 'completed';
+      const opportunistic = Boolean(args.opportunistic);
+      const note = asString(args.note) ?? undefined;
+
+      const res = completeOfficialDailyMission(state, {
+        type: missionType,
+        outcome,
+        opportunistic,
+        note,
+      });
+
+      const summary = opportunistic && res.xpDelta === 0
+        ? `Treino oportunista registrado preservando a missão oficial de hoje (+0 XP extra).`
+        : res.xpDelta > 0
+          ? `Missão oficial (${res.mission.type}) registrada como ${outcome} (+${res.xpDelta} XP).`
+          : `Missão oficial (${res.mission.type}) atualizada (${outcome}; +0 XP).`;
+
+      const nextState = appendDecisionAudit(res.nextState, {
+        toolName: 'complete_official_mission',
+        humanLabel: 'Missão oficial',
+        summary,
+        ok: true,
+        timestamp: new Date().toISOString(),
+        xpAwarded: res.xpDelta,
+      });
+
+      return {
+        nextState,
+        result: {
+          ok: true,
+          humanLabel: 'Missão oficial',
+          summary,
+          xpAwarded: res.xpDelta,
+          data: {
+            mission: res.mission,
+            xpDelta: res.xpDelta,
+            xpTotal: nextState.xpTotal,
+          },
+        },
+      };
+    },
+  },
+  {
+    name: 'cancel_or_reschedule_commitment',
+    domain: 'core',
+    permission: 'safe_autonomous',
+    humanLabel: 'Agenda atualizada em cascata',
+    declaration: {
+      name: 'cancel_or_reschedule_commitment',
+      description:
+        'Cancela ou remarca um compromisso real da agenda (ex: viagem cancelada, reunião movida), invalidando automaticamente todas as ações proativas dependentes e avisos futuros para o GUTO não agir sobre planos antigos.',
+      parameters: {
+        type: Type.OBJECT,
+        properties: {
+          commitmentIdOrTitle: {
+            type: Type.STRING,
+            description: 'ID ou trecho do título do compromisso existente.',
+          },
+          action: {
+            type: Type.STRING,
+            description: '"cancel" para cancelar ou "reschedule" para remarcar.',
+          },
+          newDate: {
+            type: Type.STRING,
+            description: 'Nova data YYYY-MM-DD (obrigatório quando action="reschedule").',
+          },
+          newStartTime: {
+            type: Type.STRING,
+            description: 'Novo horário inicial HH:mm (opcional).',
+          },
+          newEndTime: {
+            type: Type.STRING,
+            description: 'Novo horário final HH:mm (opcional).',
+          },
+          reason: {
+            type: Type.STRING,
+            description: 'Motivo curto da mudança.',
+          },
+        },
+        required: ['commitmentIdOrTitle', 'action'],
+      },
+    },
+    execute: (state, args) => {
+      const commitmentIdOrTitle = asString(args.commitmentIdOrTitle);
+      const action = asString(args.action) === 'reschedule' ? 'reschedule' : 'cancel';
+      if (!commitmentIdOrTitle) {
+        return {
+          nextState: state,
+          result: { ok: false, summary: 'Compromisso não informado', error: 'Informe commitmentIdOrTitle.' },
+        };
+      }
+      const res = cancelOrRescheduleCommitmentWithCascade(state, {
+        commitmentIdOrTitle,
+        action,
+        newDate: asString(args.newDate) ?? undefined,
+        newStartTime: asString(args.newStartTime) ?? undefined,
+        newEndTime: asString(args.newEndTime) ?? undefined,
+        reason: asString(args.reason) ?? undefined,
+      });
+      if (!res.ok) {
+        return {
+          nextState: state,
+          result: { ok: false, summary: 'Compromisso não encontrado', error: res.error },
+        };
+      }
+      const summary =
+        action === 'cancel'
+          ? `Compromisso "${res.commitment?.title}" cancelado (${res.invalidatedProactiveCount} ações proativas dependentes invalidadas).`
+          : `Compromisso "${res.commitment?.title}" remarcado para ${res.commitment?.date} ${res.commitment?.startTime} (${res.invalidatedProactiveCount} ações proativas antigas invalidadas).`;
+      const nextState = appendDecisionAudit(res.nextState, {
+        toolName: 'cancel_or_reschedule_commitment',
+        humanLabel: action === 'cancel' ? 'Compromisso cancelado' : 'Compromisso remarcado',
+        summary,
+        ok: true,
+        timestamp: new Date().toISOString(),
+      });
+      return {
+        nextState,
+        result: {
+          ok: true,
+          humanLabel: action === 'cancel' ? 'Compromisso cancelado' : 'Compromisso remarcado',
+          summary,
+          data: {
+            commitment: res.commitment,
+            invalidatedProactiveCount: res.invalidatedProactiveCount,
+          },
+        },
+      };
+    },
+  },
+  {
+    name: 'resolve_food_restriction',
+    domain: 'nutrition',
+    permission: 'safe_autonomous',
+    humanLabel: 'Restrição alimentar esclarecida',
+    declaration: {
+      name: 'resolve_food_restriction',
+      description:
+        'Confirma, corrige ou remove uma restrição alimentar pendente de esclarecimento (ex: usuário confirmou que "plango" era "frango", ou resolveu contradição entre ser vegano e comer frango).',
+      parameters: {
+        type: Type.OBJECT,
+        properties: {
+          rawOrId: {
+            type: Type.STRING,
+            description: 'ID ou texto original do item pendente (ex: "plango").',
+          },
+          resolution: {
+            type: Type.STRING,
+            description: '"confirm" para confirmar/corrigir a exclusão ou "remove" se foi erro de digitação e o usuário come normalmente.',
+          },
+          canonicalName: {
+            type: Type.STRING,
+            description: 'Nome corrigido/confirmado do alimento ou restrição (ex: "frango").',
+          },
+          classification: {
+            type: Type.STRING,
+            description: 'allergy, intolerance, ethical ou preference.',
+          },
+        },
+        required: ['rawOrId', 'resolution'],
+      },
+    },
+    execute: (state, args) => {
+      const rawOrId = asString(args.rawOrId);
+      const resolution = asString(args.resolution) === 'remove' ? 'remove' : 'confirm';
+      if (!rawOrId) {
+        return {
+          nextState: state,
+          result: { ok: false, summary: 'Item pendente não informado', error: 'Informe rawOrId.' },
+        };
+      }
+      const clsRaw = asString(args.classification);
+      const classification =
+        clsRaw === 'allergy' || clsRaw === 'intolerance' || clsRaw === 'ethical' || clsRaw === 'preference'
+          ? clsRaw
+          : undefined;
+      const canonicalName = asString(args.canonicalName) ?? undefined;
+
+      const resolved = resolveFoodRestrictionClarification(state.foodRestrictions ?? [], {
+        idOrRawText: rawOrId,
+        resolution,
+        canonicalName,
+        classification,
+      });
+
+      const confirmedList = resolved.nextList
+        .filter((i) => i.status === 'confirmed')
+        .map((i) => i.canonicalName)
+        .join(', ');
+
+      let nextState: GutoState = {
+        ...state,
+        foodRestrictions: resolved.nextList,
+        activation: {
+          ...state.activation,
+          calibration: {
+            ...state.activation.calibration,
+            eatsEverything: confirmedList.length === 0,
+            dietaryRestrictions: confirmedList || undefined,
+          },
+        },
+      };
+
+      if (resolution === 'confirm' && resolved.resolvedItem) {
+        nextState = {
+          ...nextState,
+          operationalFacts: upsertOperationalFact(nextState.operationalFacts, {
+            factType:
+              resolved.resolvedItem.classification === 'allergy' ||
+              resolved.resolvedItem.classification === 'intolerance'
+                ? 'FOOD_CONSTRAINT'
+                : 'FOOD_EXCLUSION',
+            summary: `Restrição alimentar (${resolved.resolvedItem.classification}): ${resolved.resolvedItem.canonicalName}`,
+            severity:
+              resolved.resolvedItem.classification === 'allergy' ? 'high' : 'medium',
+            source: 'user_chat',
+            todayDate: state.activeDate,
+          }),
+        };
+      }
+
+      const summary =
+        resolution === 'remove'
+          ? `Item "${rawOrId}" removido da lista de restrições alimentares.`
+          : `Restrição "${rawOrId}" esclarecida como "${resolved.resolvedItem?.canonicalName ?? canonicalName ?? rawOrId}".`;
+
+      nextState = appendDecisionAudit(nextState, {
+        toolName: 'resolve_food_restriction',
+        humanLabel: 'Restrição alimentar atualizada',
+        summary,
+        ok: true,
+        timestamp: new Date().toISOString(),
+      });
+
+      return {
+        nextState,
+        result: {
+          ok: true,
+          humanLabel: 'Restrição alimentar atualizada',
+          summary,
+          data: {
+            resolvedItem: resolved.resolvedItem,
+            pendingCount: resolved.nextList.filter((i) => i.status === 'pending_clarification').length,
+            confirmedExclusions: collectAllConfirmedFoodExclusions(nextState),
+          },
+        },
+      };
+    },
+  },
+  {
+    name: 'update_calibration_profile',
+    domain: 'meta',
+    permission: 'safe_autonomous',
+    humanLabel: 'Calibragem atualizada',
+    declaration: {
+      name: 'update_calibration_profile',
+      description:
+        'Atualiza dados reais da calibragem (idade, peso, altura, limitações físicas/patologias declaradas ou campo NÃO COMO) com reavaliação real de metas e sinalização de planos profissionais quando impactados.',
+      parameters: {
+        type: Type.OBJECT,
+        properties: {
+          age: { type: Type.NUMBER },
+          weightKg: { type: Type.NUMBER },
+          heightCm: { type: Type.NUMBER },
+          limitations: { type: Type.STRING, description: 'Limitações físicas ou patologias declaradas pelo usuário.' },
+          naoComoText: { type: Type.STRING, description: 'Lista atualizada de alimentos/restrições no campo NÃO COMO.' },
+          eatsEverything: { type: Type.BOOLEAN },
+        },
+      },
+    },
+    execute: (state, args) => {
+      const updated = updateCalibrationProfileAndReevaluate(state, {
+        age: asNumber(args.age) ?? undefined,
+        weightKg: asNumber(args.weightKg) ?? undefined,
+        heightCm: asNumber(args.heightCm) ?? undefined,
+        limitations: asString(args.limitations) ?? undefined,
+        naoComoText: asString(args.naoComoText) ?? undefined,
+        eatsEverything: typeof args.eatsEverything === 'boolean' ? args.eatsEverything : undefined,
+        source: 'user_chat',
+      });
+      return {
+        nextState: updated.nextState,
+        result: {
+          ok: true,
+          humanLabel: 'Calibragem atualizada',
+          summary: updated.changesSummary.join('; ') || 'Perfil de calibragem atualizado.',
+          data: {
+            changes: updated.changesSummary,
+            flaggedProfessionalPlans: updated.flaggedProfessionalPlans,
+            pendingFoodClarifications: updated.pendingFoodClarifications,
+          },
         },
       };
     },

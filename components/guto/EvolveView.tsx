@@ -201,6 +201,7 @@ export default function EvolveView({
           <GutoAvatar
             stage={displayStage.id}
             mood={avatarMood}
+            xpTotal={state.xpTotal}
             xpProtected={xpProtected}
             size="md"
             onInteract={onAvatarInteract}

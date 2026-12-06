@@ -1,14 +1,39 @@
 'use client';
 
-import { useEffect, useId, useRef, useState } from 'react';
-import { motion } from 'motion/react';
+import { useEffect, useRef, useState } from 'react';
 import type { EvolutionStageId } from '@/lib/guto-types';
 
 export type AvatarMood = 'idle' | 'happy' | 'thinking' | 'speaking' | 'celebrating' | 'alert';
 
+interface MascotManifest {
+  version?: string;
+  stages?: Partial<Record<EvolutionStageId, string>>;
+}
+
+let cachedMascotManifest: MascotManifest | null | undefined = undefined;
+let mascotManifestPromise: Promise<MascotManifest | null> | null = null;
+
+function loadMascotManifestOnce(): Promise<MascotManifest | null> {
+  if (cachedMascotManifest !== undefined) {
+    return Promise.resolve(cachedMascotManifest);
+  }
+  if (!mascotManifestPromise) {
+    mascotManifestPromise = fetch('/assets/avatar/mascot-manifest.json', { cache: 'no-store' })
+      .then((res) => (res.ok ? (res.json() as Promise<MascotManifest>) : null))
+      .catch(() => null)
+      .then((data) => {
+        cachedMascotManifest = data;
+        return data;
+      });
+  }
+  return mascotManifestPromise;
+}
+
 interface GutoAvatarProps {
   stage: EvolutionStageId;
   mood?: AvatarMood;
+  xpTotal?: number;
+  weakened?: boolean;
   xpProtected?: boolean;
   size?: 'xs' | 'sm' | 'md' | 'lg';
   interactive?: boolean;
@@ -23,32 +48,654 @@ const SIZE_MAP: Record<NonNullable<GutoAvatarProps['size']>, string> = {
   lg: 'w-56 h-64 sm:w-64 sm:h-72',
 };
 
+const STAGE_ORDER: Record<EvolutionStageId, number> = {
+  baby: 1,
+  teen: 2,
+  adult: 3,
+  supreme: 4,
+};
+
+function drawRoundedRect(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number,
+) {
+  const radius = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + radius, y);
+  ctx.lineTo(x + w - radius, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + radius);
+  ctx.lineTo(x + w, y + h - radius);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - radius, y + h);
+  ctx.lineTo(x + radius, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - radius);
+  ctx.lineTo(x, y + radius);
+  ctx.quadraticCurveTo(x, y, x + radius, y);
+  ctx.closePath();
+}
+
 export default function GutoAvatar({
   stage,
   mood = 'idle',
+  xpTotal,
+  weakened = false,
   xpProtected = false,
   size = 'md',
   interactive = true,
   onInteract,
   className = '',
 }: GutoAvatarProps) {
-  const uid = useId().replace(/:/g, '');
   const containerRef = useRef<HTMLButtonElement | null>(null);
-  const [isBlinking, setIsBlinking] = useState(false);
-  const [tapPulse, setTapPulse] = useState(0);
-  const [isReacting, setIsReacting] = useState(false);
-  const [gaze, setGaze] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const gazeRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  const reactUntilRef = useRef<number>(0);
+  const tapWaveStartRef = useRef<number>(0);
+  const stageArtworkRef = useRef<HTMLImageElement | null>(null);
+  const [manifestReady, setManifestReady] = useState(false);
+
+  const isWeakened = Boolean(
+    weakened || (typeof xpTotal === 'number' && xpTotal < 80 && !xpProtected),
+  );
+
+  // Non-blocking manifest check so dropping mascot-animator.zip + 4 stage artworks into /public/assets/avatar/ activates seamlessly
+  useEffect(() => {
+    let active = true;
+    loadMascotManifestOnce().then((manifest) => {
+      if (!active || !manifest?.stages?.[stage]) {
+        stageArtworkRef.current = null;
+        return;
+      }
+      const img = new Image();
+      img.onload = () => {
+        if (active) {
+          stageArtworkRef.current = img;
+          setManifestReady(true);
+        }
+      };
+      img.onerror = () => {
+        if (active) stageArtworkRef.current = null;
+      };
+      img.src = manifest.stages[stage]!;
+    });
+    return () => {
+      active = false;
+    };
+  }, [stage]);
+
+  // Store dynamic props in a ref so the Canvas 2D rAF loop never tears down on prop changes
+  const stateRef = useRef({
+    stage,
+    mood,
+    isWeakened,
+    xpProtected,
+  });
+  stateRef.current = { stage, mood, isWeakened, xpProtected };
 
   useEffect(() => {
-    let blinkTimeout: ReturnType<typeof setTimeout> | null = null;
-    const interval = setInterval(() => {
-      setIsBlinking(true);
-      blinkTimeout = setTimeout(() => setIsBlinking(false), 140);
-    }, 4200);
-    return () => {
-      clearInterval(interval);
-      if (blinkTimeout) clearTimeout(blinkTimeout);
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    let rafId = 0;
+    const startMs = performance.now();
+
+    const renderFrame = (nowMs: number) => {
+      const { stage: curStage, mood: curMood, isWeakened: curWeak, xpProtected: curProt } =
+        stateRef.current;
+      const rank = STAGE_ORDER[curStage];
+      const elapsed = (nowMs - startMs) / 1000;
+      const isReacting = nowMs < reactUntilRef.current;
+      const effectiveMood: AvatarMood = isReacting ? 'happy' : curMood;
+
+      // Sync high-DPI backing buffer
+      const rect = canvas.getBoundingClientRect();
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const cssW = Math.max(48, Math.round(rect.width || 160));
+      const cssH = Math.max(48, Math.round(rect.height || 180));
+      const targetW = Math.round(cssW * dpr);
+      const targetH = Math.round(cssH * dpr);
+      if (canvas.width !== targetW || canvas.height !== targetH) {
+        canvas.width = targetW;
+        canvas.height = targetH;
+      }
+
+      ctx.save();
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, cssW, cssH);
+
+      // Virtual coordinate space: 240 x 270
+      const scale = Math.min(cssW / 240, cssH / 270);
+      const offsetX = (cssW - 240 * scale) / 2;
+      const offsetY = (cssH - 270 * scale) / 2;
+      ctx.translate(offsetX, offsetY);
+      ctx.scale(scale, scale);
+
+      // Palette adapts smoothly for alert / server-owned weakening / XP protection
+      const primaryGlow =
+        effectiveMood === 'alert' || curWeak
+          ? '#F59E0B'
+          : curProt
+            ? '#38BDF8'
+            : effectiveMood === 'celebrating'
+              ? '#38D6FB'
+              : '#22D3EE';
+      const eyeColor =
+        effectiveMood === 'alert'
+          ? '#FCD34D'
+          : curWeak
+            ? '#7DD3FC'
+            : '#67E8F9';
+      const glowAlpha = curWeak ? 0.55 : 0.95;
+
+      // Levitation physics (slower & lower when weakened; lively bounce on tap/celebrate)
+      const hoverSpeed = curWeak ? 1.15 : effectiveMood === 'celebrating' ? 3.4 : 2.0;
+      const hoverAmp = curWeak ? 3.2 : effectiveMood === 'celebrating' ? 8.5 : 5.5;
+      let floatY = Math.sin(elapsed * hoverSpeed) * hoverAmp + (curWeak ? 6 : 0);
+      let headTilt = Math.sin(elapsed * 1.2) * (curWeak ? 0.015 : 0.03);
+      if (isReacting) {
+        const reactProgress = Math.max(0, (reactUntilRef.current - nowMs) / 900);
+        floatY -= Math.sin(reactProgress * Math.PI * 2) * 7;
+        headTilt += Math.sin(reactProgress * Math.PI * 3) * 0.08;
+      } else if (effectiveMood === 'speaking') {
+        headTilt += Math.sin(elapsed * 5.2) * 0.045;
+      } else if (effectiveMood === 'thinking') {
+        headTilt = -0.07 + Math.sin(elapsed * 2.1) * 0.02;
+      }
+
+      // 1. Ambient luminous aura behind avatar
+      const auraGrad = ctx.createRadialGradient(120, 140, 14, 120, 140, 108);
+      if (effectiveMood === 'alert' || curWeak) {
+        auraGrad.addColorStop(0, `rgba(245, 158, 11, ${curWeak ? 0.2 : 0.34})`);
+        auraGrad.addColorStop(0.6, 'rgba(34, 211, 238, 0.08)');
+      } else {
+        auraGrad.addColorStop(0, rank >= 3 ? 'rgba(56, 214, 251, 0.36)' : 'rgba(56, 214, 251, 0.24)');
+        auraGrad.addColorStop(0.6, 'rgba(125, 211, 252, 0.1)');
+      }
+      auraGrad.addColorStop(1, 'rgba(56, 214, 251, 0)');
+      ctx.fillStyle = auraGrad;
+      ctx.beginPath();
+      ctx.arc(120, 140, 108, 0, Math.PI * 2);
+      ctx.fill();
+
+      // 2. Tap ripple pulse (0 XP — purely tactile companion response)
+      if (tapWaveStartRef.current > 0) {
+        const waveAge = (nowMs - tapWaveStartRef.current) / 720;
+        if (waveAge < 1) {
+          ctx.save();
+          ctx.strokeStyle = `rgba(103, 232, 249, ${(1 - waveAge) * 0.75})`;
+          ctx.lineWidth = 2.6;
+          ctx.beginPath();
+          ctx.arc(120, 140, 56 + waveAge * 58, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
+
+      // 3. Protective XP shield dome
+      if (curProt) {
+        ctx.save();
+        ctx.strokeStyle = `rgba(56, 189, 248, ${0.55 + Math.sin(elapsed * 2.4) * 0.25})`;
+        ctx.fillStyle = 'rgba(186, 230, 253, 0.12)';
+        ctx.lineWidth = 2.2;
+        ctx.setLineDash([10, 6]);
+        ctx.beginPath();
+        ctx.arc(120, 138, 106, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // 4. Anti-gravity hover pad shadow
+      const padScale = 1 - floatY * 0.012;
+      const groundGrad = ctx.createRadialGradient(120, 248, 4, 120, 248, 56 * padScale);
+      groundGrad.addColorStop(0, curWeak ? 'rgba(245, 158, 11, 0.35)' : 'rgba(34, 211, 238, 0.52)');
+      groundGrad.addColorStop(0.6, 'rgba(56, 189, 248, 0.16)');
+      groundGrad.addColorStop(1, 'rgba(56, 189, 248, 0)');
+      ctx.save();
+      ctx.fillStyle = groundGrad;
+      ctx.beginPath();
+      ctx.ellipse(120, 248, Math.max(24, 54 * padScale), 10, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      // If official stage artwork from mascot-animator.zip is present, draw it inside the levitating rig
+      if (stageArtworkRef.current && stageArtworkRef.current.complete) {
+        ctx.save();
+        ctx.translate(120, 140 + floatY);
+        ctx.rotate(headTilt * 0.5);
+        ctx.globalAlpha = curWeak ? 0.8 : 1;
+        ctx.drawImage(stageArtworkRef.current, -104, -118, 208, 236);
+        ctx.restore();
+        ctx.restore();
+        rafId = requestAnimationFrame(renderFrame);
+        return;
+      }
+
+      // Begin modular floating GUTO rig
+      ctx.save();
+      ctx.translate(0, floatY);
+
+      // Helper gradients
+      const shellGrad = ctx.createRadialGradient(98, 72, 12, 120, 130, 118);
+      shellGrad.addColorStop(0, '#FFFFFF');
+      shellGrad.addColorStop(0.55, '#F0F7FC');
+      shellGrad.addColorStop(0.86, '#D5E5F2');
+      shellGrad.addColorStop(1, '#B8CEE0');
+
+      const bodyGrad = ctx.createLinearGradient(84, 136, 158, 232);
+      bodyGrad.addColorStop(0, '#FFFFFF');
+      bodyGrad.addColorStop(0.48, '#EDF5FB');
+      bodyGrad.addColorStop(0.88, '#CEE0EE');
+      bodyGrad.addColorStop(1, '#B2C9DC');
+
+      // 5. STAGE 4 (SUPREME): Holographic orbital ring + crown arc
+      if (rank >= 4) {
+        ctx.save();
+        ctx.translate(120, 168);
+        ctx.rotate(Math.sin(elapsed * 0.8) * 0.12);
+        ctx.strokeStyle = primaryGlow;
+        ctx.globalAlpha = 0.7 * glowAlpha;
+        ctx.lineWidth = 2.4;
+        ctx.setLineDash([18, 8, 6, 8]);
+        ctx.lineDashOffset = -elapsed * 22;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, 88, 23, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+
+        ctx.save();
+        ctx.strokeStyle = primaryGlow;
+        ctx.lineWidth = 3.4;
+        ctx.lineCap = 'round';
+        ctx.shadowColor = primaryGlow;
+        ctx.shadowBlur = 10;
+        ctx.beginPath();
+        ctx.moveTo(86, 30);
+        ctx.quadraticCurveTo(120, 8, 154, 30);
+        ctx.stroke();
+        ctx.fillStyle = '#A5F3FC';
+        ctx.beginPath();
+        ctx.arc(120, 18, 4, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // 6. STAGE 3+ (ADULT): Aero-shoulder stabilizer wings + telemetry ring
+      if (rank >= 3) {
+        ctx.save();
+        ctx.translate(120, 170);
+        ctx.rotate(-0.24);
+        ctx.strokeStyle = primaryGlow;
+        ctx.globalAlpha = 0.45 * glowAlpha;
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, 74, 18, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+
+        // Left & right aero fins
+        for (const dir of [-1, 1]) {
+          ctx.save();
+          ctx.fillStyle = shellGrad;
+          ctx.strokeStyle = '#93E8FD';
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.moveTo(120 + dir * 44, 138);
+          ctx.bezierCurveTo(
+            120 + dir * 68,
+            126,
+            120 + dir * 82,
+            106,
+            120 + dir * 78,
+            88,
+          );
+          ctx.bezierCurveTo(
+            120 + dir * 64,
+            98,
+            120 + dir * 52,
+            112,
+            120 + dir * 38,
+            128,
+          );
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
+
+      // 7. INDEPENDENT MODULAR FLOATING ARMS (Left & Right)
+      const armWave =
+        isReacting || effectiveMood === 'celebrating'
+          ? Math.sin(elapsed * 14) * 0.36
+          : effectiveMood === 'speaking'
+            ? Math.sin(elapsed * 5.6) * 0.1
+            : Math.sin(elapsed * 2.1) * 0.05;
+      const armLift =
+        isReacting || effectiveMood === 'celebrating'
+          ? -6
+          : Math.sin(elapsed * 2.1 + 0.5) * 3.2;
+
+      // Left floating arm
+      ctx.save();
+      ctx.translate(64, 168 + armLift);
+      ctx.rotate(-armWave);
+      ctx.fillStyle = shellGrad;
+      ctx.strokeStyle = '#CBE6F7';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(-4, -24);
+      ctx.bezierCurveTo(-18, -22, -28, 0, -26, 22);
+      ctx.bezierCurveTo(-24, 37, -14, 44, -6, 38);
+      ctx.bezierCurveTo(4, 30, 9, 4, 5, -16);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.strokeStyle = primaryGlow;
+      ctx.lineWidth = rank >= 2 ? 3.2 : 2.2;
+      ctx.lineCap = 'round';
+      ctx.shadowColor = primaryGlow;
+      ctx.shadowBlur = curWeak ? 3 : 8;
+      ctx.beginPath();
+      ctx.moveTo(-16, -10);
+      ctx.bezierCurveTo(-21, 2, -21, 18, -17, 30);
+      ctx.stroke();
+      ctx.restore();
+
+      // Right floating arm
+      ctx.save();
+      ctx.translate(176, 168 + armLift);
+      ctx.rotate(armWave);
+      ctx.fillStyle = shellGrad;
+      ctx.strokeStyle = '#CBE6F7';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(4, -24);
+      ctx.bezierCurveTo(18, -22, 28, 0, 26, 22);
+      ctx.bezierCurveTo(24, 37, 14, 44, 6, 38);
+      ctx.bezierCurveTo(-4, 30, -9, 4, -5, -16);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.strokeStyle = primaryGlow;
+      ctx.lineWidth = rank >= 2 ? 3.2 : 2.2;
+      ctx.lineCap = 'round';
+      ctx.shadowColor = primaryGlow;
+      ctx.shadowBlur = curWeak ? 3 : 8;
+      ctx.beginPath();
+      ctx.moveTo(16, -10);
+      ctx.bezierCurveTo(21, 2, 21, 18, 17, 30);
+      ctx.stroke();
+      ctx.restore();
+
+      // 8. SCULPTED PORCELAIN TORSO + LUMINOUS NECK RING
+      ctx.save();
+      ctx.fillStyle = 'rgba(186, 230, 253, 0.85)';
+      ctx.beginPath();
+      ctx.ellipse(120, 136, 28, 8, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = primaryGlow;
+      ctx.lineWidth = 2.6;
+      ctx.shadowColor = primaryGlow;
+      ctx.shadowBlur = curWeak ? 3 : 9;
+      ctx.beginPath();
+      ctx.ellipse(120, 137, 23, 6, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.shadowBlur = 0;
+
+      // Torso shell
+      ctx.fillStyle = bodyGrad;
+      ctx.strokeStyle = '#D1E7F6';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(84, 144);
+      ctx.bezierCurveTo(84, 134, 156, 134, 156, 144);
+      ctx.bezierCurveTo(160, 176, 144, 218, 128, 231);
+      ctx.bezierCurveTo(123, 235, 117, 235, 112, 231);
+      ctx.bezierCurveTo(96, 218, 80, 176, 84, 144);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Subtle panel seam energy lines
+      ctx.strokeStyle = primaryGlow;
+      ctx.globalAlpha = 0.65 * glowAlpha;
+      ctx.lineWidth = 1.7;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(87, 156);
+      ctx.quadraticCurveTo(103, 164, 109, 175);
+      ctx.moveTo(153, 156);
+      ctx.quadraticCurveTo(137, 164, 131, 175);
+      ctx.moveTo(106, 184);
+      ctx.quadraticCurveTo(112, 206, 117, 229);
+      ctx.moveTo(134, 184);
+      ctx.quadraticCurveTo(128, 206, 123, 229);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+
+      // Specular highlight on upper torso
+      ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(96, 146);
+      ctx.quadraticCurveTo(108, 140, 122, 142);
+      ctx.stroke();
+
+      // 9. CHEST REACTOR CORE (independent energy pulse — replaces mouth for speaking cadence)
+      const corePulseFreq =
+        effectiveMood === 'speaking'
+          ? 9.5
+          : effectiveMood === 'thinking'
+            ? 6.2
+            : curWeak
+              ? 1.2
+              : 2.5;
+      const corePulse = 1 + Math.sin(elapsed * corePulseFreq) * (effectiveMood === 'speaking' ? 0.14 : 0.06);
+
+      if (rank >= 2) {
+        ctx.save();
+        ctx.translate(120, 176);
+        ctx.rotate(-elapsed * 0.7);
+        ctx.strokeStyle = primaryGlow;
+        ctx.globalAlpha = 0.72 * glowAlpha;
+        ctx.lineWidth = 2;
+        ctx.setLineDash(rank >= 4 ? [6, 4] : [12, 6]);
+        ctx.beginPath();
+        ctx.arc(0, 0, 20, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      ctx.fillStyle = '#E0F7FE';
+      ctx.strokeStyle = '#67E8F9';
+      ctx.lineWidth = 2.1;
+      ctx.beginPath();
+      ctx.arc(120, 176, 15.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      const coreGrad = ctx.createRadialGradient(118, 173, 1, 120, 176, 11.5 * corePulse);
+      coreGrad.addColorStop(0, effectiveMood === 'alert' || curWeak ? '#FEF3C7' : '#E0FAFF');
+      coreGrad.addColorStop(0.5, eyeColor);
+      coreGrad.addColorStop(1, primaryGlow);
+      ctx.save();
+      ctx.shadowColor = primaryGlow;
+      ctx.shadowBlur = curWeak ? 4 : 12;
+      ctx.fillStyle = coreGrad;
+      ctx.beginPath();
+      ctx.arc(120, 176, 10.8 * corePulse, 0, Math.PI * 2);
+      ctx.fill();
+      if (rank >= 4) {
+        ctx.fillStyle = 'rgba(255,255,255,0.92)';
+        ctx.beginPath();
+        ctx.moveTo(120, 166);
+        ctx.lineTo(126, 176);
+        ctx.lineTo(120, 186);
+        ctx.lineTo(114, 176);
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.restore();
+      ctx.restore();
+
+      // 10. INDEPENDENT MODULAR FLOATING HELMET HEAD (pearlescent shell + black visor + luminous eyes, STRICTLY NO MOUTH)
+      ctx.save();
+      ctx.translate(120, 88);
+      ctx.rotate(headTilt);
+      ctx.translate(-120, -88);
+
+      // Porcelain helmet shell
+      ctx.fillStyle = shellGrad;
+      ctx.strokeStyle = '#D6EAF7';
+      ctx.lineWidth = 1.6;
+      drawRoundedRect(ctx, 66, 42, 108, 92, 46);
+      ctx.fill();
+      ctx.stroke();
+
+      // Top glossy specular highlight
+      ctx.strokeStyle = 'rgba(255,255,255,0.92)';
+      ctx.lineWidth = 4.6;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(92, 52);
+      ctx.quadraticCurveTo(120, 44, 148, 52);
+      ctx.stroke();
+
+      // Stage 2+ forehead cyan trim
+      if (rank >= 2) {
+        ctx.save();
+        ctx.strokeStyle = primaryGlow;
+        ctx.lineWidth = 2.5;
+        ctx.lineCap = 'round';
+        ctx.shadowColor = primaryGlow;
+        ctx.shadowBlur = 7;
+        ctx.beginPath();
+        ctx.moveTo(86, 63);
+        ctx.quadraticCurveTo(120, 55, 154, 63);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Stage 3+ forehead crystal diamond
+      if (rank >= 3) {
+        ctx.save();
+        ctx.fillStyle = eyeColor;
+        ctx.strokeStyle = '#FFFFFF';
+        ctx.lineWidth = 1;
+        ctx.shadowColor = primaryGlow;
+        ctx.shadowBlur = 8;
+        ctx.beginPath();
+        ctx.moveTo(120, 46);
+        ctx.lineTo(125, 53);
+        ctx.lineTo(120, 60);
+        ctx.lineTo(115, 53);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Glossy deep-black visor
+      const visorGrad = ctx.createLinearGradient(120, 68, 120, 122);
+      visorGrad.addColorStop(0, '#0A1628');
+      visorGrad.addColorStop(0.65, '#050B14');
+      visorGrad.addColorStop(1, '#0E2036');
+      ctx.fillStyle = visorGrad;
+      ctx.strokeStyle = '#B6D7EC';
+      ctx.lineWidth = 2.4;
+      drawRoundedRect(ctx, 77, 68, 86, 54, 27);
+      ctx.fill();
+      ctx.stroke();
+
+      // Visor glass reflection
+      ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+      ctx.lineWidth = 2.3;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(93, 74);
+      ctx.quadraticCurveTo(120, 69, 147, 74);
+      ctx.stroke();
+
+      // Luminous Eyes ONLY (NO MOUTH under any state — speaking expresses via eye luminosity & subtle pulse)
+      const blinkCycle = elapsed % 4.3;
+      const isBlinking = blinkCycle > 4.14;
+      const gx = gazeRef.current.x;
+      const gy = gazeRef.current.y;
+
+      ctx.save();
+      ctx.translate(gx, gy);
+      ctx.shadowColor = eyeColor;
+      ctx.shadowBlur = curWeak ? 4 : 11;
+
+      if (effectiveMood === 'happy' || effectiveMood === 'celebrating') {
+        ctx.strokeStyle = eyeColor;
+        ctx.lineWidth = 5.2;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(93, 98);
+        ctx.quadraticCurveTo(103, 84, 113, 98);
+        ctx.moveTo(127, 98);
+        ctx.quadraticCurveTo(137, 84, 147, 98);
+        ctx.stroke();
+      } else if (isBlinking) {
+        ctx.strokeStyle = eyeColor;
+        ctx.lineWidth = 4;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(95, 96);
+        ctx.lineTo(111, 96);
+        ctx.moveTo(129, 96);
+        ctx.lineTo(145, 96);
+        ctx.stroke();
+      } else {
+        const leftScaleY =
+          effectiveMood === 'thinking'
+            ? 0.72 + Math.sin(elapsed * 7) * 0.22
+            : effectiveMood === 'speaking'
+              ? 0.94 + Math.sin(elapsed * 10) * 0.14
+              : curWeak
+                ? 0.78
+                : 1;
+        const rightScaleY =
+          effectiveMood === 'thinking'
+            ? 0.72 + Math.cos(elapsed * 7) * 0.22
+            : effectiveMood === 'speaking'
+              ? 0.94 + Math.cos(elapsed * 10) * 0.14
+              : curWeak
+                ? 0.78
+                : 1;
+
+        const drawEye = (cx: number, cy: number, sy: number) => {
+          const h = 22 * sy;
+          ctx.fillStyle = eyeColor;
+          drawRoundedRect(ctx, cx - 7, cy - h / 2, 14, h, 7);
+          ctx.fill();
+          ctx.fillStyle = 'rgba(255,255,255,0.95)';
+          ctx.beginPath();
+          ctx.arc(cx - 2, cy - h * 0.22, 2.4, 0, Math.PI * 2);
+          ctx.fill();
+        };
+
+        drawEye(103, 95, leftScaleY);
+        drawEye(137, 95, rightScaleY);
+      }
+      ctx.restore();
+
+      ctx.restore(); // end head
+      ctx.restore(); // end floating rig
+      ctx.restore(); // end frame transform
+
+      rafId = requestAnimationFrame(renderFrame);
     };
+
+    rafId = requestAnimationFrame(renderFrame);
+    return () => cancelAnimationFrame(rafId);
   }, []);
 
   const handlePointerMove = (e: React.PointerEvent<HTMLButtonElement>) => {
@@ -56,548 +703,44 @@ export default function GutoAvatar({
     const rect = containerRef.current.getBoundingClientRect();
     const nx = ((e.clientX - rect.left) / rect.width - 0.5) * 2;
     const ny = ((e.clientY - rect.top) / rect.height - 0.5) * 2;
-    setGaze({
+    gazeRef.current = {
       x: Math.max(-5, Math.min(5, nx * 5)),
       y: Math.max(-3.5, Math.min(3.5, ny * 3.5)),
-    });
+    };
   };
 
   const handlePointerLeave = () => {
-    setGaze({ x: 0, y: 0 });
+    gazeRef.current = { x: 0, y: 0 };
   };
 
   const handleTap = () => {
     if (!interactive) return;
-    setTapPulse((prev) => prev + 1);
-    setIsReacting(true);
+    const now = performance.now();
+    reactUntilRef.current = now + 900;
+    tapWaveStartRef.current = now;
     onInteract?.();
-    setTimeout(() => setIsReacting(false), 950);
   };
-
-  const effectiveMood: AvatarMood = isReacting ? 'happy' : mood;
-  const isStageAtLeast = (target: EvolutionStageId) => {
-    const order: Record<EvolutionStageId, number> = {
-      baby: 1,
-      teen: 2,
-      adult: 3,
-      supreme: 4,
-    };
-    return order[stage] >= order[target];
-  };
-
-  const primaryGlow =
-    effectiveMood === 'alert'
-      ? '#F59E0B'
-      : xpProtected
-        ? '#38BDF8'
-        : effectiveMood === 'celebrating'
-          ? '#38BDF8'
-          : '#22D3EE';
-
-  const coreBright = effectiveMood === 'alert' ? '#FEF3C7' : '#E0FAFF';
 
   const wrapperClass = `relative inline-flex items-center justify-center select-none focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 rounded-full ${
     interactive ? 'cursor-pointer group' : 'cursor-default'
   } ${SIZE_MAP[size]} ${className}`;
 
-  const avatarVisual = (
-    <>
-      {/* Ambient aura behind avatar */}
-      <motion.div
-        aria-hidden="true"
-        animate={{
-          scale: effectiveMood === 'celebrating' || isReacting ? [1, 1.16, 1] : [0.96, 1.04, 0.96],
-          opacity: isStageAtLeast('adult') ? [0.42, 0.68, 0.42] : [0.24, 0.42, 0.24],
-        }}
-        transition={{ duration: 3.4, repeat: Infinity, ease: 'easeInOut' }}
-        className="pointer-events-none absolute inset-2 rounded-full blur-2xl"
-        style={{
-          background:
-            effectiveMood === 'alert'
-              ? 'radial-gradient(circle, rgba(245,158,11,0.34) 0%, rgba(34,211,238,0.12) 55%, transparent 75%)'
-              : 'radial-gradient(circle, rgba(56,214,251,0.42) 0%, rgba(125,211,252,0.18) 55%, transparent 75%)',
-        }}
-      />
-
-      {/* Interactive pulse wave on tap */}
-      {tapPulse > 0 && (
-        <motion.span
-          key={tapPulse}
-          aria-hidden="true"
-          initial={{ scale: 0.55, opacity: 0.7 }}
-          animate={{ scale: 1.32, opacity: 0 }}
-          transition={{ duration: 0.72, ease: 'easeOut' }}
-          className="pointer-events-none absolute inset-3 rounded-full border-2 border-cyan-300/80"
-        />
-      )}
-
-      {/* Main levitating futuristic GUTO robot SVG */}
-      <motion.svg
-        viewBox="0 0 240 270"
-        className="relative z-10 w-full h-full overflow-visible drop-shadow-[0_14px_24px_rgba(6,182,212,0.18)]"
-        animate={{
-          y: effectiveMood === 'celebrating' || isReacting ? [0, -11, -3, -8, 0] : [0, -7, 0],
-          rotate: isReacting ? [0, -4, 4, 0] : 0,
-        }}
-        transition={{
-          y: {
-            duration: isReacting ? 0.85 : 3.2,
-            repeat: isReacting ? 0 : Infinity,
-            ease: 'easeInOut',
-          },
-          rotate: { duration: 0.7, ease: 'easeInOut' },
-        }}
-      >
-        <defs>
-          <radialGradient id={`${uid}-shell`} cx="35%" cy="22%" r="72%">
-            <stop offset="0%" stopColor="#FFFFFF" />
-            <stop offset="56%" stopColor="#F1F7FC" />
-            <stop offset="86%" stopColor="#D7E6F2" />
-            <stop offset="100%" stopColor="#BACFE0" />
-          </radialGradient>
-
-          <linearGradient id={`${uid}-body`} x1="15%" y1="0%" x2="85%" y2="100%">
-            <stop offset="0%" stopColor="#FFFFFF" />
-            <stop offset="48%" stopColor="#EDF5FB" />
-            <stop offset="88%" stopColor="#CFE0EE" />
-            <stop offset="100%" stopColor="#B2C9DC" />
-          </linearGradient>
-
-          <linearGradient id={`${uid}-visor`} x1="50%" y1="0%" x2="50%" y2="100%">
-            <stop offset="0%" stopColor="#0A1628" />
-            <stop offset="65%" stopColor="#050B14" />
-            <stop offset="100%" stopColor="#0E2036" />
-          </linearGradient>
-
-          <radialGradient id={`${uid}-core`} cx="45%" cy="40%" r="60%">
-            <stop offset="0%" stopColor={coreBright} />
-            <stop offset="45%" stopColor="#67E8F9" />
-            <stop offset="85%" stopColor={primaryGlow} />
-            <stop offset="100%" stopColor="#0284C7" />
-          </radialGradient>
-
-          <linearGradient id={`${uid}-cyan-ring`} x1="0%" y1="0%" x2="100%" y2="100%">
-            <stop offset="0%" stopColor="#A5F3FC" />
-            <stop offset="50%" stopColor={primaryGlow} />
-            <stop offset="100%" stopColor="#0284C7" />
-          </linearGradient>
-
-          <radialGradient id={`${uid}-ground`} cx="50%" cy="50%" r="50%">
-            <stop offset="0%" stopColor="rgba(34, 211, 238, 0.55)" />
-            <stop offset="55%" stopColor="rgba(56, 189, 248, 0.2)" />
-            <stop offset="100%" stopColor="rgba(56, 189, 248, 0)" />
-          </radialGradient>
-
-          <filter id={`${uid}-eye-glow`} x="-60%" y="-60%" width="220%" height="220%">
-            <feGaussianBlur stdDeviation="3.2" result="blur" />
-            <feMerge>
-              <feMergeNode in="blur" />
-              <feMergeNode in="SourceGraphic" />
-            </feMerge>
-          </filter>
-        </defs>
-
-        {/* Protective XP Life Reserve Shield Dome when XP Protection is active */}
-        {xpProtected && (
-          <motion.circle
-            cx="120"
-            cy="138"
-            r="108"
-            fill="rgba(186, 230, 253, 0.14)"
-            stroke="#38BDF8"
-            strokeWidth="2.2"
-            strokeDasharray="10 6"
-            animate={{ opacity: [0.55, 0.9, 0.55] }}
-            transition={{ duration: 2.8, repeat: Infinity, ease: 'easeInOut' }}
-          />
-        )}
-
-        {/* Anti-gravity hover glow pad */}
-        <motion.ellipse
-          cx="120"
-          cy="248"
-          rx="54"
-          ry="11"
-          fill={`url(#${uid}-ground)`}
-          animate={{ scaleX: [0.92, 1.08, 0.92], opacity: [0.65, 0.95, 0.65] }}
-          transition={{ duration: 3.2, repeat: Infinity, ease: 'easeInOut' }}
-          style={{ transformOrigin: '120px 248px' }}
-        />
-
-        {/* STAGE 4 (SUPREME): Dual holographic orbital rings + crown arc */}
-        {isStageAtLeast('supreme') && (
-          <g>
-            <motion.ellipse
-              cx="120"
-              cy="168"
-              rx="88"
-              ry="24"
-              fill="none"
-              stroke={`url(#${uid}-cyan-ring)`}
-              strokeWidth="2.4"
-              strokeDasharray="18 8 6 8"
-              opacity="0.72"
-              animate={{ rotate: [0, 360] }}
-              transition={{ duration: 16, repeat: Infinity, ease: 'linear' }}
-              style={{ transformOrigin: '120px 168px' }}
-            />
-            <motion.path
-              d="M 86 30 Q 120 8 154 30"
-              fill="none"
-              stroke={`url(#${uid}-cyan-ring)`}
-              strokeWidth="3.5"
-              strokeLinecap="round"
-              filter={`url(#${uid}-eye-glow)`}
-              animate={{ opacity: [0.65, 1, 0.65], y: [0, -2, 0] }}
-              transition={{ duration: 2.2, repeat: Infinity, ease: 'easeInOut' }}
-            />
-            <circle cx="120" cy="18" r="4" fill="#A5F3FC" filter={`url(#${uid}-eye-glow)`} />
-          </g>
-        )}
-
-        {/* STAGE 3+ (ADULT): Back aero-shoulder stabilizer wings + telemetry ring */}
-        {isStageAtLeast('adult') && (
-          <g>
-            <motion.ellipse
-              cx="120"
-              cy="170"
-              rx="74"
-              ry="19"
-              fill="none"
-              stroke="#38D6FB"
-              strokeWidth="1.8"
-              opacity="0.52"
-              transform="rotate(-14 120 170)"
-            />
-            <path
-              d="M 76 138 C 52 126 38 106 42 88 C 56 98 68 112 82 128 Z"
-              fill={`url(#${uid}-shell)`}
-              stroke="#93E8FD"
-              strokeWidth="1.5"
-            />
-            <path
-              d="M 164 138 C 188 126 202 106 198 88 C 184 98 172 112 158 128 Z"
-              fill={`url(#${uid}-shell)`}
-              stroke="#93E8FD"
-              strokeWidth="1.5"
-            />
-          </g>
-        )}
-
-        {/* FLOATING LEFT ARM */}
-        <motion.g
-          animate={
-            isReacting || effectiveMood === 'celebrating'
-              ? { rotate: [0, -26, 8, -22, 0], y: [0, -6, 0] }
-              : { y: [0, 4, 0], rotate: [0, -3, 0] }
-          }
-          transition={{
-            duration: isReacting ? 0.8 : 3.4,
-            repeat: isReacting ? 0 : Infinity,
-            ease: 'easeInOut',
-          }}
-          style={{ transformOrigin: '64px 168px' }}
-        >
-          <path
-            d="M 60 144 C 46 146 36 168 38 190 C 40 205 50 212 58 206 C 68 198 73 172 69 152 C 67 146 64 144 60 144 Z"
-            fill={`url(#${uid}-shell)`}
-            stroke="#CBE6F7"
-            strokeWidth="1.4"
-          />
-          <path
-            d="M 48 158 C 43 170 43 186 47 198"
-            fill="none"
-            stroke={isStageAtLeast('teen') ? '#22D3EE' : '#67E8F9'}
-            strokeWidth={isStageAtLeast('teen') ? '3.4' : '2.4'}
-            strokeLinecap="round"
-            filter={`url(#${uid}-eye-glow)`}
-          />
-        </motion.g>
-
-        {/* FLOATING RIGHT ARM */}
-        <motion.g
-          animate={
-            isReacting || effectiveMood === 'celebrating'
-              ? { rotate: [0, 28, -8, 24, 0], y: [0, -8, 0] }
-              : { y: [0, 4, 0], rotate: [0, 3, 0] }
-          }
-          transition={{
-            duration: isReacting ? 0.8 : 3.4,
-            repeat: isReacting ? 0 : Infinity,
-            ease: 'easeInOut',
-            delay: 0.15,
-          }}
-          style={{ transformOrigin: '176px 168px' }}
-        >
-          <path
-            d="M 180 144 C 194 146 204 168 202 190 C 200 205 190 212 182 206 C 172 198 167 172 171 152 C 173 146 176 144 180 144 Z"
-            fill={`url(#${uid}-shell)`}
-            stroke="#CBE6F7"
-            strokeWidth="1.4"
-          />
-          <path
-            d="M 192 158 C 197 170 197 186 193 198"
-            fill="none"
-            stroke={isStageAtLeast('teen') ? '#22D3EE' : '#67E8F9'}
-            strokeWidth={isStageAtLeast('teen') ? '3.4' : '2.4'}
-            strokeLinecap="round"
-            filter={`url(#${uid}-eye-glow)`}
-          />
-        </motion.g>
-
-        {/* SCULPTED PORCELAIN TORSO */}
-        <g>
-          <ellipse cx="120" cy="136" rx="28" ry="8" fill="#BAE6FD" opacity="0.85" />
-          <ellipse
-            cx="120"
-            cy="137"
-            rx="23"
-            ry="6"
-            fill="none"
-            stroke="#22D3EE"
-            strokeWidth="2.8"
-            filter={`url(#${uid}-eye-glow)`}
-          />
-          <path
-            d="M 84 144 C 84 134 156 134 156 144 C 160 176 144 218 128 231 C 123 235 117 235 112 231 C 96 218 80 176 84 144 Z"
-            fill={`url(#${uid}-body)`}
-            stroke="#D1E7F6"
-            strokeWidth="1.5"
-          />
-          <path
-            d="M 87 156 Q 103 164 109 175 M 153 156 Q 137 164 131 175 M 106 184 Q 112 206 117 229 M 134 184 Q 128 206 123 229"
-            fill="none"
-            stroke="#38D6FB"
-            strokeWidth="1.8"
-            strokeLinecap="round"
-            opacity="0.78"
-          />
-          <path
-            d="M 96 146 Q 108 140 122 142"
-            fill="none"
-            stroke="#FFFFFF"
-            strokeWidth="3"
-            strokeLinecap="round"
-            opacity="0.85"
-          />
-
-          {/* CHEST REACTOR CORE */}
-          <g>
-            {isStageAtLeast('teen') && (
-              <motion.circle
-                cx="120"
-                cy="176"
-                r="20"
-                fill="none"
-                stroke="#22D3EE"
-                strokeWidth="2"
-                strokeDasharray={isStageAtLeast('supreme') ? '6 4' : '12 6'}
-                opacity="0.72"
-                animate={{ rotate: [0, -360] }}
-                transition={{ duration: 10, repeat: Infinity, ease: 'linear' }}
-                style={{ transformOrigin: '120px 176px' }}
-              />
-            )}
-            <circle cx="120" cy="176" r="15.5" fill="#E0F7FE" stroke="#67E8F9" strokeWidth="2.2" />
-            <motion.circle
-              cx="120"
-              cy="176"
-              r="11"
-              fill={`url(#${uid}-core)`}
-              filter={`url(#${uid}-eye-glow)`}
-              animate={{
-                scale:
-                  effectiveMood === 'thinking' || effectiveMood === 'speaking'
-                    ? [0.9, 1.12, 0.9]
-                    : [0.96, 1.05, 0.96],
-              }}
-              transition={{
-                duration: effectiveMood === 'thinking' ? 0.9 : 2.4,
-                repeat: Infinity,
-                ease: 'easeInOut',
-              }}
-              style={{ transformOrigin: '120px 176px' }}
-            />
-            {isStageAtLeast('supreme') && (
-              <path d="M 120 166 L 126 176 L 120 186 L 114 176 Z" fill="#FFFFFF" opacity="0.92" />
-            )}
-          </g>
-        </g>
-
-        {/* GLOSSY PORCELAIN HELMET HEAD */}
-        <g>
-          <rect
-            x="66"
-            y="42"
-            width="108"
-            height="92"
-            rx="46"
-            fill={`url(#${uid}-shell)`}
-            stroke="#D6EAF7"
-            strokeWidth="1.6"
-          />
-          <path
-            d="M 92 52 Q 120 44 148 52"
-            fill="none"
-            stroke="#FFFFFF"
-            strokeWidth="5"
-            strokeLinecap="round"
-            opacity="0.92"
-          />
-
-          {isStageAtLeast('teen') && (
-            <path
-              d="M 86 64 Q 120 55 154 64"
-              fill="none"
-              stroke={`url(#${uid}-cyan-ring)`}
-              strokeWidth="2.6"
-              strokeLinecap="round"
-              filter={`url(#${uid}-eye-glow)`}
-              opacity="0.85"
-            />
-          )}
-
-          {isStageAtLeast('adult') && (
-            <path
-              d="M 120 46 L 125 53 L 120 60 L 115 53 Z"
-              fill="#67E8F9"
-              stroke="#FFFFFF"
-              strokeWidth="1"
-              filter={`url(#${uid}-eye-glow)`}
-            />
-          )}
-
-          <rect
-            x="77"
-            y="68"
-            width="86"
-            height="54"
-            rx="27"
-            fill={`url(#${uid}-visor)`}
-            stroke="#B6D7EC"
-            strokeWidth="2.4"
-          />
-          <path
-            d="M 93 74 Q 120 69 147 74"
-            fill="none"
-            stroke="rgba(255,255,255,0.22)"
-            strokeWidth="2.4"
-            strokeLinecap="round"
-          />
-
-          <g transform={`translate(${gaze.x}, ${gaze.y})`}>
-            {effectiveMood === 'happy' || effectiveMood === 'celebrating' ? (
-              <>
-                <path
-                  d="M 93 98 Q 103 84 113 98"
-                  fill="none"
-                  stroke="#67E8F9"
-                  strokeWidth="5.5"
-                  strokeLinecap="round"
-                  filter={`url(#${uid}-eye-glow)`}
-                />
-                <path
-                  d="M 127 98 Q 137 84 147 98"
-                  fill="none"
-                  stroke="#67E8F9"
-                  strokeWidth="5.5"
-                  strokeLinecap="round"
-                  filter={`url(#${uid}-eye-glow)`}
-                />
-              </>
-            ) : isBlinking ? (
-              <>
-                <line
-                  x1="95"
-                  y1="96"
-                  x2="111"
-                  y2="96"
-                  stroke="#67E8F9"
-                  strokeWidth="4"
-                  strokeLinecap="round"
-                  filter={`url(#${uid}-eye-glow)`}
-                />
-                <line
-                  x1="129"
-                  y1="96"
-                  x2="145"
-                  y2="96"
-                  stroke="#67E8F9"
-                  strokeWidth="4"
-                  strokeLinecap="round"
-                  filter={`url(#${uid}-eye-glow)`}
-                />
-              </>
-            ) : (
-              <>
-                <motion.rect
-                  x="96"
-                  y="84"
-                  width="14"
-                  height="22"
-                  rx="7"
-                  fill={effectiveMood === 'alert' ? '#FCD34D' : '#67E8F9'}
-                  filter={`url(#${uid}-eye-glow)`}
-                  animate={
-                    effectiveMood === 'thinking'
-                      ? { scaleY: [1, 0.55, 1] }
-                      : effectiveMood === 'speaking'
-                        ? { scaleY: [1, 1.12, 0.88, 1] }
-                        : { opacity: [0.92, 1, 0.92] }
-                  }
-                  transition={{ duration: effectiveMood === 'thinking' ? 0.75 : 2.2, repeat: Infinity }}
-                  style={{ transformOrigin: '103px 95px' }}
-                />
-                <circle cx="101" cy="90" r="2.6" fill="#FFFFFF" opacity="0.95" />
-
-                <motion.rect
-                  x="130"
-                  y="84"
-                  width="14"
-                  height="22"
-                  rx="7"
-                  fill={effectiveMood === 'alert' ? '#FCD34D' : '#67E8F9'}
-                  filter={`url(#${uid}-eye-glow)`}
-                  animate={
-                    effectiveMood === 'thinking'
-                      ? { scaleY: [0.55, 1, 0.55] }
-                      : effectiveMood === 'speaking'
-                        ? { scaleY: [0.9, 1.12, 1, 0.9] }
-                        : { opacity: [0.92, 1, 0.92] }
-                  }
-                  transition={{ duration: effectiveMood === 'thinking' ? 0.75 : 2.2, repeat: Infinity }}
-                  style={{ transformOrigin: '137px 95px' }}
-                />
-                <circle cx="135" cy="90" r="2.6" fill="#FFFFFF" opacity="0.95" />
-              </>
-            )}
-
-            {effectiveMood === 'speaking' && (
-              <motion.rect
-                x="112"
-                y="111"
-                width="16"
-                height="3.5"
-                rx="1.75"
-                fill="#67E8F9"
-                animate={{ scaleX: [0.5, 1.3, 0.7, 1.1, 0.5] }}
-                transition={{ duration: 0.65, repeat: Infinity }}
-                style={{ transformOrigin: '120px 112.75px' }}
-              />
-            )}
-          </g>
-        </g>
-      </motion.svg>
-    </>
+  const canvasNode = (
+    <canvas
+      ref={canvasRef}
+      data-testid="guto-avatar-canvas"
+      data-stage={stage}
+      data-mood={mood}
+      data-weakened={isWeakened ? 'true' : 'false'}
+      data-manifest-loaded={manifestReady ? 'true' : 'false'}
+      className="relative z-10 w-full h-full block"
+    />
   );
 
   if (!interactive) {
     return (
-      <span
-        aria-hidden="true"
-        className={wrapperClass}
-      >
-        {avatarVisual}
+      <span aria-hidden="true" className={wrapperClass}>
+        {canvasNode}
       </span>
     );
   }
@@ -612,7 +755,7 @@ export default function GutoAvatar({
       aria-label={`Avatar interativo do GUTO no estágio ${stage.toUpperCase()}`}
       className={wrapperClass}
     >
-      {avatarVisual}
+      {canvasNode}
     </button>
   );
 }

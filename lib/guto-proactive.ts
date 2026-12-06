@@ -23,7 +23,9 @@ export interface ProactiveTriggerSignal {
     | 'missed_workout'
     | 'multi_day_absence'
     | 'xp_protection_review'
-    | 'contextual_tough_day';
+    | 'contextual_tough_day'
+    | 'planned_action_due'
+    | 'positive_milestone';
   headline: string;
   detail: string;
   severity: 'alta' | 'media';
@@ -333,12 +335,58 @@ export function scanDeterministicProactiveTriggers(
     }
   }
 
+  // 11. Ações proativas programadas e ainda válidas (F05/F06/F09) — ignora rigorosamente qualquer ação invalidada!
+  const activeCommitmentIds = new Set(
+    state.commitments.filter((c) => c.status !== 'cancelado').map((c) => c.id),
+  );
+  const duePlanned = (state.proactivePlannedActions ?? []).filter((act) => {
+    if (act.status !== 'scheduled') return false;
+    if (act.scheduledDate > state.activeDate) return false;
+    if (act.relatedCommitmentId && !activeCommitmentIds.has(act.relatedCommitmentId)) {
+      return false;
+    }
+    return true;
+  });
+  for (const act of duePlanned) {
+    const key = `planned:${act.id}`;
+    if (!handled.has(key)) {
+      triggers.push({
+        key,
+        kind: 'planned_action_due',
+        headline:
+          act.kind === 'post_event_outcome'
+            ? `Checagem de desfecho: ${act.summary}`
+            : `Preparo combinado: ${act.summary}`,
+        detail: `${act.summary} (agendado para ${act.scheduledDate}). Avalie se vale acompanhar agora ou ficar em silêncio.`,
+        severity: act.kind === 'pre_event_prep' ? 'alta' : 'media',
+      });
+    }
+  }
+
+  // 12. Iniciativa positiva / reconhecimento genuíno de consistência real (F07)
+  const completedMissionsCount = Object.values(state.dailyMissions ?? {}).filter(
+    (m) => m.status === 'completed',
+  ).length;
+  const milestoneHits = [3, 5, 7, 14, 21, 30];
+  if (milestoneHits.includes(completedMissionsCount)) {
+    const key = `positive-milestone:${completedMissionsCount}`;
+    if (!handled.has(key)) {
+      triggers.push({
+        key,
+        kind: 'positive_milestone',
+        headline: `Marco real de consistência: ${completedMissionsCount} missões oficiais concluídas`,
+        detail: `A Dupla chegou a ${completedMissionsCount} missões oficiais cumpridas de verdade. Avalie se vale reconhecer brevemente esse ritmo — sem exagero nem clichê — ou permanecer em silêncio.`,
+        severity: 'media',
+      });
+    }
+  }
+
   if (triggers.length === 0) {
     return {
       shouldInvokeAi: false,
       triggers: [],
       silenceReason:
-        'Nenhum acontecimento próximo, treino perdido, ausência prolongada, limitação em reavaliação, alerta climático ou conflito exige contato agora.',
+        'Nenhum acontecimento próximo, ação planejada válida, marco real, treino perdido, ausência, limitação, alerta climático ou conflito exige contato agora.',
     };
   }
 

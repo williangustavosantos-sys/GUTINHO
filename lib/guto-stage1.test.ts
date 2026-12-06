@@ -149,23 +149,22 @@ test('Etapa 1.5: Relationship lifecycle degrades deterministically without destr
   assert.equal(d7.snapshot.state, 'DECAYING');
 
   const d14 = evaluateRelationshipLifecycle(d7.snapshot, '2026-06-15');
-  assert.equal(d14.snapshot.state, 'DORMANT_PENDING_VALIDATION');
-  assert.equal(shouldPauseProactivityForBond(d14.snapshot.state), true);
+  assert.equal(d14.snapshot.state, 'DECAYING');
+  assert.equal(shouldPauseProactivityForBond(d14.snapshot.state), false);
 
-  // Official user return explicitly restores ACTIVE and flags returnedFromDormant
+  // Official user return explicitly restores ACTIVE
   const returned = recordOfficialUserPresence(d14.snapshot, '2026-06-20');
   assert.equal(returned.state, 'ACTIVE');
-  assert.equal(returned.returnedFromDormant, true);
 });
 
-test('Etapa 1.6: Mission streak bridges GUTO-protected days, clamps miss penalty, and ranks Arena deterministically', () => {
+test('Etapa 1.6: Mission streak bridges GUTO-protected days, clamps miss penalty (-20), and ranks Arena deterministically', () => {
   const streak = calculateMissionStreakWithProtection(
     ['2026-06-01', '2026-06-02', '2026-06-04'],
     '2026-06-04',
     ['2026-06-03'],
   );
   assert.equal(streak, 3, 'Protected day bridges streak without inflating completed count');
-  assert.equal(clampMissPenalty(100), -30);
+  assert.equal(clampMissPenalty(100), -20);
   assert.equal(clampMissPenalty(12), -12);
 
   const ranked = rankArenaRows(

@@ -568,12 +568,20 @@ export function filterUnifiedCatalogByFacts(
   const joined = normalizeText(restrictionsAndExclusions.join(' | '));
   if (!joined) return [...foods];
 
-  const lactoseFree = /\b(lactose|lattosio|leite|latte|dairy|laticinio)\b/.test(joined);
-  const glutenFree = /\b(gluten|glutine|celiac)\b/.test(joined);
-  const noEgg = /\b(sem ovo|no egg|senza uova|alergia a ovo)\b/.test(joined);
-  const noMeat = /\b(vegetarian|vegan|sem carne|no meat|senza carne)\b/.test(joined);
-  const noFish = /\b(sem peixe|no fish|senza pesce|vegan|vegetarian|alergia a peixe)\b/.test(joined);
-  const soyFree = /\b(sem soja|no soy|senza soia|alergia a soja)\b/.test(joined);
+  const isVegan = /\b(vegan|vegano|vegana|100% vegetal|plant based)\b/.test(joined);
+  const isVegetarian = /\b(vegetarian|vegetariano|vegetariana)\b/.test(joined);
+  const lactoseFree =
+    isVegan || /\b(lactose|lattosio|leite|latte|dairy|laticinio|laticinios|milk)\b/.test(joined);
+  const glutenFree = /\b(gluten|glutine|celiac|celiaco|celiaca|trigo|wheat)\b/.test(joined);
+  const noEgg = isVegan || /\b(ovo|ovos|uovo|uova|egg|eggs)\b/.test(joined);
+  const noMeat = isVegan || isVegetarian || /\b(sem carne|no meat|senza carne)\b/.test(joined);
+  const noFish =
+    isVegan || isVegetarian || /\b(peixe|peixes|pesce|fish)\b/.test(joined);
+  const soyFree = /\b(soja|soia|soy|tofu)\b/.test(joined);
+  const noPeanut = /\b(amendoim|peanut|peanuts|arachidi)\b/.test(joined);
+  const noTreeNuts = /\b(oleaginosas|castanha|castanhas|amendoa|amendoas|nozes|almond|almonds|mandorle|walnut|nuts)\b/.test(joined);
+  const noRedMeat = /\b(carne vermelha|carne bovina|boi|patinho|manzo|beef|red meat|bresaola)\b/.test(joined);
+  const noPoultry = /\b(frango|pollo|chicken|peru|turkey)\b/.test(joined);
 
   return foods.filter((food) => {
     const dp = food.dietaryProperties;
@@ -584,7 +592,15 @@ export function filterUnifiedCatalogByFacts(
     if (noFish && dp.containsFish) return false;
     if (soyFree && dp.containsSoy) return false;
 
-    // Exact named food exclusion (e.g. "Não gosta de tilápia" excludes tilapia specifically!)
+    const foodBlob = normalizeText(
+      [food.id.replace(/_/g, ' '), ...Object.values(food.namesByLanguage), ...food.aliases].join(' '),
+    );
+    if (noPeanut && /\b(amendoim|peanut|arachidi)\b/.test(foodBlob)) return false;
+    if (noTreeNuts && /\b(amendoa|amendoas|almond|mandorle|castanha|nozes|nuts)\b/.test(foodBlob)) return false;
+    if (noRedMeat && (food.id === 'lean_beef' || food.id === 'bresaola')) return false;
+    if (noPoultry && food.id === 'chicken_breast') return false;
+
+    // Exact named food exclusion with safe word-boundary matching (supports 3-letter tokens like ovo, pao, mel, uva)
     const tokens = [
       food.id.replace(/_/g, ' '),
       ...Object.values(food.namesByLanguage),
@@ -593,12 +609,83 @@ export function filterUnifiedCatalogByFacts(
 
     for (const raw of restrictionsAndExclusions) {
       const rNorm = normalizeText(raw);
-      if (tokens.some((tok) => tok.length >= 4 && rNorm.includes(tok))) {
-        return false;
+      if (!rNorm) continue;
+      for (const tok of tokens) {
+        if (tok.length < 3) continue;
+        const escaped = tok.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        if (new RegExp(`(^|\\s)${escaped}(\\s|$)`).test(rNorm)) {
+          return false;
+        }
       }
     }
     return true;
   });
+}
+
+export interface DietRestrictionViolation {
+  slotLabel: string;
+  foodName: string;
+  foodKey: string;
+  reason: string;
+}
+
+/**
+ * Deterministic hard-guard for ALL diet paths (GUTO HiGHS, substitution, regeneration,
+ * AND professional/collaboration prescription saves).
+ * Never lets a confirmed allergy/intolerance/restriction slip into any official diet.
+ */
+export function validateDietPlanAgainstRestrictions(
+  slots: readonly PrescribedMealSlot[],
+  restrictionsAndExclusions: readonly string[],
+): { valid: boolean; violations: DietRestrictionViolation[] } {
+  if (!restrictionsAndExclusions.length) {
+    return { valid: true, violations: [] };
+  }
+
+  const eligibleIds = new Set(
+    filterUnifiedCatalogByFacts(UNIFIED_FOOD_CATALOG, restrictionsAndExclusions).map((f) => f.id),
+  );
+  const catalogById = new Map(UNIFIED_FOOD_CATALOG.map((f) => [f.id, f]));
+  const joinedRest = normalizeText(restrictionsAndExclusions.join(' | '));
+  const violations: DietRestrictionViolation[] = [];
+
+  for (const slot of slots) {
+    for (const item of slot.items) {
+      const catalogItem = catalogById.get(item.foodKey);
+      if (catalogItem && !eligibleIds.has(catalogItem.id)) {
+        violations.push({
+          slotLabel: slot.label,
+          foodName: item.name,
+          foodKey: item.foodKey,
+          reason: `"${item.name}" viola restrição/exclusão alimentar confirmada do aluno.`,
+        });
+        continue;
+      }
+
+      // Also check custom / non-catalog food names against restriction terms directly
+      const itemNorm = normalizeText(`${item.name} ${item.foodKey.replace(/_/g, ' ')}`);
+      for (const raw of restrictionsAndExclusions) {
+        const rTokens = normalizeText(raw)
+          .split(/\s+/)
+          .filter((t) => t.length >= 3 && !['nao', 'sem', 'como', 'gosto', 'alergia', 'intolerancia', 'allergy', 'preference', 'ethical', 'intolerance'].includes(t));
+        const hit = rTokens.find((tok) => {
+          const escaped = tok.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+          return new RegExp(`(^|\\s)${escaped}(\\s|$)`).test(itemNorm);
+        });
+        if (hit && joinedRest) {
+          violations.push({
+            slotLabel: slot.label,
+            foodName: item.name,
+            foodKey: item.foodKey,
+            reason: `"${item.name}" corresponde à restrição confirmada "${raw}".`,
+          });
+          break;
+        }
+      }
+    }
+  }
+
+  return { valid: violations.length === 0, violations };
 }
 
 // =========================================================================

@@ -121,11 +121,18 @@ export interface WeeklyPlanDay {
   exercises: WorkoutExercise[];
 }
 
+export type PrescriptionModality = 'professional' | 'guto' | 'collaboration';
+
 export interface WeeklyTrainingPlan {
   updatedAt: string;
-  prescribedBy: 'guto_initial' | 'coach';
+  prescribedBy: 'guto_initial' | 'coach' | 'guto' | 'collaboration';
+  modality?: PrescriptionModality;
   coachId?: string;
   coachName?: string;
+  lockedByProfessional?: boolean;
+  allowSessionAdaptation?: boolean;
+  needsProfessionalReview?: boolean;
+  reviewReason?: string;
   sourceLabel: string;
   days: WeeklyPlanDay[];
 }
@@ -183,8 +190,93 @@ export interface PrescribedMealSlot {
 
 export interface OfficialDietPlan {
   updatedAt: string;
-  sourceLabel: string; // Explicitly marks demonstrative vs professional plan
+  prescribedBy?: 'guto' | 'nutritionist' | 'collaboration';
+  modality?: PrescriptionModality;
+  authorId?: string;
+  authorName?: string;
+  lockedByProfessional?: boolean;
+  needsProfessionalReview?: boolean;
+  reviewReason?: string;
+  sourceLabel: string; // Explicitly marks modality & authorship
   slots: PrescribedMealSlot[];
+}
+
+export type FoodRestrictionClassification =
+  | 'allergy'
+  | 'intolerance'
+  | 'preference'
+  | 'ethical'
+  | 'unknown';
+
+export type FoodRestrictionStatus =
+  | 'confirmed'
+  | 'pending_clarification'
+  | 'retracted';
+
+export interface FoodRestrictionItem {
+  id: string;
+  rawText: string;
+  normalizedTarget: string;
+  classification: FoodRestrictionClassification;
+  status: FoodRestrictionStatus;
+  contradictsId?: string;
+  contradictionNote?: string;
+  source: 'calibration' | 'chat' | 'settings' | 'studio';
+  recordedAt: string;
+  updatedAt?: string;
+  retractedAt?: string;
+}
+
+export type DailyMissionOutcome =
+  | 'completed'
+  | 'partial'
+  | 'interrupted_adapted'
+  | 'not_done';
+
+export interface ProactivePlannedAction {
+  id: string;
+  commitmentId?: string;
+  kind: 'pre_event_prep' | 'post_event_outcome' | 'weekly_opening' | 'opportunity_check' | 'milestone_recognition';
+  scheduledDate: string; // YYYY-MM-DD
+  summary: string;
+  status: 'planned' | 'executed' | 'invalidated' | 'resolved';
+  createdAt: string;
+  resolvedAt?: string;
+  invalidationReason?: string;
+}
+
+export interface PrescriptionCollaborationDraft {
+  id: string;
+  domain: 'workout' | 'diet';
+  status: 'pending_review' | 'published' | 'rejected';
+  proposedBy: 'guto';
+  proposedAt: string;
+  rationale: string;
+  weeklyPlanDays?: WeeklyPlanDay[];
+  dietSlots?: PrescribedMealSlot[];
+  dietTotals?: {
+    calories: number;
+    proteinGrams: number;
+    carbsGrams: number;
+    fatGrams: number;
+  };
+  reviewedById?: string;
+  reviewedByName?: string;
+  reviewedAt?: string;
+  reviewNote?: string;
+}
+
+export interface MembershipTransitionRecord {
+  id: string;
+  transitionedAt: string;
+  previousOrgId: string;
+  previousOrgName?: string;
+  previousCoachId: string | null;
+  newOrgId: string;
+  newCoachId: string | null;
+  reason: 'left_gym_to_individual' | 'studio_transfer';
+  preservedPrescriptionAuthorship: boolean;
+  revokedStudioAccess: boolean;
 }
 
 export interface MealEntry {
@@ -500,13 +592,18 @@ export interface GutoState {
     lastEvaluatedAt: string;
     returnedFromDormant?: boolean;
   };
+  duoName?: string; // Sovereign Duo identity ("GUTO & Nome"), distinct from settings.userName
+  pactoBufferDate?: string; // Operational day when +100 XP Pacto buffer was seeded (never counts as weekly/monthly Arena merit)
   dailyMissions?: Array<{
     operationalDay: string;
     type: 'WORKOUT' | 'HYDRATION' | 'DIET';
     status: 'OPEN' | 'COMPLETED' | 'FAILED' | 'PROTECTED';
+    outcome?: DailyMissionOutcome;
     validationMode: 'REAL_VALIDATION' | 'SELF_REPORT';
+    xpDelta?: number;
     protectedReason?: string;
     completedAt?: string;
+    opportunisticActivities?: string[];
   }>;
   settings: GoalSettings;
   workout: WorkoutSession;
@@ -533,6 +630,10 @@ export interface GutoState {
   }>;
   coachAlerts: CoachAdaptationAlert[];
   dietPlan: OfficialDietPlan;
+  foodRestrictions?: FoodRestrictionItem[];
+  collaborationDrafts?: PrescriptionCollaborationDraft[];
+  proactivePlannedActions?: ProactivePlannedAction[];
+  membershipHistory?: MembershipTransitionRecord[];
   meals: MealEntry[];
   waterByDate: Record<string, number>;
   commitments: Commitment[];
@@ -622,14 +723,41 @@ export interface StudioOrganization {
   createdAt: string;
 }
 
+export type StudioProfessionalRole = 'coach' | 'nutritionist' | 'coach_nutritionist';
+
 export interface StudioCoach {
   id: string;
   orgId: string;
   name: string;
   email: string;
   specialty: string;
+  professionalRole?: StudioProfessionalRole;
+  canPrescribeDiet?: boolean;
   active: boolean;
   createdAt: string;
+}
+
+export interface CustomExerciseSubmission {
+  id: string;
+  orgId: string;
+  coachId: string;
+  coachName: string;
+  canonicalNamePt: string;
+  namesByLanguage: Record<AppLanguage, string>;
+  muscleGroup: 'aquecimento' | 'peito' | 'costas' | 'ombro' | 'bracos' | 'pernas' | 'abdomen';
+  movementPattern?: string;
+  equipment?: string;
+  videoUrl: string;
+  sourceFileName: string;
+  durationSec: number;
+  sizeBytes: number;
+  maxHeightPx: number;
+  hasAudio: boolean;
+  status: 'pending_admin' | 'approved' | 'rejected';
+  submittedAt: string;
+  reviewedBy?: string;
+  reviewedAt?: string;
+  reviewNotes?: string;
 }
 
 export interface StudioStudentRecord {
@@ -643,6 +771,8 @@ export interface StudioStudentRecord {
   activated: boolean;
   createdAt: string;
   activatedAt?: string;
+  detachedFromOrgId?: string;
+  detachedAt?: string;
 }
 
 export interface StudioDirectoryState {
@@ -650,4 +780,5 @@ export interface StudioDirectoryState {
   organizations: StudioOrganization[];
   coaches: StudioCoach[];
   students: StudioStudentRecord[];
+  customExercises?: CustomExerciseSubmission[];
 }

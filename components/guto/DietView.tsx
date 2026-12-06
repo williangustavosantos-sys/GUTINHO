@@ -2,12 +2,14 @@
 
 import { useState } from 'react';
 import {
+  AlertTriangle,
   Apple,
   ArrowLeftRight,
   ChevronRight,
   Droplet,
   Dumbbell,
   Flame,
+  HelpCircle,
   Info,
   Plus,
   Sun,
@@ -35,6 +37,7 @@ interface DietViewProps {
   onAddMeal: (meal: MealEntry) => void;
   onDeleteMeal: (mealId: string) => void;
   onAddWater: (amountMl: number) => void;
+  onAskGuto?: (prompt: string) => void;
 }
 
 function renderSlotIcon(category: MealCategory) {
@@ -87,11 +90,32 @@ export default function DietView({
   onAddMeal,
   onDeleteMeal,
   onAddWater,
+  onAskGuto,
 }: DietViewProps) {
   const lang = state.settings.language;
   const p2 = getPhase2Copy(lang);
   const summary = calculateNutritionSummary(state);
   const todayMeals = state.meals.filter((m) => m.date === state.activeDate);
+  const pendingFoodRestrictions = (state.foodRestrictions ?? []).filter(
+    (r) => r.status === 'pending_clarification',
+  );
+  const dietModalityLabel =
+    state.dietPlan.modality === 'professional'
+      ? 'Profissional'
+      : state.dietPlan.modality === 'collaboration'
+        ? 'Colaboração'
+        : 'GUTO';
+
+  const askGutoAboutMeal = (slotLabel: string, foodsSummary: string) => {
+    if (!onAskGuto) return;
+    const prompt =
+      lang === 'it-IT'
+        ? `Ho un dubbio sul pasto "${slotLabel}" (${foodsSummary}). Posso fare una sostituzione equivalente o aggiustarlo oggi?`
+        : lang === 'en-US'
+          ? `I have a question about "${slotLabel}" (${foodsSummary}). Can we swap or adjust it for today?`
+          : `Tenho uma dúvida sobre a refeição "${slotLabel}" (${foodsSummary}). Posso fazer uma troca equivalente ou ajustar hoje?`;
+    onAskGuto(prompt);
+  };
 
   const legacyDietNotes = getActiveMemories(state)
     .filter((m) => m.category === 'restricao' || m.category === 'objetivo' || m.category === 'preferencia')
@@ -184,6 +208,9 @@ export default function DietView({
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
+            <span className="inline-flex items-center gap-1 rounded-full px-2 py-1 text-[9px] font-extrabold uppercase tracking-[0.08em] bg-white/90 text-[#0D2235] border border-cyan-200/80 dark:bg-slate-800 dark:text-cyan-200 dark:border-cyan-500/30">
+              {dietModalityLabel}
+            </span>
             <span className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[9.5px] font-extrabold uppercase tracking-[0.08em] bg-cyan-50 text-cyan-700 border border-cyan-200/80 dark:bg-cyan-500/15 dark:text-cyan-200 dark:border-cyan-500/30">
               <Dumbbell className="w-3 h-3" />
               {p2.objectiveLabels[state.settings.objective].toUpperCase()}
@@ -199,6 +226,32 @@ export default function DietView({
             </button>
           </div>
         </div>
+
+        {pendingFoodRestrictions.length > 0 && (
+          <div className="rounded-xl bg-amber-50/95 dark:bg-amber-950/40 border border-amber-200/90 dark:border-amber-500/35 px-2.5 py-1.5 flex items-center justify-between gap-2 text-[10.5px] text-amber-900 dark:text-amber-200">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-amber-600" />
+              <span className="truncate font-semibold">
+                {lang === 'en-US'
+                  ? `Clarify restriction: ${pendingFoodRestrictions.map((r) => r.rawText).join(', ')}`
+                  : `Esclarecer restrição: ${pendingFoodRestrictions.map((r) => r.rawText).join(', ')}`}
+              </span>
+            </div>
+            {onAskGuto && (
+              <button
+                type="button"
+                onClick={() =>
+                  onAskGuto(
+                    `Quero esclarecer o item "${pendingFoodRestrictions[0].rawText}" da minha lista de restrições alimentares.`,
+                  )
+                }
+                className="shrink-0 rounded-full bg-amber-500 text-white px-2.5 py-0.5 text-[9.5px] font-extrabold cursor-pointer"
+              >
+                Esclarecer
+              </button>
+            )}
+          </div>
+        )}
 
         {/* 3 Compact Macro Columns */}
         <div className="grid grid-cols-3 divide-x divide-slate-200/80 dark:divide-slate-700/80">
@@ -328,21 +381,24 @@ export default function DietView({
             const loggedItems = todayMeals.filter((m) => m.category === slot.category);
             const previewSummary = buildSlotPreviewSummary(slot.items);
 
+            const slotDisplayName = p2.dietCategories[slot.category] ?? slot.label;
             return (
-              <button
+              <div
                 key={slot.category}
-                type="button"
-                onClick={() => setSelectedSlotCategory(slot.category)}
-                className="w-full guto-card rounded-[18px] px-3 py-2.5 flex items-center justify-between gap-2 text-left hover:border-cyan-300/90 transition-all cursor-pointer"
+                className="w-full guto-card rounded-[18px] px-2.5 py-2 flex items-center justify-between gap-2 hover:border-cyan-300/90 transition-all"
               >
-                <div className="flex items-center gap-2.5 min-w-0">
+                <button
+                  type="button"
+                  onClick={() => setSelectedSlotCategory(slot.category)}
+                  className="flex-1 min-w-0 flex items-center gap-2.5 text-left cursor-pointer"
+                >
                   <div className="w-9 h-9 rounded-full bg-cyan-50/90 dark:bg-cyan-500/15 border border-cyan-200/80 dark:border-cyan-500/30 flex items-center justify-center shrink-0">
                     {renderSlotIcon(slot.category)}
                   </div>
                   <div className="min-w-0">
                     <div className="flex items-center gap-1.5">
                       <p className="font-display text-xs font-extrabold tracking-wide text-[#0D2235] dark:text-white truncate">
-                        {p2.dietCategories[slot.category] ?? slot.label}
+                        {slotDisplayName}
                       </p>
                       {loggedItems.length > 0 && (
                         <span className="w-2 h-2 rounded-full bg-cyan-500 shrink-0" />
@@ -352,15 +408,33 @@ export default function DietView({
                       {slot.targetTime} · {previewSummary}
                     </p>
                   </div>
-                </div>
+                </button>
 
                 <div className="flex items-center gap-1 shrink-0">
+                  {onAskGuto && (
+                    <button
+                      type="button"
+                      onClick={() => askGutoAboutMeal(slotDisplayName, previewSummary)}
+                      aria-label={`Perguntar ao GUTO sobre ${slotDisplayName}`}
+                      title={`Perguntar ao GUTO sobre ${slotDisplayName}`}
+                      className="w-7 h-7 rounded-full bg-cyan-50 dark:bg-cyan-500/15 border border-cyan-200/80 dark:border-cyan-500/30 flex items-center justify-center text-cyan-700 dark:text-cyan-300 hover:bg-cyan-100 cursor-pointer"
+                    >
+                      <HelpCircle className="w-3.5 h-3.5" />
+                    </button>
+                  )}
                   <span className="font-mono text-xs font-extrabold text-[#0D2235] dark:text-slate-100 tabular-nums">
                     {plannedKcal} <span className="text-[10px] font-normal text-slate-500">kcal</span>
                   </span>
-                  <ChevronRight className="w-4 h-4 text-cyan-500" />
+                  <button
+                    type="button"
+                    onClick={() => setSelectedSlotCategory(slot.category)}
+                    aria-label={`Abrir detalhes de ${slotDisplayName}`}
+                    className="p-0.5 text-cyan-500 cursor-pointer"
+                  >
+                    <ChevronRight className="w-4 h-4" />
+                  </button>
                 </div>
-              </button>
+              </div>
             );
           })}
         </div>
@@ -570,9 +644,26 @@ export default function DietView({
                 className="flex items-center justify-between gap-2 rounded-xl guto-card px-3 py-2 text-xs"
               >
                 <span className="font-semibold text-[#0D2235] dark:text-white">{item.name}</span>
-                <span className="font-mono text-[11px] text-slate-600 dark:text-slate-300 tabular-nums shrink-0">
-                  {item.grams}g · {item.calories} kcal
-                </span>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <span className="font-mono text-[11px] text-slate-600 dark:text-slate-300 tabular-nums">
+                    {item.grams}g · {item.calories} kcal
+                  </span>
+                  {onAskGuto && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        askGutoAboutMeal(
+                          `${p2.dietCategories[selectedSlot.category] ?? selectedSlot.label} — ${item.name}`,
+                          `${item.grams}g (${item.calories} kcal)`,
+                        )
+                      }
+                      aria-label={`Perguntar ao GUTO sobre ${item.name}`}
+                      className="w-6 h-6 rounded-full bg-cyan-50 dark:bg-cyan-500/15 border border-cyan-200/80 flex items-center justify-center text-cyan-700 dark:text-cyan-300 cursor-pointer"
+                    >
+                      <HelpCircle className="w-3 h-3" />
+                    </button>
+                  )}
+                </div>
               </div>
             ))}
 

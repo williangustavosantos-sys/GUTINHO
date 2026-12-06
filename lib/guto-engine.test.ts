@@ -343,7 +343,7 @@ test('Audit Attack 2: Repeating adapt_today_workout 3x awards 0 duplicate XP; wa
   }
   assert.equal(state.xpTotal, startXp, 'Repeating workout adaptation must NEVER farm XP');
 
-  // Water logged 3 times on a fresh date -> max +5 XP once!
+  // Water logged 3 times on a fresh date -> strictly 0 extra XP (canonical GUTO_TRANSFER economy)
   let fresh = createInitialGutoState('2026-05-20');
   fresh = { ...fresh, xpEventKeys: [] };
   const xpBeforeWater = fresh.xpTotal;
@@ -352,7 +352,7 @@ test('Audit Attack 2: Repeating adapt_today_workout 3x awards 0 duplicate XP; wa
     assert.equal(w.result.ok, true);
     fresh = w.nextState;
   }
-  assert.equal(fresh.xpTotal, xpBeforeWater + 5, 'Water XP must be awarded at most once per day');
+  assert.equal(fresh.xpTotal, xpBeforeWater, 'Water logging must NEVER award extra XP');
 });
 
 test('Audit Attack 3: Absurd workout load (999 kg) is rejected by both engine and capability', () => {

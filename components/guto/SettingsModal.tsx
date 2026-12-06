@@ -34,6 +34,19 @@ interface SettingsModalProps {
   isEvaluatingProactive: boolean;
   onClose: () => void;
   onUpdateSettings: (next: GoalSettings) => void;
+  onUpdateCalibration: (patch: {
+    age?: number;
+    weightKg?: number;
+    heightCm?: number;
+    limitations?: string;
+    naoComoText?: string;
+    eatsEverything?: boolean;
+  }) => void;
+  onResolveFoodRestriction: (
+    idOrRawText: string,
+    resolution: 'confirm' | 'remove',
+    canonicalName?: string,
+  ) => void;
   onTriggerProactiveCheck: () => Promise<void>;
   onImportState: (imported: GutoState) => void;
   onReplayActivation: () => void;
@@ -52,6 +65,8 @@ export default function SettingsModal({
   isEvaluatingProactive,
   onClose,
   onUpdateSettings,
+  onUpdateCalibration,
+  onResolveFoodRestriction,
   onTriggerProactiveCheck,
   onImportState,
   onReplayActivation,
@@ -62,6 +77,13 @@ export default function SettingsModal({
   const [importStatus, setImportStatus] = useState<string | null>(null);
   const [pushStatus, setPushStatus] = useState<string | null>(null);
   const [enablingPush, setEnablingPush] = useState(false);
+  const [naoComoDraft, setNaoComoDraft] = useState<string>(
+    state.activation.calibration.dietaryRestrictions ?? '',
+  );
+  const [limitationsDraft, setLimitationsDraft] = useState<string>(
+    state.activation.calibration.limitations ?? '',
+  );
+  const [calibrationSavedMsg, setCalibrationSavedMsg] = useState<string | null>(null);
 
   if (!open) return null;
 
@@ -278,32 +300,175 @@ export default function SettingsModal({
                         : 'Rever telas 01–06'}
                   </button>
                 </div>
-                <div className="grid grid-cols-3 gap-1.5 text-center">
-                  <div className="rounded-xl bg-white/85 dark:bg-slate-900/60 py-1.5 px-1">
-                    <p className="font-mono text-xs font-extrabold text-[#0D2235] dark:text-white">
-                      {calibration.age}
-                    </p>
-                    <p className="text-[9px] text-slate-500 uppercase">
+                <div className="grid grid-cols-3 gap-1.5">
+                  <label className="rounded-xl bg-white/85 dark:bg-slate-900/60 py-1.5 px-2 text-center">
+                    <span className="block text-[9px] text-slate-500 uppercase">
                       {lang === 'it-IT' ? 'Età' : lang === 'en-US' ? 'Age' : 'Idade'}
-                    </p>
-                  </div>
-                  <div className="rounded-xl bg-white/85 dark:bg-slate-900/60 py-1.5 px-1">
-                    <p className="font-mono text-xs font-extrabold text-[#0D2235] dark:text-white">
-                      {calibration.weightKg}kg
-                    </p>
-                    <p className="text-[9px] text-slate-500 uppercase">
-                      {lang === 'it-IT' ? 'Peso' : lang === 'en-US' ? 'Weight' : 'Peso'}
-                    </p>
-                  </div>
-                  <div className="rounded-xl bg-white/85 dark:bg-slate-900/60 py-1.5 px-1">
-                    <p className="font-mono text-xs font-extrabold text-[#0D2235] dark:text-white">
-                      {calibration.heightCm}cm
-                    </p>
-                    <p className="text-[9px] text-slate-500 uppercase">
-                      {lang === 'it-IT' ? 'Altezza' : lang === 'en-US' ? 'Height' : 'Altura'}
-                    </p>
-                  </div>
+                    </span>
+                    <input
+                      type="number"
+                      min={14}
+                      max={95}
+                      value={calibration.age}
+                      onChange={(e) =>
+                        onUpdateCalibration({ age: Math.max(14, Number(e.target.value) || calibration.age) })
+                      }
+                      className="w-full text-center font-mono text-xs font-extrabold text-[#0D2235] dark:text-white bg-transparent focus:outline-none"
+                    />
+                  </label>
+                  <label className="rounded-xl bg-white/85 dark:bg-slate-900/60 py-1.5 px-2 text-center">
+                    <span className="block text-[9px] text-slate-500 uppercase">
+                      {lang === 'it-IT' ? 'Peso (kg)' : lang === 'en-US' ? 'Weight (kg)' : 'Peso (kg)'}
+                    </span>
+                    <input
+                      type="number"
+                      min={35}
+                      max={250}
+                      value={calibration.weightKg}
+                      onChange={(e) =>
+                        onUpdateCalibration({
+                          weightKg: Math.max(35, Number(e.target.value) || calibration.weightKg),
+                        })
+                      }
+                      className="w-full text-center font-mono text-xs font-extrabold text-[#0D2235] dark:text-white bg-transparent focus:outline-none"
+                    />
+                  </label>
+                  <label className="rounded-xl bg-white/85 dark:bg-slate-900/60 py-1.5 px-2 text-center">
+                    <span className="block text-[9px] text-slate-500 uppercase">
+                      {lang === 'it-IT' ? 'Altezza (cm)' : lang === 'en-US' ? 'Height (cm)' : 'Altura (cm)'}
+                    </span>
+                    <input
+                      type="number"
+                      min={120}
+                      max={230}
+                      value={calibration.heightCm}
+                      onChange={(e) =>
+                        onUpdateCalibration({
+                          heightCm: Math.max(120, Number(e.target.value) || calibration.heightCm),
+                        })
+                      }
+                      className="w-full text-center font-mono text-xs font-extrabold text-[#0D2235] dark:text-white bg-transparent focus:outline-none"
+                    />
+                  </label>
                 </div>
+
+                {/* Limitações físicas e patologias declaradas */}
+                <label className="block text-[10px] font-bold text-slate-500 pt-1">
+                  {lang === 'it-IT'
+                    ? 'Limitazioni fisiche / patologie dichiarate'
+                    : lang === 'en-US'
+                      ? 'Physical limitations / declared conditions'
+                      : 'Limitações físicas / patologias declaradas'}
+                  <input
+                    type="text"
+                    value={limitationsDraft}
+                    onChange={(e) => setLimitationsDraft(e.target.value)}
+                    placeholder={
+                      lang === 'it-IT'
+                        ? 'Es: dolore spalla destra, ernia L4-L5'
+                        : lang === 'en-US'
+                          ? 'Ex: right shoulder pain, L4-L5 disc'
+                          : 'Ex: dor no ombro direito, hérnia lombar'
+                    }
+                    className="mt-1 w-full rounded-xl bg-white dark:bg-slate-900 border border-cyan-200 dark:border-slate-700 px-2.5 py-1.5 text-xs text-[#0D2235] dark:text-white"
+                  />
+                </label>
+
+                {/* Campo único visível NÃO COMO */}
+                <label className="block text-[10px] font-bold text-slate-500">
+                  {lang === 'it-IT'
+                    ? 'NON MANGIO (allergie, intolleranze, preferenze)'
+                    : lang === 'en-US'
+                      ? 'DO NOT EAT (allergies, intolerances, preferences)'
+                      : 'NÃO COMO (alergias, intolerâncias, preferências)'}
+                  <textarea
+                    rows={2}
+                    value={naoComoDraft}
+                    onChange={(e) => setNaoComoDraft(e.target.value)}
+                    placeholder={
+                      lang === 'it-IT'
+                        ? 'Es: allergia a gamberetti, lattosio, fegato'
+                        : lang === 'en-US'
+                          ? 'Ex: shrimp allergy, lactose, liver'
+                          : 'Ex: alergia a amendoim, lactose, fígado, pepino'
+                    }
+                    className="mt-1 w-full rounded-xl bg-white dark:bg-slate-900 border border-cyan-200 dark:border-slate-700 px-2.5 py-1.5 text-xs text-[#0D2235] dark:text-white resize-none"
+                  />
+                </label>
+
+                <div className="flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onUpdateCalibration({
+                        limitations: limitationsDraft.trim(),
+                        naoComoText: naoComoDraft.trim(),
+                        eatsEverything: naoComoDraft.trim().length === 0,
+                      });
+                      setCalibrationSavedMsg(
+                        lang === 'it-IT'
+                          ? 'Calibrazione aggiornata.'
+                          : lang === 'en-US'
+                            ? 'Calibration updated.'
+                            : 'Calibragem atualizada e reavaliada.',
+                      );
+                    }}
+                    className="guto-cyan-cta rounded-full px-3.5 py-1.5 text-[10.5px] font-extrabold cursor-pointer"
+                  >
+                    {lang === 'it-IT'
+                      ? 'Salva calibrazione'
+                      : lang === 'en-US'
+                        ? 'Save calibration'
+                        : 'Salvar calibragem'}
+                  </button>
+                  {calibrationSavedMsg && (
+                    <span className="text-[10px] font-semibold text-cyan-700 dark:text-cyan-300 truncate">
+                      {calibrationSavedMsg}
+                    </span>
+                  )}
+                </div>
+
+                {/* Pendências alimentares aguardando esclarecimento */}
+                {(state.foodRestrictions ?? []).some((r) => r.status === 'pending_clarification') && (
+                  <div className="rounded-xl bg-amber-50/90 dark:bg-amber-950/30 border border-amber-300/80 dark:border-amber-600/40 p-2 space-y-1.5">
+                    <p className="text-[10px] font-extrabold uppercase tracking-[0.08em] text-amber-800 dark:text-amber-200">
+                      {lang === 'it-IT'
+                        ? 'Da chiarire prima di generare dieta'
+                        : lang === 'en-US'
+                          ? 'Needs clarification before diet generation'
+                          : 'Pendente de esclarecimento alimentar'}
+                    </p>
+                    {(state.foodRestrictions ?? [])
+                      .filter((r) => r.status === 'pending_clarification')
+                      .map((item) => (
+                        <div
+                          key={item.id}
+                          className="flex items-center justify-between gap-2 text-[11px] text-amber-900 dark:text-amber-100"
+                        >
+                          <span className="truncate">
+                            &ldquo;{item.rawText}&rdquo;
+                            {item.contradictionNote ? ` · ${item.contradictionNote}` : ''}
+                          </span>
+                          <div className="flex items-center gap-1 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => onResolveFoodRestriction(item.id, 'confirm', item.canonicalName)}
+                              className="rounded-full px-2 py-0.5 bg-amber-600 text-white text-[9.5px] font-bold cursor-pointer"
+                            >
+                              {lang === 'it-IT' ? 'Conferma' : lang === 'en-US' ? 'Confirm' : 'Confirmar'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onResolveFoodRestriction(item.id, 'remove')}
+                              className="rounded-full px-2 py-0.5 bg-white/80 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-[9.5px] font-bold cursor-pointer"
+                            >
+                              {lang === 'it-IT' ? 'Rimuovi' : lang === 'en-US' ? 'Remove' : 'Remover'}
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                  </div>
+                )}
               </div>
 
               <div className="guto-card rounded-[20px] p-3 space-y-2.5">

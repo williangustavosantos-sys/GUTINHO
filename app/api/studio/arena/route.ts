@@ -1,39 +1,79 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { calculateEvolutionStage, calculateStreakDays } from '@/lib/guto-engine';
-import { shiftIsoDate } from '@/lib/guto-seed';
 import { serverFileGutoRepository } from '@/lib/guto-storage';
 import { getStudioDirectory } from '@/lib/guto-studio';
 import {
+  arenaPeriodStartKey,
+  PACTO_INITIAL_XP_RESERVE,
   rankArenaRows,
   type ArenaRankableRow,
   type ArenaRankingPeriod,
 } from '@/lib/guto-time-and-bond';
+import type { GutoState } from '@/lib/guto-types';
 
 export const runtime = 'nodejs';
 
-function sumXpWindow(
-  xpByDate: Record<string, number>,
-  activeDate: string,
-  days: number,
+/**
+ * Soma APENAS mérito real de missões oficiais no período da Arena (semana ISO ou mês calendário).
+ * Regra canônica GUTO_TRANSFER.md:
+ * - Os +100 XP iniciais do Pacto são reserva/buffer da Dupla e NUNCA inflam o ranking Semanal ou Mensal.
+ * - Também protege estados legados onde `pacto:initial_reserve` foi somado em `xpByDate[pactoDate]`.
+ */
+function computeRealPeriodicMeritXp(
+  state: GutoState,
+  period: 'weekly' | 'monthly',
 ): number {
+  const startKey = arenaPeriodStartKey(period, state.activeDate);
+  if (!startKey) return 0;
   let total = 0;
-  for (let i = 0; i < days; i += 1) {
-    const key = shiftIsoDate(activeDate, -i);
-    total += xpByDate[key] ?? 0;
+
+  for (const [dateKey, rawDelta] of Object.entries(state.xpByDate)) {
+    if (dateKey < startKey || dateKey > state.activeDate) continue;
+    let delta = Number.isFinite(rawDelta) ? rawDelta : 0;
+
+    // Proteção retroativa para estados legados onde o buffer do Pacto (+100) entrou em xpByDate
+    const legacyBufferDate =
+      state.pactoBufferDate ??
+      (state.duoCreatedAt ? state.duoCreatedAt.slice(0, 10) : state.pacto.acceptedAt?.slice(0, 10));
+    if (
+      !state.pactoBufferDate &&
+      legacyBufferDate &&
+      dateKey === legacyBufferDate &&
+      state.xpEventKeys.includes('pacto:initial_reserve') &&
+      delta >= PACTO_INITIAL_XP_RESERVE
+    ) {
+      delta = Math.max(0, delta - PACTO_INITIAL_XP_RESERVE);
+    }
+
+    total += Math.max(0, delta);
   }
+
   return Math.max(0, Math.round(total));
 }
 
+function countCompletedOfficialMissions(state: GutoState): number {
+  const fromLedger = Object.values(state.dailyMissions ?? {}).filter(
+    (m) => m.status === 'completed',
+  ).length;
+  return Math.max(fromLedger, state.validatedWorkoutDates.length);
+}
+
 /**
- * Arena Real: computa ranking semanal, mensal e geral EXCLUSIVAMENTE a partir das Duplas
- * reais persistidas em `.guto-data/dupla-store.json` — ZERO competidores fictícios!
+ * Arena Real (PostgreSQL):
+ * - Semanal e Mensal: exclusivamente por empresa (nunca por Coach), somando mérito real (sem buffer +100 XP do Pacto).
+ * - Geral (`period=total`, `scope=global`): ranking global de todas as Duplas ativas com nome da empresa ao lado.
+ * - ZERO competidores fictícios.
  */
 export async function GET(req: NextRequest) {
   try {
     const periodRaw = req.nextUrl.searchParams.get('period') || 'weekly';
     const period: ArenaRankingPeriod =
       periodRaw === 'monthly' || periodRaw === 'total' ? periodRaw : 'weekly';
-    const scopeParam = req.nextUrl.searchParams.get('scope') || 'team';
+    // Regra de produto: Semanal/Mensal são por empresa; Geral é global
+    const scopeParam =
+      period === 'total'
+        ? 'global'
+        : req.nextUrl.searchParams.get('scope') || 'team';
     const orgIdFilter = req.nextUrl.searchParams.get('orgId')?.trim() || '';
     const currentUserId = req.nextUrl.searchParams.get('userId')?.trim() || '';
 
@@ -45,46 +85,52 @@ export async function GET(req: NextRequest) {
     const studentById = new Map(directory.students.map((s) => [s.userId, s]));
     const orgById = new Map(directory.organizations.map((o) => [o.id, o]));
     const rows: ArenaRankableRow[] = [];
-    const metaByUser = new Map<string, { stageLabel: string; validatedWorkouts: number }>();
+    const metaByUser = new Map<
+      string,
+      { stageLabel: string; validatedWorkouts: number; teamName: string; teamId: string }
+    >();
 
     for (const uid of allUserIds) {
       const state = await serverFileGutoRepository.load(uid);
       if (!state || !state.activation.completed) continue;
 
       const studentRec = studentById.get(uid);
-      const effectiveOrgId = studentRec?.orgId ?? state.access.tenantId ?? null;
+      const effectiveOrgId = studentRec?.orgId ?? state.access.tenantId ?? 'org-guto-individual';
       if (scopeParam === 'team' && orgIdFilter && effectiveOrgId !== orgIdFilter) {
         continue;
       }
 
       const stage = calculateEvolutionStage(state.xpTotal);
       const streak = calculateStreakDays(state.xpByDate, state.activeDate);
-      const weeklyXp = sumXpWindow(state.xpByDate, state.activeDate, 7);
-      const monthlyXp = sumXpWindow(state.xpByDate, state.activeDate, 30);
+      const weeklyXp = computeRealPeriodicMeritXp(state, 'weekly');
+      const monthlyXp = computeRealPeriodicMeritXp(state, 'monthly');
       const periodXp =
         period === 'monthly'
-          ? Math.max(monthlyXp, state.xpTotal)
+          ? monthlyXp
           : period === 'total'
             ? state.xpTotal
-            : weeklyXp > 0
-              ? weeklyXp
-              : state.xpTotal;
+            : weeklyXp;
 
       const org = effectiveOrgId ? orgById.get(effectiveOrgId) : undefined;
+      const teamName = org?.name ?? state.access.tenantName ?? 'GUTO Individual';
+      const completedMissions = countCompletedOfficialMissions(state);
+
       metaByUser.set(uid, {
         stageLabel: stage.label,
-        validatedWorkouts: state.validatedWorkoutDates.length,
+        validatedWorkouts: completedMissions,
+        teamName,
+        teamId: effectiveOrgId,
       });
 
       rows.push({
         userId: uid,
         displayName: `GUTO & ${(state.settings.userName || studentRec?.name || 'Dupla').toUpperCase()}`,
-        teamId: effectiveOrgId ?? 'individual',
-        teamName: org?.name ?? state.access.tenantName ?? 'GUTO Individual',
+        teamId: effectiveOrgId,
+        teamName,
         totalXp: state.xpTotal,
         periodXp,
         streak,
-        completedMissions: state.validatedWorkoutDates.length,
+        completedMissions,
         firstMissionCompletedAt: state.validatedWorkoutDates[0] ?? null,
         lastMissionCompletedAt:
           state.validatedWorkoutDates[state.validatedWorkoutDates.length - 1] ?? null,
@@ -98,8 +144,11 @@ export async function GET(req: NextRequest) {
         rank: item.position,
         userId: item.userId,
         duplaName: item.displayName,
+        teamId: meta?.teamId ?? item.teamId,
+        teamName: meta?.teamName ?? item.teamName,
         stageLabel: meta?.stageLabel ?? item.avatarStage.toUpperCase(),
         xp: item.xp,
+        totalXp: item.totalXp,
         streakDays: item.streak,
         validatedWorkouts: meta?.validatedWorkouts ?? item.completedMissions,
         bondState: item.bondState,

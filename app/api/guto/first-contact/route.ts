@@ -11,7 +11,11 @@ import {
   calculateNutritionTargetV2,
   generateFullDayPlanWithHighs,
 } from '@/lib/guto-highs-nutrition';
-import { getActiveOperationalFacts } from '@/lib/guto-memory';
+import {
+  collectAllConfirmedFoodExclusions,
+  getActiveOperationalFacts,
+  hasMaterialPendingFoodSafetyBlock,
+} from '@/lib/guto-memory';
 import { serverFileGutoRepository } from '@/lib/guto-storage';
 import { getOperationalDateForTimezone } from '@/lib/guto-time-and-bond';
 import type { GutoState } from '@/lib/guto-types';
@@ -21,6 +25,7 @@ export const runtime = 'nodejs';
 async function applyHighsInitialDietToState(state: GutoState): Promise<{
   state: GutoState;
   highsApplied: boolean;
+  blockedByPendingFoodClarification?: boolean;
   highsTotals?: { calories: number; proteinGrams: number; carbsGrams: number; fatGrams: number; fiberGrams: number };
 }> {
   const cal = state.activation.calibration;
@@ -34,17 +39,27 @@ async function applyHighsInitialDietToState(state: GutoState): Promise<{
     objective: state.settings.objective,
   });
 
-  const factRestrictions = getActiveOperationalFacts(state.operationalFacts, state.activeDate)
-    .filter((f) => f.factType === 'FOOD_CONSTRAINT' || f.factType === 'FOOD_EXCLUSION')
-    .map((f) => f.summary);
-  const restrictionsAndExclusions = Array.from(
-    new Set([
-      ...factRestrictions,
-      ...(!cal.eatsEverything && cal.dietaryRestrictions?.trim()
-        ? [cal.dietaryRestrictions.trim()]
-        : []),
-    ]),
-  );
+  // Se houver termo alimentar desconhecido (ex: "plango") ou contradição pendente na calibragem,
+  // NÃO inventamos dieta insegura nem chutamos o alimento — preservamos as metas e aguardamos esclarecimento no chat.
+  const safetyBlock = hasMaterialPendingFoodSafetyBlock(state);
+  if (safetyBlock.blocked) {
+    return {
+      state: {
+        ...state,
+        settings: {
+          ...state.settings,
+          dailyCalories: target.calories.target,
+          proteinGrams: target.proteinGrams.target,
+          carbsGrams: target.carbsGrams.target,
+          fatGrams: target.fatGrams.target,
+        },
+      },
+      highsApplied: false,
+      blockedByPendingFoodClarification: true,
+    };
+  }
+
+  const restrictionsAndExclusions = collectAllConfirmedFoodExclusions(state);
 
   const routineNotes = [
     ...getActiveOperationalFacts(state.operationalFacts, state.activeDate)

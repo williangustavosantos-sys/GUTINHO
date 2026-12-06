@@ -30,20 +30,24 @@ import {
   getProposalConfirmationLine,
   getProposalRejectionLine,
 } from '@/lib/guto-i18n';
-import { getActiveOperationalFacts } from '@/lib/guto-memory';
+import {
+  getActiveOperationalFacts,
+  resolveFoodRestrictionClarification,
+} from '@/lib/guto-memory';
 import { buildWorkoutSessionForDate } from '@/lib/guto-plans';
 import {
   adaptWorkoutForMinutes,
   advanceStateToDate,
   appendDecisionAudit,
   applyInitialCalibration,
-  awardIdempotentXp,
   calculateEvolutionStage,
   calculateNutritionSummary,
   calculateStreakDays,
   calculateWorkoutSummary,
+  cancelOrRescheduleCommitmentWithCascade,
   commitProposal,
   completeActivationPacto,
+  completeOfficialDailyMission,
   detectScheduleConflicts,
   finalizeWorkoutSession,
   generateDeterministicId,
@@ -51,6 +55,7 @@ import {
   rejectProposal,
   sortCommitmentsChronologically,
   swapWorkoutExercise,
+  updateCalibrationProfileAndReevaluate,
   validateGutoStateSnapshot,
 } from '@/lib/guto-engine';
 import type {
@@ -58,6 +63,8 @@ import type {
   AppTab,
   BodyCalibration,
   Commitment,
+  DailyMissionOutcome,
+  DailyMissionType,
   DuplaMessage,
   ExecutedToolAudit,
   FitnessObjective,
@@ -889,35 +896,71 @@ export default function GutoApp({
     });
   };
 
-  const handleFinalizeWorkout = () => {
+  const handleFinalizeWorkout = (outcome: DailyMissionOutcome = 'completed') => {
+    let awarded = 0;
     applyStateWithEvolutionCheck((prev) => {
       if (prev.workout.status === 'descanso' || prev.workout.exercises.length === 0) {
         return prev;
       }
-      const { nextState } = finalizeWorkoutSession(prev);
+      if (outcome !== 'completed') {
+        const res = completeOfficialDailyMission(prev, {
+          type: 'WORKOUT',
+          outcome,
+        });
+        awarded = res.xpDelta;
+        return res.nextState;
+      }
+      const { nextState, xpAwarded } = finalizeWorkoutSession(prev);
+      awarded = xpAwarded;
       return nextState;
     });
-    setAvatarMood('celebrating');
-    setTimeout(() => setAvatarMood('idle'), 2800);
+    if (awarded > 0) {
+      setAvatarMood('celebrating');
+      setTimeout(() => setAvatarMood('idle'), 2600);
+    }
+  };
+
+  const handleCompleteOfficialMission = (params: {
+    type?: DailyMissionType;
+    outcome?: DailyMissionOutcome;
+    opportunistic?: boolean;
+    note?: string;
+  }) => {
+    let awarded = 0;
+    applyStateWithEvolutionCheck((prev) => {
+      const res = completeOfficialDailyMission(prev, params);
+      awarded = res.xpDelta;
+      return appendDecisionAudit(res.nextState, {
+        toolName: 'complete_official_mission',
+        humanLabel: params.opportunistic ? 'Treino oportunista' : 'Missão oficial',
+        summary: params.opportunistic
+          ? 'Treino oportunista registrado preservando a missão oficial de hoje (+0 XP extra).'
+          : `Missão oficial (${res.mission.type}) concluída em boa-fé${res.xpDelta > 0 ? ` (+${res.xpDelta} XP)` : ''}.`,
+        ok: true,
+        timestamp: new Date().toISOString(),
+        xpAwarded: res.xpDelta,
+      });
+    });
+    if (awarded > 0) {
+      setAvatarMood('celebrating');
+      setTimeout(() => setAvatarMood('idle'), 2400);
+    }
   };
 
   const handleAddMeal = (meal: MealEntry) => {
-    applyStateWithEvolutionCheck((prev) => {
-      const xpRes = awardIdempotentXp(
+    setState((prev) =>
+      appendDecisionAudit(
         { ...prev, meals: [...prev.meals, meal] },
-        `meal:${prev.activeDate}:${meal.category}`,
-        10,
-        prev.activeDate,
-      );
-      return appendDecisionAudit(xpRes.nextState, {
-        toolName: 'log_daily_intake',
-        humanLabel: 'Refeição registrada',
-        summary: `${meal.name} (${meal.calories} kcal · ${meal.proteinGrams}g P)`,
-        ok: true,
-        timestamp: new Date().toISOString(),
-        xpAwarded: xpRes.appliedDelta || undefined,
-      });
-    });
+        {
+          toolName: 'log_daily_intake',
+          humanLabel: 'Refeição registrada',
+          summary: `${meal.name} (${meal.calories} kcal · ${meal.proteinGrams}g P)`,
+          ok: true,
+          timestamp: new Date().toISOString(),
+          xpAwarded: 0,
+        },
+      ),
+    );
   };
 
   const handleDeleteMeal = (mealId: string) => {
@@ -928,13 +971,12 @@ export default function GutoApp({
   };
 
   const handleAddWater = (amountMl: number) => {
-    applyStateWithEvolutionCheck((prev) => {
+    setState((prev) => {
       const current = prev.waterByDate[prev.activeDate] ?? 0;
-      const withWater: GutoState = {
+      return {
         ...prev,
         waterByDate: { ...prev.waterByDate, [prev.activeDate]: current + amountMl },
       };
-      return awardIdempotentXp(withWater, `water:${prev.activeDate}`, 5, prev.activeDate).nextState;
     });
   };
 
@@ -955,25 +997,24 @@ export default function GutoApp({
   };
 
   const handleToggleCommitment = (commitmentId: string) => {
-    applyStateWithEvolutionCheck((prev) => {
+    setState((prev) => {
       const target = prev.commitments.find((c) => c.id === commitmentId);
       if (!target) return prev;
       const nextStatus = target.status === 'concluido' ? 'pendente' : 'concluido';
-      let next: GutoState = {
+      const next: GutoState = {
         ...prev,
         commitments: prev.commitments.map((c) =>
           c.id === commitmentId ? { ...c, status: nextStatus } : c,
         ),
       };
       if (nextStatus === 'concluido') {
-        const xpRes = awardIdempotentXp(next, `commitment:${commitmentId}`, 15, prev.activeDate);
-        next = appendDecisionAudit(xpRes.nextState, {
+        return appendDecisionAudit(next, {
           toolName: 'update_commitment_status',
           humanLabel: 'Compromisso concluído',
           summary: target.title,
           ok: true,
           timestamp: new Date().toISOString(),
-          xpAwarded: xpRes.appliedDelta || undefined,
+          xpAwarded: 0,
         });
       }
       return next;
@@ -981,10 +1022,74 @@ export default function GutoApp({
   };
 
   const handleDeleteCommitment = (commitmentId: string) => {
-    setState((prev) => ({
-      ...prev,
-      commitments: prev.commitments.filter((c) => c.id !== commitmentId),
-    }));
+    setState((prev) => {
+      const cascaded = cancelOrRescheduleCommitmentWithCascade(prev, {
+        commitmentIdOrTitle: commitmentId,
+        action: 'cancel',
+        reason: 'Removido pelo usuário no Percurso',
+      });
+      if (cascaded.ok) {
+        return {
+          ...cascaded.nextState,
+          commitments: cascaded.nextState.commitments.filter((c) => c.id !== commitmentId),
+        };
+      }
+      return {
+        ...prev,
+        commitments: prev.commitments.filter((c) => c.id !== commitmentId),
+      };
+    });
+  };
+
+  const handleUpdateCalibration = (patch: {
+    age?: number;
+    weightKg?: number;
+    heightCm?: number;
+    limitations?: string;
+    naoComoText?: string;
+    eatsEverything?: boolean;
+  }) => {
+    setState((prev) =>
+      updateCalibrationProfileAndReevaluate(prev, {
+        ...patch,
+        source: 'user_settings',
+      }).nextState,
+    );
+  };
+
+  const handleResolveFoodRestriction = (
+    idOrRawText: string,
+    resolution: 'confirm' | 'remove',
+    canonicalName?: string,
+  ) => {
+    setState((prev) => {
+      const resolved = resolveFoodRestrictionClarification(prev.foodRestrictions ?? [], {
+        idOrRawText,
+        resolution,
+        canonicalName,
+      });
+      const confirmedText = resolved.nextList
+        .filter((i) => i.status === 'confirmed')
+        .map((i) => i.canonicalName)
+        .join(', ');
+      return {
+        ...prev,
+        foodRestrictions: resolved.nextList,
+        activation: {
+          ...prev.activation,
+          calibration: {
+            ...prev.activation.calibration,
+            eatsEverything: confirmedText.length === 0,
+            dietaryRestrictions: confirmedText || undefined,
+          },
+        },
+      };
+    });
+  };
+
+  const handleAskGutoFromContext = (prompt: string) => {
+    setActiveTab('guto');
+    void handleSendMessage(prompt);
   };
 
   const handleAddMemory = (memory: MemoryEntry) => {
@@ -1349,6 +1454,8 @@ export default function GutoApp({
                   onSwapExercise={handleSwapExercise}
                   onResetAdaptation={handleResetWorkoutAdaptation}
                   onFinalizeWorkout={handleFinalizeWorkout}
+                  onCompleteOfficialMission={handleCompleteOfficialMission}
+                  onAskGuto={handleAskGutoFromContext}
                   onNavigate={setActiveTab}
                 />
               )}
@@ -1358,6 +1465,7 @@ export default function GutoApp({
                   onAddMeal={handleAddMeal}
                   onDeleteMeal={handleDeleteMeal}
                   onAddWater={handleAddWater}
+                  onAskGuto={handleAskGutoFromContext}
                 />
               )}
               {activeTab === 'arena' && (
@@ -1437,6 +1545,8 @@ export default function GutoApp({
         isEvaluatingProactive={isEvaluatingProactive}
         onClose={() => setSettingsOpen(false)}
         onUpdateSettings={handleUpdateSettings}
+        onUpdateCalibration={handleUpdateCalibration}
+        onResolveFoodRestriction={handleResolveFoodRestriction}
         onTriggerProactiveCheck={handleTriggerProactiveCheck}
         onImportState={(imported) => setState(imported)}
         onReplayActivation={handleReplayActivation}

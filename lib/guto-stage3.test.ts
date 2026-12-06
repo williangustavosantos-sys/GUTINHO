@@ -48,19 +48,22 @@ test('Etapa 3.1: Proatividade respeita vínculo dormente (DORMANT_PENDING_VALIDA
   });
   assert.equal(quietScan.shouldInvokeAi, false);
 
-  // 3) Dormant bond -> pauses proactivity without spamming
-  const dormantState = {
+  // 3) No unapproved 14-day dormancy auto-pause: GUTO remains able to evaluate real daytime signals
+  const decayingState = {
     ...stateWithPain,
     relationshipLifecycle: {
-      state: 'DORMANT_PENDING_VALIDATION' as const,
+      state: 'DECAYING' as const,
       lastPresenceDay: '2026-04-20',
       consecutiveAbsenceDays: 22,
       enteredStateAt: '2026-05-05T10:00:00Z',
       lastEvaluatedAt: '2026-05-12T10:00:00Z',
     },
   };
-  const dormantScan = scanDeterministicProactiveTriggers(dormantState);
-  assert.equal(dormantScan.shouldInvokeAi, false);
+  const decayingScan = scanDeterministicProactiveTriggers(decayingState, {
+    now: new Date('2026-05-12T15:00:00Z'),
+    enforceQuietHours: true,
+  });
+  assert.equal(decayingScan.shouldInvokeAi, true);
 });
 
 test('Etapa 3.2: Sem teto arbitrário de mensagens/dia — um segundo evento real distinto no mesmo dia É avaliado', () => {

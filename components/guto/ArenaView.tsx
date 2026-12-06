@@ -1,27 +1,27 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { Award, CheckCircle2, Flame, Gift, Loader2, Shield, Swords, Target, Trophy } from 'lucide-react';
+import { Building2, Flame, Globe2, Loader2, Shield, Swords, Trophy } from 'lucide-react';
 import GutoAvatar from './GutoAvatar';
 import {
   calculateEvolutionStage,
-  calculateNutritionSummary,
   calculateStreakDays,
-  calculateWorkoutSummary,
-  countWorkoutsInIsoWeek,
-  getIsoWeekStart,
+  resolveOfficialDailyMission,
 } from '@/lib/guto-engine';
 import { getPhase2Copy } from '@/lib/guto-i18n';
 import type { AppTab, GutoState } from '@/lib/guto-types';
 
-type ArenaScope = 'semana' | 'mes' | 'individual';
+type ArenaTab = 'semana' | 'mes' | 'geral';
 
 interface ArenaRankedEntry {
   rank: number;
   userId: string;
   duplaName: string;
+  teamId?: string;
+  teamName?: string;
   stageLabel: string;
   xp: number;
+  totalXp?: number;
   streakDays: number;
   validatedWorkouts: number;
   isCurrentUser?: boolean;
@@ -33,37 +33,30 @@ interface ArenaViewProps {
 }
 
 export default function ArenaView({ state, onNavigate }: ArenaViewProps) {
-  const [scope, setScope] = useState<ArenaScope>('individual');
+  const [tab, setTab] = useState<ArenaTab>('semana');
   const [entries, setEntries] = useState<ArenaRankedEntry[]>([]);
-  const [loadedScope, setLoadedScope] = useState<'semana' | 'mes' | null>(null);
-  const loadingArena = scope !== 'individual' && loadedScope !== scope;
+  const [loadedTab, setLoadedTab] = useState<ArenaTab | null>(null);
+  const loadingArena = loadedTab !== tab;
 
   const lang = state.settings.language;
   const p2 = getPhase2Copy(lang);
   const evolution = calculateEvolutionStage(state.xpTotal);
   const streakDays = calculateStreakDays(state.xpByDate, state.activeDate);
-  const nutrition = calculateNutritionSummary(state);
-  const workout = calculateWorkoutSummary(state.workout);
-  const todayXp = state.xpByDate[state.activeDate] ?? 0;
-  const completedCommitments = state.commitments.filter(
-    (c) => c.date === state.activeDate && c.status === 'concluido',
-  ).length;
-
-  const weekStart = getIsoWeekStart(state.activeDate);
-  const weeklyWorkouts = countWorkoutsInIsoWeek(state.validatedWorkoutDates, state.activeDate);
-  const weeklyBonusClaimed = state.xpEventKeys.includes(`weekly_challenge:${weekStart}`);
+  const todayMission = resolveOfficialDailyMission(state);
 
   useEffect(() => {
-    if (scope === 'individual') return;
     let cancelled = false;
-    const period = scope === 'semana' ? 'weekly' : 'monthly';
+    const period = tab === 'semana' ? 'weekly' : tab === 'mes' ? 'monthly' : 'total';
+    const scope = tab === 'geral' ? 'global' : 'team';
+    const orgId = state.access.tenantId || 'org-guto-individual';
     const qs = new URLSearchParams({
       period,
-      scope: state.access.tenantId ? 'team' : 'global',
+      scope,
       userId: state.access.userId,
-      ...(state.access.tenantId ? { orgId: state.access.tenantId } : {}),
+      ...(scope === 'team' ? { orgId } : {}),
     });
-    fetch(`/api/studio/arena?${qs.toString()}`)
+
+    fetch(`/api/studio/arena?${qs.toString()}`, { cache: 'no-store' })
       .then((res) => res.json())
       .then((data: { ok?: boolean; entries?: ArenaRankedEntry[] }) => {
         if (!cancelled && data.ok && Array.isArray(data.entries)) {
@@ -74,18 +67,46 @@ export default function ArenaView({ state, onNavigate }: ArenaViewProps) {
         if (!cancelled) setEntries([]);
       })
       .finally(() => {
-        if (!cancelled) setLoadedScope(scope);
+        if (!cancelled) setLoadedTab(tab);
       });
+
     return () => {
       cancelled = true;
     };
-  }, [scope, state.access.tenantId, state.access.userId]);
+  }, [tab, state.access.tenantId, state.access.userId, state.xpTotal]);
 
-  const scopeTabs: ReadonlyArray<{ id: ArenaScope; label: string }> = [
+  const scopeTabs: ReadonlyArray<{ id: ArenaTab; label: string }> = [
     { id: 'semana', label: lang === 'it-IT' ? 'SETTIMANA' : lang === 'en-US' ? 'WEEK' : 'SEMANA' },
     { id: 'mes', label: lang === 'it-IT' ? 'MESE' : lang === 'en-US' ? 'MONTH' : 'MÊS' },
-    { id: 'individual', label: lang === 'it-IT' ? 'PERSONALE' : lang === 'en-US' ? 'SOLO' : 'INDIVIDUAL' },
+    { id: 'geral', label: lang === 'it-IT' ? 'GENERALE' : lang === 'en-US' ? 'GLOBAL' : 'GERAL' },
   ];
+
+  const myRow = entries.find((e) => e.isCurrentUser);
+  const completedMissionsCount = Math.max(
+    Object.values(state.dailyMissions ?? {}).filter((m) => m.status === 'completed').length,
+    state.validatedWorkoutDates.length,
+  );
+
+  const headingLabel =
+    tab === 'geral'
+      ? lang === 'it-IT'
+        ? 'Classifica Globale · Tutte le Coppie'
+        : lang === 'en-US'
+          ? 'Global Ranking · All Active Duos'
+          : 'Ranking Global · Todas as Duplas'
+      : `${state.access.tenantName ?? 'GUTO Individual'} · ${
+          tab === 'semana'
+            ? lang === 'it-IT'
+              ? 'Merito Settimanale'
+              : lang === 'en-US'
+                ? 'Weekly Merit'
+                : 'Mérito Semanal'
+            : lang === 'it-IT'
+              ? 'Merito Mensile'
+              : lang === 'en-US'
+                ? 'Monthly Merit'
+                : 'Mérito Mensal'
+        }`;
 
   return (
     <div className="flex-1 min-h-0 flex flex-col gap-2 overflow-hidden">
@@ -100,252 +121,151 @@ export default function ArenaView({ state, onNavigate }: ArenaViewProps) {
         </h1>
       </div>
 
-      {/* Segmented Switcher */}
+      {/* 3 Canonical Rankings: SEMANA (empresa) | MÊS (empresa) | GERAL (global) */}
       <div className="shrink-0 guto-card rounded-full p-1 grid grid-cols-3 gap-1">
-        {scopeTabs.map((tab) => {
-          const active = scope === tab.id;
+        {scopeTabs.map((item) => {
+          const active = tab === item.id;
           return (
             <button
-              key={tab.id}
+              key={item.id}
               type="button"
-              onClick={() => setScope(tab.id)}
+              onClick={() => setTab(item.id)}
               className={`rounded-full py-1.5 text-[10.5px] font-extrabold uppercase tracking-[0.1em] transition-all cursor-pointer ${
                 active
                   ? 'guto-cyan-cta'
                   : 'text-slate-600 dark:text-slate-300 hover:bg-cyan-50/60 dark:hover:bg-slate-800/60'
               }`}
             >
-              {tab.label}
+              {item.label}
             </button>
           );
         })}
       </div>
 
-      {/* Compact Weekly Challenge Banner (Real ISO-week counter & idempotent +100 XP) */}
-      <div className="shrink-0 guto-card rounded-[18px] px-3 py-2.5 flex items-center justify-between gap-2">
+      {/* Active Duo Summary Card */}
+      <div className="shrink-0 guto-card rounded-[20px] px-3 py-2.5 flex items-center justify-between gap-2 border border-cyan-300/70 dark:border-cyan-400/35">
         <div className="flex items-center gap-2.5 min-w-0">
-          <div className="w-9 h-9 rounded-full bg-white/95 dark:bg-slate-900 border-2 border-cyan-300/90 dark:border-cyan-500/40 flex items-center justify-center shrink-0">
-            <Target className="w-4 h-4 text-cyan-500" />
+          <div className="rounded-full bg-cyan-50/80 dark:bg-slate-800 p-0.5 border border-cyan-300/80 dark:border-cyan-500/40 shrink-0">
+            <GutoAvatar
+              stage={evolution.id}
+              xpTotal={state.xpTotal}
+              xpProtected={state.xpProtection.active}
+              size="xs"
+              interactive={false}
+            />
           </div>
           <div className="min-w-0">
-            <p className="font-display text-[11px] font-extrabold uppercase tracking-[0.06em] text-[#0D2235] dark:text-white leading-none">
-              {p2.arenaChallengeEyebrow}
+            <p className="font-display text-xs font-extrabold text-[#0D2235] dark:text-white leading-tight truncate">
+              GUTO &amp; {state.settings.userName.toUpperCase()}
+              {myRow ? ` · #${myRow.rank}` : ''}
             </p>
-            <p className="font-mono text-[10px] font-bold text-cyan-700 dark:text-cyan-400 mt-1 tabular-nums truncate">
-              {Math.min(4, weeklyWorkouts)}/4 {p2.arenaChallengeUnit} · {nutrition.proteinPct}%{' '}
-              {p2.dietProteinLabel.toLowerCase()}
+            <p className="font-mono text-[10px] text-slate-600 dark:text-slate-300 tabular-nums mt-0.5 truncate">
+              {evolution.label} · {streakDays}
+              {p2.streakDaysSuffix} · {completedMissionsCount}{' '}
+              {lang === 'it-IT' ? 'missioni' : lang === 'en-US' ? 'missions' : 'missões'} ·{' '}
+              {todayMission.status === 'completed'
+                ? lang === 'it-IT'
+                  ? 'Oggi OK'
+                  : lang === 'en-US'
+                    ? 'Today OK'
+                    : 'Hoje OK'
+                : '+30 XP'}
             </p>
           </div>
         </div>
-        <span
-          className={`shrink-0 inline-flex items-center gap-1 rounded-full px-2.5 py-1 border font-mono text-[10px] font-extrabold ${
-            weeklyBonusClaimed
-              ? 'bg-emerald-50 dark:bg-emerald-500/15 border-emerald-200 dark:border-emerald-500/35 text-emerald-700 dark:text-emerald-300'
-              : 'bg-cyan-50 dark:bg-cyan-500/15 border-cyan-200/90 dark:border-cyan-500/35 text-cyan-700 dark:text-cyan-300'
-          }`}
+        <button
+          type="button"
+          onClick={() => onNavigate('evoluir')}
+          className="shrink-0 guto-cyan-cta inline-flex items-center gap-1 rounded-full px-3 py-1.5 font-mono text-[11px] font-extrabold tabular-nums cursor-pointer"
         >
-          {weeklyBonusClaimed ? <CheckCircle2 className="w-3 h-3" /> : <Gift className="w-3 h-3" />}
-          {p2.arenaChallengeReward}
-        </span>
+          {state.xpProtection.active && <Shield className="w-3 h-3" />}
+          {state.xpTotal} XP
+        </button>
       </div>
 
-      {/* Main Content Area */}
-      {scope !== 'individual' ? (
-        <div className="flex-1 min-h-0 guto-card rounded-[22px] p-3 flex flex-col gap-2 overflow-hidden">
-          <div className="flex items-center justify-between px-1">
-            <p className="font-display text-[10.5px] font-extrabold uppercase tracking-[0.1em] text-cyan-700 dark:text-cyan-300">
-              {state.access.tenantName
-                ? `${lang === 'it-IT' ? 'Classifica Reale' : lang === 'en-US' ? 'Live Ranking' : 'Ranking Real'} · ${state.access.tenantName}`
-                : lang === 'it-IT'
-                  ? 'Classifica Reale Coppie Attive'
-                  : lang === 'en-US'
-                    ? 'Active Duos Live Ranking'
-                    : 'Ranking Real de Duplas Ativas'}
-            </p>
-            <span className="font-mono text-[10px] font-bold text-slate-500">
-              {scope === 'semana'
-                ? lang === 'it-IT'
-                  ? '7 giorni'
-                  : lang === 'en-US'
-                    ? '7 days'
-                    : '7 dias'
-                : lang === 'it-IT'
-                  ? '30 giorni'
-                  : lang === 'en-US'
-                    ? '30 days'
-                    : '30 dias'}
-            </span>
-          </div>
-
-          {loadingArena ? (
-            <div className="flex-1 flex items-center justify-center gap-2 text-xs text-slate-500">
-              <Loader2 className="w-4 h-4 animate-spin text-cyan-500" />
-              {lang === 'it-IT'
-                ? 'Caricamento classifica...'
+      {/* Live Ranking Board */}
+      <div className="flex-1 min-h-0 guto-card rounded-[22px] p-3 flex flex-col gap-2 overflow-hidden">
+        <div className="flex items-center justify-between gap-2 px-1">
+          <p className="inline-flex items-center gap-1.5 font-display text-[10px] font-extrabold uppercase tracking-[0.08em] text-cyan-700 dark:text-cyan-300 truncate">
+            {tab === 'geral' ? (
+              <Globe2 className="w-3.5 h-3.5 shrink-0" />
+            ) : (
+              <Building2 className="w-3.5 h-3.5 shrink-0" />
+            )}
+            <span className="truncate">{headingLabel}</span>
+          </p>
+          <span className="shrink-0 font-mono text-[9.5px] font-bold text-slate-500">
+            {tab === 'geral'
+              ? lang === 'it-IT'
+                ? 'XP totale'
                 : lang === 'en-US'
-                  ? 'Loading live ranking...'
-                  : 'Carregando ranking real...'}
+                  ? 'Total XP'
+                  : 'XP total'
+              : lang === 'it-IT'
+                ? 'Solo merito'
+                : lang === 'en-US'
+                  ? 'Merit only'
+                  : 'Só mérito'}
+          </span>
+        </div>
+
+        {loadingArena ? (
+          <div className="flex-1 flex items-center justify-center gap-2 text-xs text-slate-500">
+            <Loader2 className="w-4 h-4 animate-spin text-cyan-500" />
+            {lang === 'it-IT'
+              ? 'Caricamento classifica...'
+              : lang === 'en-US'
+                ? 'Loading live ranking...'
+                : 'Carregando ranking real...'}
+          </div>
+        ) : entries.length === 0 ? (
+          <div className="flex-1 flex flex-col items-center justify-center text-center gap-3 p-3">
+            <div className="w-11 h-11 rounded-full bg-cyan-50/90 dark:bg-cyan-500/15 border-2 border-cyan-200/90 dark:border-cyan-500/35 flex items-center justify-center">
+              <Swords className="w-5 h-5 text-cyan-500" />
             </div>
-          ) : entries.length === 0 ? (
-            <div className="flex-1 flex flex-col items-center justify-center text-center gap-3 p-3">
-              <div className="w-11 h-11 rounded-full bg-cyan-50/90 dark:bg-cyan-500/15 border-2 border-cyan-200/90 dark:border-cyan-500/35 flex items-center justify-center">
-                <Swords className="w-5 h-5 text-cyan-500" />
-              </div>
-              <p className="text-[11.5px] leading-relaxed text-slate-600 dark:text-slate-300 max-w-xs">
-                {lang === 'it-IT'
-                  ? 'Nessun’altra Coppia attiva in questo gruppo. GUTO non inventa mai concorrenti finti.'
-                  : lang === 'en-US'
-                    ? 'No other active Duos in this group yet. GUTO never invents fake competitors.'
-                    : 'Ainda não há outras Duplas ativadas neste grupo. O GUTO nunca inventa competidores fictícios.'}
-              </p>
-              <button
-                type="button"
-                onClick={() => setScope('individual')}
-                className="guto-cyan-cta rounded-full px-5 py-2 text-[11px] font-extrabold uppercase tracking-[0.12em] cursor-pointer"
+            <p className="text-[11.5px] leading-relaxed text-slate-600 dark:text-slate-300 max-w-xs">
+              {lang === 'it-IT'
+                ? 'Nessuna Coppia attiva in questa vista. GUTO non inventa mai concorrenti finti.'
+                : lang === 'en-US'
+                  ? 'No active Duos in this board yet. GUTO never invents fake competitors.'
+                  : 'Ainda não há Duplas ativas nesta visão. O GUTO nunca inventa competidores fictícios.'}
+            </p>
+          </div>
+        ) : (
+          <div className="flex-1 min-h-0 overflow-y-auto space-y-1.5 pr-0.5">
+            {entries.map((row) => (
+              <div
+                key={row.userId}
+                className={`rounded-2xl px-3 py-2 flex items-center justify-between gap-2 border ${
+                  row.isCurrentUser
+                    ? 'bg-cyan-50/90 dark:bg-cyan-950/40 border-cyan-400/80'
+                    : 'bg-white/80 dark:bg-slate-900/60 border-slate-200/80 dark:border-slate-800'
+                }`}
               >
-                {p2.arenaYouBadge}
-              </button>
-            </div>
-          ) : (
-            <div className="flex-1 min-h-0 overflow-y-auto space-y-1.5 pr-0.5">
-              {entries.map((row) => (
-                <div
-                  key={row.userId}
-                  className={`rounded-2xl px-3 py-2 flex items-center justify-between gap-2 border ${
-                    row.isCurrentUser
-                      ? 'bg-cyan-50/90 dark:bg-cyan-950/40 border-cyan-400/80'
-                      : 'bg-white/80 dark:bg-slate-900/60 border-slate-200/80 dark:border-slate-800'
-                  }`}
-                >
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <span className="w-6 h-6 rounded-full bg-cyan-100 dark:bg-cyan-900/60 font-mono text-[11px] font-extrabold text-cyan-800 dark:text-cyan-200 flex items-center justify-center shrink-0">
-                      #{row.rank}
-                    </span>
-                    <div className="min-w-0">
-                      <p className="font-display text-xs font-extrabold text-[#0D2235] dark:text-white truncate">
-                        {row.duplaName}
-                      </p>
-                      <p className="font-mono text-[10px] text-slate-500 dark:text-slate-400">
-                        {row.stageLabel} · {row.streakDays}
-                        {p2.streakDaysSuffix} · {row.validatedWorkouts}
-                      </p>
-                    </div>
-                  </div>
-                  <span className="shrink-0 font-mono text-xs font-extrabold text-cyan-700 dark:text-cyan-300 tabular-nums">
-                    {row.xp} XP
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span className="w-6 h-6 rounded-full bg-cyan-100 dark:bg-cyan-900/60 font-mono text-[11px] font-extrabold text-cyan-800 dark:text-cyan-200 flex items-center justify-center shrink-0">
+                    #{row.rank}
                   </span>
+                  <div className="min-w-0">
+                    <p className="font-display text-xs font-extrabold text-[#0D2235] dark:text-white truncate">
+                      {row.duplaName}
+                    </p>
+                    <p className="font-mono text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                      {tab === 'geral' && row.teamName ? `${row.teamName} · ` : ''}
+                      {row.stageLabel} · <Flame className="inline w-2.5 h-2.5 text-cyan-500" />
+                      {row.streakDays}
+                      {p2.streakDaysSuffix} · {row.validatedWorkouts}
+                    </p>
+                  </div>
                 </div>
-              ))}
-            </div>
-          )}
-        </div>
-      ) : (
-        <div className="flex-1 min-h-0 flex flex-col justify-between gap-2">
-          {/* Active Dupla Card */}
-          <div className="shrink-0 guto-card rounded-[20px] px-3 py-2.5 flex items-center justify-between gap-2 border border-cyan-300/70 dark:border-cyan-400/35">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <div className="rounded-full bg-cyan-50/80 dark:bg-slate-800 p-0.5 border border-cyan-300/80 dark:border-cyan-500/40 shrink-0">
-                <GutoAvatar
-                  stage={evolution.id}
-                  xpProtected={state.xpProtection.active}
-                  size="xs"
-                  interactive={false}
-                />
+                <span className="shrink-0 font-mono text-xs font-extrabold text-cyan-700 dark:text-cyan-300 tabular-nums">
+                  {row.xp} XP
+                </span>
               </div>
-              <div className="min-w-0">
-                <p className="font-display text-sm font-extrabold text-[#0D2235] dark:text-white leading-tight truncate">
-                  GUTO &amp; {state.settings.userName.toUpperCase()}
-                </p>
-                <p className="font-mono text-[10px] text-slate-600 dark:text-slate-300 tabular-nums mt-0.5">
-                  {evolution.label} · {state.validatedWorkoutDates.length}{' '}
-                  {p2.hubKpiWorkout.toLowerCase()} · {nutrition.proteinPct}%{' '}
-                  {p2.hubKpiDiet.toLowerCase()}
-                </p>
-              </div>
-            </div>
-            <span className="shrink-0 guto-cyan-cta inline-flex items-center gap-1 rounded-full px-3 py-1.5 font-mono text-[11px] font-extrabold tabular-nums">
-              {state.xpProtection.active && <Shield className="w-3 h-3" />}
-              {state.xpTotal} XP
-            </span>
+            ))}
           </div>
-
-          {/* 2x2 Real Stats Grid */}
-          <div className="flex-1 min-h-0 grid grid-cols-2 grid-rows-2 gap-2">
-            <div className="guto-card rounded-[18px] p-3 flex flex-col justify-between">
-              <div className="flex items-center gap-1 text-cyan-600 dark:text-cyan-400">
-                <Flame className="w-3.5 h-3.5" />
-                <span className="text-[9.5px] font-extrabold uppercase tracking-[0.12em]">
-                  {p2.arenaStreakLabel.toUpperCase()}
-                </span>
-              </div>
-              <p className="font-mono text-xl font-extrabold text-[#0D2235] dark:text-white tabular-nums">
-                {streakDays}
-                {p2.streakDaysSuffix}
-              </p>
-              <p className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
-                {state.xpProtection.active
-                  ? p2.arenaPactoProtected
-                  : `+${todayXp} XP ${lang === 'it-IT' ? 'oggi' : lang === 'en-US' ? 'today' : 'hoje'}`}
-              </p>
-            </div>
-
-            <div className="guto-card rounded-[18px] p-3 flex flex-col justify-between">
-              <div className="flex items-center gap-1 text-cyan-600 dark:text-cyan-400">
-                <Award className="w-3.5 h-3.5" />
-                <span className="text-[9.5px] font-extrabold uppercase tracking-[0.12em]">
-                  {p2.hubKpiWorkout.toUpperCase()}
-                </span>
-              </div>
-              <p className="font-mono text-xl font-extrabold text-[#0D2235] dark:text-white tabular-nums">
-                {state.validatedWorkoutDates.length}
-              </p>
-              <p className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
-                {lang === 'it-IT' ? 'Oggi' : lang === 'en-US' ? 'Today' : 'Hoje'}:{' '}
-                {workout.completionPct}% {p2.missionSetsLabel.toLowerCase()}
-              </p>
-            </div>
-
-            <div className="guto-card rounded-[18px] p-3 flex flex-col justify-between">
-              <div className="flex items-center gap-1 text-cyan-600 dark:text-cyan-400">
-                <Target className="w-3.5 h-3.5" />
-                <span className="text-[9.5px] font-extrabold uppercase tracking-[0.12em]">
-                  {p2.hubKpiDiet.toUpperCase()}
-                </span>
-              </div>
-              <p className="font-mono text-xl font-extrabold text-[#0D2235] dark:text-white tabular-nums">
-                {nutrition.proteinPct}%
-              </p>
-              <p className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
-                {nutrition.mealCount}{' '}
-                {lang === 'it-IT' ? 'pasti' : lang === 'en-US' ? 'meals' : 'refeições'}
-              </p>
-            </div>
-
-            <div className="guto-card rounded-[18px] p-3 flex flex-col justify-between">
-              <div className="flex items-center gap-1 text-cyan-600 dark:text-cyan-400">
-                <Trophy className="w-3.5 h-3.5" />
-                <span className="text-[9.5px] font-extrabold uppercase tracking-[0.12em]">
-                  {lang === 'it-IT' ? 'AZIONI' : lang === 'en-US' ? 'ACTIONS' : 'EXECUÇÕES'}
-                </span>
-              </div>
-              <p className="font-mono text-xl font-extrabold text-[#0D2235] dark:text-white tabular-nums">
-                {state.decisionLog.length}
-              </p>
-              <p className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
-                {completedCommitments} {p2.hubKpiRoutine.toLowerCase()} ok
-              </p>
-            </div>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => onNavigate('evoluir')}
-            className="shrink-0 w-full guto-cyan-outline rounded-full py-2.5 text-[11px] font-extrabold uppercase tracking-[0.12em] text-[#0D2235] dark:text-cyan-100 cursor-pointer"
-          >
-            {p2.evolveEyebrow}
-          </button>
-        </div>
-      )}
+        )}
+      </div>
     </div>
   );
 }

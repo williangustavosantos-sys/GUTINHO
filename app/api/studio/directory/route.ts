@@ -101,50 +101,65 @@ export async function POST(req: NextRequest) {
       const name = typeof body.name === 'string' ? body.name : '';
       const email = typeof body.email === 'string' ? body.email : '';
       const specialty = typeof body.specialty === 'string' ? body.specialty : undefined;
-      const coach = await createStudioCoach({ organizationId, name, email, specialty });
+      const rawProfRole = typeof body.professionalRole === 'string' ? body.professionalRole : undefined;
+      const professionalRole =
+        rawProfRole === 'nutritionist' || rawProfRole === 'coach_nutritionist' ? rawProfRole : 'coach';
+      const canPrescribeDiet =
+        typeof body.canPrescribeDiet === 'boolean'
+          ? body.canPrescribeDiet
+          : professionalRole === 'nutritionist' || professionalRole === 'coach_nutritionist';
+      const coach = await createStudioCoach({
+        organizationId,
+        name,
+        email,
+        specialty,
+        professionalRole,
+        canPrescribeDiet,
+      });
       const directory = scopeDirectoryForSession(await getStudioDirectory(), session);
       return NextResponse.json({ ok: true, coach, directory }, { status: 201 });
     }
 
     if (action === 'create_student') {
-      const access = authorizeStudioRole(session, ['admin', 'empresa', 'coach']);
+      // Regra canônica de produto: Admin -> Empresa -> Coach -> Aluno.
+      // SOMENTE um Coach cria o acesso/convite do aluno.
+      const access = authorizeStudioRole(session, ['coach']);
       if (!access.allowed) {
-        return NextResponse.json({ ok: false, error: access.reason }, { status: access.status });
+        return NextResponse.json(
+          {
+            ok: false,
+            error:
+              session?.role === 'admin' || session?.role === 'empresa'
+                ? 'Hierarquia do produto: apenas um Coach pode criar o acesso do aluno. Admin cria Empresa; Empresa cria Coach; Coach cria Aluno.'
+                : access.reason,
+          },
+          { status: access.status },
+        );
       }
       const requestedOrgId = typeof body.organizationId === 'string' ? body.organizationId : '';
-      if (
-        (session?.role === 'empresa' || session?.role === 'coach') &&
-        session.orgId &&
-        requestedOrgId &&
-        requestedOrgId !== session.orgId
-      ) {
+      if (session?.orgId && requestedOrgId && requestedOrgId !== session.orgId) {
         return NextResponse.json(
           { ok: false, error: 'Isolamento multi-empresa: você só pode convidar alunos na sua organização.' },
           { status: 403 },
         );
       }
-      const organizationId =
-        (session?.role === 'empresa' || session?.role === 'coach') && session.orgId
-          ? session.orgId
-          : requestedOrgId;
-      let coachId = typeof body.coachId === 'string' ? body.coachId : '';
-      if (session?.role === 'coach') {
-        const currentDir = await getStudioDirectory();
-        const ownCoach = resolveCoachRecordForSession(currentDir, session);
-        if (!ownCoach) {
-          return NextResponse.json(
-            { ok: false, error: 'Conta de Coach não vinculada a um Coach ativo nesta empresa.' },
-            { status: 403 },
-          );
-        }
-        if (coachId && coachId !== ownCoach.id) {
-          return NextResponse.json(
-            { ok: false, error: 'Isolamento de Coach: você só pode criar alunos vinculados a você.' },
-            { status: 403 },
-          );
-        }
-        coachId = ownCoach.id;
+      const organizationId = session?.orgId ?? requestedOrgId;
+      const requestedCoachId = typeof body.coachId === 'string' ? body.coachId : '';
+      const currentDir = await getStudioDirectory();
+      const ownCoach = resolveCoachRecordForSession(currentDir, session);
+      if (!ownCoach) {
+        return NextResponse.json(
+          { ok: false, error: 'Conta de Coach não vinculada a um Coach ativo nesta empresa.' },
+          { status: 403 },
+        );
       }
+      if (requestedCoachId && requestedCoachId !== ownCoach.id) {
+        return NextResponse.json(
+          { ok: false, error: 'Isolamento de Coach: você só pode criar alunos vinculados a você.' },
+          { status: 403 },
+        );
+      }
+      const coachId = ownCoach.id;
 
       const name = typeof body.name === 'string' ? body.name : '';
       const email = typeof body.email === 'string' ? body.email : '';

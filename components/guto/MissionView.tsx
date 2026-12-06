@@ -8,8 +8,11 @@ import {
   CheckCircle2,
   ChevronRight,
   Clock,
+  Droplet,
   Dumbbell,
+  Film,
   Flame,
+  HelpCircle,
   MessageCircle,
   Moon,
   Pause,
@@ -22,11 +25,62 @@ import {
   Trophy,
   X,
 } from 'lucide-react';
-import { calculateWorkoutSummary, getActiveMemories } from '@/lib/guto-engine';
+import {
+  calculateWorkoutSummary,
+  getActiveMemories,
+  resolveOfficialDailyMission,
+} from '@/lib/guto-engine';
 import { getPhase2Copy } from '@/lib/guto-i18n';
 import { getActiveOperationalFacts } from '@/lib/guto-memory';
 import { findCompatibleExerciseAlternatives } from '@/lib/guto-training-kb';
-import type { AppTab, GutoState, WorkoutSession } from '@/lib/guto-types';
+import type {
+  AppTab,
+  DailyMissionOutcome,
+  DailyMissionType,
+  GutoState,
+  WorkoutSession,
+} from '@/lib/guto-types';
+
+interface ExerciseMediaInfo {
+  kbId: string;
+  name: string;
+  videoUrl: string | null;
+  hasPhysicalMedia: boolean;
+}
+
+let cachedExerciseMediaMap: Record<string, ExerciseMediaInfo> | null = null;
+let exerciseMediaPromise: Promise<Record<string, ExerciseMediaInfo>> | null = null;
+
+function loadExerciseMediaMap(): Promise<Record<string, ExerciseMediaInfo>> {
+  if (cachedExerciseMediaMap) return Promise.resolve(cachedExerciseMediaMap);
+  if (!exerciseMediaPromise) {
+    exerciseMediaPromise = fetch('/api/studio/exercises', { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        const map: Record<string, ExerciseMediaInfo> = {};
+        if (data?.exercises && Array.isArray(data.exercises)) {
+          for (const ex of data.exercises as Array<{
+            id?: string;
+            name?: string;
+            videoUrl?: string | null;
+            hasPhysicalMedia?: boolean;
+          }>) {
+            if (!ex.id) continue;
+            map[ex.id] = {
+              kbId: ex.id,
+              name: ex.name ?? ex.id,
+              videoUrl: ex.videoUrl ?? null,
+              hasPhysicalMedia: Boolean(ex.hasPhysicalMedia),
+            };
+          }
+        }
+        cachedExerciseMediaMap = map;
+        return map;
+      })
+      .catch(() => ({}));
+  }
+  return exerciseMediaPromise;
+}
 
 interface MissionViewProps {
   state: GutoState;
@@ -38,7 +92,14 @@ interface MissionViewProps {
     suggestedWeightKg?: number,
   ) => void;
   onResetAdaptation: () => void;
-  onFinalizeWorkout: () => void;
+  onFinalizeWorkout: (outcome?: DailyMissionOutcome) => void;
+  onCompleteOfficialMission?: (params: {
+    type?: DailyMissionType;
+    outcome?: DailyMissionOutcome;
+    opportunistic?: boolean;
+    note?: string;
+  }) => void;
+  onAskGuto?: (prompt: string) => void;
   onNavigate?: (tab: AppTab) => void;
 }
 
@@ -48,6 +109,12 @@ function formatBadgeDate(iso: string, months: readonly string[]): string {
   return d && m ? `${d} ${months[idx]}` : iso;
 }
 
+function formatModalityBadge(modality?: string): string {
+  if (modality === 'professional') return 'Profissional';
+  if (modality === 'collaboration') return 'Colaboração';
+  return 'GUTO';
+}
+
 export default function MissionView({
   state,
   onUpdateWorkout,
@@ -55,13 +122,18 @@ export default function MissionView({
   onSwapExercise,
   onResetAdaptation,
   onFinalizeWorkout,
+  onCompleteOfficialMission,
+  onAskGuto,
   onNavigate,
 }: MissionViewProps) {
   const { workout } = state;
   const lang = state.settings.language;
   const p2 = getPhase2Copy(lang);
   const summary = calculateWorkoutSummary(workout);
-  const isAlreadyValidated = state.validatedWorkoutDates.includes(state.activeDate);
+  const officialMission = resolveOfficialDailyMission(state);
+  const isAlreadyValidated =
+    officialMission.status === 'COMPLETED' ||
+    state.validatedWorkoutDates.includes(state.activeDate);
   const isRestDay = workout.status === 'descanso' || workout.exercises.length === 0;
   const activeLimitations = Array.from(
     new Set([
@@ -81,8 +153,22 @@ export default function MissionView({
   const [timeSheetOpen, setTimeSheetOpen] = useState(false);
   const [minutesInput, setMinutesInput] = useState(String(workout.adaptedForMinutes ?? 20));
   const [confirmCompleted, setConfirmCompleted] = useState(isAlreadyValidated);
+  const [selectedOutcome, setSelectedOutcome] = useState<DailyMissionOutcome>('completed');
   const [restSecondsLeft, setRestSecondsLeft] = useState<number>(0);
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [mediaMap, setMediaMap] = useState<Record<string, ExerciseMediaInfo>>(
+    () => cachedExerciseMediaMap ?? {},
+  );
+
+  useEffect(() => {
+    let active = true;
+    loadExerciseMediaMap().then((map) => {
+      if (active) setMediaMap(map);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (restSecondsLeft <= 0) return;
@@ -99,6 +185,7 @@ export default function MissionView({
   }, [feedback]);
 
   const focusedExercise = workout.exercises.find((e) => e.id === focusedExerciseId) ?? null;
+  const focusedMedia = focusedExercise?.kbId ? mediaMap[focusedExercise.kbId] ?? null : null;
 
   const alternatives =
     focusedExercise && swapOpen
@@ -194,39 +281,58 @@ export default function MissionView({
 
   const handleFinalize = () => {
     if (!confirmCompleted || isRestDay) return;
-    onFinalizeWorkout();
+    onFinalizeWorkout(selectedOutcome);
     setFeedback(
       state.xpProtection.active
         ? lang === 'it-IT'
-          ? 'Sessione completata (XP protetto).'
+          ? 'Missione completata (XP protetto).'
           : lang === 'en-US'
-            ? 'Workout completed (XP protected).'
-            : 'Treino concluído (XP protegido).'
+            ? 'Mission completed (XP protected).'
+            : 'Missão concluída (XP protegido).'
         : isAlreadyValidated
           ? lang === 'it-IT'
-            ? 'Sessione di oggi già validata.'
+            ? 'Missione ufficiale di oggi già completata.'
             : lang === 'en-US'
-              ? 'Today’s workout already validated.'
-              : 'Treino de hoje já validado.'
+              ? 'Today’s official mission is already completed.'
+              : 'Missão oficial de hoje já concluída.'
           : lang === 'it-IT'
-            ? 'Sessione validata! +80 XP nella riserva della Coppia.'
+            ? 'Missione ufficiale completata! +30 XP nella riserva della Coppia.'
             : lang === 'en-US'
-              ? 'Workout validated! +80 XP added to Duo reserve.'
-              : 'Treino validado! +80 XP na reserva da Dupla.',
+              ? 'Official mission completed! +30 XP added to Duo reserve.'
+              : 'Missão oficial concluída! +30 XP na reserva da Dupla.',
     );
   };
 
+  const askGutoAboutExercise = (exerciseName: string, muscleGroup: string, setsInfo: string) => {
+    const prompt =
+      lang === 'it-IT'
+        ? `Ho un dubbio sull'esercizio "${exerciseName}" (${muscleGroup}, ${setsInfo}). Puoi spiegarmi esecuzione, postura o un'alternativa sicura per oggi?`
+        : lang === 'en-US'
+          ? `I have a question about "${exerciseName}" (${muscleGroup}, ${setsInfo}). Can you guide me on form, breathing, or a safe swap for today?`
+          : `Tenho uma dúvida sobre o exercício "${exerciseName}" (${muscleGroup}, ${setsInfo}). Pode me orientar na execução ou alternativa segura pra hoje?`;
+    if (onAskGuto) {
+      onAskGuto(prompt);
+    } else if (onNavigate) {
+      onNavigate('guto');
+    }
+  };
+
   if (isRestDay) {
+    const hydrationDone = officialMission.status === 'COMPLETED';
     return (
       <div className="flex-1 min-h-0 flex flex-col justify-between gap-3 overflow-hidden">
         <div className="shrink-0 guto-card rounded-[20px] p-3 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="w-10 h-10 rounded-full bg-white/95 dark:bg-slate-900 border-2 border-cyan-300/90 dark:border-cyan-400/50 flex items-center justify-center shrink-0">
-              <Moon className="w-5 h-5 text-cyan-500" />
+              <Droplet className="w-5 h-5 text-cyan-500" />
             </div>
             <div className="min-w-0">
               <p className="text-[9.5px] font-extrabold uppercase tracking-[0.14em] text-cyan-600 dark:text-cyan-400">
-                {p2.missionRestEyebrow}
+                {lang === 'en-US'
+                  ? 'OFFICIAL MISSION · HYDRATION'
+                  : lang === 'it-IT'
+                    ? 'MISSIONE UFFICIALE · IDRATAZIONE'
+                    : 'MISSÃO OFICIAL · HIDRATAÇÃO'}
               </p>
               <h1 className="font-display text-base font-extrabold tracking-tight text-[#0D2235] dark:text-white leading-none mt-0.5">
                 {p2.missionRestTitle}
@@ -239,7 +345,13 @@ export default function MissionView({
           </div>
         </div>
 
-        <div className="flex-1 min-h-0 guto-card rounded-[22px] p-5 flex flex-col items-center justify-center text-center gap-3">
+        {feedback && (
+          <div className="shrink-0 rounded-xl bg-cyan-50/95 dark:bg-cyan-950/60 border border-cyan-200 dark:border-cyan-500/30 px-3 py-1.5 text-[11px] font-semibold text-cyan-900 dark:text-cyan-100">
+            {feedback}
+          </div>
+        )}
+
+        <div className="flex-1 min-h-0 guto-card rounded-[22px] p-4 flex flex-col items-center justify-center text-center gap-3 overflow-y-auto">
           <div className="w-14 h-14 rounded-full bg-cyan-50/90 dark:bg-cyan-500/15 border-2 border-cyan-200/90 dark:border-cyan-500/35 flex items-center justify-center">
             <Moon className="w-7 h-7 text-cyan-500" />
           </div>
@@ -247,11 +359,78 @@ export default function MissionView({
             {workout.title || p2.missionRestTitle}
           </h2>
           <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300 max-w-xs">
-            {p2.missionRestBody}
+            {lang === 'en-US'
+              ? `Rest day! Your official mission today is Hydration (${(state.settings.waterMl / 1000).toFixed(1)}L). Confirming in good faith grants +30 XP.`
+              : lang === 'it-IT'
+                ? `Giorno di riposo! La tua missione ufficiale oggi è Idratazione (${(state.settings.waterMl / 1000).toFixed(1)}L). Confermarla vale +30 XP.`
+                : `Dia de descanso! Sua missão oficial de hoje é Hidratação (${(state.settings.waterMl / 1000).toFixed(1)}L). Confirmar de boa-fé vale +30 XP.`}
           </p>
-          <p className="text-[11px] font-medium text-cyan-700 dark:text-cyan-300 max-w-xs">
-            {p2.missionRestTip}
-          </p>
+
+          {onCompleteOfficialMission && (
+            <div className="w-full max-w-xs space-y-2 pt-1">
+              <button
+                type="button"
+                disabled={hydrationDone}
+                onClick={() => {
+                  onCompleteOfficialMission({ type: 'HYDRATION', outcome: 'completed' });
+                  setFeedback(
+                    state.xpProtection.active
+                      ? 'Hidratação oficial registrada (XP protegido).'
+                      : 'Missão oficial de Hidratação concluída! +30 XP.',
+                  );
+                }}
+                className={`w-full rounded-full py-2.5 px-4 inline-flex items-center justify-center gap-2 text-xs font-extrabold uppercase tracking-[0.1em] transition-all ${
+                  hydrationDone
+                    ? 'bg-emerald-50 text-emerald-800 border border-emerald-200 cursor-default'
+                    : 'guto-cyan-cta cursor-pointer'
+                }`}
+              >
+                {hydrationDone ? (
+                  <>
+                    <CheckCircle2 className="w-4 h-4" />
+                    {lang === 'en-US'
+                      ? 'HYDRATION COMPLETED (+30 XP)'
+                      : lang === 'it-IT'
+                        ? 'IDRATAZIONE COMPLETATA (+30 XP)'
+                        : 'HIDRATAÇÃO CONCLUÍDA (+30 XP)'}
+                  </>
+                ) : (
+                  <>
+                    <Droplet className="w-4 h-4" />
+                    {lang === 'en-US'
+                      ? 'CONFIRM HYDRATION (+30 XP)'
+                      : lang === 'it-IT'
+                        ? 'CONFERMA IDRATAZIONE (+30 XP)'
+                        : 'CONCLUIR HIDRATAÇÃO (+30 XP)'}
+                  </>
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  onCompleteOfficialMission({
+                    type: 'WORKOUT',
+                    outcome: 'opportunistic',
+                    opportunistic: true,
+                    note: 'Treino oportunista registrado no dia de descanso',
+                  });
+                  setFeedback(
+                    lang === 'en-US'
+                      ? 'Opportunistic workout logged (+0 extra XP · hydration mission preserved).'
+                      : 'Treino oportunista registrado (+0 XP extra · missão de hidratação preservada).',
+                  );
+                }}
+                className="w-full guto-cyan-outline rounded-full py-2 px-3 inline-flex items-center justify-center gap-1.5 text-[10.5px] font-extrabold text-[#0D2235] dark:text-cyan-100 cursor-pointer"
+              >
+                <Dumbbell className="w-3.5 h-3.5 text-cyan-600" />
+                {lang === 'en-US'
+                  ? 'Log opportunistic workout (+0 extra XP)'
+                  : 'Registrar treino oportunista (+0 XP extra)'}
+              </button>
+            </div>
+          )}
+
           {activeLimitations.length > 0 && (
             <div className="mt-1 rounded-xl bg-amber-50/90 dark:bg-amber-950/35 border border-amber-200/80 dark:border-amber-500/30 px-3 py-1.5 text-[10.5px] font-semibold text-amber-900 dark:text-amber-200">
               {p2.missionSafetyActive} {activeLimitations[0]}
@@ -283,11 +462,16 @@ export default function MissionView({
               <Target className="w-5 h-5 text-cyan-500" />
             </div>
             <div className="min-w-0">
-              <h1 className="font-display text-base font-extrabold tracking-tight text-[#0D2235] dark:text-white leading-none">
-                {p2.missionEyebrow}
-              </h1>
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <h1 className="font-display text-base font-extrabold tracking-tight text-[#0D2235] dark:text-white leading-none">
+                  {p2.missionEyebrow}
+                </h1>
+                <span className="rounded-full bg-cyan-50 dark:bg-cyan-500/15 border border-cyan-200/80 dark:border-cyan-500/30 px-2 py-0.5 text-[9px] font-extrabold uppercase tracking-wider text-cyan-700 dark:text-cyan-300">
+                  {formatModalityBadge(state.weeklyPlan.modality)}
+                </span>
+              </div>
               <p className="text-[9.5px] font-bold uppercase tracking-[0.1em] text-slate-500 dark:text-slate-400 truncate mt-1">
-                {p2.objectiveLabels[workout.objective].toUpperCase()}
+                {p2.objectiveLabels[workout.objective].toUpperCase()} · +30 XP OFICIAL
               </p>
             </div>
           </div>
@@ -385,7 +569,8 @@ export default function MissionView({
                     : 'PROGRESSO DA SESSÃO'}
             </span>
             <span className="font-mono tabular-nums text-cyan-700 dark:text-cyan-300">
-              {summary.completedSets}/{summary.totalSets} {p2.missionSetsLabel.toLowerCase()} · {summary.completionPct}%
+              {summary.completedSets}/{summary.totalSets} {p2.missionSetsLabel.toLowerCase()} ·{' '}
+              {summary.completionPct}%
             </span>
           </div>
           <div className="h-2 w-full rounded-full guto-xp-track overflow-hidden">
@@ -403,7 +588,7 @@ export default function MissionView({
         </div>
       )}
 
-      {/* Compact Interactive Exercises List */}
+      {/* Compact Interactive Exercises List with contextual "?" button */}
       <div className="flex-1 min-h-0 flex flex-col gap-1.5 overflow-y-auto pr-0.5">
         <div className="flex items-center justify-between px-1 shrink-0">
           <span className="text-[10px] font-extrabold uppercase tracking-[0.14em] text-[#0D2235] dark:text-slate-200">
@@ -415,30 +600,33 @@ export default function MissionView({
           </span>
           <span className="text-[10px] font-semibold text-cyan-700 dark:text-cyan-400">
             {lang === 'it-IT'
-              ? 'Tocca per serie o cambio'
+              ? 'Tocca per video/serie o ?'
               : lang === 'en-US'
-                ? 'Tap for sets or swap'
-                : 'Toque para séries ou trocar'}
+                ? 'Tap for video/sets or ?'
+                : 'Toque para vídeo/séries ou ?'}
           </span>
         </div>
 
         {workout.exercises.map((exercise, exIndex) => {
           const doneCount = exercise.sets.filter((s) => s.completed).length;
           const allDone = doneCount === exercise.sets.length && exercise.sets.length > 0;
+          const setsInfo = `${exercise.sets.length}×${exercise.sets[0]?.reps ?? 10}`;
           return (
-            <button
+            <div
               key={exercise.id}
-              type="button"
-              onClick={() => {
-                setFocusedExerciseId(exercise.id);
-                setSwapOpen(false);
-                onUpdateWorkout({ ...workout, activeExerciseId: exercise.id });
-              }}
-              className={`w-full guto-card rounded-[18px] px-3 py-2.5 flex items-center justify-between gap-2.5 text-left transition-all cursor-pointer hover:border-cyan-300/90 ${
+              className={`w-full guto-card rounded-[18px] px-2.5 py-2 flex items-center justify-between gap-2 transition-all hover:border-cyan-300/90 ${
                 allDone ? 'border-cyan-300/80 bg-cyan-50/40 dark:bg-cyan-950/30' : ''
               }`}
             >
-              <div className="flex items-center gap-2.5 min-w-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setFocusedExerciseId(exercise.id);
+                  setSwapOpen(false);
+                  onUpdateWorkout({ ...workout, activeExerciseId: exercise.id });
+                }}
+                className="flex-1 min-w-0 flex items-center gap-2.5 text-left cursor-pointer"
+              >
                 <span className="w-7 h-7 rounded-full bg-gradient-to-br from-[#00e2ff] to-[#0095ba] text-white font-mono text-xs font-extrabold flex items-center justify-center shrink-0 shadow-[0_0_10px_rgba(0,216,245,0.4)]">
                   {allDone ? <Check className="w-3.5 h-3.5" /> : exIndex + 1}
                 </span>
@@ -450,70 +638,124 @@ export default function MissionView({
                     <span className="font-bold text-cyan-700 dark:text-cyan-400">
                       {exercise.muscleGroup}
                     </span>{' '}
-                    · {exercise.sets.length}×{exercise.sets[0]?.reps ?? 10} · {exercise.restSeconds}s
+                    · {setsInfo} · {exercise.restSeconds}s
                   </p>
                 </div>
-              </div>
+              </button>
 
-              <div className="flex items-center gap-1.5 shrink-0">
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={() =>
+                    askGutoAboutExercise(exercise.name, exercise.muscleGroup, setsInfo)
+                  }
+                  aria-label={`Perguntar ao GUTO sobre ${exercise.name}`}
+                  title={`Perguntar ao GUTO sobre ${exercise.name}`}
+                  className="w-7 h-7 rounded-full bg-cyan-50 dark:bg-cyan-500/15 border border-cyan-200/80 dark:border-cyan-500/30 flex items-center justify-center text-cyan-700 dark:text-cyan-300 hover:bg-cyan-100 cursor-pointer"
+                >
+                  <HelpCircle className="w-3.5 h-3.5" />
+                </button>
                 <span className="font-mono text-[11px] font-extrabold text-cyan-800 dark:text-cyan-300 bg-cyan-50 dark:bg-cyan-500/15 px-2 py-0.5 rounded-full tabular-nums">
                   {doneCount}/{exercise.sets.length}
                 </span>
-                <ChevronRight className="w-4 h-4 text-cyan-500" />
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFocusedExerciseId(exercise.id);
+                    setSwapOpen(false);
+                    onUpdateWorkout({ ...workout, activeExerciseId: exercise.id });
+                  }}
+                  aria-label={`Abrir séries de ${exercise.name}`}
+                  className="p-0.5 text-cyan-500 cursor-pointer"
+                >
+                  <ChevronRight className="w-4 h-4" />
+                </button>
               </div>
-            </button>
+            </div>
           );
         })}
       </div>
 
-      {/* Pinned Compact Finalize Strip */}
-      <div className="shrink-0 pt-1 border-t border-slate-200/70 dark:border-slate-800 flex items-center gap-2">
-        <label className="flex items-center gap-1.5 cursor-pointer shrink-0">
-          <input
-            type="checkbox"
-            checked={confirmCompleted}
-            onChange={(e) => setConfirmCompleted(e.target.checked)}
-            className="w-4 h-4 rounded accent-cyan-500 cursor-pointer"
-          />
-          <span className="text-[11px] font-bold text-[#0D2235] dark:text-slate-200">
-            {lang === 'it-IT' ? 'Fatto' : lang === 'en-US' ? 'Done' : 'Concluí'}
-          </span>
-        </label>
+      {/* Pinned Compact Finalize Strip with Good-Faith Outcomes */}
+      <div className="shrink-0 pt-1 border-t border-slate-200/70 dark:border-slate-800 space-y-1.5">
+        {!isAlreadyValidated && (
+          <div className="flex items-center justify-between gap-1">
+            <span className="text-[9.5px] font-bold uppercase tracking-wider text-slate-500">
+              {lang === 'en-US' ? 'Status' : 'Entrega'}:
+            </span>
+            <div className="flex items-center gap-1">
+              {(
+                [
+                  ['completed', lang === 'en-US' ? 'Full' : 'Completo'],
+                  ['partial', lang === 'en-US' ? 'Partial' : 'Parcial'],
+                  ['adapted', lang === 'en-US' ? 'Adapted' : 'Adaptado'],
+                ] as const
+              ).map(([val, label]) => (
+                <button
+                  key={val}
+                  type="button"
+                  onClick={() => setSelectedOutcome(val)}
+                  className={`rounded-full px-2 py-0.5 text-[9.5px] font-extrabold cursor-pointer transition-all ${
+                    selectedOutcome === val
+                      ? 'bg-cyan-500 text-white'
+                      : 'bg-white/80 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-cyan-200/70'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
 
-        <button
-          type="button"
-          disabled={!confirmCompleted}
-          onClick={handleFinalize}
-          className={`flex-1 rounded-full py-2.5 px-3 flex items-center justify-center gap-1.5 text-[11px] font-extrabold uppercase tracking-[0.12em] transition-all ${
-            confirmCompleted
-              ? 'guto-cyan-cta cursor-pointer'
-              : 'bg-cyan-100/80 dark:bg-slate-800 text-slate-400 dark:text-slate-500 cursor-not-allowed'
-          }`}
-        >
-          {isAlreadyValidated ? (
-            <>
-              <CheckCircle2 className="w-3.5 h-3.5" />
-              {p2.missionFinishedBadge}
-            </>
-          ) : state.xpProtection.active ? (
-            <>
-              <Shield className="w-3.5 h-3.5" />
-              {lang === 'it-IT'
-                ? 'COMPLETA · XP PROTETTO'
-                : lang === 'en-US'
-                  ? 'FINISH · XP PROTECTED'
-                  : 'FINALIZAR · XP PROTEGIDO'}
-            </>
-          ) : (
-            <>
-              <Trophy className="w-3.5 h-3.5" />
-              {p2.missionFinishBtn}
-            </>
-          )}
-        </button>
+        <div className="flex items-center gap-2">
+          <label className="flex items-center gap-1.5 cursor-pointer shrink-0">
+            <input
+              type="checkbox"
+              checked={confirmCompleted}
+              onChange={(e) => setConfirmCompleted(e.target.checked)}
+              className="w-4 h-4 rounded accent-cyan-500 cursor-pointer"
+            />
+            <span className="text-[11px] font-bold text-[#0D2235] dark:text-slate-200">
+              {lang === 'it-IT' ? 'Fatto' : lang === 'en-US' ? 'Done' : 'Concluí'}
+            </span>
+          </label>
+
+          <button
+            type="button"
+            disabled={!confirmCompleted}
+            onClick={handleFinalize}
+            className={`flex-1 rounded-full py-2.5 px-3 flex items-center justify-center gap-1.5 text-[11px] font-extrabold uppercase tracking-[0.12em] transition-all ${
+              confirmCompleted
+                ? 'guto-cyan-cta cursor-pointer'
+                : 'bg-cyan-100/80 dark:bg-slate-800 text-slate-400 dark:text-slate-500 cursor-not-allowed'
+            }`}
+          >
+            {isAlreadyValidated ? (
+              <>
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                {p2.missionFinishedBadge}
+              </>
+            ) : state.xpProtection.active ? (
+              <>
+                <Shield className="w-3.5 h-3.5" />
+                {lang === 'it-IT'
+                  ? 'COMPLETA · XP PROTETTO'
+                  : lang === 'en-US'
+                    ? 'FINISH · XP PROTECTED'
+                    : 'FINALIZAR · XP PROTEGIDO'}
+              </>
+            ) : (
+              <>
+                <Trophy className="w-3.5 h-3.5" />
+                {p2.missionFinishBtn}
+              </>
+            )}
+          </button>
+        </div>
       </div>
 
-      {/* In-Chamber Exercise Execution & KB Swap Overlay Sheet */}
+      {/* In-Chamber Exercise Execution, Video Player & KB Swap Overlay Sheet */}
       {focusedExercise && (
         <div className="absolute inset-0 z-20 rounded-[20px] bg-[#f4f9fd]/98 dark:bg-[#09172b]/98 backdrop-blur-xl p-3 flex flex-col gap-2.5 overflow-hidden border border-cyan-200/80 dark:border-cyan-500/30">
           <div className="shrink-0 flex items-start justify-between gap-2">
@@ -530,17 +772,66 @@ export default function MissionView({
                 </p>
               )}
             </div>
-            <button
-              type="button"
-              onClick={() => {
-                setFocusedExerciseId(null);
-                setSwapOpen(false);
-              }}
-              aria-label={p2.missionCancelSwapBtn}
-              className="guto-orb-btn w-8 h-8 rounded-full flex items-center justify-center text-slate-600 dark:text-slate-200 cursor-pointer shrink-0"
-            >
-              <X className="w-4 h-4" />
-            </button>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() =>
+                  askGutoAboutExercise(
+                    focusedExercise.name,
+                    focusedExercise.muscleGroup,
+                    `${focusedExercise.sets.length}×${focusedExercise.sets[0]?.reps ?? 10}`,
+                  )
+                }
+                aria-label={`Perguntar ao GUTO sobre ${focusedExercise.name}`}
+                className="guto-orb-btn w-8 h-8 rounded-full flex items-center justify-center text-cyan-600 dark:text-cyan-300 cursor-pointer"
+              >
+                <HelpCircle className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setFocusedExerciseId(null);
+                  setSwapOpen(false);
+                }}
+                aria-label={p2.missionCancelSwapBtn}
+                className="guto-orb-btn w-8 h-8 rounded-full flex items-center justify-center text-slate-600 dark:text-slate-200 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+
+          {/* Original Exercise Video Slot (plays physical MP4 when transferred; honest status when missing) */}
+          <div className="shrink-0 rounded-2xl overflow-hidden border border-cyan-200/80 dark:border-cyan-500/30 bg-slate-950/90">
+            {focusedMedia?.hasPhysicalMedia && focusedMedia.videoUrl ? (
+              <video
+                key={focusedMedia.videoUrl}
+                src={focusedMedia.videoUrl}
+                autoPlay
+                loop
+                muted
+                playsInline
+                controls
+                className="w-full h-32 object-cover"
+              />
+            ) : (
+              <div className="px-3 py-2.5 flex items-center gap-2.5 text-left bg-slate-900/90 text-slate-200">
+                <div className="w-9 h-9 rounded-xl bg-cyan-500/15 border border-cyan-400/30 flex items-center justify-center shrink-0">
+                  <Film className="w-4 h-4 text-cyan-400" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-[10.5px] font-extrabold text-white">
+                    {lang === 'en-US'
+                      ? 'Original demonstration video awaiting transfer'
+                      : 'Vídeo original aguardando transferência'}
+                  </p>
+                  <p className="text-[9.5px] font-mono text-cyan-300/80 truncate">
+                    {focusedMedia?.videoUrl ??
+                      `/exercise/visuals/${focusedExercise.kbId ?? focusedExercise.id}.mp4`}
+                  </p>
+                </div>
+              </div>
+            )}
           </div>
 
           <div className="shrink-0 flex items-center justify-between gap-2">
@@ -654,7 +945,12 @@ export default function MissionView({
                         min={1}
                         value={setItem.reps}
                         onChange={(e) =>
-                          handleUpdateSetField(focusedExercise.id, setItem.id, 'reps', e.target.value)
+                          handleUpdateSetField(
+                            focusedExercise.id,
+                            setItem.id,
+                            'reps',
+                            e.target.value,
+                          )
                         }
                         aria-label={`${p2.missionSetPrefix} ${idx + 1} ${p2.missionRepsSuffix}`}
                         className="w-12 rounded-lg bg-white dark:bg-slate-800 border border-cyan-200/80 dark:border-slate-700 px-1.5 py-1 text-center font-mono text-xs font-bold text-[#0D2235] dark:text-white tabular-nums"
