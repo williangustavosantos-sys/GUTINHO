@@ -132,6 +132,18 @@ function initializeSchema(db: NodeDatabaseSync): void {
       text_content,
       tokenize = 'unicode61 remove_diacritics 2'
     );
+
+    CREATE TABLE IF NOT EXISTS command_idempotency_keys (
+      user_id TEXT NOT NULL,
+      idempotency_key TEXT NOT NULL,
+      command_type TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      PRIMARY KEY (user_id, idempotency_key),
+      FOREIGN KEY (user_id) REFERENCES duplas(user_id) ON DELETE CASCADE
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_sqlite_idem_user_created
+      ON command_idempotency_keys(user_id, created_at);
   `);
 }
 
@@ -233,11 +245,28 @@ export async function loadDuoFromSqlite(
  * Atomic ACID SQL transaction saving a Duo core snapshot, all cognitive tables,
  * and updating the FTS5 BM25 search index in a single `BEGIN IMMEDIATE ... COMMIT`.
  */
+export async function hasCommandIdempotencyKeyInSqlite(
+  userId: string,
+  idempotencyKey: string,
+  dbFilePath: string = DEFAULT_DB_FILE,
+): Promise<boolean> {
+  const cleanKey = idempotencyKey.trim().slice(0, 120);
+  if (!cleanKey) return false;
+  const db = await getGutoSqliteDb(dbFilePath);
+  const row = db
+    .prepare(
+      'SELECT 1 AS found FROM command_idempotency_keys WHERE user_id = ? AND idempotency_key = ? LIMIT 1',
+    )
+    .get(userId, cleanKey) as { found: number } | undefined;
+  return Boolean(row?.found);
+}
+
 export async function saveDuoToSqliteTransactional(
   userId: string,
   state: GutoState,
   expectedRevision?: number,
   dbFilePath: string = DEFAULT_DB_FILE,
+  idempotencyRecord?: { key: string; commandType?: string },
 ): Promise<
   | { ok: true; state: GutoState }
   | { ok: false; conflict: true; serverState: GutoState }
@@ -416,6 +445,15 @@ export async function saveDuoToSqliteTransactional(
           `${rel.subject} ${rel.relation} ${rel.object}`,
         );
       }
+    }
+
+    const cleanIdemKey = idempotencyRecord?.key?.trim().slice(0, 120);
+    if (cleanIdemKey) {
+      db.prepare(
+        `INSERT OR IGNORE INTO command_idempotency_keys (
+          user_id, idempotency_key, command_type, created_at
+        ) VALUES (?, ?, ?, ?)`,
+      ).run(userId, cleanIdemKey, idempotencyRecord?.commandType ?? 'command', nowIso);
     }
 
     db.exec('COMMIT');

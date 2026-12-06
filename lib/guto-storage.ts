@@ -2,11 +2,13 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { validateGutoStateSnapshot } from './guto-engine';
 import {
+  hasCommandIdempotencyKeyInSqlite,
   listSqliteUserIds,
   loadDuoFromSqlite,
   saveDuoToSqliteTransactional,
 } from './guto-sqlite';
 import {
+  hasCommandIdempotencyKeyInPostgres,
   isCloudSqlConfigured,
   listPostgresUserIds,
   loadDuoFromPostgres,
@@ -52,6 +54,11 @@ export interface LegacyMigrationReport {
  *   SQLite relacional nativo (`node:sqlite`, WAL + transações ACID + FTS5/BM25) em `.guto-data/guto.sqlite`.
  * - Espelho isolado por Dupla em `.guto-data/duplas/<userId>/` preservado de forma não-destrutiva.
  */
+export interface SaveRevisionOptions {
+  idempotencyKey?: string;
+  commandType?: string;
+}
+
 export interface GutoRepository {
   load(userId: string): Promise<GutoState | null>;
   save(userId: string, state: GutoState): Promise<GutoState>;
@@ -59,7 +66,9 @@ export interface GutoRepository {
     userId: string,
     state: GutoState,
     expectedRevision?: number,
+    options?: SaveRevisionOptions,
   ): Promise<GutoState>;
+  hasIdempotencyKey?(userId: string, idempotencyKey: string): Promise<boolean>;
   listAllUserIds(): Promise<string[]>;
   migrateLegacySingleFileIfPresent(): Promise<LegacyMigrationReport>;
   migrateLocalSqliteToPostgres(): Promise<SqliteToPostgresMigrationReport>;
@@ -211,10 +220,22 @@ export const serverFileGutoRepository: GutoRepository = {
     return this.saveWithRevisionCheck(userId, state, undefined);
   },
 
+  async hasIdempotencyKey(userId: string, idempotencyKey: string): Promise<boolean> {
+    const key = sanitizeUserId(userId);
+    const cleanIdemKey = idempotencyKey.trim().slice(0, 120);
+    if (!cleanIdemKey) return false;
+
+    if (isCloudSqlConfigured()) {
+      return hasCommandIdempotencyKeyInPostgres(key, cleanIdemKey);
+    }
+    return hasCommandIdempotencyKeyInSqlite(key, cleanIdemKey);
+  },
+
   async saveWithRevisionCheck(
     userId: string,
     state: GutoState,
     expectedRevision?: number,
+    options?: SaveRevisionOptions,
   ): Promise<GutoState> {
     const key = sanitizeUserId(userId);
     const validated = validateGutoStateSnapshot(state);
@@ -222,10 +243,22 @@ export const serverFileGutoRepository: GutoRepository = {
       throw new Error('Snapshot inválido não pode ser persistido.');
     }
 
+    const idempotencyRecord = options?.idempotencyKey?.trim()
+      ? {
+          key: options.idempotencyKey.trim().slice(0, 120),
+          commandType: options.commandType,
+        }
+      : undefined;
+
     return withDuoLock(key, async () => {
       // Exclusive production write path: Cloud SQL PostgreSQL only (zero dual-write to SQLite/JSON)
       if (isCloudSqlConfigured()) {
-        const pgResult = await saveDuoToPostgresTransactional(key, validated, expectedRevision);
+        const pgResult = await saveDuoToPostgresTransactional(
+          key,
+          validated,
+          expectedRevision,
+          idempotencyRecord,
+        );
         if (!pgResult.ok) {
           throw new RevisionConflictError(expectedRevision ?? 0, pgResult.serverState);
         }
@@ -249,7 +282,13 @@ export const serverFileGutoRepository: GutoRepository = {
         }
       }
 
-      const txResult = await saveDuoToSqliteTransactional(key, validated, expectedRevision);
+      const txResult = await saveDuoToSqliteTransactional(
+        key,
+        validated,
+        expectedRevision,
+        undefined,
+        idempotencyRecord,
+      );
       if (!txResult.ok) {
         throw new RevisionConflictError(expectedRevision ?? 0, txResult.serverState);
       }

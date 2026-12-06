@@ -623,7 +623,7 @@ export interface SemanticFoodDeclaration {
   clarificationReason?: string;
 }
 
-const KNOWN_FOOD_TARGETS: ReadonlyArray<{
+export const KNOWN_FOOD_TARGETS: ReadonlyArray<{
   canonical: string;
   aliases: readonly string[];
   group?: string;
@@ -674,8 +674,24 @@ const KNOWN_FOOD_TARGETS: ReadonlyArray<{
   { canonical: 'ovo', aliases: ['ovo', 'ovos', 'uova', 'uovo', 'egg', 'eggs', 'clara', 'gema'], group: 'animal_egg', allergenCategory: 'egg' },
   { canonical: 'soja', aliases: ['soja', 'tofu', 'soia', 'soy', 'edamame', 'shoyu'], group: 'soy', allergenCategory: 'soy' },
   { canonical: 'amendoim', aliases: ['amendoim', 'arachidi', 'arachide', 'peanut', 'peanuts', 'pasta de amendoim', 'peanut butter'], group: 'peanut', allergenCategory: 'peanut' },
-  { canonical: 'oleaginosas', aliases: ['castanha', 'castanhas', 'nozes', 'noz', 'amendoa', 'amendoas', 'avela', 'pistache', 'macadamia', 'noci', 'mandorle', 'mandorla', 'tree nuts', 'nuts', 'almond', 'almonds', 'walnut', 'walnuts', 'cashew', 'cashews', 'caju', 'castanha de caju', 'castanha do para'], group: 'nuts', allergenCategory: 'tree_nut' },
-  { canonical: 'frutos do mar', aliases: ['frutos do mar', 'camarao', 'lagosta', 'lula', 'polvo', 'marisco', 'mariscos', 'ostra', 'mexilhao', 'caranguejo', 'siri', 'shellfish', 'shrimp', 'seafood', 'crostacei', 'gamberi', 'frutti di mare'], group: 'seafood', allergenCategory: 'shellfish' },
+  // Distinct tree nuts — each keeps its own canonical so declaring both "castanha" and "nozes" never drops one,
+  // while all carry allergenCategory: 'tree_nut' and group: 'nuts'.
+  { canonical: 'oleaginosas', aliases: ['oleaginosas', 'oleaginosa', 'tree nuts', 'tree nut', 'nuts', 'frutta secca'], group: 'nuts', allergenCategory: 'tree_nut' },
+  { canonical: 'castanha', aliases: ['castanha', 'castanhas', 'castanha de caju', 'castanha do para', 'caju', 'cashew', 'cashews', 'brazil nut'], group: 'nuts', allergenCategory: 'tree_nut' },
+  { canonical: 'nozes', aliases: ['nozes', 'noz', 'noci', 'walnut', 'walnuts'], group: 'nuts', allergenCategory: 'tree_nut' },
+  { canonical: 'amendoa', aliases: ['amendoa', 'amendoas', 'mandorle', 'mandorla', 'almond', 'almonds'], group: 'nuts', allergenCategory: 'tree_nut' },
+  { canonical: 'avela', aliases: ['avela', 'avelas', 'nocciole', 'hazelnut', 'hazelnuts'], group: 'nuts', allergenCategory: 'tree_nut' },
+  { canonical: 'pistache', aliases: ['pistache', 'pistacchi', 'pistachio', 'pistachios'], group: 'nuts', allergenCategory: 'tree_nut' },
+  { canonical: 'macadamia', aliases: ['macadamia'], group: 'nuts', allergenCategory: 'tree_nut' },
+  // Distinct shellfish — each keeps its own canonical while carrying allergenCategory: 'shellfish'.
+  { canonical: 'frutos do mar', aliases: ['frutos do mar', 'shellfish', 'seafood', 'crostacei', 'frutti di mare'], group: 'seafood', allergenCategory: 'shellfish' },
+  { canonical: 'camarao', aliases: ['camarao', 'camaroes', 'shrimp', 'prawns', 'gamberi', 'gamberetti'], group: 'seafood', allergenCategory: 'shellfish' },
+  { canonical: 'lagosta', aliases: ['lagosta', 'lobster', 'aragosta'], group: 'seafood', allergenCategory: 'shellfish' },
+  { canonical: 'lula', aliases: ['lula', 'squid', 'calamari'], group: 'seafood', allergenCategory: 'shellfish' },
+  { canonical: 'polvo', aliases: ['polvo', 'octopus', 'polpo'], group: 'seafood', allergenCategory: 'shellfish' },
+  { canonical: 'marisco', aliases: ['marisco', 'mariscos', 'mexilhao', 'mussels', 'cozze'], group: 'seafood', allergenCategory: 'shellfish' },
+  { canonical: 'ostra', aliases: ['ostra', 'ostras', 'oyster', 'oysters', 'ostriche'], group: 'seafood', allergenCategory: 'shellfish' },
+  { canonical: 'caranguejo', aliases: ['caranguejo', 'siri', 'crab', 'granchio'], group: 'seafood', allergenCategory: 'shellfish' },
   { canonical: 'peixe', aliases: ['peixe', 'peixes', 'pesce', 'fish', 'bacalhau', 'sardinha', 'merluza', 'pescada'], group: 'fish', allergenCategory: 'fish' },
   { canonical: 'tilapia', aliases: ['tilapia'], group: 'fish', allergenCategory: 'fish' },
   { canonical: 'salmao', aliases: ['salmao', 'salmone', 'salmon'], group: 'fish', allergenCategory: 'fish' },
@@ -713,11 +729,11 @@ const KNOWN_FOOD_TARGETS: ReadonlyArray<{
   { canonical: 'maca', aliases: ['maca', 'macas', 'mela', 'apple', 'apples'], group: 'fruit', allergenCategory: 'specific_food' },
   { canonical: 'abacate', aliases: ['abacate', 'avocado'], group: 'fruit', allergenCategory: 'specific_food' },
   { canonical: 'mamao', aliases: ['mamao', 'papaya'], group: 'fruit', allergenCategory: 'specific_food' },
-  { canonical: 'morango', aliases: ['morango', 'fragole', 'strawberry'], group: 'fruit', allergenCategory: 'specific_food' },
+  { canonical: 'morango', aliases: ['morango', 'morangos', 'fragole', 'strawberry', 'strawberries'], group: 'fruit', allergenCategory: 'specific_food' },
   { canonical: 'abacaxi', aliases: ['abacaxi', 'ananas', 'pineapple'], group: 'fruit', allergenCategory: 'specific_food' },
-  { canonical: 'laranja', aliases: ['laranja', 'arancia', 'orange'], group: 'fruit', allergenCategory: 'specific_food' },
+  { canonical: 'laranja', aliases: ['laranja', 'laranjas', 'arancia', 'orange', 'oranges'], group: 'fruit', allergenCategory: 'specific_food' },
   { canonical: 'melancia', aliases: ['melancia', 'anguria', 'watermelon'], group: 'fruit', allergenCategory: 'specific_food' },
-  { canonical: 'uva', aliases: ['uva', 'uvas', 'grapes'], group: 'fruit', allergenCategory: 'specific_food' },
+  { canonical: 'uva', aliases: ['uva', 'uvas', 'grapes', 'grape'], group: 'fruit', allergenCategory: 'specific_food' },
   { canonical: 'kiwi', aliases: ['kiwi'], group: 'fruit', allergenCategory: 'specific_food' },
   { canonical: 'manga', aliases: ['manga', 'mango'], group: 'fruit', allergenCategory: 'specific_food' },
   { canonical: 'mel', aliases: ['mel', 'miele', 'honey'], group: 'sweetener', allergenCategory: 'specific_food' },
@@ -734,14 +750,40 @@ const KNOWN_FOOD_TARGETS: ReadonlyArray<{
   { canonical: 'abobora', aliases: ['abobora', 'moranga', 'zucca', 'pumpkin', 'squash'], group: 'veg', allergenCategory: 'specific_food' },
   { canonical: 'repolho', aliases: ['repolho', 'cavolo', 'cabbage'], group: 'veg', allergenCategory: 'specific_food' },
   { canonical: 'couve', aliases: ['couve', 'couve manteiga', 'kale'], group: 'veg', allergenCategory: 'specific_food' },
-  { canonical: 'alface', aliases: ['alface', 'lattuga', 'lettuce', 'rucula', 'agriao'], group: 'veg', allergenCategory: 'specific_food' },
-  { canonical: 'vagem', aliases: ['vagem', 'fagiolini', 'green beans', 'palmito', 'aspargo', 'aspargos', 'alcachofra', 'rabanete'], group: 'veg', allergenCategory: 'specific_food' },
+  { canonical: 'alface', aliases: ['alface', 'lattuga', 'lettuce'], group: 'veg', allergenCategory: 'specific_food' },
+  { canonical: 'rucula', aliases: ['rucula', 'arugula', 'rucola'], group: 'veg', allergenCategory: 'specific_food' },
+  { canonical: 'agriao', aliases: ['agriao', 'watercress'], group: 'veg', allergenCategory: 'specific_food' },
+  { canonical: 'vagem', aliases: ['vagem', 'fagiolini', 'green beans'], group: 'veg', allergenCategory: 'specific_food' },
+  { canonical: 'palmito', aliases: ['palmito', 'hearts of palm'], group: 'veg', allergenCategory: 'specific_food' },
+  { canonical: 'aspargo', aliases: ['aspargo', 'aspargos', 'asparagus', 'asparagi'], group: 'veg', allergenCategory: 'specific_food' },
+  { canonical: 'alcachofra', aliases: ['alcachofra', 'artichoke', 'carciofi'], group: 'veg', allergenCategory: 'specific_food' },
+  { canonical: 'rabanete', aliases: ['rabanete', 'radish', 'ravanelli'], group: 'veg', allergenCategory: 'specific_food' },
   { canonical: 'inhame', aliases: ['inhame', 'cara', 'yam'], group: 'tuber', allergenCategory: 'specific_food' },
   { canonical: 'figo', aliases: ['figo', 'figos', 'fichi', 'fig', 'figs'], group: 'fruit', allergenCategory: 'specific_food' },
-  { canonical: 'pera', aliases: ['pera', 'peras', 'pear', 'pears', 'pessego', 'ameixa', 'goiaba', 'maracuja', 'caqui', 'limao', 'tangerina', 'mexerica', 'melao', 'coco', 'cereja', 'amora', 'mirtilo', 'framboesa'], group: 'fruit', allergenCategory: 'specific_food' },
+  { canonical: 'pera', aliases: ['pera', 'peras', 'pear', 'pears'], group: 'fruit', allergenCategory: 'specific_food' },
+  { canonical: 'coco', aliases: ['coco', 'coconut', 'cocco'], group: 'fruit', allergenCategory: 'specific_food' },
+  { canonical: 'pessego', aliases: ['pessego', 'pessegos', 'peach', 'peaches', 'pesca'], group: 'fruit', allergenCategory: 'specific_food' },
+  { canonical: 'ameixa', aliases: ['ameixa', 'ameixas', 'plum', 'plums', 'prugna'], group: 'fruit', allergenCategory: 'specific_food' },
+  { canonical: 'goiaba', aliases: ['goiaba', 'guava'], group: 'fruit', allergenCategory: 'specific_food' },
+  { canonical: 'maracuja', aliases: ['maracuja', 'passion fruit'], group: 'fruit', allergenCategory: 'specific_food' },
+  { canonical: 'caqui', aliases: ['caqui', 'persimmon', 'cachi'], group: 'fruit', allergenCategory: 'specific_food' },
+  { canonical: 'limao', aliases: ['limao', 'limoes', 'lemon', 'lime', 'limone'], group: 'fruit', allergenCategory: 'specific_food' },
+  { canonical: 'tangerina', aliases: ['tangerina', 'mexerica', 'tangerine', 'mandarino'], group: 'fruit', allergenCategory: 'specific_food' },
+  { canonical: 'melao', aliases: ['melao', 'melon', 'melone'], group: 'fruit', allergenCategory: 'specific_food' },
+  { canonical: 'cereja', aliases: ['cereja', 'cerejas', 'cherry', 'cherries', 'ciliegia'], group: 'fruit', allergenCategory: 'specific_food' },
+  { canonical: 'amora', aliases: ['amora', 'amoras', 'blackberry', 'blackberries', 'mora'], group: 'fruit', allergenCategory: 'specific_food' },
+  { canonical: 'mirtilo', aliases: ['mirtilo', 'mirtilos', 'blueberry', 'blueberries', 'mirtilli'], group: 'fruit', allergenCategory: 'specific_food' },
+  { canonical: 'framboesa', aliases: ['framboesa', 'framboesas', 'raspberry', 'raspberries', 'lampone'], group: 'fruit', allergenCategory: 'specific_food' },
   { canonical: 'chocolate', aliases: ['chocolate', 'cacau', 'cioccolato', 'cocoa'], group: 'sweetener', allergenCategory: 'specific_food' },
-  { canonical: 'sementes', aliases: ['chia', 'linhaca', 'semente de girassol', 'semente de abobora', 'quinoa'], group: 'seed', allergenCategory: 'specific_food' },
-  { canonical: 'salsa', aliases: ['salsa', 'salsinha', 'cebolinha', 'cheiro verde', 'manjericao', 'hortela', 'gengibre', 'canela'], group: 'herb', allergenCategory: 'specific_food' },
+  { canonical: 'chia', aliases: ['chia'], group: 'seed', allergenCategory: 'specific_food' },
+  { canonical: 'linhaca', aliases: ['linhaca', 'flaxseed', 'semi di lino'], group: 'seed', allergenCategory: 'specific_food' },
+  { canonical: 'quinoa', aliases: ['quinoa'], group: 'seed', allergenCategory: 'specific_food' },
+  { canonical: 'sementes', aliases: ['semente de girassol', 'semente de abobora', 'sementes', 'seeds'], group: 'seed', allergenCategory: 'specific_food' },
+  { canonical: 'salsa', aliases: ['salsa', 'salsinha', 'cebolinha', 'cheiro verde', 'parsley'], group: 'herb', allergenCategory: 'specific_food' },
+  { canonical: 'manjericao', aliases: ['manjericao', 'basil', 'basilico'], group: 'herb', allergenCategory: 'specific_food' },
+  { canonical: 'hortela', aliases: ['hortela', 'mint', 'menta'], group: 'herb', allergenCategory: 'specific_food' },
+  { canonical: 'gengibre', aliases: ['gengibre', 'ginger', 'zenzero'], group: 'herb', allergenCategory: 'specific_food' },
+  { canonical: 'canela', aliases: ['canela', 'cinnamon', 'cannella'], group: 'herb', allergenCategory: 'specific_food' },
   { canonical: 'figado', aliases: ['figado', 'miudos', 'visceras', 'fegato', 'liver'], group: 'meat', allergenCategory: 'meat' },
   { canonical: 'vegano', aliases: ['vegano', 'vegana', 'vegan', '100% vegetal', 'plant based', 'plant-based'], group: 'ethical_vegan', allergenCategory: 'ethical' },
   { canonical: 'vegetariano', aliases: ['vegetariano', 'vegetariana', 'vegetarian', 'sem carne', 'nao como carne'], group: 'ethical_vegetarian', allergenCategory: 'ethical' },
@@ -750,11 +792,29 @@ const KNOWN_FOOD_TARGETS: ReadonlyArray<{
   { canonical: 'kosher', aliases: ['kosher'], group: 'ethical_kosher', allergenCategory: 'ethical' },
 ];
 
-const ALLERGY_CUE_RE = /\b(alergia|alergico|alergica|anafilax|allergia|allergico|allergica|allergy|allergic)\b/i;
+export function normalizeFoodTokenText(text: string): string {
+  return normalizeText(text);
+}
+
+const ALLERGY_CUE_RE = /\b(alergia|alergico|alergica|anafilax|anafilat|allergia|allergico|allergica|allergy|allergic|anaphyla)\b/i;
+
+// Severe physical/anaphylactic reaction cues (PT-BR, IT-IT, EN-US):
+// MUST ALWAYS fail closed to classification='allergy', NEVER 'preference'!
+export const SEVERE_REACTION_CUE_RE =
+  /\b(?:fecha(?:r|ndo)?\s+(?:a\s+|minha\s+)?garganta|garganta\s+(?:fecha|fechando|incha|inchando|tranca|aperta)|falta\s+de\s+ar|nao\s+consigo\s+respirar|dificuldade\s+(?:para|pra|de)\s+respirar|sufoc\w*|edema(?:\s+de\s+glote)?|glote|incha(?:co|r|ndo|m|ou)?(?:\s+(?:a\s+|os\s+|o\s+|minha\s+|meus\s+)?(?:garganta|labios?|boca|rosto|lingua|olhos?))?|urticaria|placas?\s+vermelhas|empolad\w*|choque(?:\s+anafilatico)?|epipen|adrenalina|pronto[\s-]socorro|hospital|internad\w*|reacao\s+(?:grave|severa|forte|alergica)|crise\s+(?:grave|respiratoria|alergica)|throat\s+(?:closes|closing|swells|swelling|tightens)|swollen\s+(?:lips|tongue|throat|face)|can['’]?t\s+breathe|cannot\s+breathe|shortness\s+of\s+breath|hives|severe\s+reaction|emergency\s+room|hospitalized|chiude\s+la\s+gola|gola\s+(?:gonfia|chiusa)|gonfiore|orticaria|manca\s+il\s+respiro|reazione\s+grave|pronto\s+soccorso|shock\s+anafilattico)\b/i;
+
+// Strong digestive/intolerance symptom cues (never 'preference'!)
+const STRONG_DIGESTIVE_REACTION_CUE_RE =
+  /\b(?:pass[oa]\s+muito\s+mal|me\s+faz\s+muito\s+mal|faz\s+muito\s+mal|vomito|vomitar|diarreia|colica\s+forte|estomago\s+inflamado|me\s+da\s+enjoo\s+forte|makes\s+me\s+(?:very\s+)?sick|vomiting|severe\s+stomach\s+pain|mi\s+fa\s+stare\s+(?:molto\s+)?male)\b/i;
+
 const INTOLERANCE_CUE_RE = /\b(intolerancia|intolerante|intolleranza|intollerante|intolerance|intolerant|celiaco|celiaca|celiac|sem lactose|senza lattosio|lactose[- ]free|sem gluten|senza glutine|gluten[- ]free)\b/i;
 const ETHICAL_CUE_RE = /\b(vegano|vegana|vegan|vegetariano|vegetariana|vegetarian|pescetariano|pescatarian|halal|kosher|religiao|etica|etico)\b/i;
 const TEMPORARY_CUE_RE = /\b(essa semana|esta semana|hoje|temporariamente|por enquanto|por uns dias|questa settimana|oggi|temporaneamente|this week|today|temporarily|for now)\b/i;
 const AMBIGUITY_CUE_RE = /\b(acho que|talvez|nao sei se|suspeito|pode ser que|forse|non so se|penso di|maybe|not sure if|might be|i think i might)\b/i;
+
+// Explicit preference switch verb inside a mixed clause (e.g. "alergia a amendoim, não gosto de brócolis, tomate")
+const PREFERENCE_SWITCH_CUE_RE =
+  /\b(?:nao\s+como|n\s+como|nao\s+gosto|odeio|detesto|evito|preferencia|non\s+mangio|non\s+mi\s+piace|don['’\s]*t\s+like|don['’\s]*t\s+eat|dislike|hate|avoid)\b/i;
 
 // Negated restriction phrases (PT-BR, IT-IT, EN-US): MUST NOT become allergies/restrictions!
 const NEGATED_RESTRICTION_RE =
@@ -850,6 +910,8 @@ function areTargetsContradictory(
     return true;
   }
   if (restrictionTarget === 'peixe' && positiveGroup === 'fish') return true;
+  if (restrictionTarget === 'oleaginosas' && positiveGroup === 'nuts') return true;
+  if (restrictionTarget === 'frutos do mar' && positiveGroup === 'seafood') return true;
   if (restrictionGroup === 'dairy' && positiveGroup === 'dairy') return true;
   return false;
 }
@@ -876,7 +938,6 @@ export function buildFoodRestrictionsFromSemanticDeclarations(
     if (!decl) continue;
 
     if (decl.polarity === 'negated_restriction') {
-      // Explicitly negated (e.g. "Não tenho alergia a leite") -> ZERO restriction created!
       continue;
     }
 
@@ -895,7 +956,8 @@ export function buildFoodRestrictionsFromSemanticDeclarations(
       continue;
     }
 
-    // Resolve canonical target + allergen category cleanly (never collapsing milk_protein into lactose!)
+    // Resolve canonical target + allergen category cleanly (never collapsing milk_protein into lactose
+    // and never collapsing distinct tree nuts/shellfish into a single deduplicated bucket!)
     let canonical = matched?.canonical ?? targetNorm;
     let allergenCategory: FoodAllergenCategory =
       decl.allergenCategory && decl.allergenCategory !== 'unknown'
@@ -914,6 +976,9 @@ export function buildFoodRestrictionsFromSemanticDeclarations(
     } else if (decl.allergenCategory === 'tree_nut') {
       canonical = matched?.canonical ?? 'oleaginosas';
       allergenCategory = 'tree_nut';
+    } else if (decl.allergenCategory === 'shellfish') {
+      canonical = matched?.canonical ?? 'frutos do mar';
+      allergenCategory = 'shellfish';
     }
 
     const isAmbiguous =
@@ -1014,15 +1079,18 @@ export function buildFoodRestrictionsFromSemanticDeclarations(
 
 /**
  * Hardened clause-aware deterministic parser for food restrictions (PT-BR, IT-IT, EN-US).
- * Used as deterministic fallback when offline/no API key and in synchronous unit paths.
+ * Used as deterministic fallback when offline/no API key and as completeness cross-check for Gemini.
  *
- * Unlike naive lexical splitting, this parser evaluates CLAUSES FIRST:
- * 1) Detects negated restrictions ("Não tenho alergia a leite", "Non ho allergia al latte", "I don't have a milk allergy")
- *    and normal consumption ("como amendoim normalmente", "mangio arachidi normalmente", "I eat peanuts normally")
- *    BEFORE extracting items -> ZERO false restrictions!
- * 2) Preserves shared clause qualifiers across conjunctions ("Tenho alergia a leite e amendoim." -> BOTH allergy!).
- * 3) Explicitly distinguishes `milk_protein` (leite/milk/latte/dairy/whey) from `lactose` (lactose/lattosio only).
- * 4) Marks unknown/ambiguous terms as `pending_clarification` (fail-closed, NEVER guesses).
+ * Guarantees:
+ * 1) Negated restrictions ("Não tenho alergia a leite") and normal consumption ("como amendoim normalmente")
+ *    NEVER create false restrictions.
+ * 2) Shared allergy/intolerance/severe-reaction qualifiers propagate across ALL items in a coordinated list
+ *    (including 20+ items!) until an explicit different qualifier (e.g. "não gosto de ...") switches context.
+ * 3) Severe physical/anaphylactic reaction cues ("fecha minha garganta", "falta de ar", "urticária",
+ *    "inchaço", "hospital", "hives", "throat swells") ALWAYS fail closed to `classification: 'allergy'`,
+ *    NEVER `'preference'`.
+ * 4) Distinct foods (e.g. `castanha` vs `nozes`, `coco` vs `pera`) keep distinct canonicals so 20/20 are preserved.
+ * 5) Unknown/ambiguous terms fail closed to `pending_clarification`.
  */
 export function parseNaoComoRestrictions(
   rawInput: string,
@@ -1036,8 +1104,6 @@ export function parseNaoComoRestrictions(
   if (!fullNorm || NO_RESTRICTIONS_RE.test(fullNorm)) return [];
 
   // 1) Split into semantic clauses FIRST (periods, semicolons, newlines, contrastive conjunctions)
-  // Preserve contrastive conjunction (mas/porém/ma/but) at the start of the following clause so
-  // "vegano, mas como frango" keeps "mas como frango" recognizable as positive consumption!
   const rawClauses = trimmed
     .split(/(?:[\n;]+|(?<=\S)\.(?:\s+|$)|(?=\s+\b(?:mas|porem|porém|ma|però|pero|but|however)\b\s+))/i)
     .map((c) => c.replace(/^,\s*/, '').trim())
@@ -1076,9 +1142,13 @@ export function parseNaoComoRestrictions(
       continue;
     }
 
-    // B) Positive/normal consumption clause (ONLY when not preceded by negative eating verb)
-    if (POSITIVE_CONSUMPTION_RE.test(clauseNorm) && !NEGATIVE_EATING_RE.test(clauseNorm)) {
-      // Split positive list items to catch every food eaten normally (for contradiction detection ONLY)
+    // B) Positive/normal consumption clause (ONLY when not preceded by negative eating verb or severe reaction)
+    if (
+      POSITIVE_CONSUMPTION_RE.test(clauseNorm) &&
+      !NEGATIVE_EATING_RE.test(clauseNorm) &&
+      !SEVERE_REACTION_CUE_RE.test(clauseNorm) &&
+      !STRONG_DIGESTIVE_REACTION_CUE_RE.test(clauseNorm)
+    ) {
       const posItems = clause
         .split(/[,/]+|\s+\b(?:e|and|ed)\b\s+/i)
         .map((s) => s.trim())
@@ -1098,8 +1168,10 @@ export function parseNaoComoRestrictions(
     }
 
     // C) Restriction clause: determine CLAUSE-LEVEL qualifier BEFORE splitting coordinated food items!
-    const clauseHasAllergy = ALLERGY_CUE_RE.test(clauseNorm);
-    const clauseHasIntolerance = INTOLERANCE_CUE_RE.test(clauseNorm);
+    const clauseHasSevereReaction = SEVERE_REACTION_CUE_RE.test(clauseNorm);
+    const clauseHasAllergy = ALLERGY_CUE_RE.test(clauseNorm) || clauseHasSevereReaction;
+    const clauseHasStrongDigestive = STRONG_DIGESTIVE_REACTION_CUE_RE.test(clauseNorm);
+    const clauseHasIntolerance = INTOLERANCE_CUE_RE.test(clauseNorm) || clauseHasStrongDigestive;
     const clauseHasEthical = ETHICAL_CUE_RE.test(clauseNorm);
     const clauseIsTemporary = TEMPORARY_CUE_RE.test(clauseNorm);
     const clauseIsAmbiguous = AMBIGUITY_CUE_RE.test(clauseNorm);
@@ -1110,10 +1182,9 @@ export function parseNaoComoRestrictions(
       .map((s) => s.trim())
       .filter((s) => s.length > 0);
 
-    // Track rolling qualifier across comma-separated list items ONLY when the preceding item
-    // introduced an explicit qualifier over coordinated objects (e.g. "Tenho alergia a leite e amendoim"),
-    // while allowing a later sub-item with its own explicit cue (e.g. "intolerância à lactose") to override!
-    let inheritedClassification: FoodRestrictionClassification | null = clauseHasAllergy
+    // Rolling clause-level qualifier: propagates across ALL coordinated items (even 20+ items!)
+    // unless a later sub-item explicitly switches context (e.g. "não gosto de brócolis" or "intolerância à lactose").
+    let rollingClassification: FoodRestrictionClassification | null = clauseHasAllergy
       ? 'allergy'
       : clauseHasIntolerance
         ? 'intolerance'
@@ -1121,12 +1192,7 @@ export function parseNaoComoRestrictions(
           ? 'ethical'
           : null;
 
-    // If the clause has many comma-separated items WITHOUT a shared sentence intro (e.g. "alergia a amendoim, brocolis, tomate, quiabo"),
-    // only propagate allergy/intolerance across `e`/`and`/`ed` OR short coordinated phrases (<= 3 items), NOT across 20-item flat lists!
-    const isFlatCommaList = (clause.match(/,/g) ?? []).length >= 3;
-    if (isFlatCommaList) {
-      inheritedClassification = null;
-    }
+    let matchedFoodsInClause = 0;
 
     for (const seg of subItems) {
       const segNorm = normalizeText(seg);
@@ -1135,12 +1201,16 @@ export function parseNaoComoRestrictions(
       // Sub-segment negation or positive consumption inside a comma-separated clause
       if (
         NEGATED_RESTRICTION_RE.test(segNorm) ||
-        /^(?:not|nao|n|non)\s+(?:to\s+|a\s+|ao\s+|al\s+|alla\s+)?[a-z]/i.test(segNorm) &&
-          !NEGATIVE_EATING_RE.test(segNorm)
+        (/^(?:not|nao|n|non)\s+(?:to\s+|a\s+|ao\s+|al\s+|alla\s+)?[a-z]/i.test(segNorm) &&
+          !NEGATIVE_EATING_RE.test(segNorm))
       ) {
         continue;
       }
-      if (POSITIVE_CONSUMPTION_RE.test(segNorm) && !NEGATIVE_EATING_RE.test(segNorm)) {
+      if (
+        POSITIVE_CONSUMPTION_RE.test(segNorm) &&
+        !NEGATIVE_EATING_RE.test(segNorm) &&
+        !SEVERE_REACTION_CUE_RE.test(segNorm)
+      ) {
         const posMatch = matchKnownFoodTarget(segNorm);
         if (posMatch) {
           declarations.push({
@@ -1154,10 +1224,34 @@ export function parseNaoComoRestrictions(
         continue;
       }
 
-      const segHasAllergy = ALLERGY_CUE_RE.test(segNorm);
-      const segHasIntolerance = INTOLERANCE_CUE_RE.test(segNorm);
+      const segHasSevereReaction = SEVERE_REACTION_CUE_RE.test(segNorm);
+      const segHasAllergy = ALLERGY_CUE_RE.test(segNorm) || segHasSevereReaction;
+      const segHasStrongDigestive = STRONG_DIGESTIVE_REACTION_CUE_RE.test(segNorm);
+      const segHasIntolerance = INTOLERANCE_CUE_RE.test(segNorm) || segHasStrongDigestive;
       const segHasEthical = ETHICAL_CUE_RE.test(segNorm);
+      const segSwitchesToPreference =
+        PREFERENCE_SWITCH_CUE_RE.test(segNorm) &&
+        !segHasAllergy &&
+        !segHasIntolerance &&
+        !segHasEthical;
+
+      if (segHasAllergy) {
+        rollingClassification = 'allergy';
+      } else if (segHasIntolerance) {
+        rollingClassification = 'intolerance';
+      } else if (segHasEthical) {
+        rollingClassification = 'ethical';
+      } else if (segSwitchesToPreference) {
+        rollingClassification = 'preference';
+      }
+
       const matched = matchKnownFoodTarget(segNorm);
+
+      // If this sub-segment is ONLY a symptom continuation (e.g. "me da falta de ar", "me levou ao hospital")
+      // after a food was already matched in the same clause, do not emit a fake unknown food item!
+      if (!matched && matchedFoodsInClause > 0 && (segHasSevereReaction || segHasStrongDigestive)) {
+        continue;
+      }
 
       let itemClassification: FoodRestrictionClassification;
       if (segHasAllergy) {
@@ -1166,8 +1260,8 @@ export function parseNaoComoRestrictions(
         itemClassification = 'intolerance';
       } else if (segHasEthical || matched?.group?.startsWith('ethical_')) {
         itemClassification = 'ethical';
-      } else if (inheritedClassification) {
-        itemClassification = inheritedClassification;
+      } else if (rollingClassification) {
+        itemClassification = rollingClassification;
       } else if (matched?.canonical === 'lactose' || matched?.canonical === 'gluten') {
         itemClassification = 'intolerance';
       } else {
@@ -1190,9 +1284,9 @@ export function parseNaoComoRestrictions(
           allergenCategory: 'unknown',
           polarity: 'ambiguous',
           classification:
-            segHasAllergy || inheritedClassification === 'allergy'
+            segHasAllergy || rollingClassification === 'allergy'
               ? 'allergy'
-              : segHasIntolerance || inheritedClassification === 'intolerance'
+              : segHasIntolerance || rollingClassification === 'intolerance'
                 ? 'intolerance'
                 : 'unknown',
           temporality: clauseIsTemporary ? 'temporary' : 'permanent',
@@ -1201,6 +1295,8 @@ export function parseNaoComoRestrictions(
         });
         continue;
       }
+
+      matchedFoodsInClause += 1;
 
       declarations.push({
         rawSpan: seg,

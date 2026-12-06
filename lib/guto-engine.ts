@@ -4,7 +4,7 @@ import {
   buildWorkoutSessionForDate,
   getLocalizedWeekdayName,
 } from './guto-plans';
-import { createInitialGutoState, shiftIsoDate } from './guto-seed';
+import { createCleanOnboardingState, createInitialGutoState, shiftIsoDate } from './guto-seed';
 import {
   CANONICAL_EVOLUTION_THRESHOLDS,
   DAILY_MISSION_COMPLETE_XP,
@@ -269,12 +269,42 @@ export function resolveOfficialDailyMission(
 }
 
 /**
- * Conclui a Missão Oficial do dia operacional (boa-fé / SELF_REPORT no Beta 1).
+ * Canonical guards for professional-owned prescriptions (Coach workout / Nutritionist diet).
+ * Auto-generation (onboarding calibration, profile re-evaluation, HiGHS) MUST NEVER overwrite
+ * any plan owned or locked by a professional.
+ */
+export function isProfessionalProtectedWeeklyPlan(
+  plan: GutoState['weeklyPlan'] | undefined | null,
+): boolean {
+  return Boolean(
+    plan &&
+      (plan.lockedByProfessional ||
+        plan.modality === 'professional' ||
+        plan.prescribedBy === 'coach'),
+  );
+}
+
+export function isProfessionalProtectedDietPlan(
+  plan: GutoState['dietPlan'] | undefined | null,
+): boolean {
+  return Boolean(
+    plan &&
+      (plan.lockedByProfessional ||
+        plan.modality === 'professional' ||
+        plan.prescribedBy === 'nutritionist'),
+  );
+}
+
+/**
+ * Conclui ou registra progresso da Missão Oficial do dia operacional (boa-fé / SELF_REPORT no Beta 1).
  * - Máximo 1 consequência oficial de mérito por dia operacional: +30 XP (idempotente).
- * - F08: Se HYDRATION já foi concluída e o usuário faz um treino oportunista depois,
- *   preserva HYDRATION, registra o treino e NÃO concede segundo mérito (+0 XP).
- * - F08: Se HYDRATION ainda estava OPEN e o usuário conclui WORKOUT, WORKOUT assume
- *   legitimamente a Missão Oficial do dia sem marcar hidratação como falha (+30 XP único).
+ * - Distinção estrita de desfechos (GUTO_TRANSFER):
+ *   - `completed`: missão concluída integralmente -> status `COMPLETED`, +30 XP, treino validado.
+ *   - `interrupted_adapted`: missão adaptada e concluída -> status `COMPLETED`, +30 XP, treino validado (`adapted: true`).
+ *   - `partial`: progresso parcial (NÃO concluída) -> status `PARTIAL`, 0 XP, NÃO valida treino nem fecha a missão
+ *     (permite conclusão posterior no mesmo dia operacional).
+ *   - `not_done`: não realizada -> status `FAILED`, 0 XP.
+ * - `operationalDate` opcional permite preservar o dia operacional original em retries após virada das 04:00.
  */
 export function completeOfficialDailyMission(
   state: GutoState,
@@ -283,6 +313,7 @@ export function completeOfficialDailyMission(
     outcome?: DailyMissionOutcome;
     note?: string;
     opportunisticLabel?: string;
+    operationalDate?: string;
   },
 ): {
   nextState: GutoState;
@@ -291,7 +322,8 @@ export function completeOfficialDailyMission(
   blockedByProtection: boolean;
   mission: NonNullable<GutoState['dailyMissions']>[number];
 } {
-  const date = state.activeDate;
+  const date = params?.operationalDate?.trim() || state.activeDate;
+  const isCurrentActiveDay = date === state.activeDate;
   const nowIso = new Date().toISOString();
   const currentMission = resolveOfficialDailyMission(state, date);
   const requestedType = params?.type ?? currentMission.type;
@@ -332,8 +364,11 @@ export function completeOfficialDailyMission(
     };
   }
 
-  // Official merit: +30 XP once per operational day for completed/partial/interrupted_adapted good-faith completion
-  const grantsMerit = outcome !== 'not_done';
+  // Official merit (+30 XP) ONLY for completed or completed-adapted missions.
+  // `partial` records honest partial progress (status: PARTIAL, 0 XP, NOT validated yet);
+  // `not_done` marks FAILED (0 XP).
+  const grantsMerit = outcome === 'completed' || outcome === 'interrupted_adapted';
+  const isPartial = outcome === 'partial';
   let working = state;
   let xpAwarded = 0;
   let blockedByProtection = state.xpProtection.active;
@@ -347,16 +382,23 @@ export function completeOfficialDailyMission(
     blockedByProtection = xpRes.blockedByProtection;
   }
 
-  // F08: If an OPEN HYDRATION/DIET mission is superseded by a completed WORKOUT, WORKOUT becomes the official mission cleanly
+  // F08: If an OPEN/PARTIAL HYDRATION/DIET mission is superseded by a WORKOUT, WORKOUT becomes the official mission cleanly
   const resolvedType: DailyMissionType =
-    requestedType === 'WORKOUT' && currentMission.status === 'OPEN'
+    requestedType === 'WORKOUT' &&
+    (currentMission.status === 'OPEN' || currentMission.status === 'PARTIAL')
       ? 'WORKOUT'
       : requestedType;
+
+  const nextStatus: NonNullable<GutoState['dailyMissions']>[number]['status'] = grantsMerit
+    ? 'COMPLETED'
+    : isPartial
+      ? 'PARTIAL'
+      : 'FAILED';
 
   const completedMission: NonNullable<GutoState['dailyMissions']>[number] = {
     operationalDay: date,
     type: resolvedType,
-    status: grantsMerit ? 'COMPLETED' : 'FAILED',
+    status: nextStatus,
     outcome,
     validationMode: 'SELF_REPORT',
     xpDelta: xpAwarded,
@@ -374,10 +416,21 @@ export function completeOfficialDailyMission(
     dailyMissions: nextMissions,
   };
 
+  // Partial workout progress: keeps workout in progress (em_andamento), NEVER validates or marks concluido
+  if (resolvedType === 'WORKOUT' && isPartial && isCurrentActiveDay) {
+    working = {
+      ...working,
+      workout: {
+        ...working.workout,
+        status: working.workout.status === 'concluido' ? 'concluido' : 'em_andamento',
+        adaptationReason: params?.note ?? working.workout.adaptationReason,
+      },
+    };
+  }
+
   // P1 Single-Event Canonical Reconciliation:
-  // When an Official WORKOUT Mission is completed in good faith (completed, partial, or interrupted_adapted),
-  // reconcile workout.status, validatedWorkoutDates, and workoutHistory in ONE atomic transition
-  // so Missão, Arena, Avatar, and Percurso NEVER diverge!
+  // Only when an Official WORKOUT Mission is actually completed (`completed` or `interrupted_adapted`),
+  // reconcile workout.status, validatedWorkoutDates, and workoutHistory in ONE atomic transition!
   if (resolvedType === 'WORKOUT' && grantsMerit) {
     const alreadyValidatedDate = working.validatedWorkoutDates.includes(date);
     const reconciledWorkout: WorkoutSession = {
@@ -395,12 +448,12 @@ export function completeOfficialDailyMission(
     };
     const workoutSummary = calculateWorkoutSummary(reconciledWorkout);
     const wasAdapted =
-      outcome !== 'completed' ||
+      outcome === 'interrupted_adapted' ||
       Boolean(reconciledWorkout.adaptedForMinutes) ||
       reconciledWorkout.exercises.some((e) => Boolean(e.adaptedFromName));
 
-    const existingTodayHistory = (working.workoutHistory ?? []).find((h) => h.date === date);
-    const reconciledHistoryEntry: WorkoutHistoryEntry = existingTodayHistory ?? {
+    const existingDayHistory = (working.workoutHistory ?? []).find((h) => h.date === date);
+    const reconciledHistoryEntry: WorkoutHistoryEntry = existingDayHistory ?? {
       id: generateDeterministicId('wh'),
       date,
       title: reconciledWorkout.title,
@@ -417,11 +470,11 @@ export function completeOfficialDailyMission(
 
     working = {
       ...working,
-      workout: reconciledWorkout,
+      workout: isCurrentActiveDay ? reconciledWorkout : working.workout,
       validatedWorkoutDates: alreadyValidatedDate
         ? working.validatedWorkoutDates
         : [...working.validatedWorkoutDates, date],
-      workoutHistory: existingTodayHistory
+      workoutHistory: existingDayHistory
         ? working.workoutHistory
         : [
             reconciledHistoryEntry,
@@ -439,11 +492,13 @@ export function completeOfficialDailyMission(
   working = appendDecisionAudit(working, {
     toolName: 'complete_official_mission',
     humanLabel: `${labelByType[resolvedType]} (${outcome})`,
-    summary: blockedByProtection
+    summary: blockedByProtection && grantsMerit
       ? `${labelByType[resolvedType]} registrada sob proteção de XP (sem ganho nem perda).`
       : grantsMerit
         ? `${labelByType[resolvedType]} concluída (+${xpAwarded} XP oficial do dia).${params?.note ? ` ${params.note}` : ''}`
-        : `${labelByType[resolvedType]} marcada como não realizada.`,
+        : isPartial
+          ? `${labelByType[resolvedType]} registrada como progresso parcial (ainda não concluída; 0 XP).${params?.note ? ` ${params.note}` : ''}`
+          : `${labelByType[resolvedType]} marcada como não realizada.`,
     ok: true,
     timestamp: nowIso,
     xpAwarded,
@@ -927,8 +982,11 @@ export function countWorkoutsInIsoWeek(validatedDates: string[], activeDate: str
 
 export function finalizeWorkoutSession(
   state: GutoState,
+  options?: { operationalDate?: string },
 ): { nextState: GutoState; xpAwarded: number; alreadyValidated: boolean; blockedByProtection: boolean } {
-  const alreadyValidated = state.validatedWorkoutDates.includes(state.activeDate);
+  const targetDate = options?.operationalDate?.trim() || state.activeDate;
+  const isCurrentActiveDay = targetDate === state.activeDate;
+  const alreadyValidated = state.validatedWorkoutDates.includes(targetDate);
   const nowIso = new Date().toISOString();
   const completedWorkout: WorkoutSession = {
     ...state.workout,
@@ -947,7 +1005,7 @@ export function finalizeWorkoutSession(
 
   const historyEntry: WorkoutHistoryEntry = {
     id: generateDeterministicId('wh'),
-    date: state.activeDate,
+    date: targetDate,
     title: completedWorkout.title,
     status: 'concluido',
     durationMin: completedWorkout.durationMin,
@@ -962,16 +1020,16 @@ export function finalizeWorkoutSession(
 
   const nextHistory = [
     historyEntry,
-    ...(state.workoutHistory ?? []).filter((h) => h.date !== state.activeDate),
+    ...(state.workoutHistory ?? []).filter((h) => h.date !== targetDate),
   ].slice(0, 60);
 
   let nextState: GutoState = {
     ...state,
-    workout: completedWorkout,
+    workout: isCurrentActiveDay ? completedWorkout : state.workout,
     workoutHistory: nextHistory,
     validatedWorkoutDates: alreadyValidated
       ? state.validatedWorkoutDates
-      : [...state.validatedWorkoutDates, state.activeDate],
+      : [...state.validatedWorkoutDates, targetDate],
   };
 
   let xpAwarded = 0;
@@ -981,6 +1039,7 @@ export function finalizeWorkoutSession(
     const missionRes = completeOfficialDailyMission(nextState, {
       type: 'WORKOUT',
       outcome,
+      operationalDate: targetDate,
       opportunisticLabel: `Treino adicional: ${completedWorkout.title}`,
       note: wasAdapted ? `Adaptado para ${completedWorkout.durationMin} min` : undefined,
     });
@@ -989,7 +1048,7 @@ export function finalizeWorkoutSession(
     blockedByProtection = missionRes.blockedByProtection;
 
     nextState = appendCoachAdaptationAlert(nextState, {
-      date: state.activeDate,
+      date: targetDate,
       kind: 'workout_completed',
       originalTitle: completedWorkout.title,
       summary: wasAdapted
@@ -1822,10 +1881,16 @@ export function applyInitialCalibration(
     'obj',
   );
 
-  // Preserva prescrição do Coach caso já exista um plano oficial do estúdio para este aluno!
-  const hasCoachPlan = state.weeklyPlan?.prescribedBy === 'coach';
-  const nextWeeklyPlan = hasCoachPlan
-    ? state.weeklyPlan
+  // Preserva integralmente prescrições protegidas pelo profissional (Coach ou Nutricionista)!
+  const hasProWorkout = isProfessionalProtectedWeeklyPlan(state.weeklyPlan);
+  const nextWeeklyPlan = hasProWorkout
+    ? {
+        ...state.weeklyPlan,
+        needsProfessionalReview: true,
+        reviewReason:
+          state.weeklyPlan.reviewReason ??
+          'Calibragem inicial concluída — prescrição do profissional preservada para revisão.',
+      }
     : buildPersonalizedWeeklyPlan({
         calibration,
         objective,
@@ -1833,16 +1898,26 @@ export function applyInitialCalibration(
       });
 
   const nextWorkout = buildWorkoutSessionForDate(nextWeeklyPlan, state.activeDate, objective);
-  const nextDietPlan = buildPersonalizedDietPlan({
-    calibration,
-    settings: {
-      dailyCalories,
-      proteinGrams,
-      carbsGrams,
-      fatGrams,
-      language: state.settings.language,
-    },
-  });
+
+  const hasProDiet = isProfessionalProtectedDietPlan(state.dietPlan);
+  const nextDietPlan = hasProDiet
+    ? {
+        ...state.dietPlan,
+        needsProfessionalReview: true,
+        reviewReason:
+          state.dietPlan.reviewReason ??
+          'Calibragem inicial concluída — dieta prescrita pelo profissional preservada para revisão.',
+      }
+    : buildPersonalizedDietPlan({
+        calibration,
+        settings: {
+          dailyCalories,
+          proteinGrams,
+          carbsGrams,
+          fatGrams,
+          language: state.settings.language,
+        },
+      });
 
   return {
     ...state,
@@ -2158,10 +2233,8 @@ export function updateCalibrationProfileAndReevaluate(
     nextCal.country !== prevCal.country ||
     nextCal.city !== prevCal.city;
 
-  const isProWorkout =
-    state.weeklyPlan.prescribedBy === 'coach' || state.weeklyPlan.lockedByProfessional;
-  const isProDiet =
-    state.dietPlan.prescribedBy === 'nutritionist' || state.dietPlan.lockedByProfessional;
+  const isProWorkout = isProfessionalProtectedWeeklyPlan(state.weeklyPlan);
+  const isProDiet = isProfessionalProtectedDietPlan(state.dietPlan);
 
   const nextWeeklyPlan =
     materialChange && isProWorkout
@@ -2189,11 +2262,13 @@ export function updateCalibrationProfileAndReevaluate(
     !validateDietPlanAgainstRestrictions(state.dietPlan.slots, confirmedRestrictionTargets).valid;
 
   const nextDietPlan =
-    materialChange && isProDiet
+    (materialChange || currentDietViolatesNewRestrictions) && isProDiet
       ? {
           ...state.dietPlan,
           needsProfessionalReview: true,
-          reviewReason: 'Perfil/restrições alimentares atualizados — revisar prescrição nutricional.',
+          reviewReason: currentDietViolatesNewRestrictions
+            ? 'Nova restrição alimentar conflita com item da dieta prescrita — plano profissional preservado para revisão urgente.'
+            : 'Perfil/restrições alimentares atualizados — revisar prescrição nutricional.',
         }
       : currentDietViolatesNewRestrictions
         ? buildPersonalizedDietPlan({
@@ -2738,32 +2813,89 @@ export function reconcileClientStateWithServer(
   serverState: GutoState | null,
   clientState: GutoState,
 ): ServerStateReconciliationResult {
-  const MAX_INITIAL_XP = 300; // Teto máximo permitido ao semear uma conta sem registro prévio no servidor
-
   if (!serverState) {
-    // Primeira gravação da conta no servidor: bloqueia injeção arbitrária de XP (ex: 999999)
-    if (clientState.xpTotal > MAX_INITIAL_XP) {
-      const seed = createInitialGutoState(clientState.activeDate);
-      return {
-        ok: true,
-        tamperingRejected: true,
-        reason: `XP inicial (${clientState.xpTotal}) excede o limite autorizado pelo servidor; progressão preservada pelo servidor.`,
-        authoritativeState: {
-          ...clientState,
-          revision: 1,
-          xpTotal: seed.xpTotal,
-          xpByDate: seed.xpByDate,
-          xpEventKeys: seed.xpEventKeys,
-          validatedWorkoutDates: seed.validatedWorkoutDates,
-        },
-      };
+    // Primeira gravação da Dupla no servidor: NUNCA aceita estado oficial construído pelo navegador!
+    // Constrói a verdade inicial estritamente a partir de `createCleanOnboardingState` no servidor,
+    // preservando apenas preferências seguras de interface (tema, voz, idioma, janela/ambiente).
+    const cleanSeed = createCleanOnboardingState({
+      dateIso: clientState.activeDate,
+      userId: clientState.access.userId,
+      language: clientState.settings.language,
+    });
+
+    const firstWriteTamperingReasons: string[] = [];
+    if (
+      clientState.xpTotal > 0 ||
+      (clientState.xpEventKeys?.length ?? 0) > 0 ||
+      Object.keys(clientState.xpByDate ?? {}).length > 0
+    ) {
+      firstWriteTamperingReasons.push(
+        `XP inicial enviado pelo cliente (${clientState.xpTotal}) rejeitado na criação da Dupla`,
+      );
     }
+    if (
+      (clientState.validatedWorkoutDates?.length ?? 0) > 0 ||
+      (clientState.workoutHistory?.length ?? 0) > 0
+    ) {
+      firstWriteTamperingReasons.push(
+        'treinos validados/histórico enviados pelo cliente na primeira gravação rejeitados',
+      );
+    }
+    if (clientState.pacto?.active || clientState.activation?.completed) {
+      firstWriteTamperingReasons.push(
+        'ativação/Pacto pré-assinado pelo cliente na primeira gravação rejeitado',
+      );
+    }
+    if (
+      (Boolean(clientState.access?.tenantId) &&
+        clientState.access.tenantId !== cleanSeed.access.tenantId) ||
+      (clientState.access?.linkedProfessionals?.length ?? 0) > 0
+    ) {
+      firstWriteTamperingReasons.push(
+        'vínculo institucional/profissional forjado na primeira gravação rejeitado',
+      );
+    }
+    if ((clientState.dailyMissions?.length ?? 0) > 0) {
+      firstWriteTamperingReasons.push(
+        'missões oficiais injetadas pelo cliente na primeira gravação rejeitadas',
+      );
+    }
+    if (
+      (clientState.meals?.length ?? 0) > 0 ||
+      Object.keys(clientState.waterByDate ?? {}).length > 0
+    ) {
+      firstWriteTamperingReasons.push(
+        'registros de refeições/hidratação injetados na primeira gravação rejeitados',
+      );
+    }
+    if (
+      isProfessionalProtectedWeeklyPlan(clientState.weeklyPlan) ||
+      isProfessionalProtectedDietPlan(clientState.dietPlan)
+    ) {
+      firstWriteTamperingReasons.push(
+        'prescrição profissional forjada pelo cliente na primeira gravação rejeitada',
+      );
+    }
+
+    const authoritativeFirstState: GutoState = {
+      ...cleanSeed,
+      revision: 1,
+      settings: {
+        ...cleanSeed.settings,
+        theme: clientState.settings.theme,
+        voiceEnabled: clientState.settings.voiceEnabled,
+        language: clientState.settings.language,
+        preferredWorkoutWindow: clientState.settings.preferredWorkoutWindow,
+        gymEnvironment: clientState.settings.gymEnvironment || cleanSeed.settings.gymEnvironment,
+      },
+    };
+
+    const tamperingRejected = firstWriteTamperingReasons.length > 0;
     return {
       ok: true,
-      authoritativeState: {
-        ...clientState,
-        revision: 1,
-      },
+      tamperingRejected,
+      reason: tamperingRejected ? `${firstWriteTamperingReasons.join('; ')}.` : undefined,
+      authoritativeState: authoritativeFirstState,
     };
   }
 

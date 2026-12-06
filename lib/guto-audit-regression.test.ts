@@ -1,10 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import os from 'node:os';
+import path from 'node:path';
+import { promises as fs } from 'node:fs';
 import {
   parseNaoComoRestrictions,
   collectAllConfirmedFoodExclusions,
 } from './guto-memory';
-import { interpretFoodDeclarationsSemantically } from './guto-food-safety';
+import {
+  interpretFoodDeclarationsSemantically,
+  guardGeminiFoodDeclarations,
+  isDeclarationGroundedInInput,
+} from './guto-food-safety';
 import type { GoogleGenAI } from '@google/genai';
 import {
   filterUnifiedCatalogByFacts,
@@ -17,14 +24,30 @@ import {
   cancelOrRescheduleCommitmentWithCascade,
   commitProposal,
   adaptWorkoutForMinutes,
+  applyInitialCalibration,
+  updateCalibrationProfileAndReevaluate,
+  isProfessionalProtectedWeeklyPlan,
+  isProfessionalProtectedDietPlan,
 } from './guto-engine';
+import { applyHighsInitialDietToState } from './guto-first-contact';
 import {
   runWithServerRevisionReevaluation,
   executeAuthoritativeDuoCommand,
   executeHonestTransactionalStreamTurn,
+  STATE_EDIT_COMMANDS,
   type TransactionalStreamEvent,
 } from './guto-commands';
-import { RevisionConflictError, type GutoRepository } from './guto-storage';
+import {
+  RevisionConflictError,
+  type GutoRepository,
+  type SaveRevisionOptions,
+} from './guto-storage';
+import {
+  closeGutoSqliteDb,
+  hasCommandIdempotencyKeyInSqlite,
+  loadDuoFromSqlite,
+  saveDuoToSqliteTransactional,
+} from './guto-sqlite';
 import { createCleanOnboardingState } from './guto-seed';
 import { executeGutoCapability } from './guto-capabilities';
 import {
@@ -810,7 +833,7 @@ test('P1 Proactive Silence: stay_silent MUST NOT mark due proactivePlannedAction
   );
 });
 
-test('P1 Official Mission Single-Event Consistency: WORKOUT mission completion reconciles mission, workout, validatedWorkoutDates, history and XP', () => {
+test('Q9 Mission Distinction: partial progress MUST NOT be treated as completed (PARTIAL, 0 XP, not validated), while interrupted_adapted IS completed (+30 XP, validated, adapted=true)', () => {
   const base = makeActiveDuo('2026-04-20');
   const state: GutoState = {
     ...base,
@@ -820,26 +843,54 @@ test('P1 Official Mission Single-Event Consistency: WORKOUT mission completion r
     },
   };
 
-  const res = completeOfficialDailyMission(state, {
+  // 1) Missão PARCIAL (ainda em andamento / incompleta): NÃO conclui, NÃO dá XP, NÃO entra em validatedWorkoutDates
+  const partialRes = completeOfficialDailyMission(state, {
     type: 'WORKOUT',
     outcome: 'partial',
-    note: 'Treino adaptado de 18 minutos',
+    note: 'Fiz só metade das séries por enquanto',
   });
 
-  assert.equal(res.mission.status, 'COMPLETED');
-  assert.equal(res.xpAwarded, 30);
-  assert.ok(
-    res.nextState.validatedWorkoutDates.includes('2026-04-20'),
-    'Completing WORKOUT official mission (partial/adapted) MUST record activeDate in validatedWorkoutDates so Arena/Percurso/Avatar stay consistent',
+  assert.equal(partialRes.mission.status, 'PARTIAL');
+  assert.equal(partialRes.xpAwarded, 0);
+  assert.equal(
+    partialRes.nextState.validatedWorkoutDates.includes('2026-04-20'),
+    false,
+    'Partial mission MUST NOT record activeDate in validatedWorkoutDates',
   );
   assert.equal(
-    res.nextState.workout.status,
+    partialRes.nextState.workout.status,
+    'em_andamento',
+    'Partial mission MUST keep workout in em_andamento so it can still be completed later',
+  );
+  assert.equal(
+    partialRes.nextState.xpEventKeys.includes('daily_mission:2026-04-20'),
+    false,
+    'Partial mission MUST NOT burn daily_mission XP event key',
+  );
+
+  // 2) Missão ADAPTADA CONCLUÍDA (ex.: treino de 18 min validado em boa-fé) após parcial: conclui de verdade
+  const adaptedRes = completeOfficialDailyMission(partialRes.nextState, {
+    type: 'WORKOUT',
+    outcome: 'interrupted_adapted',
+    note: 'Treino adaptado de 18 minutos concluído',
+  });
+
+  assert.equal(adaptedRes.mission.status, 'COMPLETED');
+  assert.equal(adaptedRes.xpAwarded, 30);
+  assert.ok(
+    adaptedRes.nextState.validatedWorkoutDates.includes('2026-04-20'),
+    'Completed adapted mission MUST record activeDate in validatedWorkoutDates',
+  );
+  assert.equal(
+    adaptedRes.nextState.workout.status,
     'concluido',
-    'Completing WORKOUT official mission MUST reconcile workout.status to concluido',
+    'Completed adapted mission MUST reconcile workout.status to concluido',
   );
   assert.ok(
-    res.nextState.workoutHistory.some((h) => h.date === '2026-04-20' && h.status === 'concluido'),
-    'Completing WORKOUT official mission MUST record workoutHistory entry for activeDate',
+    adaptedRes.nextState.workoutHistory.some(
+      (h) => h.date === '2026-04-20' && h.status === 'concluido' && h.adapted === true,
+    ),
+    'Completed adapted mission MUST record workoutHistory entry with adapted=true',
   );
 });
 
@@ -967,4 +1018,560 @@ test('P2 Exercise Media Gate: exercise without valid physical MP4 on disk is NOT
     subsAvailable.length > 0,
     'suggestExerciseSubstitutes must return valid substitutes when physical MP4s exist on disk',
   );
+});
+
+// ============================================================================
+// CONTRAPROVAS EXECUTÁVEIS — QUESTÕES 1 A 8 DA AUDITORIA INDEPENDENTE
+// ============================================================================
+
+test('Q1 Food Safety Completeness: 20 declared allergies are ALL captured as allergy (100% deterministic AND Gemini completeness cross-check recovers omitted #20)', async () => {
+  const twentyAllergiesInput =
+    'Tenho alergia a amendoim, castanha, nozes, amêndoa, pistache, camarão, lagosta, ostra, caranguejo, ovo, leite, trigo, soja, gergelim, morango, kiwi, abacaxi, manga, coco e pêssego.';
+
+  // 1) Deterministic parser MUST capture all 20 as confirmed allergy (no >=3 comma-list downgrade!)
+  const det = parseNaoComoRestrictions(twentyAllergiesInput, 'calibration');
+  const confirmedAllergies = det.filter(
+    (r) => r.status === 'confirmed' && r.classification === 'allergy',
+  );
+  assert.equal(
+    confirmedAllergies.length,
+    20,
+    `Expected 20/20 allergies, got ${confirmedAllergies.length}: ${confirmedAllergies.map((r) => r.normalizedTarget).join(', ')}`,
+  );
+
+  // 2) Simulated Gemini response omitting the 20th allergy ("pêssego") MUST be recovered by guardGeminiFoodDeclarations
+  const dropped19 = confirmedAllergies.slice(0, 19).map((r) => ({
+    rawSpan: r.rawText,
+    canonicalTarget: r.normalizedTarget,
+    classification: 'allergy' as const,
+    allergenCategory: r.allergenCategory ?? ('specific_food' as const),
+    polarity: 'restrict' as const,
+  }));
+
+  const guarded = guardGeminiFoodDeclarations(
+    twentyAllergiesInput,
+    dropped19,
+    'calibration',
+    '2026-04-20T12:00:00.000Z',
+  );
+  assert.equal(guarded.completenessRecoveredCount, 1);
+  assert.equal(
+    guarded.items.filter((i) => i.classification === 'allergy').length,
+    20,
+    'Completeness guard MUST recover the 20th allergy omitted by Gemini',
+  );
+  assert.ok(
+    guarded.items.some((i) => i.normalizedTarget === 'pessego' && i.classification === 'allergy'),
+    'Recovered 20th allergy (pessego) must be present as allergy',
+  );
+
+  // 3) End-to-end through interpretFoodDeclarationsSemantically with mock Gemini client returning 19/20
+  const mockClient = {
+    models: {
+      generateContent: async () => ({
+        text: JSON.stringify({ declarations: dropped19 }),
+      }),
+    },
+  } as unknown as GoogleGenAI;
+
+  const interpreted = await interpretFoodDeclarationsSemantically(twentyAllergiesInput, {
+    language: 'pt-BR',
+    source: 'calibration',
+    ai: mockClient,
+  });
+  assert.equal(interpreted.mode, 'gemini_semantic');
+  assert.equal(interpreted.completenessRecoveredCount, 1);
+  assert.equal(interpreted.items.filter((i) => i.classification === 'allergy').length, 20);
+});
+
+test('Q2 Anti-Hallucination Grounding Guard: rejects Gemini-invented allergies both with fabricated rawSpan and sneaky real rawSpan + invented canonicalTarget', async () => {
+  const input = 'Não gosto de coentro.';
+
+  // Direct unit check on isDeclarationGroundedInInput
+  assert.equal(
+    isDeclarationGroundedInInput(input, {
+      rawSpan: 'coentro',
+      canonicalTarget: 'coentro',
+      allergenCategory: 'specific_food',
+      polarity: 'restrict',
+      classification: 'preference',
+    }),
+    true,
+  );
+  assert.equal(
+    isDeclarationGroundedInInput(input, {
+      rawSpan: 'camarão',
+      canonicalTarget: 'camarao',
+      allergenCategory: 'shellfish',
+      polarity: 'restrict',
+      classification: 'allergy',
+    }),
+    false,
+  );
+  assert.equal(
+    isDeclarationGroundedInInput(input, {
+      rawSpan: 'coentro',
+      canonicalTarget: 'amendoim',
+      allergenCategory: 'peanut',
+      polarity: 'restrict',
+      classification: 'allergy',
+    }),
+    false,
+  );
+
+  // Mock Gemini inventing two allergies (one fabricated span, one sneaky real span -> wrong target)
+  const mockClient = {
+    models: {
+      generateContent: async () => ({
+        text: JSON.stringify({
+          declarations: [
+            {
+              rawSpan: 'coentro',
+              canonicalTarget: 'coentro',
+              classification: 'preference',
+              allergenCategory: 'specific_food',
+              polarity: 'restrict',
+            },
+            {
+              rawSpan: 'camarão',
+              canonicalTarget: 'camarao',
+              classification: 'allergy',
+              allergenCategory: 'shellfish',
+              polarity: 'restrict',
+            },
+            {
+              rawSpan: 'coentro',
+              canonicalTarget: 'amendoim',
+              classification: 'allergy',
+              allergenCategory: 'peanut',
+              polarity: 'restrict',
+            },
+          ],
+        }),
+      }),
+    },
+  } as unknown as GoogleGenAI;
+
+  const interpreted = await interpretFoodDeclarationsSemantically(input, {
+    language: 'pt-BR',
+    source: 'settings',
+    ai: mockClient,
+  });
+  assert.equal(interpreted.mode, 'gemini_semantic');
+  assert.equal(interpreted.rejectedHallucinations.length, 2);
+  assert.equal(interpreted.items.some((i) => i.normalizedTarget === 'camarao'), false);
+  assert.equal(interpreted.items.some((i) => i.normalizedTarget === 'amendoim'), false);
+  assert.ok(
+    interpreted.items.some(
+      (i) => i.normalizedTarget === 'coentro' && i.classification === 'preference',
+    ),
+  );
+});
+
+test('Q3 Severe Reaction Fallback: severe symptoms without the literal word "alergia" fail closed to allergy (NEVER preference) across PT-BR, EN-US, and IT-IT', () => {
+  const cases = [
+    {
+      text: 'se eu comer camarão minha garganta fecha e fico sem ar',
+      target: 'camarao',
+    },
+    {
+      text: 'amendoim me dá urticária e incha os lábios, tive que ir pro hospital',
+      target: 'amendoim',
+    },
+    {
+      text: 'peanuts make my throat swell and I need an EpiPen',
+      target: 'amendoim',
+    },
+    {
+      text: 'gamberi mi chiude la gola e mi gonfia le labbra',
+      target: 'camarao',
+    },
+  ];
+
+  for (const c of cases) {
+    const parsed = parseNaoComoRestrictions(c.text, 'chat');
+    const item = parsed.find((r) => r.normalizedTarget === c.target);
+    assert.ok(item, `Expected "${c.target}" to be extracted from "${c.text}"`);
+    assert.equal(
+      item.classification,
+      'allergy',
+      `Severe reaction "${c.text}" MUST classify "${c.target}" as allergy, got "${item.classification}"`,
+    );
+    assert.equal(item.status, 'confirmed');
+  }
+});
+
+test('Q4 First-Write Anti-Tampering: reconcileClientStateWithServer(null, forgedClient) constructs authoritative state from clean server seed and strips forged XP, pacto, tenantId, and linkedProfessionals', () => {
+  const forged = makeActiveDuo('2026-04-20');
+  const cleanSeed = createCleanOnboardingState({
+    partnerName: forged.settings.userName || 'Parceiro',
+    language: forged.settings.language,
+    dateIso: forged.activeDate,
+  });
+
+  const tamperedClient: GutoState = {
+    ...forged,
+    revision: 99,
+    xpTotal: 99999,
+    validatedWorkoutDates: ['2026-04-20', '2026-04-19'],
+    access: {
+      ...forged.access,
+      tenantId: 'org-forged-hacker',
+      tenantName: 'Studio Forjado',
+      linkedProfessionals: [
+        {
+          id: 'prof-forged',
+          name: 'Coach Forjado',
+          role: 'treinador',
+          canAccessDuplaConversation: false,
+        },
+      ],
+    },
+    settings: {
+      ...forged.settings,
+      theme: 'light',
+      voiceEnabled: false,
+    },
+  };
+
+  const res = reconcileClientStateWithServer(null, tamperedClient);
+  assert.equal(Boolean(res.conflict), false);
+  assert.equal(res.tamperingRejected, true);
+  assert.equal(res.authoritativeState.revision, 1);
+  assert.equal(res.authoritativeState.xpTotal, 0);
+  assert.equal(res.authoritativeState.pacto.active, false);
+  assert.deepEqual(res.authoritativeState.validatedWorkoutDates, []);
+  assert.deepEqual(res.authoritativeState.access.linkedProfessionals, []);
+  assert.equal(res.authoritativeState.access.tenantId, cleanSeed.access.tenantId);
+  // Safe UI preferences preserved
+  assert.equal(res.authoritativeState.settings.theme, 'light');
+  assert.equal(res.authoritativeState.settings.voiceEnabled, false);
+});
+
+test('Q5 Professional Plan Protection: automatic calibration and HiGHS initial diet generation preserve professional-protected workout and diet intact', async () => {
+  const base = makeActiveDuo('2026-04-20');
+  const proWorkoutPlan: GutoState['weeklyPlan'] = {
+    ...base.weeklyPlan,
+    modality: 'professional',
+    prescribedBy: 'coach',
+    lockedByProfessional: true,
+    days: base.weeklyPlan.days.map((d) => ({
+      ...d,
+      title: `PRO COACH: ${d.title}`,
+    })),
+  };
+  const proDietPlan: GutoState['dietPlan'] = {
+    modality: 'professional',
+    prescribedBy: 'nutritionist',
+    lockedByProfessional: true,
+    sourceLabel: 'Plano Nutricional da Dra. Ana',
+    updatedAt: '2026-04-20T09:00:00.000Z',
+    slots: [
+      {
+        category: 'almoco',
+        label: 'Almoço Prescrito pela Nutri',
+        targetTime: '12:30',
+        items: [
+          {
+            id: 'pro-item-salmao',
+            foodKey: 'salmao_grelhado',
+            name: 'Salmão grelhado',
+            grams: 160,
+            calories: 330,
+            proteinGrams: 36,
+            carbsGrams: 0,
+            fatGrams: 20,
+          },
+        ],
+      },
+    ],
+  };
+
+  const protectedState: GutoState = {
+    ...base,
+    weeklyPlan: proWorkoutPlan,
+    dietPlan: proDietPlan,
+  };
+
+  assert.equal(isProfessionalProtectedWeeklyPlan(protectedState.weeklyPlan), true);
+  assert.equal(isProfessionalProtectedDietPlan(protectedState.dietPlan), true);
+
+  // 1) applyInitialCalibration MUST NOT overwrite protected workout or diet
+  const afterInitialCal = applyInitialCalibration(
+    protectedState,
+    {
+      ...protectedState.activation.calibration,
+      age: 31,
+      weightKg: 78,
+      heightCm: 178,
+      limitations: 'Dor leve no joelho',
+      dietaryRestrictions: 'não como camarão',
+      eatsEverything: false,
+    },
+    'definicao',
+  );
+  assert.equal(afterInitialCal.weeklyPlan.lockedByProfessional, true);
+  assert.equal(afterInitialCal.weeklyPlan.days[0].title, proWorkoutPlan.days[0].title);
+  assert.equal(afterInitialCal.weeklyPlan.needsProfessionalReview, true);
+  assert.equal(afterInitialCal.dietPlan.lockedByProfessional, true);
+  assert.equal(afterInitialCal.dietPlan.slots[0].label, 'Almoço Prescrito pela Nutri');
+  assert.equal(afterInitialCal.dietPlan.needsProfessionalReview, true);
+
+  // 2) updateCalibrationProfileAndReevaluate MUST NOT overwrite protected workout or diet
+  const afterUpdateCal = updateCalibrationProfileAndReevaluate(
+    protectedState,
+    {
+      weightKg: 76,
+      limitations: 'Tendinite no ombro',
+      dietaryRestrictions: 'alergia a amendoim',
+      eatsEverything: false,
+    },
+    'settings',
+  );
+  assert.equal(afterUpdateCal.weeklyPlan.days[0].title, proWorkoutPlan.days[0].title);
+  assert.equal(afterUpdateCal.weeklyPlan.needsProfessionalReview, true);
+  assert.equal(afterUpdateCal.dietPlan.slots[0].label, 'Almoço Prescrito pela Nutri');
+  assert.equal(afterUpdateCal.dietPlan.needsProfessionalReview, true);
+
+  // 3) applyHighsInitialDietToState (first-contact automatic diet generation) MUST NOT overwrite protected diet
+  const highsAttempt = await applyHighsInitialDietToState(protectedState);
+  assert.equal(highsAttempt.highsApplied, false);
+  assert.equal(highsAttempt.preservedProfessionalDiet, true);
+  assert.equal(highsAttempt.state.dietPlan.slots[0].label, 'Almoço Prescrito pela Nutri');
+  assert.equal(highsAttempt.state.dietPlan.lockedByProfessional, true);
+  assert.equal(highsAttempt.state.dietPlan.needsProfessionalReview, true);
+});
+
+test('Q6 Stale Edit Prevention: an older state-edit command (update_settings) with stale expectedRevision is rejected with RevisionConflictError instead of overwriting newer edits', async () => {
+  assert.ok(STATE_EDIT_COMMANDS.has('update_settings'));
+  const initial = makeActiveDuo('2026-04-20');
+  const { repo, getState } = makeInMemoryRepo(initial);
+  const uid = initial.access.userId;
+
+  // Device A edits settings at revision 5 -> succeeds and advances server to revision 6
+  const resA = await executeAuthoritativeDuoCommand({
+    userId: uid,
+    repository: repo,
+    expectedRevision: 5,
+    idempotencyKey: 'edit-device-a-rev5',
+    command: {
+      type: 'update_settings',
+      settings: { dailyCalories: 2450, preferredWorkoutWindow: '07:00' },
+    },
+  });
+  assert.equal(resA.ok, true);
+  assert.equal(resA.state.revision, 6);
+  assert.equal(resA.state.settings.dailyCalories, 2450);
+
+  // Device B submits an older edit still based on revision 5 (WITHOUT explicitly passing rejectInitialStaleRevision)
+  await assert.rejects(
+    async () =>
+      executeAuthoritativeDuoCommand({
+        userId: uid,
+        repository: repo,
+        expectedRevision: 5,
+        idempotencyKey: 'edit-device-b-stale-rev5',
+        command: {
+          type: 'update_settings',
+          settings: { dailyCalories: 1800, preferredWorkoutWindow: '20:00' },
+        },
+      }),
+    (err: unknown) => err instanceof RevisionConflictError && err.serverState.revision === 6,
+  );
+
+  // Newer edit from Device A MUST remain untouched on the server
+  const finalServer = getState();
+  assert.equal(finalServer.revision, 6);
+  assert.equal(finalServer.settings.dailyCalories, 2450);
+  assert.equal(finalServer.settings.preferredWorkoutWindow, '07:00');
+});
+
+test('Q7 Operational Day Anchoring Across Retries: retry after 04:00 day rollover credits add_water to the original operational day D, NOT D+1', async () => {
+  const dayD = '2026-04-20';
+  const dayDPlus1 = '2026-04-21';
+  let current: GutoState = {
+    ...makeActiveDuo(dayD),
+    waterByDate: { [dayD]: 500 },
+  };
+  let saveCalls = 0;
+
+  const rolloverRepo: GutoRepository = {
+    async load() {
+      return structuredClone(current);
+    },
+    async save(_userId, next) {
+      current = structuredClone(next);
+      return structuredClone(current);
+    },
+    async saveWithRevisionCheck(_userId, next, expectedRevision) {
+      saveCalls += 1;
+      if (saveCalls === 1) {
+        // Simulate concurrent 04:00 rollover committing between attempt 1 read and write!
+        current = {
+          ...current,
+          revision: current.revision + 1,
+          activeDate: dayDPlus1,
+          waterByDate: { ...current.waterByDate, [dayDPlus1]: 0 },
+        };
+        throw new RevisionConflictError(expectedRevision ?? 0, structuredClone(current));
+      }
+      current = { ...structuredClone(next), revision: current.revision + 1 };
+      return structuredClone(current);
+    },
+    async listAllUserIds() {
+      return [current.access.userId];
+    },
+    async migrateLegacySingleFileIfPresent() {
+      return {
+        legacyFileFound: false,
+        legacyFilePreserved: false,
+        migratedUserIds: [],
+        skippedUserIds: [],
+        invalidUserIds: [],
+      };
+    },
+    async migrateLocalSqliteToPostgres() {
+      return {
+        postgresConfigured: false,
+        sqlitePreserved: true,
+        migratedUserIds: [],
+        skippedUserIds: [],
+        failedUserIds: [],
+      };
+    },
+  };
+
+  const res = await executeAuthoritativeDuoCommand({
+    userId: current.access.userId,
+    repository: rolloverRepo,
+    expectedRevision: current.revision,
+    idempotencyKey: 'water-before-04h-rollover',
+    command: { type: 'add_water', amountMl: 300 },
+  });
+
+  assert.equal(res.ok, true);
+  assert.equal(res.attempts, 2, 'Should have retried once after rollover conflict');
+  assert.equal(res.state.activeDate, dayDPlus1, 'Server activeDate rolled over to D+1');
+  assert.equal(
+    res.state.waterByDate[dayD],
+    800,
+    'Retry MUST credit 300ml to original operational day D (500 + 300 = 800)',
+  );
+  assert.equal(
+    res.state.waterByDate[dayDPlus1],
+    0,
+    'Day D+1 MUST NOT receive water recorded on day D before 04:00 rollover',
+  );
+});
+
+test('Q8 Durable Idempotency Beyond 300 Operations: after 310 distinct persisted commands in SQLite, replaying key #1 returns idempotentReplay=true with zero duplicate mutation', async () => {
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'guto-idem-q8-'));
+  const dbPath = path.join(tmpDir, 'idem-test.sqlite');
+  const initial = makeActiveDuo('2026-04-20');
+  const uid = initial.access.userId;
+
+  const sqliteTestRepo: GutoRepository = {
+    async load(userId) {
+      return loadDuoFromSqlite(userId, dbPath);
+    },
+    async save(userId, state) {
+      const r = await saveDuoToSqliteTransactional(userId, state, undefined, dbPath);
+      if (!r.ok) throw new RevisionConflictError(0, r.serverState);
+      return r.state;
+    },
+    async saveWithRevisionCheck(
+      userId: string,
+      state: GutoState,
+      expectedRevision?: number,
+      options?: SaveRevisionOptions,
+    ) {
+      const r = await saveDuoToSqliteTransactional(
+        userId,
+        state,
+        expectedRevision,
+        dbPath,
+        options?.idempotencyKey
+          ? { key: options.idempotencyKey, commandType: options.commandType }
+          : undefined,
+      );
+      if (!r.ok) throw new RevisionConflictError(expectedRevision ?? 0, r.serverState);
+      return r.state;
+    },
+    async hasIdempotencyKey(userId: string, key: string) {
+      return hasCommandIdempotencyKeyInSqlite(userId, key, dbPath);
+    },
+    async listAllUserIds() {
+      return [uid];
+    },
+    async migrateLegacySingleFileIfPresent() {
+      return {
+        legacyFileFound: false,
+        legacyFilePreserved: false,
+        migratedUserIds: [],
+        skippedUserIds: [],
+        invalidUserIds: [],
+      };
+    },
+    async migrateLocalSqliteToPostgres() {
+      return {
+        postgresConfigured: false,
+        sqlitePreserved: true,
+        migratedUserIds: [],
+        skippedUserIds: [],
+        failedUserIds: [],
+      };
+    },
+  };
+
+  try {
+    await sqliteTestRepo.save(uid, {
+      ...initial,
+      waterByDate: { '2026-04-20': 0 },
+    });
+
+    // Execute 310 distinct add_water (+10 ml) commands with unique keys
+    for (let i = 1; i <= 310; i += 1) {
+      const r = await executeAuthoritativeDuoCommand({
+        userId: uid,
+        repository: sqliteTestRepo,
+        idempotencyKey: `idem-water-op-${i}`,
+        operationalDate: '2026-04-20',
+        command: { type: 'add_water', amountMl: 10 },
+      });
+      assert.equal(r.ok, true);
+      assert.equal(r.persisted, true);
+    }
+
+    const after310 = await sqliteTestRepo.load(uid);
+    assert.ok(after310);
+    assert.equal(after310.waterByDate['2026-04-20'], 3100);
+    // Snapshot JSON stays compact (<=50) while durable SQL ledger holds all 310 keys!
+    assert.ok((after310.appliedCommandKeys?.length ?? 0) <= 50);
+    assert.equal(
+      (after310.appliedCommandKeys ?? []).includes('idem-water-op-1'),
+      false,
+      'Key #1 is no longer in compact snapshot window — proof that DB ledger is what catches the replay',
+    );
+
+    // Replay command #1 (older than 300 operations) -> MUST be detected via SQL command_idempotency_keys
+    const replay = await executeAuthoritativeDuoCommand({
+      userId: uid,
+      repository: sqliteTestRepo,
+      idempotencyKey: 'idem-water-op-1',
+      operationalDate: '2026-04-20',
+      command: { type: 'add_water', amountMl: 10 },
+    });
+
+    assert.equal(replay.ok, true);
+    assert.equal(replay.idempotentReplay, true);
+    assert.equal(replay.persisted, false);
+    assert.equal(
+      replay.state.waterByDate['2026-04-20'],
+      3100,
+      'Replaying key #1 after 310 operations MUST NOT duplicate water mutation',
+    );
+  } finally {
+    closeGutoSqliteDb(dbPath);
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
 });

@@ -5,6 +5,7 @@ import {
   cognitiveEpisodes,
   cognitiveLearnings,
   cognitiveRelations,
+  commandIdempotencyKeys,
   duplas,
   schedulerLocks,
   studioDirectorySnapshots,
@@ -260,10 +261,35 @@ export async function loadDuoFromPostgres(userId: string): Promise<GutoState | n
  * upserting ONLY new/changed rows, deleting ONLY genuinely removed IDs, and preserving
  * existing pgvector embeddings whenever a learning/relation's text did not change.
  */
+export async function hasCommandIdempotencyKeyInPostgres(
+  userId: string,
+  idempotencyKey: string,
+): Promise<boolean> {
+  const cleanKey = idempotencyKey.trim().slice(0, 120);
+  if (!cleanKey) return false;
+  try {
+    const rows = await db
+      .select({ key: commandIdempotencyKeys.idempotencyKey })
+      .from(commandIdempotencyKeys)
+      .where(
+        and(
+          eq(commandIdempotencyKeys.userId, userId),
+          eq(commandIdempotencyKeys.idempotencyKey, cleanKey),
+        ),
+      )
+      .limit(1);
+    return rows.length > 0;
+  } catch (error) {
+    console.error('Cloud SQL hasCommandIdempotencyKeyInPostgres failed:', error);
+    throw new Error('Falha ao consultar chave de idempotência no PostgreSQL.', { cause: error });
+  }
+}
+
 export async function saveDuoToPostgresTransactional(
   userId: string,
   state: GutoState,
   expectedRevision?: number,
+  idempotencyRecord?: { key: string; commandType?: string },
 ): Promise<
   | { ok: true; state: GutoState; syncStats: IncrementalSyncStats }
   | { ok: false; conflict: true; serverState: GutoState }
@@ -530,6 +556,19 @@ export async function saveDuoToPostgresTransactional(
               inArray(cognitiveRelations.id, relDiff.toDeleteIds),
             ),
           );
+      }
+
+      const cleanIdemKey = idempotencyRecord?.key?.trim().slice(0, 120);
+      if (cleanIdemKey) {
+        await tx
+          .insert(commandIdempotencyKeys)
+          .values({
+            userId,
+            idempotencyKey: cleanIdemKey,
+            commandType: idempotencyRecord?.commandType ?? 'command',
+            createdAt: now,
+          })
+          .onConflictDoNothing();
       }
 
       const syncStats: IncrementalSyncStats = {

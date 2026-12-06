@@ -55,6 +55,7 @@ export async function POST(req: NextRequest) {
       expectedRevision?: number;
       rejectInitialStaleRevision?: boolean;
       idempotencyKey?: string;
+      operationalDate?: string;
     };
 
     const session = await resolveRequestSession(req);
@@ -90,9 +91,14 @@ export async function POST(req: NextRequest) {
       command: body.command,
       expectedRevision:
         typeof body.expectedRevision === 'number' ? body.expectedRevision : undefined,
-      rejectInitialStaleRevision: Boolean(body.rejectInitialStaleRevision),
+      rejectInitialStaleRevision:
+        typeof body.rejectInitialStaleRevision === 'boolean'
+          ? body.rejectInitialStaleRevision
+          : undefined,
       idempotencyKey:
         typeof body.idempotencyKey === 'string' ? body.idempotencyKey : undefined,
+      operationalDate:
+        typeof body.operationalDate === 'string' ? body.operationalDate : undefined,
     });
 
     return NextResponse.json(

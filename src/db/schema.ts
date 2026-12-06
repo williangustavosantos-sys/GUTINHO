@@ -195,10 +195,37 @@ export const schedulerLocks = pgTable('scheduler_locks', {
   lastTriggerSource: text('last_trigger_source'),
 });
 
+/**
+ * Durable, unbounded per-Duo command idempotency ledger (survives >300 commands and restarts).
+ */
+export const commandIdempotencyKeys = pgTable(
+  'command_idempotency_keys',
+  {
+    userId: text('user_id')
+      .notNull()
+      .references(() => duplas.userId, { onDelete: 'cascade' }),
+    idempotencyKey: text('idempotency_key').notNull(),
+    commandType: text('command_type').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.userId, table.idempotencyKey] }),
+    index('idx_pg_idem_user_created').on(table.userId, table.createdAt),
+  ],
+);
+
 export const duplasRelations = relations(duplas, ({ many }) => ({
   episodes: many(cognitiveEpisodes),
   learnings: many(cognitiveLearnings),
   relations: many(cognitiveRelations),
+  idempotencyKeys: many(commandIdempotencyKeys),
+}));
+
+export const commandIdempotencyKeysRelations = relations(commandIdempotencyKeys, ({ one }) => ({
+  dupla: one(duplas, {
+    fields: [commandIdempotencyKeys.userId],
+    references: [duplas.userId],
+  }),
 }));
 
 export const cognitiveEpisodesRelations = relations(cognitiveEpisodes, ({ one }) => ({

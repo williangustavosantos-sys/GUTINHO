@@ -347,11 +347,13 @@ export default function GutoApp({
           command,
           expectedRevision,
           idempotencyKey: idemKey,
+          operationalDate: snapshot.activeDate,
         }),
       });
       const data = (await res.json()) as {
         ok?: boolean;
         persisted?: boolean;
+        idempotentReplay?: boolean;
         conflict?: boolean;
         state?: GutoState;
         serverState?: GutoState;
@@ -371,7 +373,7 @@ export default function GutoApp({
         return { ok: false, persisted: false, xpAwarded: 0, error: conflictMsg };
       }
 
-      if (!res.ok || !data.ok || !data.persisted || !data.state) {
+      if (!res.ok || !data.ok || (!data.persisted && !data.idempotentReplay) || !data.state) {
         const errMsg =
           data.error ?? 'Não foi possível salvar a alteração no servidor oficial. Nada foi confirmado.';
         setAvatarMood('alert');
@@ -390,7 +392,7 @@ export default function GutoApp({
       }
       return {
         ok: true,
-        persisted: true,
+        persisted: Boolean(data.persisted || data.idempotentReplay),
         xpAwarded: data.xpAwarded ?? 0,
         state: validated ?? data.state,
       };

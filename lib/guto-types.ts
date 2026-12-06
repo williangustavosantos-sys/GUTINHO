@@ -620,7 +620,7 @@ export interface GutoState {
   dailyMissions?: Array<{
     operationalDay: string;
     type: DailyMissionType;
-    status: 'OPEN' | 'COMPLETED' | 'FAILED' | 'PROTECTED';
+    status: 'OPEN' | 'PARTIAL' | 'COMPLETED' | 'FAILED' | 'PROTECTED';
     outcome?: DailyMissionOutcome;
     validationMode: 'REAL_VALIDATION' | 'SELF_REPORT';
     xpDelta?: number;

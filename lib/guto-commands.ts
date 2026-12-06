@@ -27,6 +27,7 @@ import {
   RevisionConflictError,
   serverFileGutoRepository,
   type GutoRepository,
+  type SaveRevisionOptions,
 } from './guto-storage';
 import type {
   AppLanguage,
@@ -106,15 +107,35 @@ export type DuoDomainCommand =
       replayActivation?: boolean;
     };
 
+/**
+ * Comandos que representam edição de estado/preferência baseada em uma revisão vista pela UI.
+ * Uma edição antiga (expectedRevision < serverState.revision) DEVE ser rejeitada com 409
+ * em vez de reler e sobrescrever silenciosamente uma edição mais recente.
+ */
+export const STATE_EDIT_COMMANDS = new Set<DuoDomainCommand['type']>([
+  'update_settings',
+  'update_calibration',
+  'update_workout_session',
+  'update_onboarding',
+  'resolve_food_restriction',
+  'toggle_xp_protection',
+]);
+
+function isValidIsoDate(value: unknown): value is string {
+  return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value);
+}
+
 export interface RevisionReevaluationOptions<T> {
   userId: string;
   repository?: GutoRepository;
   expectedRevision?: number;
   /**
-   * When true and the caller's expectedRevision is already stale on the first read,
-   * throw RevisionConflictError instead of silently continuing.
+   * When true and the caller's expectedRevision is already stale on the first read
+   * (or races against a concurrent newer write before commit), throw RevisionConflictError
+   * instead of silently overwriting a newer edit.
    */
   rejectInitialStaleRevision?: boolean;
+  saveOptions?: SaveRevisionOptions;
   maxAttempts?: number;
   execute: (
     currentServerState: GutoState,
@@ -138,15 +159,18 @@ export interface RevisionReevaluationOutcome<T> {
  * com controle otimista de concorrência (`revision`):
  * - Sempre lê a verdade oficial do banco antes de avaliar a operação.
  * - Persiste com `saveWithRevisionCheck(userId, nextState, currentServerState.revision)`.
- * - Em caso de `RevisionConflictError` durante a gravação, RELÊ o estado oficial mais recente
- *   e REAVALIA a operação completa do zero sobre o estado atualizado — NUNCA sobrescreve cegamente
- *   nem persiste snapshot obsoleto.
+ * - Para comandos de edição (`rejectInitialStaleRevision: true`), rejeita imediatamente com
+ *   `RevisionConflictError` se houver edição mais recente (tanto na leitura quanto no commit).
+ * - Para comandos incrementais/append-only, em caso de `RevisionConflictError` durante a gravação,
+ *   RELÊ o estado oficial mais recente e REAVALIA a operação do zero sobre o estado atualizado.
  */
 export async function runWithServerRevisionReevaluation<T>(
   options: RevisionReevaluationOptions<T>,
 ): Promise<RevisionReevaluationOutcome<T>> {
   const repository = options.repository ?? serverFileGutoRepository;
-  const maxAttempts = Math.max(1, Math.min(options.maxAttempts ?? 3, 6));
+  const maxAttempts = options.rejectInitialStaleRevision
+    ? 1
+    : Math.max(1, Math.min(options.maxAttempts ?? 3, 6));
 
   let lastConflict: RevisionConflictError | null = null;
 
@@ -180,6 +204,7 @@ export async function runWithServerRevisionReevaluation<T>(
         options.userId,
         evaluated.nextState,
         serverState.revision,
+        options.saveOptions,
       );
       return {
         state: saved,
@@ -188,7 +213,11 @@ export async function runWithServerRevisionReevaluation<T>(
         result: evaluated.result,
       };
     } catch (err) {
-      if (err instanceof RevisionConflictError && attempt < maxAttempts) {
+      if (
+        err instanceof RevisionConflictError &&
+        !options.rejectInitialStaleRevision &&
+        attempt < maxAttempts
+      ) {
         lastConflict = err;
         continue;
       }
@@ -210,14 +239,26 @@ export interface AuthoritativeCommandExecutionResult {
   attempts: number;
 }
 
-function recordCommandKey(state: GutoState, key?: string): GutoState {
+/**
+ * Registra chave de idempotência no snapshot da Dupla.
+ * Quando o repositório possui tabela dedicada (`hasIdempotencyKey` em PostgreSQL/SQLite),
+ * o ledger durável no banco guarda 100% das chaves sem limite, mantendo apenas as 50 mais recentes
+ * no JSON leve do snapshot. Em repositórios puramente em memória (testes sem tabela SQL),
+ * mantém todas as chaves sem truncamento `.slice(-300)` para nunca descartar chaves antigas.
+ */
+function recordCommandKey(
+  state: GutoState,
+  key?: string,
+  hasDurableLedger = false,
+): GutoState {
   if (!key || !key.trim()) return state;
   const cleanKey = key.trim().slice(0, 120);
   const existing = state.appliedCommandKeys ?? [];
   if (existing.includes(cleanKey)) return state;
+  const nextKeys = [...existing, cleanKey];
   return {
     ...state,
-    appliedCommandKeys: [...existing, cleanKey].slice(-300),
+    appliedCommandKeys: hasDurableLedger ? nextKeys.slice(-50) : nextKeys,
   };
 }
 
@@ -289,11 +330,28 @@ export async function executeAuthoritativeDuoCommand(params: {
   expectedRevision?: number;
   rejectInitialStaleRevision?: boolean;
   idempotencyKey?: string;
+  /**
+   * Dia operacional original (YYYY-MM-DD) em que o registro foi originado.
+   * Ancorado antes de qualquer retry para impedir que uma virada das 04:00
+   * durante um retry de concorrência credite água/refeição/treino no dia seguinte.
+   */
+  operationalDate?: string;
   repository?: GutoRepository;
   useSemanticFoodInterpreter?: boolean;
 }): Promise<AuthoritativeCommandExecutionResult> {
   const repository = params.repository ?? serverFileGutoRepository;
   const cleanIdemKey = params.idempotencyKey?.trim().slice(0, 120) || undefined;
+  const hasDurableLedger = typeof repository.hasIdempotencyKey === 'function';
+  const shouldRejectStaleEdit =
+    typeof params.rejectInitialStaleRevision === 'boolean'
+      ? params.rejectInitialStaleRevision
+      : typeof params.expectedRevision === 'number' &&
+        STATE_EDIT_COMMANDS.has(params.command.type);
+
+  // Ancora o dia operacional original antes da primeira tentativa / retry
+  let anchoredOperationalDate: string | undefined = isValidIsoDate(params.operationalDate)
+    ? params.operationalDate
+    : undefined;
 
   // Pre-interpret natural-language food restrictions semantically with Gemini BEFORE entering
   // the revision retry loop so we only make one semantic LLM call even on a retry.
@@ -343,21 +401,37 @@ export async function executeAuthoritativeDuoCommand(params: {
     userId: params.userId,
     repository,
     expectedRevision: params.expectedRevision,
-    rejectInitialStaleRevision: params.rejectInitialStaleRevision,
+    rejectInitialStaleRevision: shouldRejectStaleEdit,
+    saveOptions: cleanIdemKey
+      ? { idempotencyKey: cleanIdemKey, commandType: params.command.type }
+      : undefined,
     execute: async (serverState) => {
-      if (cleanIdemKey && (serverState.appliedCommandKeys ?? []).includes(cleanIdemKey)) {
-        return {
-          nextState: serverState,
-          shouldPersist: false,
-          result: {
-            ok: true,
-            idempotentReplay: true,
-            xpAwarded: 0,
-            message: 'Comando já aplicado anteriormente (idempotente).',
-          },
-        };
+      if (cleanIdemKey) {
+        const alreadyInSnapshot = (serverState.appliedCommandKeys ?? []).includes(cleanIdemKey);
+        const alreadyInLedger =
+          !alreadyInSnapshot && repository.hasIdempotencyKey
+            ? await repository.hasIdempotencyKey(params.userId, cleanIdemKey)
+            : false;
+        if (alreadyInSnapshot || alreadyInLedger) {
+          return {
+            nextState: serverState,
+            shouldPersist: false,
+            result: {
+              ok: true,
+              idempotentReplay: true,
+              xpAwarded: 0,
+              message: 'Comando já aplicado anteriormente (idempotente).',
+            },
+          };
+        }
       }
 
+      if (!anchoredOperationalDate) {
+        anchoredOperationalDate = serverState.activeDate;
+      }
+      const targetOperationalDate = anchoredOperationalDate;
+
+      const stampKey = (next: GutoState) => recordCommandKey(next, cleanIdemKey, hasDurableLedger);
       const nowIso = new Date().toISOString();
       const cmd = params.command;
 
@@ -374,6 +448,7 @@ export async function executeAuthoritativeDuoCommand(params: {
             const nextState = recordCommandKey(
               { ...serverState, messages: [...serverState.messages, errMsg] },
               cleanIdemKey,
+              hasDurableLedger,
             );
             return {
               nextState,
@@ -419,7 +494,7 @@ export async function executeAuthoritativeDuoCommand(params: {
               }
             : next;
           return {
-            nextState: recordCommandKey(nextWithMsg, cleanIdemKey),
+            nextState: recordCommandKey(nextWithMsg, cleanIdemKey, hasDurableLedger),
             shouldPersist: true,
             result: { ok: true, xpAwarded: 0, message: 'Proposta recusada.' },
           };
@@ -431,6 +506,7 @@ export async function executeAuthoritativeDuoCommand(params: {
             nextState: recordCommandKey(
               { ...serverState, workout: mergedWorkout },
               cleanIdemKey,
+              hasDurableLedger,
             ),
             shouldPersist: true,
             result: { ok: true, xpAwarded: 0, message: 'Sessão de treino sincronizada.' },
@@ -550,9 +626,12 @@ export async function executeAuthoritativeDuoCommand(params: {
               ? completeOfficialDailyMission(serverState, {
                   type: 'WORKOUT',
                   outcome: outcomeVal,
+                  operationalDate: targetOperationalDate,
                 })
-              : finalizeWorkoutSession(serverState);
-          const nextState = recordCommandKey(res.nextState, cleanIdemKey);
+              : finalizeWorkoutSession(serverState, {
+                  operationalDate: targetOperationalDate,
+                });
+          const nextState = stampKey(res.nextState);
           return {
             nextState,
             shouldPersist: true,
@@ -571,6 +650,7 @@ export async function executeAuthoritativeDuoCommand(params: {
           const res = completeOfficialDailyMission(serverState, {
             type: cmd.missionType,
             outcome: cmd.outcome,
+            operationalDate: targetOperationalDate,
             opportunisticLabel: cmd.opportunistic
               ? (cmd.note ?? 'Treino oportunista')
               : undefined,
@@ -581,13 +661,15 @@ export async function executeAuthoritativeDuoCommand(params: {
             humanLabel: cmd.opportunistic ? 'Treino oportunista' : 'Missão oficial',
             summary: cmd.opportunistic
               ? 'Treino oportunista registrado preservando a missão oficial de hoje (+0 XP extra).'
-              : `Missão oficial (${res.mission.type}) concluída em boa-fé${res.xpAwarded > 0 ? ` (+${res.xpAwarded} XP)` : ''}.`,
+              : res.mission.status === 'PARTIAL'
+                ? `Progresso parcial registrado na missão (${res.mission.type}) — ainda em andamento (+0 XP).`
+                : `Missão oficial (${res.mission.type}) concluída em boa-fé${res.xpAwarded > 0 ? ` (+${res.xpAwarded} XP)` : ''}.`,
             ok: true,
             timestamp: nowIso,
             xpAwarded: res.xpAwarded,
           });
           return {
-            nextState: recordCommandKey(audited, cleanIdemKey),
+            nextState: stampKey(audited),
             shouldPersist: true,
             result: {
               ok: true,
@@ -595,15 +677,18 @@ export async function executeAuthoritativeDuoCommand(params: {
               message:
                 res.xpAwarded > 0
                   ? `Missão oficial concluída (+${res.xpAwarded} XP).`
-                  : 'Missão oficial registrada.',
+                  : res.mission.status === 'PARTIAL'
+                    ? 'Progresso parcial registrado (missão segue em andamento).'
+                    : 'Missão oficial registrada.',
             },
           };
         }
 
         case 'add_meal': {
+          const mealDate = isValidIsoDate(cmd.meal.date) ? cmd.meal.date : targetOperationalDate;
           const meal: MealEntry = {
             id: cmd.meal.id || generateDeterministicId('meal'),
-            date: cmd.meal.date || serverState.activeDate,
+            date: mealDate,
             time: cmd.meal.time || '12:00',
             category: cmd.meal.category,
             name: String(cmd.meal.name || '').trim().slice(0, 140) || 'Refeição',
@@ -626,17 +711,17 @@ export async function executeAuthoritativeDuoCommand(params: {
             },
           );
           return {
-            nextState: recordCommandKey(audited, cleanIdemKey),
+            nextState: stampKey(audited),
             shouldPersist: true,
             result: { ok: true, xpAwarded: 0, message: `Refeição "${meal.name}" registrada.` },
           };
         }
 
         case 'delete_meal': {
-          const nextState = recordCommandKey(
-            { ...serverState, meals: serverState.meals.filter((m) => m.id !== cmd.mealId) },
-            cleanIdemKey,
-          );
+          const nextState = stampKey({
+            ...serverState,
+            meals: serverState.meals.filter((m) => m.id !== cmd.mealId),
+          });
           return {
             nextState,
             shouldPersist: true,
@@ -646,18 +731,15 @@ export async function executeAuthoritativeDuoCommand(params: {
 
         case 'add_water': {
           const delta = Math.max(-2000, Math.min(5000, Math.round(Number(cmd.amountMl) || 0)));
-          const current = serverState.waterByDate[serverState.activeDate] ?? 0;
+          const current = serverState.waterByDate[targetOperationalDate] ?? 0;
           const nextAmount = Math.max(0, current + delta);
-          const nextState = recordCommandKey(
-            {
-              ...serverState,
-              waterByDate: {
-                ...serverState.waterByDate,
-                [serverState.activeDate]: nextAmount,
-              },
+          const nextState = stampKey({
+            ...serverState,
+            waterByDate: {
+              ...serverState.waterByDate,
+              [targetOperationalDate]: nextAmount,
             },
-            cleanIdemKey,
-          );
+          });
           return {
             nextState,
             shouldPersist: true,
@@ -684,7 +766,7 @@ export async function executeAuthoritativeDuoCommand(params: {
             timestamp: nowIso,
           });
           return {
-            nextState: recordCommandKey(audited, cleanIdemKey),
+            nextState: recordCommandKey(audited, cleanIdemKey, hasDurableLedger),
             shouldPersist: true,
             result: { ok: true, xpAwarded: 0, message: `Compromisso "${cmt.title}" salvo.` },
           };
@@ -718,7 +800,7 @@ export async function executeAuthoritativeDuoCommand(params: {
                 })
               : updated;
           return {
-            nextState: recordCommandKey(audited, cleanIdemKey),
+            nextState: recordCommandKey(audited, cleanIdemKey, hasDurableLedger),
             shouldPersist: true,
             result: { ok: true, xpAwarded: 0, message: `Compromisso marcado como ${nextStatus}.` },
           };
@@ -744,7 +826,7 @@ export async function executeAuthoritativeDuoCommand(params: {
               }
             : cascaded.nextState;
           return {
-            nextState: recordCommandKey(finalState, cleanIdemKey),
+            nextState: recordCommandKey(finalState, cleanIdemKey, hasDurableLedger),
             shouldPersist: true,
             result: { ok: true, xpAwarded: 0, message: cascaded.message },
           };
@@ -765,7 +847,7 @@ export async function executeAuthoritativeDuoCommand(params: {
             'settings',
           );
           return {
-            nextState: recordCommandKey(updated, cleanIdemKey),
+            nextState: recordCommandKey(updated, cleanIdemKey, hasDurableLedger),
             shouldPersist: true,
             result: { ok: true, xpAwarded: 0, message: 'Calibragem atualizada e reavaliada.' },
           };
@@ -807,7 +889,7 @@ export async function executeAuthoritativeDuoCommand(params: {
             'settings',
           );
           return {
-            nextState: recordCommandKey(updated, cleanIdemKey),
+            nextState: recordCommandKey(updated, cleanIdemKey, hasDurableLedger),
             shouldPersist: true,
             result: { ok: true, xpAwarded: 0, message: 'Restrição alimentar atualizada.' },
           };
@@ -837,7 +919,7 @@ export async function executeAuthoritativeDuoCommand(params: {
             },
           );
           return {
-            nextState: recordCommandKey(audited, cleanIdemKey),
+            nextState: recordCommandKey(audited, cleanIdemKey, hasDurableLedger),
             shouldPersist: true,
             result: { ok: true, xpAwarded: 0, message: 'Memória salva.' },
           };
@@ -897,7 +979,7 @@ export async function executeAuthoritativeDuoCommand(params: {
             timestamp: nowIso,
           });
           return {
-            nextState: recordCommandKey(audited, cleanIdemKey),
+            nextState: recordCommandKey(audited, cleanIdemKey, hasDurableLedger),
             shouldPersist: true,
             result: { ok: true, xpAwarded: 0, message: cmd.active ? 'Proteção ativada.' : 'Proteção encerrada.' },
           };
@@ -1022,7 +1104,7 @@ export async function executeAuthoritativeDuoCommand(params: {
             };
           }
           return {
-            nextState: recordCommandKey(next, cleanIdemKey),
+            nextState: recordCommandKey(next, cleanIdemKey, hasDurableLedger),
             shouldPersist: true,
             result: { ok: true, xpAwarded: 0, message: 'Ativação atualizada.' },
           };

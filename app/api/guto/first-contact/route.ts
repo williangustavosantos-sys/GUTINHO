@@ -13,109 +13,14 @@ import {
   updateCalibrationProfileAndReevaluate,
   validateGutoStateSnapshot,
 } from '@/lib/guto-engine';
+import { applyHighsInitialDietToState } from '@/lib/guto-first-contact';
 import { interpretFoodDeclarationsSemantically } from '@/lib/guto-food-safety';
-import {
-  calculateNutritionTargetV2,
-  generateFullDayPlanWithHighs,
-} from '@/lib/guto-highs-nutrition';
-import {
-  collectAllConfirmedFoodExclusions,
-  getActiveOperationalFacts,
-  hasMaterialPendingFoodSafetyBlock,
-} from '@/lib/guto-memory';
+import { createCleanOnboardingState } from '@/lib/guto-seed';
 import { RevisionConflictError, serverFileGutoRepository } from '@/lib/guto-storage';
 import { getOperationalDateForTimezone } from '@/lib/guto-time-and-bond';
 import type { BodyCalibration, FitnessObjective, GutoState } from '@/lib/guto-types';
 
 export const runtime = 'nodejs';
-
-async function applyHighsInitialDietToState(state: GutoState): Promise<{
-  state: GutoState;
-  highsApplied: boolean;
-  blockedByPendingFoodClarification?: boolean;
-  highsTotals?: { calories: number; proteinGrams: number; carbsGrams: number; fatGrams: number; fiberGrams: number };
-}> {
-  const cal = state.activation.calibration;
-  const activeTrainingDays = state.weeklyPlan.days.filter((d) => !d.isRestDay).length || 3;
-  const target = calculateNutritionTargetV2({
-    sex: cal.sex,
-    age: cal.age,
-    weightKg: cal.weightKg,
-    heightCm: cal.heightCm,
-    weeklyFrequency: activeTrainingDays,
-    objective: state.settings.objective,
-  });
-
-  // Se houver termo alimentar desconhecido (ex: "plango") ou contradição pendente na calibragem,
-  // NÃO inventamos dieta insegura nem chutamos o alimento — preservamos as metas e aguardamos esclarecimento no chat.
-  const safetyBlock = hasMaterialPendingFoodSafetyBlock(state);
-  if (safetyBlock.blocked) {
-    return {
-      state: {
-        ...state,
-        settings: {
-          ...state.settings,
-          dailyCalories: target.calories.target,
-          proteinGrams: target.proteinGrams.target,
-          carbsGrams: target.carbsGrams.target,
-          fatGrams: target.fatGrams.target,
-        },
-      },
-      highsApplied: false,
-      blockedByPendingFoodClarification: true,
-    };
-  }
-
-  const restrictionsAndExclusions = collectAllConfirmedFoodExclusions(state);
-
-  const routineNotes = [
-    ...getActiveOperationalFacts(state.operationalFacts, state.activeDate)
-      .filter((f) => f.factType === 'BEHAVIORAL_PREFERENCE' || f.factType === 'LOCATION')
-      .map((f) => f.summary),
-    ...(state.cognitiveMap?.learnings ?? [])
-      .filter((l) => l.status !== 'retracted' && (l.domain === 'nutrition' || l.domain === 'routine'))
-      .map((l) => l.statement),
-  ];
-
-  const solved = await generateFullDayPlanWithHighs({
-    target,
-    restrictionsAndExclusions,
-    language: state.settings.language,
-    mealPlanOptions: {
-      routineNotes,
-      preferredFoodHints: routineNotes,
-    },
-  });
-
-  if (!solved.ok || solved.slots.length === 0) {
-    return { state, highsApplied: false };
-  }
-
-  return {
-    highsApplied: true,
-    highsTotals: solved.totals,
-    state: {
-      ...state,
-      settings: {
-        ...state.settings,
-        dailyCalories: target.calories.target,
-        proteinGrams: target.proteinGrams.target,
-        carbsGrams: target.carbsGrams.target,
-        fatGrams: target.fatGrams.target,
-      },
-      dietPlan: {
-        updatedAt: new Date().toISOString(),
-        sourceLabel:
-          state.settings.language === 'it-IT'
-            ? 'Piano iniziale ottimizzato matematicamente via HiGHS (USDA/TACO · porzioni 5g)'
-            : state.settings.language === 'en-US'
-              ? 'Initial plan mathematically optimized via HiGHS (USDA/TACO · 5g steps)'
-              : 'Plano inicial otimizado matematicamente via HiGHS (USDA/TACO · porções de 5g)',
-        slots: solved.slots,
-      },
-    },
-  };
-}
 
 export async function POST(req: NextRequest) {
   try {
@@ -151,22 +56,29 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: false, persisted: false, error: access.reason }, { status: access.status });
     }
 
-    // Garante que a Dupla exista no servidor (ou semeia de forma segura somente se ainda inexistente)
+    const incomingCalibration = body.calibration ?? validatedOptional?.activation.calibration;
+    const incomingObjective = body.objective ?? validatedOptional?.settings.objective;
+    const incomingUserName = body.userName ?? validatedOptional?.settings.userName;
+    const incomingLanguage = body.language ?? validatedOptional?.settings.language;
+
+    // Garante que a Dupla exista no servidor a partir de um estado limpo gerado pelo SERVIDOR
+    // (NUNCA persiste um snapshot arbitrário enviado pelo cliente na primeira gravação!).
     const existingServer = await serverFileGutoRepository.load(userId);
     if (!existingServer) {
-      if (!validatedOptional) {
+      if (!validatedOptional && !incomingCalibration) {
         return NextResponse.json(
           { ok: false, persisted: false, error: 'Estado da Dupla não encontrado no servidor.' },
           { status: 404 },
         );
       }
-      await serverFileGutoRepository.saveWithRevisionCheck(userId, validatedOptional, undefined);
+      const initialCleanState = createCleanOnboardingState({
+        userId,
+        language: incomingLanguage ?? 'pt-BR',
+        partnerName: incomingUserName,
+        dateIso: getOperationalDateForTimezone(new Date()),
+      });
+      await serverFileGutoRepository.saveWithRevisionCheck(userId, initialCleanState, undefined);
     }
-
-    const incomingCalibration = body.calibration ?? validatedOptional?.activation.calibration;
-    const incomingObjective = body.objective ?? validatedOptional?.settings.objective;
-    const incomingUserName = body.userName ?? validatedOptional?.settings.userName;
-    const incomingLanguage = body.language ?? validatedOptional?.settings.language;
 
     // Interpretação semântica via Gemini das declarações alimentares antes do pacto
     const rawDietaryText =
