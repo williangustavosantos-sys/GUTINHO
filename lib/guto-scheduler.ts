@@ -508,7 +508,7 @@ export async function runServerProactiveSweep(options?: {
  * Em Cloud Run (`K_SERVICE` definido) ou quando `GUTO_DISABLE_IN_PROCESS_SCHEDULER=true`,
  * o agendador em processo não é iniciado pois o Cloud Scheduler externo aciona `/api/guto/proactive/sweep`.
  */
-export function startGutoBackgroundScheduler(intervalMs: number = DEFAULT_INTERVAL_MS): void {
+export function startGutoBackgroundScheduler(intervalMs?: number): void {
   if (
     process.env.K_SERVICE ||
     process.env.GUTO_DISABLE_IN_PROCESS_SCHEDULER === 'true'
@@ -519,7 +519,15 @@ export function startGutoBackgroundScheduler(intervalMs: number = DEFAULT_INTERV
   const rt = getRuntime();
   if (rt.started) return;
 
-  const safeInterval = Math.max(60_000, intervalMs);
+  const envIntervalRaw = process.env.GUTO_SCHEDULER_INTERVAL_MS?.trim();
+  const envInterval = envIntervalRaw ? Number(envIntervalRaw) : NaN;
+  const requestedInterval =
+    typeof intervalMs === 'number' && Number.isFinite(intervalMs)
+      ? intervalMs
+      : Number.isFinite(envInterval) && envInterval > 0
+        ? envInterval
+        : DEFAULT_INTERVAL_MS;
+  const safeInterval = Math.max(60_000, Math.round(requestedInterval));
   rt.started = true;
   rt.startedAt = new Date().toISOString();
   rt.intervalMs = safeInterval;

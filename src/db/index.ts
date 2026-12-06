@@ -21,8 +21,11 @@ export function isCloudSqlConfigured(): boolean {
  */
 export const createPool = (): Pool => {
   if (!global._postgresPool) {
+    const rawPort = process.env.SQL_PORT?.trim() || process.env.PGPORT?.trim();
+    const parsedPort = rawPort ? Number(rawPort) : undefined;
     global._postgresPool = new Pool({
       host: process.env.SQL_HOST,
+      ...(parsedPort && Number.isInteger(parsedPort) && parsedPort > 0 ? { port: parsedPort } : {}),
       user: process.env.SQL_USER,
       password: process.env.SQL_PASSWORD,
       database: process.env.SQL_DB_NAME,
