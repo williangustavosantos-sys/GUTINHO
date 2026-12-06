@@ -3,6 +3,7 @@ import {
   adaptWorkoutForMinutes,
   appendCoachAdaptationAlert,
   appendDecisionAudit,
+  authorizeMissionCompletion,
   authorizePrescriptionChange,
   calculateEvolutionStage,
   calculateFreeWindows,
@@ -12,6 +13,7 @@ import {
   cancelOrRescheduleCommitmentWithCascade,
   completeOfficialDailyMission,
   detectScheduleConflicts,
+  evaluateDietPlanSafetyStatus,
   finalizeWorkoutSession,
   formatMinutesToTime,
   generateDeterministicId,
@@ -39,8 +41,9 @@ import {
   getActiveOperationalFacts,
   getFactImpactDomains,
   hasMaterialPendingFoodSafetyBlock,
+  isProtectedHealthRestriction,
   OPERATIONAL_FACT_TYPES,
-  resolveFoodRestrictionClarification,
+  resolveFoodRestrictionClarificationDetailed,
   upsertOperationalFact,
 } from './guto-memory';
 import { interpretFoodDeclarationsSemantically } from './guto-food-safety';
@@ -98,6 +101,8 @@ export interface CapabilityRuntimeContext {
   liveWeather?: LocalWeatherSnapshot | null;
   userMessage?: string;
   mode?: 'chat' | 'proactive';
+  confirmationSource?: 'ui_confirmation' | 'model_turn';
+  uiConfirmedRetraction?: boolean;
 }
 
 export interface GutoCapability {
@@ -1612,21 +1617,134 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
     declaration: {
       name: 'complete_today_workout',
       description:
-        'Finaliza e valida o treino de hoje quando o usuário confirmar que terminou a sessão, creditando XP idempotente, salvando no histórico e avisando o Coach.',
-      parameters: { type: Type.OBJECT, properties: {} },
+        'Finaliza e valida o treino de hoje SOMENTE quando a pessoa declarou explicitamente que concluiu o treino (integral ou adaptado), exigindo outcome explícito e citação literal da declaração do usuário neste turno (userDeclarationQuote). Se a pessoa fez apenas parte ou interrompeu sem concluir, informe outcome="partial", "interrupted" ou "not_done" (0 XP).',
+      parameters: {
+        type: Type.OBJECT,
+        properties: {
+          outcome: {
+            type: Type.STRING,
+            description:
+              'OBRIGATÓRIO: completed, interrupted_adapted, partial, interrupted ou not_done. NUNCA inventar completed quando o usuário não concluiu.',
+          },
+          userDeclarationQuote: {
+            type: Type.STRING,
+            description:
+              'Trecho literal (cláusula completa) da mensagem do usuário neste turno que declara a conclusão do treino.',
+          },
+          declarationType: {
+            type: Type.STRING,
+            description:
+              'explicit_completion quando o usuário declarou claramente conclusão; partial_report, interrupted_report ou not_done_report caso contrário.',
+          },
+          note: {
+            type: Type.STRING,
+            description: 'Observação curta do desfecho real.',
+          },
+        },
+        required: ['outcome'],
+      },
     },
-    execute: (state) => {
+    execute: (state, args, runtime) => {
       if (state.workout.status === 'descanso') {
         return {
           nextState: state,
           result: {
             ok: false,
+            xpAwarded: 0,
             summary: 'Hoje é dia de descanso',
             error: 'Não há treino ativo planejado para hoje.',
           },
         };
       }
-      const res = finalizeWorkoutSession(state);
+
+      const rawOutcome = asString(args.outcome);
+      const outcome =
+        rawOutcome === 'completed' ||
+        rawOutcome === 'interrupted_adapted' ||
+        rawOutcome === 'partial' ||
+        rawOutcome === 'interrupted' ||
+        rawOutcome === 'not_done'
+          ? rawOutcome
+          : 'unknown';
+      const note = asString(args.note) ?? undefined;
+
+      const auth = authorizeMissionCompletion({
+        outcome,
+        authority:
+          runtime?.confirmationSource === 'ui_confirmation'
+            ? { kind: 'ui_confirmation' }
+            : {
+                kind: 'model_turn',
+                mode: runtime?.mode ?? 'chat',
+                turnUserMessage: runtime?.userMessage ?? '',
+                userDeclarationQuote: asString(args.userDeclarationQuote) ?? undefined,
+                declarationType: asString(args.declarationType) ?? undefined,
+              },
+      });
+
+      if (!auth.allowed) {
+        return {
+          nextState: state,
+          result: {
+            ok: false,
+            humanLabel: 'Conclusão não autorizada',
+            summary: auth.reason ?? 'Conclusão de treino não autorizada sem declaração explícita do usuário.',
+            error: auth.reason ?? 'Conclusão de treino bloqueada pela autoridade de domínio.',
+            xpAwarded: 0,
+            data: {
+              requiresExplicitUserConfirmation: Boolean(auth.requiresExplicitUserConfirmation),
+              xpAwarded: 0,
+              xpTotal: state.xpTotal,
+            },
+          },
+        };
+      }
+
+      if (outcome === 'partial' || outcome === 'interrupted' || outcome === 'not_done') {
+        const missionRes = completeOfficialDailyMission(state, {
+          type: 'WORKOUT',
+          outcome,
+          note,
+        });
+        const nextState = appendDecisionAudit(missionRes.nextState, {
+          toolName: 'complete_today_workout',
+          humanLabel: 'Desfecho real registrado',
+          summary: `Treino registrado honestamente como "${outcome}" (+0 XP; sessão não concluída).`,
+          ok: true,
+          timestamp: new Date().toISOString(),
+          xpAwarded: 0,
+        });
+        return {
+          nextState,
+          result: {
+            ok: true,
+            humanLabel: 'Desfecho real registrado',
+            summary: `Treino registrado como ${outcome} (+0 XP, sem concluir a sessão).`,
+            xpAwarded: 0,
+            data: {
+              outcome,
+              mission: missionRes.mission,
+              xpAwarded: 0,
+              xpTotal: nextState.xpTotal,
+            },
+          },
+        };
+      }
+
+      const stateForFinalize: GutoState =
+        outcome === 'interrupted_adapted' && !state.workout.adapted
+          ? {
+              ...state,
+              workout: {
+                ...state.workout,
+                adapted: true,
+                adaptationReason:
+                  state.workout.adaptationReason ?? note ?? 'Sessão adaptada concluída pelo usuário',
+              },
+            }
+          : state;
+
+      const res = finalizeWorkoutSession(stateForFinalize);
       return {
         nextState: res.nextState,
         result: {
@@ -1638,6 +1756,7 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
           xpAwarded: res.xpAwarded,
           data: {
             alreadyValidated: res.alreadyValidated,
+            outcome,
             xpAwarded: res.xpAwarded,
             xpTotal: res.nextState.xpTotal,
             stage: calculateEvolutionStage(res.nextState.xpTotal),
@@ -1657,7 +1776,7 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
     humanLabel: 'Dieta consultada',
     declaration: {
       name: 'get_nutrition_plan',
-      description: 'Lê plano alimentar oficial (refeições, alimentos, gramas), consumo de hoje, metas e restrições.',
+      description: 'Lê plano alimentar oficial (refeições, alimentos, gramas), status de segurança alimentar, consumo de hoje, metas e restrições.',
       parameters: {
         type: Type.OBJECT,
         properties: {
@@ -1668,6 +1787,7 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
     execute: (state, args) => {
       const cat = asString(args.mealCategory) as MealCategory | null;
       const summary = calculateNutritionSummary(state);
+      const dietSafety = evaluateDietPlanSafetyStatus(state);
       const slots = cat
         ? state.dietPlan.slots.filter((s) => s.category === cat)
         : state.dietPlan.slots;
@@ -1679,8 +1799,53 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
               (f) => f.factType === 'FOOD_CONSTRAINT' || f.factType === 'FOOD_EXCLUSION',
             )
             .map((f) => f.summary || f.canonicalKey),
+          ...collectAllConfirmedFoodExclusions(state),
         ]),
       );
+
+      if (dietSafety.suspended) {
+        return {
+          nextState: state,
+          result: {
+            ok: true,
+            humanLabel: 'Dieta suspensa por segurança',
+            summary:
+              dietSafety.reason ??
+              'Prescrição alimentar oficial suspensa por segurança alimentar. NÃO recomendar as refeições bloqueadas.',
+            data: {
+              usableAsRecommendation: false,
+              dietSafetyStatus: 'suspended',
+              safetyBlocked: true,
+              safetyConflictReason: dietSafety.reason,
+              requiresProfessionalReview: dietSafety.requiresProfessionalReview,
+              isProfessionalProtected: dietSafety.isProfessionalProtected,
+              canOfferSafeAlternatives: dietSafety.canOfferSafeAlternatives,
+              violations: dietSafety.violations,
+              pendingClarifications: dietSafety.pendingClarifications,
+              sourceLabel: state.dietPlan.sourceLabel,
+              authorName: state.dietPlan.authorName ?? null,
+              modality: dietSafety.modality,
+              dailyGoals: {
+                calories: state.settings.dailyCalories,
+                proteinGrams: state.settings.proteinGrams,
+                carbsGrams: state.settings.carbsGrams,
+                fatGrams: state.settings.fatGrams,
+                waterMl: state.settings.waterMl,
+              },
+              consumedToday: summary,
+              activeRestrictions: restrictions,
+              officialPlanSlots: [],
+              suspendedPrescriptionArchive: {
+                readOnly: true,
+                warning:
+                  'PRESCRIÇÃO SUSPENSA POR SEGURANÇA ALIMENTAR — registro histórico preservado apenas para consulta/auditoria. NUNCA recomendar estes alimentos como plano ativo.',
+                slots,
+              },
+              loggedMealsToday: state.meals.filter((m) => m.date === state.activeDate),
+            },
+          },
+        };
+      }
 
       return {
         nextState: state,
@@ -1689,7 +1854,13 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
           humanLabel: 'Dieta consultada',
           summary: `Dieta consultada (${summary.calories}/${state.settings.dailyCalories} kcal hoje).`,
           data: {
+            usableAsRecommendation: true,
+            dietSafetyStatus: 'active',
+            safetyBlocked: false,
+            requiresProfessionalReview: false,
             sourceLabel: state.dietPlan.sourceLabel,
+            authorName: state.dietPlan.authorName ?? null,
+            modality: dietSafety.modality,
             dailyGoals: {
               calories: state.settings.dailyCalories,
               proteinGrams: state.settings.proteinGrams,
@@ -1713,7 +1884,7 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
     humanLabel: 'Equivalência calculada',
     declaration: {
       name: 'calculate_food_substitution',
-      description: 'Calcula troca nutricional usando SEMPRE os gramas oficiais do plano do usuário (quando presente no plano). Retorna deltas reais de kcal/macros. NÃO altera a dieta.',
+      description: 'Calcula troca nutricional usando SEMPRE os gramas oficiais do plano do usuário (quando presente no plano). Retorna deltas reais de kcal/macros. Respeita rigorosamente o bloqueio de segurança alimentar e alergias. NÃO altera a dieta.',
       parameters: {
         type: Type.OBJECT,
         properties: {
@@ -1735,6 +1906,84 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
             ok: false,
             summary: 'Parâmetros insuficientes',
             error: 'Informe alimento original e substituto.',
+          },
+        };
+      }
+
+      const dietSafety = evaluateDietPlanSafetyStatus(state);
+      if (dietSafety.pendingClarifications.length > 0) {
+        return {
+          nextState: state,
+          result: {
+            ok: false,
+            humanLabel: 'Esclarecimento alimentar pendente',
+            summary: `Restrição alimentar pendente de esclarecimento (${dietSafety.pendingClarifications.map((p) => p.rawText).join(', ')}) antes de sugerir substituições.`,
+            error: `Bloqueio de segurança alimentar: esclareça primeiro com o usuário (${dietSafety.pendingClarifications.map((p) => p.rawText).join(', ')}).`,
+            data: {
+              dietSafetyStatus: 'suspended',
+              pendingClarifications: dietSafety.pendingClarifications,
+            },
+          },
+        };
+      }
+
+      const confirmedExclusions = collectAllConfirmedFoodExclusions(state);
+      if (confirmedExclusions.length > 0) {
+        const subSafetyCheck = validateDietPlanAgainstRestrictions(
+          [
+            {
+              id: 'sub-check',
+              category: 'almoco',
+              label: 'Substituição proposta',
+              time: '12:00',
+              items: [
+                {
+                  name: substituteFood,
+                  grams: 100,
+                  calories: 100,
+                  proteinGrams: 10,
+                  carbsGrams: 10,
+                  fatGrams: 2,
+                },
+              ],
+            },
+          ],
+          confirmedExclusions,
+        );
+        if (!subSafetyCheck.valid) {
+          return {
+            nextState: state,
+            result: {
+              ok: false,
+              humanLabel: 'Substituição bloqueada por segurança',
+              summary: `Substituto "${substituteFood}" bloqueado por conflito com restrição alimentar ativa (${subSafetyCheck.violations.map((v) => v.restrictedToken).join(', ')}).`,
+              error: `Segurança alimentar: "${substituteFood}" conflita com restrição ativa no perfil (${subSafetyCheck.violations.map((v) => v.restrictedToken).join(', ')}). Escolha outra opção segura.`,
+              data: {
+                safetyBlocked: true,
+                violations: subSafetyCheck.violations,
+              },
+            },
+          };
+        }
+      }
+
+      if (dietSafety.suspended && dietSafety.isProfessionalProtected) {
+        return {
+          nextState: state,
+          result: {
+            ok: false,
+            humanLabel: 'Prescrição profissional suspensa',
+            summary:
+              dietSafety.reason ??
+              'A dieta profissional está suspensa por segurança alimentar e aguarda revisão do profissional.',
+            error:
+              'Prescrição alimentar profissional suspensa por conflito com restrição ativa. Não realizar substituições sobre a prescrição bloqueada sem revisão profissional.',
+            data: {
+              usableAsRecommendation: false,
+              dietSafetyStatus: 'suspended',
+              requiresProfessionalReview: true,
+              violations: dietSafety.violations,
+            },
           },
         };
       }
@@ -1785,6 +2034,7 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
             (f) => f.factType === 'FOOD_CONSTRAINT' || f.factType === 'FOOD_EXCLUSION',
           )
           .map((f) => `${f.canonicalKey} ${f.summary ?? ''}`.trim()),
+        ...confirmedExclusions,
       ];
       const lactoseRestricted = activeFoodRestrictions.some((text) =>
         normalizeText(text).includes('lactose'),
@@ -2179,6 +2429,40 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
       },
     },
     execute: (state, args) => {
+      const dietSafety = evaluateDietPlanSafetyStatus(state);
+      if (dietSafety.pendingClarifications.length > 0) {
+        return {
+          nextState: state,
+          result: {
+            ok: false,
+            humanLabel: 'Esclarecimento alimentar pendente',
+            summary: `Restrição alimentar pendente de esclarecimento (${dietSafety.pendingClarifications.map((i) => i.rawText).join(', ')}) antes de reequilibrar refeições.`,
+            error: `Bloqueio de segurança alimentar: esclareça primeiro com o usuário (${dietSafety.pendingClarifications.map((i) => i.rawText).join(', ')}).`,
+            data: { pendingFoodClarifications: dietSafety.pendingClarifications },
+          },
+        };
+      }
+      if (dietSafety.suspended && dietSafety.isProfessionalProtected) {
+        return {
+          nextState: state,
+          result: {
+            ok: false,
+            humanLabel: 'Dieta profissional suspensa',
+            summary:
+              dietSafety.reason ??
+              'Prescrição alimentar profissional suspensa por conflito com restrição ativa.',
+            error:
+              'A dieta profissional está suspensa por segurança alimentar e exige revisão profissional antes de reequilibrar os slots prescritos.',
+            data: {
+              usableAsRecommendation: false,
+              dietSafetyStatus: 'suspended',
+              requiresProfessionalReview: true,
+              violations: dietSafety.violations,
+            },
+          },
+        };
+      }
+
       const summary = calculateNutritionSummary(state);
       const extraKcal = Math.max(0, Math.round(asNumber(args.extraPlannedCalories) ?? 0));
       const extraProt = Math.max(0, Math.round(asNumber(args.extraPlannedProteinGrams) ?? 0));
@@ -2191,14 +2475,18 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
       const loggedCategories = new Set(
         state.meals.filter((m) => m.date === state.activeDate).map((m) => m.category),
       );
-      const remainingSlots = state.dietPlan.slots.filter((s) => !loggedCategories.has(s.category));
+      const remainingSlots = dietSafety.suspended
+        ? []
+        : state.dietPlan.slots.filter((s) => !loggedCategories.has(s.category));
       const remainingSlotsPlannedKcal = remainingSlots.reduce(
         (acc, slot) => acc + slot.items.reduce((sAcc, i) => sAcc + i.calories, 0),
         0,
       );
 
       let guidance: string;
-      if (remainingCalories < -150) {
+      if (dietSafety.suspended) {
+        guidance = `A prescrição atual está suspensa por segurança alimentar (${dietSafety.reason ?? 'restrição ativa'}). Restam ~${Math.max(0, remainingCalories)} kcal e ${remainingProtein}g de proteína — use apenas alimentos seguros compatíveis com suas restrições até atualizar o plano.`;
+      } else if (remainingCalories < -150) {
         guidance = `Saldo excedido em ${Math.abs(remainingCalories)} kcal. Não corte proteína: priorize refeições leves com proteína magra e vegetais nas próximas horas, sem punição extrema.`;
       } else if (remainingSlots.length > 0 && remainingCalories < remainingSlotsPlannedKcal * 0.75) {
         const scalePct = Math.max(45, Math.round((remainingCalories / Math.max(1, remainingSlotsPlannedKcal)) * 100));
@@ -2214,6 +2502,8 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
           humanLabel: 'Reequilíbrio diário calculado',
           summary: guidance,
           data: {
+            dietSafetyStatus: dietSafety.suspended ? 'suspended' : 'active',
+            usableAsRecommendation: !dietSafety.suspended,
             dailyGoals: {
               calories: state.settings.dailyCalories,
               proteinGrams: state.settings.proteinGrams,
@@ -2236,6 +2526,7 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
       };
     },
     executeAsync: async (state, args) => {
+      const dietSafety = evaluateDietPlanSafetyStatus(state);
       const summary = calculateNutritionSummary(state);
       const extraKcal = Math.max(0, Math.round(asNumber(args.extraPlannedCalories) ?? 0));
       const extraProt = Math.max(0, Math.round(asNumber(args.extraPlannedProteinGrams) ?? 0));
@@ -2266,6 +2557,27 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
         };
       }
 
+      if (dietSafety.suspended && dietSafety.isProfessionalProtected) {
+        return {
+          nextState: state,
+          result: {
+            ok: false,
+            humanLabel: 'Dieta profissional suspensa',
+            summary:
+              dietSafety.reason ??
+              'Prescrição alimentar profissional suspensa por conflito com restrição ativa.',
+            error:
+              'A dieta profissional está suspensa por segurança alimentar e aguarda revisão profissional — não gerar cardápio substituto sobre a prescrição bloqueada.',
+            data: {
+              usableAsRecommendation: false,
+              dietSafetyStatus: 'suspended',
+              requiresProfessionalReview: true,
+              violations: dietSafety.violations,
+            },
+          },
+        };
+      }
+
       const restrictionsAndExclusions = collectAllConfirmedFoodExclusions(state);
 
       const highs = await rebalanceRemainingDayWithHighs({
@@ -2280,7 +2592,9 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
       const loggedCategories = new Set(
         state.meals.filter((m) => m.date === state.activeDate).map((m) => m.category),
       );
-      const remainingSlots = state.dietPlan.slots.filter((s) => !loggedCategories.has(s.category));
+      const remainingSlots = dietSafety.suspended
+        ? []
+        : state.dietPlan.slots.filter((s) => !loggedCategories.has(s.category));
 
       const highsSummary = highs.ok
         ? `Otimização matemática HiGHS (${highs.status}, ${highs.durationMs}ms): ${highs.suggestedItems
@@ -2295,6 +2609,7 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
           humanLabel: 'Reequilíbrio HiGHS calculado',
           summary: highsSummary,
           data: {
+            dietSafetyStatus: dietSafety.suspended ? 'suspended' : 'active',
             dailyGoals: {
               calories: state.settings.dailyCalories,
               proteinGrams: state.settings.proteinGrams,
@@ -3196,7 +3511,7 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
     declaration: {
       name: 'complete_official_mission',
       description:
-        'Registra a conclusão em boa-fé da Missão Oficial única do dia (WORKOUT, HYDRATION ou DIET, +30 XP no máximo uma vez por dia) ou registra treino oportunista em dia de descanso/hidratação preservando a hidratação (+0 XP extra se a missão do dia já foi concluída).',
+        'Registra o desfecho real em boa-fé da Missão Oficial única do dia (WORKOUT, HYDRATION ou DIET, +30 XP no máximo uma vez por dia) ou registra treino oportunista em dia de descanso/hidratação preservando a hidratação (+0 XP extra). Para desfechos de mérito (completed ou interrupted_adapted), exige userDeclarationQuote literal da mensagem do usuário neste turno.',
       parameters: {
         type: Type.OBJECT,
         properties: {
@@ -3208,6 +3523,16 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
             type: Type.STRING,
             description:
               'OBRIGATÓRIO — desfecho real confirmado pela pessoa: completed, interrupted_adapted, partial, interrupted ou not_done. NUNCA assumir completed quando o desfecho estiver ausente ou incerto.',
+          },
+          userDeclarationQuote: {
+            type: Type.STRING,
+            description:
+              'Trecho literal (cláusula completa) da mensagem do usuário neste turno que declara a conclusão da missão (obrigatório para completed ou interrupted_adapted).',
+          },
+          declarationType: {
+            type: Type.STRING,
+            description:
+              'explicit_completion quando o usuário declarou claramente conclusão; partial_report, interrupted_report ou not_done_report caso contrário.',
           },
           opportunistic: {
             type: Type.BOOLEAN,
@@ -3221,7 +3546,7 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
         required: ['outcome'],
       },
     },
-    execute: (state, args) => {
+    execute: (state, args, runtime) => {
       const rawType = asString(args.missionType)?.toUpperCase();
       const missionType =
         rawType === 'WORKOUT' || rawType === 'HYDRATION' || rawType === 'DIET'
@@ -3238,6 +3563,43 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
           : 'unknown';
       const opportunistic = Boolean(args.opportunistic);
       const note = asString(args.note) ?? undefined;
+
+      const auth = authorizeMissionCompletion({
+        outcome,
+        opportunistic,
+        authority:
+          runtime?.confirmationSource === 'ui_confirmation'
+            ? { kind: 'ui_confirmation' }
+            : {
+                kind: 'model_turn',
+                mode: runtime?.mode ?? 'chat',
+                turnUserMessage: runtime?.userMessage ?? '',
+                userDeclarationQuote: asString(args.userDeclarationQuote) ?? undefined,
+                declarationType: asString(args.declarationType) ?? undefined,
+              },
+      });
+
+      if (!auth.allowed) {
+        return {
+          nextState: state,
+          result: {
+            ok: false,
+            humanLabel: 'Missão oficial',
+            summary:
+              auth.reason ??
+              'Conclusão da missão oficial bloqueada sem declaração explícita do usuário.',
+            error:
+              auth.reason ??
+              'Conclusão da missão oficial bloqueada pela autoridade de domínio.',
+            xpAwarded: 0,
+            data: {
+              requiresExplicitUserConfirmation: Boolean(auth.requiresExplicitUserConfirmation),
+              xpDelta: 0,
+              xpTotal: state.xpTotal,
+            },
+          },
+        };
+      }
 
       const res = completeOfficialDailyMission(state, {
         type: missionType,
@@ -3397,7 +3759,7 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
     declaration: {
       name: 'resolve_food_restriction',
       description:
-        'Confirma, corrige ou remove uma restrição alimentar pendente de esclarecimento (ex: usuário confirmou que "plango" era "frango", ou resolveu contradição entre ser vegano e comer frango).',
+        'Confirma, corrige ou propõe remoção de uma restrição alimentar (ex: usuário confirmou que "plango" era "frango", ou resolveu contradição). ATENÇÃO: remover uma alergia, intolerância ou proteção preventiva NUNCA ocorre silenciosamente — cria Card de Confirmação explícito obrigatório.',
       parameters: {
         type: Type.OBJECT,
         properties: {
@@ -3417,11 +3779,15 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
             type: Type.STRING,
             description: 'allergy, intolerance, ethical ou preference.',
           },
+          retractionReason: {
+            type: Type.STRING,
+            description: 'Motivo declarado pelo usuário quando resolution="remove".',
+          },
         },
         required: ['rawOrId', 'resolution'],
       },
     },
-    execute: (state, args) => {
+    execute: (state, args, runtime) => {
       const rawOrId = asString(args.rawOrId);
       const resolution = asString(args.resolution) === 'remove' ? 'remove' : 'confirm';
       if (!rawOrId) {
@@ -3436,6 +3802,7 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
           ? clsRaw
           : undefined;
       const canonicalName = asString(args.canonicalName) ?? undefined;
+      const retractionReason = asString(args.retractionReason) ?? undefined;
 
       const existingList = state.foodRestrictions ?? [];
       const normNeedle = rawOrId.toLowerCase().trim();
@@ -3456,14 +3823,82 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
         };
       }
 
-      const nextList = resolveFoodRestrictionClarification({
+      // Guard rail: retracting ANY protected health restriction (allergy, intolerance, protectiveSafetyHold)
+      // via chat/model NEVER executes autonomously — requires explicit user confirmation via Proposal Card!
+      if (
+        resolution === 'remove' &&
+        isProtectedHealthRestriction(matchedItem) &&
+        !runtime?.uiConfirmedRetraction
+      ) {
+        const nowIso = new Date().toISOString();
+        const proposal: PendingProposal = {
+          id: generateDeterministicId('prop'),
+          type: 'retract_food_restriction',
+          title: `Confirmar remoção da proteção alimentar: ${matchedItem.normalizedTarget}`,
+          summary: `Remover "${matchedItem.rawText}" (${matchedItem.classification}) das suas restrições de segurança alimentar.`,
+          impactDetail:
+            retractionReason ||
+            'Esta restrição protege sua prescrição contra alergia/reação adversa. Ela permanece ativa até você confirmar explicitamente a retratação.',
+          payload: {
+            restrictionId: matchedItem.id,
+            rawText: matchedItem.rawText,
+            normalizedTarget: matchedItem.normalizedTarget,
+            classification: matchedItem.classification,
+            reason:
+              retractionReason ||
+              'Usuário solicitou confirmação explícita para retratar restrição alimentar protegida.',
+          },
+          status: 'pending',
+          createdAt: nowIso,
+        };
+        const nextStateWithProposal: GutoState = {
+          ...state,
+          proposals: [proposal, ...state.proposals],
+        };
+        return {
+          nextState: nextStateWithProposal,
+          result: {
+            ok: false,
+            humanLabel: 'Confirmação de segurança obrigatória',
+            summary: `A proteção alimentar "${matchedItem.rawText}" permanece ativa. Card de confirmação explícita criado antes de qualquer remoção.`,
+            error: `Retratação de restrição de saúde/proteção ("${matchedItem.rawText}") exige confirmação explícita do usuário no card antes de ser aplicada.`,
+            proposalCreated: proposal,
+            data: {
+              requiresUserConfirmation: true,
+              proposalId: proposal.id,
+              protectedRestriction: matchedItem,
+            },
+          },
+        };
+      }
+
+      const detailed = resolveFoodRestrictionClarificationDetailed({
         existing: existingList,
         restrictionId: matchedItem.id,
         action: resolution === 'remove' ? 'retract' : 'confirm',
         resolvedTarget: canonicalName,
         classification,
+        explicitConfirmation: Boolean(runtime?.uiConfirmedRetraction),
+        retractionReason,
       });
 
+      if (!detailed.ok) {
+        return {
+          nextState: state,
+          result: {
+            ok: false,
+            humanLabel: 'Proteção alimentar preservada',
+            summary: detailed.blockedReason ?? 'Retratação bloqueada por segurança alimentar.',
+            error: detailed.blockedReason ?? 'Retratação exige confirmação explícita.',
+            data: {
+              requiresUserConfirmation: true,
+              protectedRestriction: matchedItem,
+            },
+          },
+        };
+      }
+
+      const nextList = detailed.items;
       const resolvedItem = nextList.find((i) => i.id === matchedItem.id) ?? null;
       const confirmedList = nextList
         .filter((i) => i.status === 'confirmed')
@@ -3503,6 +3938,27 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
         };
       }
 
+      // Immediately synchronize dietPlan.safetyBlocked with the resolved food restrictions (F11)
+      const postExclusions = collectAllConfirmedFoodExclusions(nextState);
+      const postValidation =
+        postExclusions.length > 0
+          ? validateDietPlanAgainstRestrictions(nextState.dietPlan.slots, postExclusions)
+          : { valid: true, violations: [] };
+      const postPending = hasMaterialPendingFoodSafetyBlock(nextState);
+      const isNowBlocked = !postValidation.valid || postPending.blocked;
+      nextState = {
+        ...nextState,
+        dietPlan: {
+          ...nextState.dietPlan,
+          safetyBlocked: isNowBlocked ? true : false,
+          safetyConflictReason: !postValidation.valid
+            ? `Prescrição alimentar suspensa por segurança: conflito em ${postValidation.violations.map((v) => `${v.foodName} (${v.slotLabel})`).join(', ')}.`
+            : postPending.blocked
+              ? `Restrição alimentar pendente de esclarecimento (${postPending.pendingItems.map((p) => p.rawText).join(', ')}).`
+              : undefined,
+        },
+      };
+
       const summary =
         resolution === 'remove'
           ? `Item "${rawOrId}" removido da lista de restrições alimentares.`
@@ -3526,6 +3982,7 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
             resolvedItem,
             pendingCount: nextList.filter((i) => i.status === 'pending_clarification').length,
             confirmedExclusions: collectAllConfirmedFoodExclusions(nextState),
+            dietSafetyBlocked: Boolean(nextState.dietPlan.safetyBlocked),
           },
         },
       };

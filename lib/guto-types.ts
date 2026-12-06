@@ -411,7 +411,8 @@ export type ProposalType =
   | 'update_official_diet'
   | 'update_settings'
   | 'save_permanent_memory'
-  | 'update_weekly_plan';
+  | 'update_weekly_plan'
+  | 'retract_food_restriction';
 
 export interface PendingProposal {
   id: string;

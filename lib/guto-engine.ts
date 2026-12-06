@@ -19,6 +19,7 @@ import {
   hasMaterialPendingFoodSafetyBlock,
   mergeStructuredFoodRestrictions,
   parseNaoComoRestrictions,
+  resolveFoodRestrictionClarificationDetailed,
   upsertOperationalFact,
 } from './guto-memory';
 import {
@@ -783,6 +784,285 @@ export function completeOfficialDailyMission(
     blockedByProtection,
     mission: completedMission,
   };
+}
+
+export interface DietSafetyStatus {
+  suspended: boolean;
+  reason: string | null;
+  violations: Array<{
+    slotCategory: MealCategory;
+    slotLabel: string;
+    foodName: string;
+    restrictedToken: string;
+  }>;
+  violatedSlotCategories: MealCategory[];
+  pendingClarifications: FoodRestrictionItem[];
+  requiresProfessionalReview: boolean;
+  isProfessionalProtected: boolean;
+  canOfferSafeAlternatives: boolean;
+  authorName?: string;
+  sourceLabel: string;
+  modality: string;
+}
+
+/**
+ * F11 — Verdade oficial única de segurança alimentar para TODAS as superfícies
+ * (DietView, ferramentas do chat, dossiê do agente e Estúdio).
+ * Combina o estado persistido `dietPlan.safetyBlocked`, pendências alimentares
+ * não esclarecidas e validação ao vivo de todos os slots contra restrições ativas.
+ */
+export function evaluateDietPlanSafetyStatus(state: GutoState): DietSafetyStatus {
+  const isPro = isProfessionalProtectedDietPlan(state.dietPlan);
+  const pendingCheck = hasMaterialPendingFoodSafetyBlock(state);
+  const activeExclusions = collectAllConfirmedFoodExclusions(state);
+  const liveValidation =
+    activeExclusions.length > 0
+      ? validateDietPlanAgainstRestrictions(state.dietPlan.slots, activeExclusions)
+      : { valid: true, violations: [] };
+
+  const violatedSlotCategories: MealCategory[] = Array.from(
+    new Set(
+      liveValidation.violations
+        .map((v) => state.dietPlan.slots.find((s) => s.label === v.slotLabel)?.category)
+        .filter((c): c is MealCategory => Boolean(c)),
+    ),
+  );
+
+  const violations = liveValidation.violations.map((v) => ({
+    slotCategory:
+      state.dietPlan.slots.find((s) => s.label === v.slotLabel)?.category ?? ('almoco' as MealCategory),
+    slotLabel: v.slotLabel,
+    foodName: v.foodName,
+    restrictedToken: v.restrictedToken,
+  }));
+
+  const hasConflict = Boolean(state.dietPlan.safetyBlocked) || !liveValidation.valid;
+  const suspended = hasConflict || pendingCheck.blocked;
+
+  let reason: string | null = null;
+  if (!liveValidation.valid) {
+    const itemsText = violations
+      .map((v) => `${v.foodName} (${v.slotLabel})`)
+      .join(', ');
+    reason =
+      state.dietPlan.safetyConflictReason ||
+      `Prescrição alimentar suspensa por segurança: conflito com restrição ativa em ${itemsText}.`;
+  } else if (state.dietPlan.safetyBlocked) {
+    reason =
+      state.dietPlan.safetyConflictReason ||
+      'Prescrição alimentar suspensa preventivamente por segurança alimentar até revisão.';
+  } else if (pendingCheck.blocked) {
+    reason = `Restrição alimentar pendente de esclarecimento (${pendingCheck.pendingItems
+      .map((p) => p.rawText)
+      .join(', ')}) — recomendação alimentar suspensa até confirmação.`;
+  }
+
+  return {
+    suspended,
+    reason,
+    violations,
+    violatedSlotCategories,
+    pendingClarifications: pendingCheck.pendingItems,
+    requiresProfessionalReview: Boolean(isPro && (suspended || state.dietPlan.needsProfessionalReview)),
+    isProfessionalProtected: isPro,
+    canOfferSafeAlternatives: !isPro && !pendingCheck.blocked,
+    authorName: state.dietPlan.authorName,
+    sourceLabel: state.dietPlan.sourceLabel,
+    modality: state.dietPlan.modality ?? state.dietPlan.prescribedBy ?? 'guto',
+  };
+}
+
+export type MissionCompletionAuthorizationInput =
+  | {
+      outcome: DailyMissionOutcome | 'unknown' | undefined;
+      opportunistic?: boolean;
+      authority: { kind: 'ui_confirmation'; actorId?: string };
+    }
+  | {
+      outcome: DailyMissionOutcome | 'unknown' | undefined;
+      opportunistic?: boolean;
+      authority: {
+        kind: 'model_turn';
+        mode: 'chat' | 'proactive';
+        turnUserMessage: string;
+        userDeclarationQuote?: string;
+        declarationType?: string;
+      };
+    };
+
+export interface MissionCompletionAuthorizationResult {
+  allowed: boolean;
+  reason?: string;
+  requiresExplicitUserConfirmation?: boolean;
+}
+
+const CLAUSE_GRAMMATICAL_NEGATION_RE =
+  /(?:^|\s)(?:nao|n|nem|nunca|jamais|not|didn'?t|did\s+not|don'?t|do\s+not|haven'?t|have\s+not|couldn'?t|could\s+not|never|non|mai)(?=\s|$)/i;
+
+function normalizeCompletionQuote(text: string): string {
+  return normalizeText(text)
+    .replace(/[^a-z0-9\s']/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function splitMessageIntoStructuralClauses(rawMessage: string): string[] {
+  return rawMessage
+    .split(/(?:[.!?\n;]+|\s+\b(?:mas|porem|porém|ma|però|pero|but|however)\b\s+)/i)
+    .map((c) => c.trim())
+    .filter((c) => c.length > 0);
+}
+
+/**
+ * Portão único de autoridade operacional para conclusão de treino/missão e concessão de mérito (+30 XP).
+ * Impede que uma ferramenta ou modelo invente uma vitória sem evidência vinculada:
+ * - Confirmação explícita da interface (`ui_confirmation`) sempre autoriza desfechos explícitos.
+ * - Em turno do modelo (`model_turn`), desfechos que concedem mérito (`completed` | `interrupted_adapted`)
+ *   EXIGEM citação literal do usuário ancorada em fronteira de cláusula da mensagem deste turno
+ *   (impedindo citação fabricada ou recorte no meio da frase que amputa negação) e sem cláusula
+ *   posterior não-revertida que negue a conclusão.
+ * - Sem listas de palavras-chave de domínio e sem segundo interpretador semântico.
+ */
+export function authorizeMissionCompletion(
+  params: MissionCompletionAuthorizationInput,
+): MissionCompletionAuthorizationResult {
+  const outcome = params.outcome ?? 'unknown';
+
+  if (params.opportunistic) {
+    if (params.authority.kind === 'model_turn' && params.authority.mode === 'proactive') {
+      return {
+        allowed: false,
+        reason: 'Turno proativo não pode registrar treino oportunista sem declaração do usuário.',
+      };
+    }
+    return { allowed: true };
+  }
+
+  if (outcome === 'unknown') {
+    return {
+      allowed: false,
+      requiresExplicitUserConfirmation: true,
+      reason:
+        'Desfecho real da missão ausente ou desconhecido (unknown). Informe completed, interrupted_adapted, partial, interrupted ou not_done.',
+    };
+  }
+
+  const grantsMerit = outcome === 'completed' || outcome === 'interrupted_adapted';
+
+  if (params.authority.kind === 'ui_confirmation') {
+    return { allowed: true };
+  }
+
+  // Model turn: proactive turns can NEVER self-award merit or conclude a workout/mission.
+  if (params.authority.mode === 'proactive') {
+    return {
+      allowed: false,
+      requiresExplicitUserConfirmation: true,
+      reason: 'Ação proativa não pode concluir missão ou conceder XP sem declaração ou confirmação do usuário.',
+    };
+  }
+
+  // Non-merit honest outcomes (partial, interrupted, not_done) never award XP or mark workout completed.
+  if (!grantsMerit) {
+    return { allowed: true };
+  }
+
+  // Merit-granting outcome from model turn: MUST be bound to grounded user declaration evidence!
+  const rawTurnMsg = params.authority.turnUserMessage?.trim() ?? '';
+  const rawQuote = params.authority.userDeclarationQuote?.trim() ?? '';
+
+  if (!rawTurnMsg || rawQuote.length < 4) {
+    return {
+      allowed: false,
+      requiresExplicitUserConfirmation: true,
+      reason:
+        'Conclusão de treino/missão exige evidência literal da declaração do usuário neste turno (userDeclarationQuote) ou confirmação explícita na interface. Nenhuma ferramenta pode fabricar conclusão por conta própria.',
+    };
+  }
+
+  if (
+    params.authority.declarationType !== undefined &&
+    params.authority.declarationType !== 'explicit_completion'
+  ) {
+    return {
+      allowed: false,
+      requiresExplicitUserConfirmation: true,
+      reason:
+        'Tipo de declaração não confirma conclusão explícita; nenhuma vitória ou XP foi atribuído.',
+    };
+  }
+
+  const normQuote = normalizeCompletionQuote(rawQuote);
+  if (normQuote.length < 4) {
+    return {
+      allowed: false,
+      requiresExplicitUserConfirmation: true,
+      reason: 'Citação de evidência insuficiente para comprovar conclusão.',
+    };
+  }
+
+  // Structural clause-boundary grounding: quote MUST match a clause starting cleanly at a clause boundary
+  // (prevents mid-clause slicing such as quoting "terminei o treino" out of "Não terminei o treino").
+  const clauses = splitMessageIntoStructuralClauses(rawTurnMsg);
+  let matchedClauseIndex = -1;
+  for (let i = 0; i < clauses.length; i += 1) {
+    const normClause = normalizeCompletionQuote(clauses[i]);
+    if (!normClause) continue;
+    if (normClause === normQuote || normClause.startsWith(`${normQuote} `)) {
+      matchedClauseIndex = i;
+      break;
+    }
+    // Also allow matching after a comma/colon boundary inside the clause when the prefix has no negation
+    const subParts = clauses[i].split(/[,:]+/).map((p) => p.trim()).filter(Boolean);
+    for (let j = 0; j < subParts.length; j += 1) {
+      const normSub = normalizeCompletionQuote(subParts[j]);
+      if (normSub === normQuote || normSub.startsWith(`${normQuote} `)) {
+        const prefixBeforeSub = subParts.slice(0, j).join(' ');
+        if (!CLAUSE_GRAMMATICAL_NEGATION_RE.test(normalizeCompletionQuote(prefixBeforeSub))) {
+          matchedClauseIndex = i;
+          break;
+        }
+      }
+    }
+    if (matchedClauseIndex >= 0) break;
+  }
+
+  if (matchedClauseIndex < 0) {
+    return {
+      allowed: false,
+      requiresExplicitUserConfirmation: true,
+      reason:
+        'A citação de conclusão informada pelo modelo não corresponde a uma cláusula literal da mensagem do usuário — conclusão bloqueada.',
+    };
+  }
+
+  // Grammatical negation guard on the matched clause and any subsequent non-overridden clause in the same turn
+  const matchedClauseNorm = normalizeCompletionQuote(clauses[matchedClauseIndex]);
+  if (CLAUSE_GRAMMATICAL_NEGATION_RE.test(matchedClauseNorm)) {
+    return {
+      allowed: false,
+      requiresExplicitUserConfirmation: true,
+      reason:
+        'A cláusula citada contém negação gramatical e não comprova conclusão — missão mantida sem vitória inventada.',
+    };
+  }
+
+  // If a later clause in the same turn introduces grammatical negation without a subsequent affirmative clause,
+  // do not allow cherry-picking an earlier clause (e.g. "Fiz só o aquecimento e fui embora. Não terminei o treino.").
+  const trailingClauses = clauses.slice(matchedClauseIndex + 1);
+  if (trailingClauses.length > 0) {
+    const lastClauseNorm = normalizeCompletionQuote(trailingClauses[trailingClauses.length - 1]);
+    if (CLAUSE_GRAMMATICAL_NEGATION_RE.test(lastClauseNorm)) {
+      return {
+        allowed: false,
+        requiresExplicitUserConfirmation: true,
+        reason:
+          'A mensagem do usuário termina negando a conclusão da sessão — vitória bloqueada e 0 XP atribuído.',
+      };
+    }
+  }
+
+  return { allowed: true };
 }
 
 export function appendDecisionAudit(
@@ -2064,6 +2344,77 @@ export function commitProposal(
     return { ok: true, nextState: working, message: 'Planejamento semanal atualizado.' };
   }
 
+  if (proposal.type === 'retract_food_restriction') {
+    const restrictionId = String(payload.restrictionId ?? '').trim();
+    const retractionReason = String(payload.retractionReason ?? proposal.summary ?? '').trim();
+    if (!restrictionId) {
+      return { ok: false, nextState: state, message: 'ID da restrição alimentar ausente na proposta.' };
+    }
+    const detailed = resolveFoodRestrictionClarificationDetailed({
+      existing: working.foodRestrictions,
+      restrictionId,
+      action: 'retract',
+      explicitConfirmation: true,
+      retractionReason: retractionReason || 'Retratação confirmada explicitamente pelo usuário via Card.',
+      nowIso,
+    });
+    if (!detailed.ok) {
+      return {
+        ok: false,
+        nextState: state,
+        message: detailed.blockedReason ?? 'Não foi possível retratar a restrição alimentar.',
+      };
+    }
+    const confirmedList = detailed.items
+      .filter((i) => i.status === 'confirmed')
+      .map((i) => i.normalizedTarget)
+      .join(', ');
+    const nextWithRestrictions: GutoState = {
+      ...working,
+      foodRestrictions: detailed.items,
+      activation: {
+        ...working.activation,
+        calibration: {
+          ...working.activation.calibration,
+          dietaryRestrictions: confirmedList,
+          eatsEverything: confirmedList.length === 0,
+        },
+      },
+    };
+    // Re-evaluate live diet safety after authorized retraction
+    const nextSafety = evaluateDietPlanSafetyStatus({
+      ...nextWithRestrictions,
+      dietPlan: { ...nextWithRestrictions.dietPlan, safetyBlocked: false, safetyConflictReason: undefined },
+    });
+    const nextDietPlan = nextSafety.suspended
+      ? {
+          ...nextWithRestrictions.dietPlan,
+          safetyBlocked: nextSafety.violations.length > 0,
+          safetyConflictReason: nextSafety.reason ?? undefined,
+        }
+      : {
+          ...nextWithRestrictions.dietPlan,
+          safetyBlocked: false,
+          safetyConflictReason: undefined,
+        };
+    working = {
+      ...nextWithRestrictions,
+      dietPlan: nextDietPlan,
+    };
+    working = appendDecisionAudit(working, {
+      toolName: 'commit_proposal',
+      humanLabel: 'Retratação alimentar confirmada',
+      summary: proposal.summary,
+      ok: true,
+      timestamp: nowIso,
+    });
+    return {
+      ok: true,
+      nextState: working,
+      message: 'Retratação alimentar confirmada explicitamente pelo usuário e segurança reavaliada.',
+    };
+  }
+
   return { ok: false, nextState: state, message: 'Tipo de proposta não suportado.' };
 }
 
@@ -3165,6 +3516,9 @@ export function validateGutoStateSnapshot(raw: unknown): GutoState | null {
       : [],
     membershipHistory: Array.isArray(candidate.membershipHistory)
       ? (candidate.membershipHistory as GutoState['membershipHistory'])
+      : [],
+    prescriptionHistory: Array.isArray(candidate.prescriptionHistory)
+      ? (candidate.prescriptionHistory as GutoState['prescriptionHistory'])
       : [],
     meals: candidate.meals as GutoState['meals'],
     waterByDate: candidate.waterByDate as Record<string, number>,

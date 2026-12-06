@@ -15,6 +15,7 @@ import {
 import {
   calculateEvolutionStage,
   calculateStreakDays,
+  evaluateDietPlanSafetyStatus,
   generateDeterministicId,
   resolveOfficialDailyMission,
 } from './guto-engine';
@@ -439,15 +440,29 @@ export function buildPromptLayers(
     recentWorkouts,
     ...(() => {
       const pendingFoods = getPendingFoodClarifications(state.foodRestrictions);
-      return pendingFoods.length > 0
-        ? {
-            pendingFoodClarifications: pendingFoods.map((p) => ({
-              id: p.id,
-              rawText: p.rawText,
-              contradictionNote: p.contradictionNote,
-            })),
-          }
-        : {};
+      const dietSafety = evaluateDietPlanSafetyStatus(state);
+      return {
+        ...(pendingFoods.length > 0
+          ? {
+              pendingFoodClarifications: pendingFoods.map((p) => ({
+                id: p.id,
+                rawText: p.rawText,
+                contradictionNote: p.contradictionNote,
+              })),
+            }
+          : {}),
+        ...(dietSafety.suspended
+          ? {
+              dietSafety: {
+                status: 'suspended',
+                reason: dietSafety.reason,
+                requiresProfessionalReview: dietSafety.requiresProfessionalReview,
+                canOfferSafeAlternatives: dietSafety.canOfferSafeAlternatives,
+                violatedFoods: dietSafety.violations.map((v) => `${v.foodName} (${v.slotLabel})`),
+              },
+            }
+          : {}),
+      };
     })(),
     ...(options?.dossier
       ? {
@@ -492,8 +507,8 @@ export function buildPromptLayers(
       : [
           'REGRAS OPERACIONAIS E JULGAMENTO CONTEXTUAL:',
           '- HONESTIDADE DE EXECUÇÃO: NUNCA diga que anotou, salvou, cancelou, adaptou ou registrou algo sem chamar a ferramenta correspondente neste turno. Para fatos novos (alergia/exclusão, dor, rotina, objetivo), chame record_operational_fact / record_relational_memory / update_calibration_profile antes de responder.',
-          '- INCERTEZA E SEGURANÇA (princípios contextuais, não árvore rígida): informação desconhecida ou contradição alimentar (`pendingFoodClarifications`) só bloqueia o que depende dela (ex: gerar cardápio); nunca chute termo desconhecido (ex: "plango") — pergunte diretamente e use resolve_food_restriction quando a pessoa esclarecer. Diante de dor aguda/sinal de alerta físico, pause/adapte o risco com cautela e oriente avaliação médica quando pertinente, sem inventar diagnóstico.',
-          '- MISSÃO OFICIAL E XP: existe apenas UMA missão oficial por dia (WORKOUT, HYDRATION ou DIET, +30 XP em boa-fé via complete_official_mission). Treino oportunista em dia de descanso/hidratação preserva a hidratação sem gerar XP extra (opportunistic=true). Água, refeições e compromissos são registrados normalmente com 0 XP.',
+          '- INCERTEZA E SEGURANÇA (princípios contextuais, não árvore rígida): informação desconhecida ou contradição alimentar (`pendingFoodClarifications`) ou dieta suspensa (`dietSafety.status="suspended"`) bloqueiam recomendações alimentares conflitantes; nunca recomende refeições de uma prescrição suspensa, nunca remova uma alergia/proteção sem confirmação explícita, e nunca chute termo desconhecido (ex: "plango") — pergunte diretamente e use resolve_food_restriction quando a pessoa esclarecer. Diante de dor aguda/sinal de alerta físico, pause/adapte o risco com cautela e oriente avaliação médica quando pertinente, sem inventar diagnóstico.',
+          '- MISSÃO OFICIAL E XP: existe apenas UMA missão oficial por dia (WORKOUT, HYDRATION ou DIET, +30 XP em boa-fé via complete_official_mission/complete_today_workout). NUNCA marque completed/interrupted_adapted se a pessoa não declarou conclusão — informe sempre outcome real e, em conclusões de mérito, envie `userDeclarationQuote` com a cláusula literal da mensagem do usuário neste turno. Treino oportunista em dia de descanso/hidratação preserva a hidratação sem gerar XP extra (opportunistic=true). Água, refeições e compromissos são registrados normalmente com 0 XP.',
           '- AGENDA E CASCATA (F05/F06): compromissos futuros confirmam via Card (propose_commitment_change). Se o usuário cancelar ou remarcar algo já combinado (ex: viagem cancelada), chame cancel_or_reschedule_commitment imediatamente para invalidar ações proativas dependentes.',
           '- PRESCRIÇÃO PROFISSIONAL: se o treino ou dieta foi prescrito por profissional, adapte apenas a sessão do dia preservando a prescrição oficial. Se o usuário recusar alteração, respeite sem executar a ferramenta.',
           '- Use as ferramentas do aplicativo para cálculos de treino, nutrição (HiGHS/TACO/USDA), agenda, clima e Mapa Cognitivo — nunca invente macros, gramagens ou treinos passados.',

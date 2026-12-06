@@ -345,7 +345,7 @@ export const serverFileGutoRepository: GutoRepository = {
         if (
           preExisting &&
           typeof expectedRevision === 'number' &&
-          expectedRevision < preExisting.revision
+          expectedRevision !== preExisting.revision
         ) {
           throw new RevisionConflictError(expectedRevision, preExisting);
         }

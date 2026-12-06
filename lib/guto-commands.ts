@@ -22,7 +22,7 @@ import {
 } from './guto-i18n';
 import {
   getActiveOperationalFacts,
-  resolveFoodRestrictionClarification,
+  resolveFoodRestrictionClarificationDetailed,
 } from './guto-memory';
 import {
   IdempotencyConflictError,
@@ -107,6 +107,8 @@ export type DuoDomainCommand =
       idOrRawText: string;
       resolution: 'confirm' | 'remove';
       canonicalName?: string;
+      confirmRetraction?: boolean;
+      retractionReason?: string;
     }
   | { type: 'add_memory'; memory: MemoryEntry }
   | { type: 'toggle_pin_memory'; memoryId: string }
@@ -124,12 +126,26 @@ export type DuoDomainCommand =
       replayActivation?: boolean;
     };
 
+export function parseStrictExpectedRevision(raw: unknown): number | undefined {
+  if (raw === undefined) return undefined;
+  if (typeof raw !== 'number' || !Number.isSafeInteger(raw) || raw < 1) {
+    throw new CommandValidationError(
+      `Revisão esperada (expectedRevision) inválida ("${String(raw)}"): deve ser um inteiro positivo (>= 1).`,
+      400,
+    );
+  }
+  return raw;
+}
+
 /**
  * Comandos que representam edição de estado/preferência baseada em uma revisão vista pela UI.
  * Política pertencente EXCLUSIVAMENTE ao servidor:
- * - Exigem `expectedRevision` obrigatório.
- * - Uma edição antiga (`expectedRevision < serverState.revision`) é SEMPRE rejeitada com 409,
- *   nunca reavaliada nem sobrescrita por sinalização do cliente.
+ * - Exigem `expectedRevision` obrigatório (inteiro seguro >= 1).
+ * - Para comandos NOVOS (chave inédita), uma revisão divergente (`expectedRevision !== serverState.revision`,
+ *   seja antiga ou futura) é SEMPRE rejeitada com 409, nunca sobrescrevendo edição mais recente.
+ * - Para REENVIO IDEMPOTENTE (mesma `idempotencyKey`, mesmo ator, mesmo comando e mesmo payload),
+ *   a verificação de idempotência precede a verificação de revisão obsoleta para recuperar
+ *   o resultado original após perda de resposta HTTP ou reinício do banco.
  */
 export const STATE_EDIT_COMMANDS = new Set<DuoDomainCommand['type']>([
   'update_settings',
@@ -227,6 +243,7 @@ export interface RevisionReevaluationOutcome<T> {
 export async function runWithServerRevisionReevaluation<T>(
   options: RevisionReevaluationOptions<T>,
 ): Promise<RevisionReevaluationOutcome<T>> {
+  const validatedExpectedRevision = parseStrictExpectedRevision(options.expectedRevision);
   const repository = options.repository ?? serverFileGutoRepository;
   const maxAttempts = options.rejectInitialStaleRevision
     ? 1
@@ -240,13 +257,18 @@ export async function runWithServerRevisionReevaluation<T>(
       throw new Error(`Dupla "${options.userId}" não encontrada no repositório oficial.`);
     }
 
-    if (
-      attempt === 1 &&
-      options.rejectInitialStaleRevision &&
-      typeof options.expectedRevision === 'number' &&
-      options.expectedRevision < serverState.revision
-    ) {
-      throw new RevisionConflictError(options.expectedRevision, serverState);
+    if (attempt === 1 && typeof validatedExpectedRevision === 'number') {
+      // Future revisions NEVER exist and are ALWAYS rejected (409) for any command.
+      if (validatedExpectedRevision > serverState.revision) {
+        throw new RevisionConflictError(validatedExpectedRevision, serverState);
+      }
+      // For state edits, any mismatch (stale or future) on a new operation is rejected immediately (409).
+      if (
+        options.rejectInitialStaleRevision &&
+        validatedExpectedRevision !== serverState.revision
+      ) {
+        throw new RevisionConflictError(validatedExpectedRevision, serverState);
+      }
     }
 
     const evaluated = await options.execute(serverState, attempt);
@@ -438,18 +460,16 @@ export async function executeAuthoritativeDuoCommand(params: {
     );
   }
 
+  const validatedExpectedRevision = parseStrictExpectedRevision(params.expectedRevision);
   const isStateEdit = STATE_EDIT_COMMANDS.has(params.command.type);
-  if (
-    isStateEdit &&
-    (typeof params.expectedRevision !== 'number' || !Number.isFinite(params.expectedRevision))
-  ) {
+  if (isStateEdit && validatedExpectedRevision === undefined) {
     throw new CommandValidationError(
       `Revisão esperada (expectedRevision) é obrigatória para o comando de edição "${params.command.type}".`,
       400,
     );
   }
 
-  // Server-owned concurrency policy: STATE_EDIT_COMMANDS ALWAYS reject stale edits (409).
+  // Server-owned concurrency policy: STATE_EDIT_COMMANDS ALWAYS reject stale/future edits (409) on NEW operations.
   // Clients can never disable stale-revision protection.
   const shouldRejectStaleEdit = isStateEdit;
   const actorId = (params.actorId ?? params.userId).trim();
@@ -471,6 +491,76 @@ export async function executeAuthoritativeDuoCommand(params: {
     command: params.command,
     operationalDate: anchoredOperationalDate,
   });
+
+  // CRITICAL ORDER (Blocker #3): Idempotency replay lookup MUST run BEFORE stale-revision rejection!
+  // If an edit committed in PostgreSQL (advancing revision R -> R+1) and the HTTP response was lost
+  // (or DB restarted), resending the exact same key + actor + command + expectedRevision=R MUST
+  // recover the original stored result (200 idempotentReplay: true), NOT fail with 409!
+  if (repository.getIdempotencyRecord) {
+    const existingRec = await repository.getIdempotencyRecord(params.userId, cleanIdemKey);
+    if (existingRec) {
+      const serverState = await repository.load(params.userId);
+      if (!serverState) {
+        throw new Error(`Dupla "${params.userId}" não encontrada no repositório oficial.`);
+      }
+      if (
+        typeof validatedExpectedRevision === 'number' &&
+        validatedExpectedRevision > serverState.revision
+      ) {
+        throw new RevisionConflictError(validatedExpectedRevision, serverState);
+      }
+      const actorMatches = existingRec.actorId === '' || existingRec.actorId === actorId;
+      const typeMatches = existingRec.commandType === params.command.type;
+      const hashMatches =
+        existingRec.requestHash === '' || existingRec.requestHash === requestHash;
+      if (!actorMatches || !typeMatches || !hashMatches) {
+        throw new IdempotencyConflictError(
+          cleanIdemKey,
+          existingRec.commandType,
+          serverState,
+        );
+      }
+      const orig = existingRec.result;
+      return {
+        ok: orig ? orig.ok : true,
+        persisted: false,
+        idempotentReplay: true,
+        originalResult: orig,
+        state: serverState,
+        xpAwarded: orig ? orig.xpAwarded : 0,
+        message: orig?.message ?? 'Comando já aplicado anteriormente (idempotente).',
+        error: orig?.error,
+        attempts: 1,
+      };
+    }
+  } else {
+    const preServerState = await repository.load(params.userId);
+    if (preServerState) {
+      const alreadyInSnapshot = (preServerState.appliedCommandKeys ?? []).includes(cleanIdemKey);
+      const alreadyInLedger =
+        !alreadyInSnapshot && repository.hasIdempotencyKey
+          ? await repository.hasIdempotencyKey(params.userId, cleanIdemKey)
+          : false;
+      if (alreadyInSnapshot || alreadyInLedger) {
+        if (
+          typeof validatedExpectedRevision === 'number' &&
+          validatedExpectedRevision > preServerState.revision
+        ) {
+          throw new RevisionConflictError(validatedExpectedRevision, preServerState);
+        }
+        return {
+          ok: true,
+          persisted: false,
+          idempotentReplay: true,
+          originalResult: null,
+          state: preServerState,
+          xpAwarded: 0,
+          message: 'Comando já aplicado anteriormente (idempotente).',
+          attempts: 1,
+        };
+      }
+    }
+  }
 
   // Pre-interpret natural-language food restrictions semantically with Gemini BEFORE entering
   // the revision retry loop so we only make one semantic LLM call even on a retry.
@@ -520,7 +610,7 @@ export async function executeAuthoritativeDuoCommand(params: {
   }>({
     userId: params.userId,
     repository,
-    expectedRevision: params.expectedRevision,
+    expectedRevision: validatedExpectedRevision,
     rejectInitialStaleRevision: shouldRejectStaleEdit,
     saveOptions: {
       idempotencyKey: cleanIdemKey,
@@ -1134,12 +1224,28 @@ export async function executeAuthoritativeDuoCommand(params: {
               result: { ok: false, xpAwarded: 0, error: 'Restrição alimentar não encontrada.' },
             };
           }
-          const nextList = resolveFoodRestrictionClarification({
+          const detailed = resolveFoodRestrictionClarificationDetailed({
             existing: list,
             restrictionId: matched.id,
             action: cmd.resolution === 'remove' ? 'retract' : 'confirm',
             resolvedTarget: cmd.canonicalName,
+            explicitConfirmation: cmd.confirmRetraction === true,
+            retractionReason: cmd.retractionReason,
           });
+          if (!detailed.ok) {
+            return {
+              nextState: serverState,
+              shouldPersist: false,
+              result: {
+                ok: false,
+                xpAwarded: 0,
+                error:
+                  detailed.blockedReason ??
+                  'Retratação de restrição protegida exige confirmação explícita e motivo declarado.',
+              },
+            };
+          }
+          const nextList = detailed.items;
           const confirmedText = nextList
             .filter((i) => i.status === 'confirmed')
             .map((i) => i.normalizedTarget)

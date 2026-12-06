@@ -284,10 +284,20 @@ test('Fidelity Tool Wiring: complete_official_mission and resolve_food_restricti
   assert.equal(resClarify.result.ok, true);
   assert.equal(hasMaterialPendingFoodSafetyBlock(resClarify.nextState).blocked, false);
 
-  const resMission = executeGutoCapability(resClarify.nextState, 'complete_official_mission', {
-    type: 'HYDRATION',
-    outcome: 'completed',
-  });
+  const resMission = executeGutoCapability(
+    resClarify.nextState,
+    'complete_official_mission',
+    {
+      missionType: 'HYDRATION',
+      outcome: 'completed',
+      userDeclarationQuote: 'concluí a hidratação',
+      declarationType: 'explicit_completion',
+    },
+    {
+      mode: 'chat',
+      userMessage: 'Bebi toda a água de hoje, concluí a hidratação!',
+    },
+  );
   assert.equal(resMission.result.ok, true);
   assert.equal(resMission.result.xpAwarded, 30);
   assert.equal(resMission.nextState.xpTotal, 130);

@@ -51,6 +51,7 @@ import type {
   OfficialDietPlan,
   PrescribedMealSlot,
   PrescriptionCollaborationDraft,
+  PrescriptionHistoryEntry,
   StudioCoach,
   StudioDirectoryState,
   StudioOrganization,
@@ -700,6 +701,7 @@ export interface CoachStudentSafeView {
   workoutHistory: WorkoutHistoryEntry[];
   coachAlerts: CoachAdaptationAlert[];
   membershipHistory: MembershipTransitionRecord[];
+  prescriptionHistory: PrescriptionHistoryEntry[];
   safetyWarnings?: string[];
 }
 
@@ -777,6 +779,7 @@ export async function getCoachStudentView(
     workoutHistory: state.workoutHistory,
     coachAlerts: safeCoachAlerts,
     membershipHistory: state.membershipHistory ?? [],
+    prescriptionHistory: state.prescriptionHistory ?? [],
   };
 }
 

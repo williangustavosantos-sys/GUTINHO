@@ -416,16 +416,25 @@ export async function saveDuoToPostgresTransactional(
       }
 
       if (
+        expectedRevision !== undefined &&
+        (typeof expectedRevision !== 'number' ||
+          !Number.isSafeInteger(expectedRevision) ||
+          expectedRevision < 1)
+      ) {
+        throw new Error(
+          `Revisão esperada (expectedRevision) inválida: "${String(expectedRevision)}".`,
+        );
+      }
+
+      if (
         existing &&
         typeof expectedRevision === 'number' &&
-        expectedRevision < existing.revision
+        expectedRevision !== existing.revision
       ) {
         return { kind: 'revision_conflict' as const };
       }
 
-      const nextRevision = existing
-        ? Math.max(existing.revision + 1, state.revision)
-        : Math.max(1, state.revision);
+      const nextRevision = existing ? existing.revision + 1 : 1;
 
       const persisted: GutoState = {
         ...state,

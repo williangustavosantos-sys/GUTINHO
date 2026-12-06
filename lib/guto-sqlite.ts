@@ -438,9 +438,21 @@ export async function saveDuoToSqliteTransactional(
     }
 
     if (
+      expectedRevision !== undefined &&
+      (typeof expectedRevision !== 'number' ||
+        !Number.isSafeInteger(expectedRevision) ||
+        expectedRevision < 1)
+    ) {
+      db.exec('ROLLBACK');
+      throw new Error(
+        `Revisão esperada (expectedRevision) inválida: "${String(expectedRevision)}".`,
+      );
+    }
+
+    if (
       existingRow &&
       typeof expectedRevision === 'number' &&
-      expectedRevision < existingRow.revision
+      expectedRevision !== existingRow.revision
     ) {
       db.exec('ROLLBACK');
       const serverState = await loadDuoFromSqlite(userId, dbFilePath);
@@ -450,9 +462,7 @@ export async function saveDuoToSqliteTransactional(
       throw new Error(`Conflito de revisão para ${userId}.`);
     }
 
-    const nextRevision = existingRow
-      ? Math.max(existingRow.revision + 1, state.revision)
-      : Math.max(1, state.revision);
+    const nextRevision = existingRow ? existingRow.revision + 1 : 1;
 
     const persisted: GutoState = {
       ...state,

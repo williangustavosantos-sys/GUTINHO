@@ -7,6 +7,7 @@ import {
 import {
   CommandValidationError,
   executeAuthoritativeDuoCommand,
+  parseStrictExpectedRevision,
   type DuoDomainCommand,
 } from '@/lib/guto-commands';
 import {
@@ -92,12 +93,13 @@ export async function POST(req: NextRequest) {
 
     const actorId = session?.userId ?? userId;
 
+    const validatedExpectedRevision = parseStrictExpectedRevision(body.expectedRevision);
+
     const outcome = await executeAuthoritativeDuoCommand({
       userId,
       actorId,
       command: body.command,
-      expectedRevision:
-        typeof body.expectedRevision === 'number' ? body.expectedRevision : undefined,
+      expectedRevision: validatedExpectedRevision,
       idempotencyKey:
         typeof body.idempotencyKey === 'string' ? body.idempotencyKey : undefined,
       operationalDate:

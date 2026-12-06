@@ -21,11 +21,16 @@ import {
 } from 'lucide-react';
 import {
   calculateNutritionSummary,
+  evaluateDietPlanSafetyStatus,
   generateDeterministicId,
   getActiveMemories,
 } from '@/lib/guto-engine';
 import { getPhase2Copy } from '@/lib/guto-i18n';
-import { getActiveOperationalFacts } from '@/lib/guto-memory';
+import {
+  collectAllConfirmedFoodExclusions,
+  getActiveOperationalFacts,
+} from '@/lib/guto-memory';
+import { validateDietPlanAgainstRestrictions } from '@/lib/guto-highs-nutrition';
 import {
   DEMONSTRATIVE_NUTRITION_TABLE,
   calculateFoodSubstitution,
@@ -99,6 +104,8 @@ export default function DietView({
   const pendingFoodRestrictions = (state.foodRestrictions ?? []).filter(
     (r) => r.status === 'pending_clarification',
   );
+  const dietSafety = evaluateDietPlanSafetyStatus(state);
+  const activeFoodExclusions = collectAllConfirmedFoodExclusions(state);
   const dietModalityLabel =
     state.dietPlan.modality === 'professional'
       ? 'Profissional'
@@ -144,6 +151,7 @@ export default function DietView({
   const [dietSubTab, setDietSubTab] = useState<'plano' | 'troca' | 'registro'>('plano');
   const [selectedSlotCategory, setSelectedSlotCategory] = useState<MealCategory | null>(null);
   const [notesSheetOpen, setNotesSheetOpen] = useState(false);
+  const [showSuspendedArchive, setShowSuspendedArchive] = useState(false);
 
   // Temporary substitution calculator (never mutates official plan)
   const [origFood, setOrigFood] = useState('arroz_cozido');
@@ -158,14 +166,45 @@ export default function DietView({
   const [fat, setFat] = useState('14');
   const [time, setTime] = useState('13:00');
 
-  const selectedSlot = state.dietPlan.slots.find((s) => s.category === selectedSlotCategory) ?? null;
+  // Never open an active recommendation detail sheet while the diet prescription is suspended for safety
+  const selectedSlot = !dietSafety.suspended
+    ? state.dietPlan.slots.find((s) => s.category === selectedSlotCategory) ?? null
+    : null;
 
   const subPreview = calculateFoodSubstitution({
     originalFoodQuery: origFood,
     originalGrams: Math.max(10, Number(origGrams) || 150),
     substituteFoodQuery: subFood,
-    lactoseRestricted: dietNotes.some((m) => m.content.toLowerCase().includes('lactose') || m.content.toLowerCase().includes('lattosio')),
+    lactoseRestricted:
+      activeFoodExclusions.some((tok) => tok.includes('lactose') || tok.includes('milk_protein')) ||
+      dietNotes.some((m) => m.content.toLowerCase().includes('lactose') || m.content.toLowerCase().includes('lattosio')),
   });
+
+  const substituteSafetyCheck =
+    subPreview.ok && subPreview.substitute && activeFoodExclusions.length > 0
+      ? validateDietPlanAgainstRestrictions(
+          [
+            {
+              category: 'almoco',
+              label: 'Substituição',
+              targetTime: '12:00',
+              items: [
+                {
+                  id: 'sub-preview',
+                  foodKey: subFood,
+                  name: subPreview.substitute.name,
+                  grams: subPreview.substitute.grams,
+                  calories: subPreview.substitute.calories,
+                  proteinGrams: subPreview.substitute.proteinGrams,
+                  carbsGrams: subPreview.substitute.carbsGrams,
+                  fatGrams: subPreview.substitute.fatGrams,
+                },
+              ],
+            },
+          ],
+          activeFoodExclusions,
+        )
+      : { valid: true, violations: [] };
 
   const handleSubmitMeal = (e: React.FormEvent) => {
     e.preventDefault();
@@ -373,70 +412,233 @@ export default function DietView({
         </button>
       </div>
 
-      {/* Tab 1: Prescribed Meal Slots */}
+      {/* Tab 1: Prescribed Meal Slots (respects official safetyBlocked / pending food safety state) */}
       {dietSubTab === 'plano' && (
         <div className="flex-1 min-h-0 flex flex-col gap-1.5 overflow-y-auto pr-0.5">
-          {state.dietPlan.slots.map((slot) => {
-            const plannedKcal = slot.items.reduce((acc, i) => acc + i.calories, 0);
-            const loggedItems = todayMeals.filter((m) => m.category === slot.category);
-            const previewSummary = buildSlotPreviewSummary(slot.items);
+          {dietSafety.suspended ? (
+            <div
+              data-testid="diet-safety-suspended-banner"
+              className="guto-card rounded-[18px] p-3.5 border border-rose-300/90 dark:border-rose-500/40 bg-rose-50/85 dark:bg-rose-950/35 space-y-2.5"
+            >
+              <div className="flex items-start gap-2.5">
+                <div className="w-8 h-8 rounded-full bg-rose-100 dark:bg-rose-500/20 flex items-center justify-center shrink-0 text-rose-600 dark:text-rose-300">
+                  <AlertTriangle className="w-4 h-4" />
+                </div>
+                <div className="min-w-0 space-y-1">
+                  <p className="font-display text-xs font-extrabold uppercase tracking-[0.08em] text-rose-800 dark:text-rose-200">
+                    {lang === 'en-US'
+                      ? 'Diet recommendation paused for safety'
+                      : lang === 'it-IT'
+                        ? 'Piano alimentare sospeso per sicurezza'
+                        : 'Recomendação alimentar suspensa por segurança'}
+                  </p>
+                  <p className="text-[11.5px] leading-relaxed text-rose-950/90 dark:text-rose-100/90">
+                    {dietSafety.reason}
+                  </p>
+                  <p className="text-[10.5px] text-slate-600 dark:text-slate-300">
+                    {lang === 'en-US'
+                      ? `Original prescription preserved (${dietSafety.sourceLabel} · ${dietModalityLabel}). Real intake logging and hydration remain available.`
+                      : lang === 'it-IT'
+                        ? `Prescrizione originale preservata (${dietSafety.sourceLabel} · ${dietModalityLabel}). Puoi comunque registrare ciò che mangi e la tua idratazione.`
+                        : `Prescrição original preservada (${dietSafety.sourceLabel} · ${dietModalityLabel}). Seu registro de consumo real e hidratação continuam livres.`}
+                  </p>
+                </div>
+              </div>
 
-            const slotDisplayName = p2.dietCategories[slot.category] ?? slot.label;
-            return (
-              <div
-                key={slot.category}
-                className="w-full guto-card rounded-[18px] px-2.5 py-2 flex items-center justify-between gap-2 hover:border-cyan-300/90 transition-all"
-              >
+              {dietSafety.requiresProfessionalReview && (
+                <div className="rounded-xl bg-white/80 dark:bg-slate-900/60 border border-rose-200/80 dark:border-rose-500/30 px-3 py-2 text-[11px] text-slate-700 dark:text-slate-200">
+                  {lang === 'en-US'
+                    ? `Professional review requested${dietSafety.authorName ? ` (${dietSafety.authorName})` : ''}: GUTO kept the original plan intact without auto-overwriting it.`
+                    : lang === 'it-IT'
+                      ? `Revisione professionale richiesta${dietSafety.authorName ? ` (${dietSafety.authorName})` : ''}: GUTO ha mantenuto intatto il piano originale senza sovrascriverlo.`
+                      : `Encaminhado para revisão profissional${dietSafety.authorName ? ` (${dietSafety.authorName})` : ''}: a prescrição original foi mantida intacta e não será exibida como recomendação ativa até a revisão.`}
+                </div>
+              )}
+
+              <div className="flex flex-wrap gap-1.5">
+                {onAskGuto && dietSafety.pendingClarifications.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onAskGuto(
+                        lang === 'en-US'
+                          ? `I want to clarify my food restriction "${dietSafety.pendingClarifications[0].rawText}".`
+                          : lang === 'it-IT'
+                            ? `Voglio chiarire la mia restrizione alimentare "${dietSafety.pendingClarifications[0].rawText}".`
+                            : `Quero esclarecer minha restrição alimentar "${dietSafety.pendingClarifications[0].rawText}".`,
+                      )
+                    }
+                    className="rounded-full bg-amber-500 hover:bg-amber-600 text-white px-3 py-1.5 text-[10.5px] font-extrabold cursor-pointer"
+                  >
+                    {lang === 'en-US'
+                      ? 'Clarify restriction'
+                      : lang === 'it-IT'
+                        ? 'Chiarisci restrizione'
+                        : 'Esclarecer restrição'}
+                  </button>
+                )}
+
+                {onAskGuto && dietSafety.canOfferSafeAlternatives && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onAskGuto(
+                        lang === 'en-US'
+                          ? 'My current diet conflicts with my confirmed food restriction. Can you build a verified safe alternative?'
+                          : lang === 'it-IT'
+                            ? 'Il piano attuale è in conflitto con la mia restrizione alimentare. Puoi proporre un’alternativa sicura?'
+                            : 'Minha dieta atual conflita com minha restrição alimentar confirmada. Pode montar uma alternativa comprovadamente segura?',
+                      )
+                    }
+                    className="rounded-full guto-cyan-cta px-3 py-1.5 text-[10.5px] font-extrabold cursor-pointer"
+                  >
+                    {lang === 'en-US'
+                      ? 'Request safe alternative'
+                      : lang === 'it-IT'
+                        ? 'Chiedi alternativa sicura'
+                        : 'Pedir alternativa segura'}
+                  </button>
+                )}
+
                 <button
                   type="button"
-                  onClick={() => setSelectedSlotCategory(slot.category)}
-                  className="flex-1 min-w-0 flex items-center gap-2.5 text-left cursor-pointer"
+                  onClick={() => setDietSubTab('registro')}
+                  className="rounded-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[#0D2235] dark:text-slate-100 px-3 py-1.5 text-[10.5px] font-bold cursor-pointer"
                 >
-                  <div className="w-9 h-9 rounded-full bg-cyan-50/90 dark:bg-cyan-500/15 border border-cyan-200/80 dark:border-cyan-500/30 flex items-center justify-center shrink-0">
-                    {renderSlotIcon(slot.category)}
-                  </div>
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5">
-                      <p className="font-display text-xs font-extrabold tracking-wide text-[#0D2235] dark:text-white truncate">
-                        {slotDisplayName}
-                      </p>
-                      {loggedItems.length > 0 && (
-                        <span className="w-2 h-2 rounded-full bg-cyan-500 shrink-0" />
-                      )}
-                    </div>
-                    <p className="text-[10.5px] text-slate-500 dark:text-slate-400 truncate">
-                      {slot.targetTime} · {previewSummary}
-                    </p>
-                  </div>
+                  {lang === 'en-US'
+                    ? 'Log what I ate'
+                    : lang === 'it-IT'
+                      ? 'Registra consumo reale'
+                      : 'Registrar consumo real'}
                 </button>
 
-                <div className="flex items-center gap-1 shrink-0">
-                  {onAskGuto && (
-                    <button
-                      type="button"
-                      onClick={() => askGutoAboutMeal(slotDisplayName, previewSummary)}
-                      aria-label={`Perguntar ao GUTO sobre ${slotDisplayName}`}
-                      title={`Perguntar ao GUTO sobre ${slotDisplayName}`}
-                      className="w-7 h-7 rounded-full bg-cyan-50 dark:bg-cyan-500/15 border border-cyan-200/80 dark:border-cyan-500/30 flex items-center justify-center text-cyan-700 dark:text-cyan-300 hover:bg-cyan-100 cursor-pointer"
-                    >
-                      <HelpCircle className="w-3.5 h-3.5" />
-                    </button>
-                  )}
-                  <span className="font-mono text-xs font-extrabold text-[#0D2235] dark:text-slate-100 tabular-nums">
-                    {plannedKcal} <span className="text-[10px] font-normal text-slate-500">kcal</span>
-                  </span>
+                <button
+                  type="button"
+                  onClick={() => setShowSuspendedArchive((prev) => !prev)}
+                  className="rounded-full bg-transparent border border-rose-300/80 dark:border-rose-500/40 text-rose-800 dark:text-rose-200 px-3 py-1.5 text-[10.5px] font-bold cursor-pointer"
+                >
+                  {showSuspendedArchive
+                    ? lang === 'en-US'
+                      ? 'Hide suspended history'
+                      : 'Ocultar consulta histórica'
+                    : lang === 'en-US'
+                      ? 'View suspended prescription (read-only)'
+                      : 'Consultar prescrição suspensa (histórico)'}
+                </button>
+              </div>
+
+              {showSuspendedArchive && (
+                <div
+                  data-testid="diet-suspended-history-archive"
+                  className="pt-2 border-t border-rose-200/70 dark:border-rose-500/25 space-y-1.5"
+                >
+                  <p className="text-[10px] font-extrabold uppercase tracking-[0.1em] text-rose-700 dark:text-rose-300">
+                    {lang === 'en-US'
+                      ? 'Historical archive only — NOT recommended for consumption'
+                      : 'Apenas consulta histórica — NÃO recomendada como cardápio ativo'}
+                  </p>
+                  {state.dietPlan.slots.map((slot) => {
+                    const slotViolations = dietSafety.violations.filter(
+                      (v) => v.slotCategory === slot.category || v.slotLabel === slot.label,
+                    );
+                    return (
+                      <div
+                        key={slot.category}
+                        className="rounded-xl bg-white/70 dark:bg-slate-900/55 border border-slate-200/80 dark:border-slate-700/70 px-3 py-2 opacity-80"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-extrabold text-slate-700 dark:text-slate-200">
+                            {p2.dietCategories[slot.category] ?? slot.label} · {slot.targetTime}
+                          </span>
+                          {slotViolations.length > 0 && (
+                            <span className="rounded-full bg-rose-100 dark:bg-rose-900/60 text-rose-700 dark:text-rose-200 px-2 py-0.5 text-[9px] font-extrabold uppercase">
+                              {lang === 'en-US' ? 'Conflict blocked' : 'Conflito bloqueado'}
+                            </span>
+                          )}
+                        </div>
+                        <ul className="mt-1 space-y-0.5 text-[10.5px] text-slate-600 dark:text-slate-300">
+                          {slot.items.map((item) => {
+                            const blocked = slotViolations.some((v) => v.foodName === item.name);
+                            return (
+                              <li
+                                key={item.id}
+                                className={blocked ? 'line-through text-rose-700 dark:text-rose-300 font-semibold' : ''}
+                              >
+                                {item.name} ({item.grams}g)
+                                {blocked ? ' — incompatível com restrição ativa' : ''}
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          ) : (
+            state.dietPlan.slots.map((slot) => {
+              const plannedKcal = slot.items.reduce((acc, i) => acc + i.calories, 0);
+              const loggedItems = todayMeals.filter((m) => m.category === slot.category);
+              const previewSummary = buildSlotPreviewSummary(slot.items);
+
+              const slotDisplayName = p2.dietCategories[slot.category] ?? slot.label;
+              return (
+                <div
+                  key={slot.category}
+                  className="w-full guto-card rounded-[18px] px-2.5 py-2 flex items-center justify-between gap-2 hover:border-cyan-300/90 transition-all"
+                >
                   <button
                     type="button"
                     onClick={() => setSelectedSlotCategory(slot.category)}
-                    aria-label={`Abrir detalhes de ${slotDisplayName}`}
-                    className="p-0.5 text-cyan-500 cursor-pointer"
+                    className="flex-1 min-w-0 flex items-center gap-2.5 text-left cursor-pointer"
                   >
-                    <ChevronRight className="w-4 h-4" />
+                    <div className="w-9 h-9 rounded-full bg-cyan-50/90 dark:bg-cyan-500/15 border border-cyan-200/80 dark:border-cyan-500/30 flex items-center justify-center shrink-0">
+                      {renderSlotIcon(slot.category)}
+                    </div>
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <p className="font-display text-xs font-extrabold tracking-wide text-[#0D2235] dark:text-white truncate">
+                          {slotDisplayName}
+                        </p>
+                        {loggedItems.length > 0 && (
+                          <span className="w-2 h-2 rounded-full bg-cyan-500 shrink-0" />
+                        )}
+                      </div>
+                      <p className="text-[10.5px] text-slate-500 dark:text-slate-400 truncate">
+                        {slot.targetTime} · {previewSummary}
+                      </p>
+                    </div>
                   </button>
+
+                  <div className="flex items-center gap-1 shrink-0">
+                    {onAskGuto && (
+                      <button
+                        type="button"
+                        onClick={() => askGutoAboutMeal(slotDisplayName, previewSummary)}
+                        aria-label={`Perguntar ao GUTO sobre ${slotDisplayName}`}
+                        title={`Perguntar ao GUTO sobre ${slotDisplayName}`}
+                        className="w-7 h-7 rounded-full bg-cyan-50 dark:bg-cyan-500/15 border border-cyan-200/80 dark:border-cyan-500/30 flex items-center justify-center text-cyan-700 dark:text-cyan-300 hover:bg-cyan-100 cursor-pointer"
+                      >
+                        <HelpCircle className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                    <span className="font-mono text-xs font-extrabold text-[#0D2235] dark:text-slate-100 tabular-nums">
+                      {plannedKcal} <span className="text-[10px] font-normal text-slate-500">kcal</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedSlotCategory(slot.category)}
+                      aria-label={`Abrir detalhes de ${slotDisplayName}`}
+                      className="p-0.5 text-cyan-500 cursor-pointer"
+                    >
+                      <ChevronRight className="w-4 h-4" />
+                    </button>
+                  </div>
                 </div>
-              </div>
-            );
-          })}
+              );
+            })
+          )}
         </div>
       )}
 
@@ -496,19 +698,39 @@ export default function DietView({
             </label>
           </div>
 
-          {subPreview.ok && subPreview.original && subPreview.substitute && (
-            <div className="rounded-2xl bg-cyan-50/90 dark:bg-cyan-950/55 border border-cyan-200/80 dark:border-cyan-500/30 px-3.5 py-3 text-xs text-[#0D2235] dark:text-cyan-100">
+          {dietSafety.pendingClarifications.length > 0 ? (
+            <div className="rounded-2xl bg-amber-50/90 dark:bg-amber-950/55 border border-amber-200/80 dark:border-amber-500/30 px-3.5 py-3 text-xs text-amber-900 dark:text-amber-100">
               <p className="font-bold">
-                {subPreview.original.grams}g {subPreview.original.name} →{' '}
-                <span className="text-cyan-700 dark:text-cyan-300 font-mono">
-                  {subPreview.substitute.grams}g {subPreview.substitute.name}
-                </span>
-              </p>
-              <p className="font-mono text-[10.5px] text-slate-600 dark:text-slate-300 mt-1 tabular-nums">
-                {subPreview.substitute.calories} kcal ·{' '}
-                {subPreview.substitute.carbsGrams}g C · {subPreview.substitute.proteinGrams}g P
+                {lang === 'en-US'
+                  ? 'Clarify your pending food restriction before using substitutions.'
+                  : 'Esclareça sua restrição alimentar pendente antes de usar substituições.'}
               </p>
             </div>
+          ) : !substituteSafetyCheck.valid ? (
+            <div className="rounded-2xl bg-rose-50/90 dark:bg-rose-950/55 border border-rose-200/80 dark:border-rose-500/30 px-3.5 py-3 text-xs text-rose-900 dark:text-rose-100">
+              <p className="font-bold">
+                {lang === 'en-US'
+                  ? 'Blocked by food safety: this substitute conflicts with an active restriction.'
+                  : 'Bloqueado por segurança alimentar: este substituto conflita com uma restrição ativa.'}
+              </p>
+            </div>
+          ) : (
+            subPreview.ok &&
+            subPreview.original &&
+            subPreview.substitute && (
+              <div className="rounded-2xl bg-cyan-50/90 dark:bg-cyan-950/55 border border-cyan-200/80 dark:border-cyan-500/30 px-3.5 py-3 text-xs text-[#0D2235] dark:text-cyan-100">
+                <p className="font-bold">
+                  {subPreview.original.grams}g {subPreview.original.name} →{' '}
+                  <span className="text-cyan-700 dark:text-cyan-300 font-mono">
+                    {subPreview.substitute.grams}g {subPreview.substitute.name}
+                  </span>
+                </p>
+                <p className="font-mono text-[10.5px] text-slate-600 dark:text-slate-300 mt-1 tabular-nums">
+                  {subPreview.substitute.calories} kcal ·{' '}
+                  {subPreview.substitute.carbsGrams}g C · {subPreview.substitute.proteinGrams}g P
+                </p>
+              </div>
+            )
           )}
         </div>
       )}
