@@ -4,6 +4,7 @@ import {
   detectScheduleConflicts,
   getActiveMemories,
   getMemoriesNeedingFollowUp,
+  parseTimeToMinutes,
 } from './guto-engine';
 import { getActiveOperationalFacts } from './guto-memory';
 import { shouldPauseProactivityForBond } from './guto-time-and-bond';
@@ -18,6 +19,7 @@ export interface ProactiveTriggerSignal {
     | 'trip_return_followup'
     | 'severe_weather'
     | 'schedule_conflict'
+    | 'commitment_impacts_workout'
     | 'injury_vs_workout'
     | 'memory_followup'
     | 'missed_workout'
@@ -29,6 +31,7 @@ export interface ProactiveTriggerSignal {
   headline: string;
   detail: string;
   severity: 'alta' | 'media';
+  commitmentId?: string;
 }
 
 export interface DeterministicProactiveScan {
@@ -224,7 +227,46 @@ export function scanDeterministicProactiveTriggers(
         headline: `Conflito hoje (${first.overlapStart}–${first.overlapEnd})`,
         detail: `"${first.commitmentATitle}" sobrepõe "${first.commitmentBTitle}".`,
         severity: 'media',
+        commitmentId: first.commitmentAId,
       });
+    }
+  }
+
+  // 6b. Compromisso confirmado na versão atual colidindo com a janela do treino executável de hoje
+  if (
+    state.workout.status !== 'concluido' &&
+    state.workout.status !== 'descanso' &&
+    state.workout.exercises.length > 0
+  ) {
+    const workoutStartMin = parseTimeToMinutes(state.workout.scheduledTime);
+    const workoutDuration = Math.max(15, state.workout.durationMin || 45);
+    if (workoutStartMin !== null) {
+      const workoutEndMin = workoutStartMin + workoutDuration;
+      const todayActiveCommitments = state.commitments.filter(
+        (c) => c.status === 'pendente' && c.date === state.activeDate,
+      );
+      for (const cmt of todayActiveCommitments) {
+        const cStart = parseTimeToMinutes(cmt.startTime);
+        const cEnd = parseTimeToMinutes(cmt.endTime);
+        if (cStart === null || cEnd === null) continue;
+        if (cStart < workoutEndMin && workoutStartMin < cEnd) {
+          const key = `workout-commitment-impact:${cmt.id}:${cmt.date}:${cmt.startTime}-${cmt.endTime}:${state.workout.scheduledTime}`;
+          if (!handled.has(key)) {
+            const coachLimitNote =
+              state.weeklyPlan.prescribedBy === 'coach'
+                ? ` Prescrição do Coach ${state.weeklyPlan.coachName ?? ''} deve ser preservada (adapte apenas a sessão de hoje ou proponha ajuste em Card de Confirmação).`
+                : '';
+            triggers.push({
+              key,
+              kind: 'commitment_impacts_workout',
+              headline: `Compromisso "${cmt.title}" (${cmt.startTime}–${cmt.endTime}) colide com o treino de hoje (${state.workout.scheduledTime})`,
+              detail: `O compromisso confirmado "${cmt.title}" em ${cmt.date} (${cmt.startTime}–${cmt.endTime}) sobrepõe o treino "${state.workout.title}" (${state.workout.scheduledTime}, ${workoutDuration} min). Avalie se vale preparar alternativa ou pedir confirmação em Card — ou ficar em silêncio se não ajudar.${coachLimitNote}`,
+              severity: 'alta',
+              commitmentId: cmt.id,
+            });
+          }
+        }
+      }
     }
   }
 

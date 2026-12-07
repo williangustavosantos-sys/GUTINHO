@@ -1,13 +1,13 @@
 import crypto from 'node:crypto';
 import { getGeminiServerClient } from './gemini-server';
-import { createGeminiModelRunner, runProactiveCheck } from './guto-agent';
+import { createGeminiModelRunner, runProactiveCheck, type AgentModelRunner } from './guto-agent';
 import {
   getEpisodeAssimilationState,
   runCognitiveConsolidationWithGemini,
   syncCognitiveEmbeddingsForState,
 } from './guto-cognitive-map';
 import { advanceStateToDate } from './guto-engine';
-import { serverFileGutoRepository } from './guto-storage';
+import { serverFileGutoRepository, type GutoRepository } from './guto-storage';
 import {
   evaluateRelationshipLifecycle,
   getOperationalDateForTimezone,
@@ -37,8 +37,11 @@ export interface ProactiveSweepUserResult {
   remSynthesized?: boolean;
   embeddingsBackfilled?: number;
   messagePreview?: string;
+  notificationUrl?: string;
   webPushDelivered: number;
+  webPushAcceptedByService: number;
   webPushAttempted: number;
+  deviceDeliveryVerified: false;
   reason?: string;
 }
 
@@ -121,6 +124,10 @@ export async function runServerProactiveSweep(options?: {
   runCognitiveConsolidation?: boolean;
   leaseTtlMs?: number;
   lockName?: string;
+  repository?: GutoRepository;
+  modelRunner?: AgentModelRunner | null;
+  pushDispatcher?: typeof sendWebPushToUser;
+  userIds?: string[];
 }): Promise<ProactiveSweepSummary> {
   const now = options?.now ?? new Date();
   const nowIso = now.toISOString();
@@ -130,7 +137,9 @@ export async function runServerProactiveSweep(options?: {
       ? (options?.enforceQuietHours ?? true)
       : (options?.enforceQuietHours ?? true);
   const lockName = options?.lockName ?? PROACTIVE_SWEEP_LOCK_NAME;
-  const usePostgresLease = isCloudSqlConfigured();
+  const repository = options?.repository ?? serverFileGutoRepository;
+  const pushDispatcher = options?.pushDispatcher ?? sendWebPushToUser;
+  const usePostgresLease = !options?.repository && isCloudSqlConfigured();
   const lockBackend = usePostgresLease ? 'postgres_distributed_lease' : 'in_process_guard';
   const rt = getRuntime();
 
@@ -194,9 +203,14 @@ export async function runServerProactiveSweep(options?: {
   let finalLockStatus: 'completed' | 'failed' = 'completed';
 
   try {
-    const userIds = await serverFileGutoRepository.listAllUserIds();
-    const ai = getGeminiServerClient();
-    const runner = ai ? createGeminiModelRunner(ai) : null;
+    const userIds = options?.userIds ?? (await repository.listAllUserIds());
+    const ai = options?.modelRunner !== undefined ? null : getGeminiServerClient();
+    const runner =
+      options?.modelRunner !== undefined
+        ? options.modelRunner
+        : ai
+          ? createGeminiModelRunner(ai)
+          : null;
 
     const results: ProactiveSweepUserResult[] = [];
     let rolledDaysCount = 0;
@@ -206,7 +220,7 @@ export async function runServerProactiveSweep(options?: {
     let totalPushDelivered = 0;
 
     for (const userId of userIds) {
-      const loaded = await serverFileGutoRepository.load(userId);
+      const loaded = await repository.load(userId);
       if (!loaded || !loaded.activation.completed) {
         results.push({
           userId,
@@ -216,7 +230,9 @@ export async function runServerProactiveSweep(options?: {
           triggersCount: 0,
           llmCalled: false,
           webPushDelivered: 0,
+          webPushAcceptedByService: 0,
           webPushAttempted: 0,
+          deviceDeliveryVerified: false,
           reason: 'Ativação ainda não concluída.',
         });
         continue;
@@ -236,7 +252,7 @@ export async function runServerProactiveSweep(options?: {
       // Reavaliação transacional com concorrência otimista (`saveWithRevisionCheck`) ANTES de qualquer Web Push:
       // se a gravação no PostgreSQL falhar ou der conflito não resolvido, NENHUM Web Push é disparado!
       for (let attempt = 1; attempt <= 2; attempt += 1) {
-        const latestLoaded = attempt === 1 ? loaded : await serverFileGutoRepository.load(userId);
+        const latestLoaded = attempt === 1 ? loaded : await repository.load(userId);
         if (!latestLoaded || !latestLoaded.activation.completed) {
           check = null;
           break;
@@ -298,7 +314,7 @@ export async function runServerProactiveSweep(options?: {
             ai,
             mode: consolidationMode,
             onClaimBatchPersisted: async (claimedState) => {
-              const claimed = await serverFileGutoRepository.saveWithRevisionCheck(
+              const claimed = await repository.saveWithRevisionCheck(
                 userId,
                 claimedState,
                 expectedRev,
@@ -352,7 +368,7 @@ export async function runServerProactiveSweep(options?: {
 
         try {
           // HONESTIDADE OPERACIONAL: persiste oficialmente ANTES de disparar Web Push!
-          persistedState = await serverFileGutoRepository.saveWithRevisionCheck(
+          persistedState = await repository.saveWithRevisionCheck(
             userId,
             evaluatedCheck.nextState,
             expectedRev,
@@ -384,7 +400,9 @@ export async function runServerProactiveSweep(options?: {
           triggersCount: 0,
           llmCalled: false,
           webPushDelivered: 0,
+          webPushAcceptedByService: 0,
           webPushAttempted: 0,
+          deviceDeliveryVerified: false,
           reason: persistenceFailedReason ?? 'Persistência oficial não concluída; nenhum push enviado.',
         });
         continue;
@@ -392,14 +410,17 @@ export async function runServerProactiveSweep(options?: {
 
       let webPushDelivered = 0;
       let webPushAttempted = 0;
+      const latestOutbox = persistedState.proactive.queuedPushOutbox?.[0];
+      const notificationUrl = latestOutbox?.url ?? '/?tab=guto';
+      const notificationTag = latestOutbox?.tag ?? `guto-${persistedState.activeDate}`;
 
-      // SOMENTE dispara Web Push depois de persistência confirmada no PostgreSQL!
+      // SOMENTE dispara Web Push depois de persistência confirmada no repositório oficial!
       if (didPersist && check.contacted && check.proactiveMessage) {
-        const pushRes = await sendWebPushToUser(userId, {
+        const pushRes = await pushDispatcher(userId, {
           title: `GUTO & ${persistedState.settings.userName}`,
           body: check.proactiveMessage.content.slice(0, 180),
-          url: '/',
-          tag: `guto-${persistedState.activeDate}`,
+          url: notificationUrl,
+          tag: notificationTag,
         });
         webPushDelivered = pushRes.delivered;
         webPushAttempted = pushRes.attempted;
@@ -409,7 +430,7 @@ export async function runServerProactiveSweep(options?: {
           const markedOutbox = persistedState.proactive.queuedPushOutbox.map((entry, idx) =>
             idx === 0 ? { ...entry, delivered: true } : entry,
           );
-          await serverFileGutoRepository
+          await repository
             .saveWithRevisionCheck(
               userId,
               {
@@ -455,8 +476,11 @@ export async function runServerProactiveSweep(options?: {
         remSynthesized,
         embeddingsBackfilled,
         messagePreview: check.proactiveMessage?.content.slice(0, 140),
+        notificationUrl: check.contacted ? notificationUrl : undefined,
         webPushDelivered,
+        webPushAcceptedByService: webPushDelivered,
         webPushAttempted,
+        deviceDeliveryVerified: false,
         reason: check.silenceReason,
       });
     }

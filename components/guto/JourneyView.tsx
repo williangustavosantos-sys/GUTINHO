@@ -41,6 +41,11 @@ import type {
 
 interface JourneyViewProps {
   state: GutoState;
+  initialSection?: 'calendario' | 'agenda' | 'historico';
+  focusedCommitmentId?: string;
+  focusedProposalId?: string;
+  onConfirmProposal?: (proposalId: string) => void;
+  onRejectProposal?: (proposalId: string) => void;
   onAddCommitment: (commitment: Commitment) => void;
   onToggleCommitment: (commitmentId: string) => void;
   onDeleteCommitment: (commitmentId: string) => void;
@@ -73,6 +78,11 @@ function buildMonthGrid(year: number, monthIndex: number): Array<string | null> 
 
 export default function JourneyView({
   state,
+  initialSection,
+  focusedCommitmentId,
+  focusedProposalId,
+  onConfirmProposal,
+  onRejectProposal,
   onAddCommitment,
   onToggleCommitment,
   onDeleteCommitment,
@@ -85,7 +95,9 @@ export default function JourneyView({
   const [calMonthIdx, setCalMonthIdx] = useState(Math.max(0, Math.min(11, (initMonth || 1) - 1)));
   const [selectedDate, setSelectedDate] = useState(state.activeDate);
 
-  const [sectionTab, setSectionTab] = useState<'calendario' | 'agenda' | 'historico'>('calendario');
+  const [sectionTab, setSectionTab] = useState<'calendario' | 'agenda' | 'historico'>(
+    initialSection ?? (focusedCommitmentId || focusedProposalId ? 'agenda' : 'calendario'),
+  );
   const [historyTab, setHistoryTab] = useState<'decisoes' | 'memoria'>('decisoes');
   const [showArchivedMemories, setShowArchivedMemories] = useState(false);
   const [showAddCmt, setShowAddCmt] = useState(false);
@@ -516,18 +528,64 @@ export default function JourneyView({
           )}
 
           <div className="flex-1 min-h-0 overflow-y-auto space-y-1.5 pr-0.5">
+            {state.proposals
+              .filter((p) => p.status === 'pending')
+              .map((proposal) => {
+                const isFocusedProposal = focusedProposalId === proposal.id;
+                return (
+                  <div
+                    key={proposal.id}
+                    className={`rounded-2xl p-2.5 border-2 space-y-1.5 ${
+                      isFocusedProposal
+                        ? 'border-cyan-500 bg-cyan-50/90 dark:bg-cyan-950/50'
+                        : 'border-cyan-300/80 dark:border-cyan-500/40 guto-card'
+                    }`}
+                  >
+                    <p className="text-[9.5px] font-bold uppercase tracking-[0.14em] text-cyan-700 dark:text-cyan-400">
+                      {p2.hubPendingProposals}
+                    </p>
+                    <p className="text-xs font-extrabold text-[#0D2235] dark:text-white">
+                      {proposal.title}
+                    </p>
+                    <p className="text-[11px] text-slate-600 dark:text-slate-300">
+                      {proposal.summary}
+                    </p>
+                    {onConfirmProposal && onRejectProposal && (
+                      <div className="flex items-center gap-1.5 pt-0.5">
+                        <button
+                          type="button"
+                          onClick={() => onConfirmProposal(proposal.id)}
+                          className="flex-1 guto-cyan-cta rounded-full py-1 px-2.5 text-[10.5px] font-extrabold uppercase cursor-pointer"
+                        >
+                          {p2.hubConfirmBtn}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onRejectProposal(proposal.id)}
+                          className="flex-1 guto-cyan-outline rounded-full py-1 px-2.5 text-[10.5px] font-bold text-slate-600 dark:text-slate-300 cursor-pointer"
+                        >
+                          {p2.hubRejectBtn}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
             {todayCommitments.length === 0 && upcomingCommitments.length === 0 && (
               <p className="text-xs text-slate-500 p-2">{p2.journeyNoCommitments}</p>
             )}
             {todayCommitments.map((item) => {
               const done = item.status === 'concluido';
+              const isFocused = focusedCommitmentId === item.id;
               return (
                 <div
                   key={item.id}
                   className={`flex items-center justify-between gap-2 rounded-2xl px-3 py-2 border transition-colors ${
-                    done
-                      ? 'bg-cyan-50/55 dark:bg-cyan-950/30 border-cyan-200/70'
-                      : 'guto-card'
+                    isFocused
+                      ? 'bg-cyan-50/90 dark:bg-cyan-950/50 border-cyan-500 ring-1 ring-cyan-400/60'
+                      : done
+                        ? 'bg-cyan-50/55 dark:bg-cyan-950/30 border-cyan-200/70'
+                        : 'guto-card'
                   }`}
                 >
                   <div className="flex items-start gap-2 min-w-0">

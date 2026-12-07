@@ -37,9 +37,17 @@ self.addEventListener('notificationclick', (event) => {
   const targetUrl = (event.notification.data && event.notification.data.url) || '/';
 
   event.waitUntil(
-    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(async (clients) => {
       for (const client of clients) {
         if ('focus' in client) {
+          try {
+            client.postMessage({ type: 'GUTO_NOTIFICATION_NAVIGATE', url: targetUrl });
+            if ('navigate' in client && typeof client.navigate === 'function') {
+              await client.navigate(targetUrl).catch(() => null);
+            }
+          } catch {
+            // Fall through to focusing the existing window
+          }
           return client.focus();
         }
       }

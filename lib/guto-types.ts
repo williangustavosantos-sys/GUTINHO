@@ -498,6 +498,10 @@ export interface ProactiveRuntimeState {
     date: string;
     title: string;
     body: string;
+    url?: string;
+    tag?: string;
+    commitmentId?: string;
+    proposalId?: string;
     triggerKinds: string[];
     delivered: boolean;
   }>;

@@ -1212,12 +1212,30 @@ export async function runProactiveCheck(params: {
       turn.createdProposals.length > 0 ? turn.createdProposals.map((p) => p.id) : undefined,
   };
 
+  const primaryCommitmentId = scan.triggers.find((t) => Boolean(t.commitmentId))?.commitmentId;
+  const primaryProposalId = turn.createdProposals[0]?.id;
+  const pushParams = new URLSearchParams();
+  if (primaryCommitmentId || primaryProposalId) {
+    pushParams.set('tab', 'percurso');
+    pushParams.set('section', 'agenda');
+    if (primaryCommitmentId) pushParams.set('commitment', primaryCommitmentId);
+    if (primaryProposalId) pushParams.set('proposal', primaryProposalId);
+  } else {
+    pushParams.set('tab', 'guto');
+  }
+  const pushUrl = `/?${pushParams.toString()}`;
+  const pushTag = `guto-${params.state.activeDate}-${scan.triggers[0]?.key?.slice(0, 48) ?? 'proactive'}`;
+
   const pushEntry = {
     id: generateDeterministicId('push'),
     createdAt: nowIso,
     date: params.state.activeDate,
     title: `GUTO & ${params.state.settings.userName}`,
     body: turn.reply.slice(0, 180),
+    url: pushUrl,
+    tag: pushTag,
+    commitmentId: primaryCommitmentId,
+    proposalId: primaryProposalId,
     triggerKinds: scan.triggers.map((t) => t.kind),
     delivered: false,
   };

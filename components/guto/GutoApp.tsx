@@ -103,6 +103,11 @@ export default function GutoApp({
 }: GutoAppProps) {
   const [state, setState] = useState<GutoState>(initialState);
   const [activeTab, setActiveTab] = useState<AppTab>('guto');
+  const [journeyFocus, setJourneyFocus] = useState<{
+    section?: 'calendario' | 'agenda' | 'historico';
+    commitmentId?: string;
+    proposalId?: string;
+  }>({});
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [isAiLoading, setIsAiLoading] = useState(false);
   const [isEvaluatingProactive, setIsEvaluatingProactive] = useState(false);
@@ -129,6 +134,54 @@ export default function GutoApp({
 
   useEffect(() => {
     void import('@/lib/firebase-client').then((m) => m.testFirestoreConnection());
+  }, []);
+
+  // Deep-link de notificação Web Push (app fechado ou em segundo plano) -> abre o ponto exato do Percurso/Card
+  useEffect(() => {
+    const applyNavigationUrl = (rawUrl: string) => {
+      try {
+        const parsed = new URL(rawUrl, window.location.origin);
+        const tabParam = parsed.searchParams.get('tab');
+        const validTabs: AppTab[] = ['guto', 'missao', 'dieta', 'arena', 'evoluir', 'percurso'];
+        if (tabParam && validTabs.includes(tabParam as AppTab)) {
+          setActiveTab(tabParam as AppTab);
+        }
+        const sectionParam = parsed.searchParams.get('section');
+        const commitmentId = parsed.searchParams.get('commitment') || undefined;
+        const proposalId = parsed.searchParams.get('proposal') || undefined;
+        if (sectionParam || commitmentId || proposalId) {
+          setJourneyFocus({
+            section:
+              sectionParam === 'agenda' || sectionParam === 'historico' || sectionParam === 'calendario'
+                ? sectionParam
+                : commitmentId || proposalId
+                  ? 'agenda'
+                  : undefined,
+            commitmentId,
+            proposalId,
+          });
+        }
+      } catch {
+        // Ignore malformed deep-link URL
+      }
+    };
+
+    if (typeof window !== 'undefined' && window.location.search) {
+      applyNavigationUrl(window.location.href);
+    }
+
+    const onSwMessage = (event: MessageEvent) => {
+      const data = event.data as { type?: string; url?: string } | null;
+      if (data?.type === 'GUTO_NOTIFICATION_NAVIGATE' && typeof data.url === 'string') {
+        applyNavigationUrl(data.url);
+      }
+    };
+
+    if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+      navigator.serviceWorker.addEventListener('message', onSwMessage);
+      return () => navigator.serviceWorker.removeEventListener('message', onSwMessage);
+    }
+    return undefined;
   }, []);
 
   // Post-hydration reconciliation: restore returning Duo from server (catching Coach updates + date rollover)
@@ -1301,6 +1354,11 @@ export default function GutoApp({
               {activeTab === 'percurso' && (
                 <JourneyView
                   state={state}
+                  initialSection={journeyFocus.section}
+                  focusedCommitmentId={journeyFocus.commitmentId}
+                  focusedProposalId={journeyFocus.proposalId}
+                  onConfirmProposal={handleConfirmProposal}
+                  onRejectProposal={handleRejectProposal}
                   onAddCommitment={handleAddCommitment}
                   onToggleCommitment={handleToggleCommitment}
                   onDeleteCommitment={handleDeleteCommitment}
