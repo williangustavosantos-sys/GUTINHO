@@ -1164,3 +1164,132 @@ test('Nina Audit 1b: Mixed allergy + personal topic creates ZERO non-food pendin
     if (prevKey !== undefined) process.env.GEMINI_API_KEY = prevKey;
   }
 });
+
+test('Nina Audit 1c: Trace qualifiers ("inclusive a traços") qualify linked egg allergy on origin & legacy records without creating a second pending food, while standalone unlinked trace keeps protective clarification', async () => {
+  const prevKey = process.env.GEMINI_API_KEY;
+  delete process.env.GEMINI_API_KEY;
+
+  try {
+    const email = `nina-a1c-${Date.now()}@example.test`;
+    const created = await createStudioStudent({
+      organizationId: 'org-movimento-milano',
+      coachId: 'coach-marco-rossi',
+      name: 'Nina Tracos',
+      email,
+      language: 'pt-BR',
+      activeDate: '2026-04-06',
+    });
+    const userId = created.student.userId;
+    const seeded = makeProfessionalEggDietState(userId);
+    await serverFileGutoRepository.save(userId, seeded);
+
+    // 1. Origin — follow-up sentence: "Tenho alergia a ovo. Inclusive a traços."
+    const followUpRes = await executeGutoCapabilityAsync(
+      seeded,
+      'record_operational_fact',
+      {
+        factType: 'FOOD_CONSTRAINT',
+        canonicalKey: 'alergia_ovo',
+        summary: 'Alergia a ovo. Inclusive a traços.',
+        scope: 'profile',
+      },
+      { userMessage: 'Tenho alergia a ovo. Inclusive a traços.', mode: 'chat' },
+    );
+    assert.equal(followUpRes.result.ok, true);
+    const activeAfterFollowUp = (followUpRes.nextState.foodRestrictions ?? []).filter(
+      (r) => r.status !== 'retracted',
+    );
+    assert.equal(activeAfterFollowUp.length, 1, 'Trace follow-up must qualify egg, not create a 2nd item');
+    assert.equal(activeAfterFollowUp[0]?.normalizedTarget, 'ovo');
+    assert.equal(activeAfterFollowUp[0]?.status, 'confirmed');
+    assert.equal(activeAfterFollowUp[0]?.protectiveSafetyHold, true);
+    assert.match(activeAfterFollowUp[0]?.reportedSymptomNote ?? '', /tra[cç]os/i);
+
+    // 2. Origin — Gemini emitting duplicate trace declaration alongside egg
+    const guardedDup = guardGeminiFoodDeclarations(
+      'Tenho alergia a ovo, inclusive a traços.',
+      [
+        {
+          rawSpan: 'alergia a ovo',
+          canonicalTarget: 'ovo',
+          allergenCategory: 'egg',
+          polarity: 'restrict',
+          classification: 'allergy',
+          needsClarification: false,
+        },
+        {
+          rawSpan: 'inclusive a traços',
+          canonicalTarget: 'inclusive a tracos',
+          allergenCategory: 'unknown',
+          polarity: 'ambiguous',
+          classification: 'allergy',
+          needsClarification: true,
+        },
+      ],
+      'chat',
+    );
+    assert.equal(guardedDup.items.length, 1, 'Duplicate trace declaration must consolidate onto egg');
+    assert.equal(guardedDup.items[0]?.normalizedTarget, 'ovo');
+    assert.equal(guardedDup.items[0]?.status, 'confirmed');
+    assert.equal(guardedDup.items[0]?.protectiveSafetyHold, true);
+    assert.match(guardedDup.items[0]?.reportedSymptomNote ?? '', /tra[cç]os/i);
+
+    // 3. Legacy Nina record: confirmed egg allergy + legacy pending_clarification "inclusive a traços"
+    const legacyTraceRecord: GutoState = {
+      ...seeded,
+      foodRestrictions: [
+        {
+          id: 'fr-ovo-1',
+          rawText: 'Alergia a ovo',
+          normalizedTarget: 'ovo',
+          allergenCategory: 'egg',
+          classification: 'allergy',
+          status: 'confirmed',
+          protectiveSafetyHold: true,
+          source: 'chat',
+          recordedAt: '2026-04-06T10:00:00.000Z',
+        },
+        {
+          id: 'fr-inclusive_a_tracos-2',
+          rawText: 'inclusive a traços',
+          normalizedTarget: 'inclusive a tracos',
+          allergenCategory: 'unknown',
+          classification: 'allergy',
+          status: 'pending_clarification',
+          protectiveSafetyHold: true,
+          source: 'chat',
+          recordedAt: '2026-04-06T10:00:00.000Z',
+        },
+      ],
+    };
+    const healed = validateGutoStateSnapshot(legacyTraceRecord);
+    assert.ok(healed);
+    const healedEgg = (healed.foodRestrictions ?? []).find((r) => r.id === 'fr-ovo-1');
+    const healedTraceDup = (healed.foodRestrictions ?? []).find((r) => r.id === 'fr-inclusive_a_tracos-2');
+    assert.equal(healedEgg?.status, 'confirmed');
+    assert.equal(healedEgg?.protectiveSafetyHold, true);
+    assert.match(healedEgg?.reportedSymptomNote ?? '', /tra[cç]os/i, 'Trace protection note preserved on egg');
+    assert.equal(healedTraceDup?.status, 'retracted', 'Duplicate pending trace item consolidated cleanly');
+    const safetyAfterHeal = evaluateDietPlanSafetyStatus(healed);
+    assert.equal(safetyAfterHeal.pendingClarifications.length, 0, 'Diet must no longer ask to clarify "inclusive a traços"');
+    assert.equal(safetyAfterHeal.suspended, true, 'Egg diet remains suspended by egg allergy');
+
+    await serverFileGutoRepository.save(userId, healed);
+    const nutriView = await getCoachStudentView(userId, { includeNutritionSafety: true });
+    assert.ok(nutriView);
+    assert.equal(nutriView.profile.calibration.dietaryRestrictions, 'ovo');
+    assert.deepEqual(nutriView.profile.confirmedFoodRestrictions, ['ovo']);
+    assert.equal(nutriView.profile.hasPendingFoodSafetyClarification, false);
+
+    // 4. Standalone unlinked trace statement (unclear which food) MUST keep protective pending clarification
+    const standalone = await interpretFoodDeclarationsSemantically('inclusive a traços', {
+      language: 'pt-BR',
+      source: 'chat',
+    });
+    assert.equal(standalone.items.length, 1);
+    assert.equal(standalone.items[0]?.status, 'pending_clarification');
+    assert.equal(standalone.items[0]?.protectiveSafetyHold, true);
+  } finally {
+    if (prevKey !== undefined) process.env.GEMINI_API_KEY = prevKey;
+  }
+});

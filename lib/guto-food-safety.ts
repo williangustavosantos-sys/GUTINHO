@@ -254,6 +254,7 @@ const SEMANTIC_FOOD_SYSTEM_PROMPT = [
   '9. If the user says they eat everything or have no restrictions, return declarations=[].',
   '10. INFORMATIONAL QUESTIONS & MEAL NAMES: Ordinary questions ("Posso tomar café?", "O que comer no café da manhã?", "Posso trocar arroz por batata?") are NOT food restrictions — set polarity="informational_question" or omit them. NEVER confuse meal names like "café da manhã" (breakfast) with a caffeine/coffee restriction.',
   '11. NON-FOOD / PERSONAL TOPICS: Ignore personal, work, family, emotional, or schedule statements mixed into the same message. NEVER extract non-food sentences or personal disclosures as food restrictions or pending clarifications.',
+  '12. TRACE QUALIFIERS: Phrases like "inclusive a traços", "mesmo traços", "including traces", "anche tracce", or "contaminação cruzada" qualify the linked food allergen — NEVER emit them as a separate food item. Only emit them as ambiguous if NO food is mentioned anywhere in the message.',
 ].join('\n');
 
 function escapeRegExp(s: string): string {

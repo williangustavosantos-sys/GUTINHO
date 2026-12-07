@@ -898,7 +898,31 @@ const SYMPTOM_CONTINUATION_FRAGMENT_RE =
 
 // Trace / cross-contamination qualifier fragments (e.g. "inclusive a traços", "even traces", "anche tracce")
 const TRACE_QUALIFIER_FRAGMENT_RE =
-  /\b(?:traco|tracos|trace|traces|tracce|traccia|contaminacao\s+cruzada|cross[\s-]contamination|contaminazione\s+crociata)\b/i;
+  /\b(?:traco|tracos|trace|traces|tracce|traccia|residuo|residuos|vestigio|vestigios|contaminacao\s+cruzada|cross[\s-]contamination|contaminazione\s+crociata)\b/i;
+
+export function isPureTraceQualifierText(rawText: string): boolean {
+  const norm = normalizeFoodTokenText(rawText);
+  if (!norm || !TRACE_QUALIFIER_FRAGMENT_RE.test(norm)) return false;
+  if (matchKnownFoodTarget(norm) !== null) return false;
+  const stripped = norm
+    .replace(
+      /\b(?:inclusive|mesmo|ate|nem|sem|com|por|para|de|do|da|dos|das|a|o|os|as|e|ou|even|including|with|without|of|to|and|or|anche|compresi|comprese|con|senza|di|del|della|delle|degli|dei|traco|tracos|trace|traces|tracce|traccia|residuo|residuos|vestigio|vestigios|contaminacao|cruzada|cross|contamination|contaminazione|crociata|alergia|allergia|allergy)\b/g,
+      ' ',
+    )
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+  return stripped.length === 0;
+}
+
+function appendTraceQualifierNote(existingNote: string | undefined, traceText: string): string {
+  const clean = traceText.trim();
+  if (!clean) return existingNote ?? '';
+  if (!existingNote) return clean;
+  if (normalizeFoodTokenText(existingNote).includes(normalizeFoodTokenText(clean))) {
+    return existingNote;
+  }
+  return `${existingNote}; ${clean}`;
+}
 
 // Negated restriction phrases (PT-BR, IT-IT, EN-US): MUST NOT become allergies/restrictions!
 export const NEGATED_RESTRICTION_RE =
@@ -1074,10 +1098,25 @@ export function buildFoodRestrictionsFromSemanticDeclarations(
       (!matched && allergenCategory === 'unknown');
 
     if (isAmbiguous) {
+      // A pure trace qualifier (e.g. "inclusive a traços") qualifies the linked allergen in the same
+      // message instead of creating a duplicate pending food item; if no food is linked, keep protection
+      // active and ask only which food it refers to.
+      if (!matched && isPureTraceQualifierText(rawSpan)) {
+        const linkedTarget =
+          [...items].reverse().find((it) => it.status !== 'retracted' && (it.classification === 'allergy' || it.protectiveSafetyHold)) ??
+          [...items].reverse().find((it) => it.status === 'confirmed');
+        if (linkedTarget) {
+          linkedTarget.protectiveSafetyHold = true;
+          linkedTarget.reportedSymptomNote = appendTraceQualifierNote(linkedTarget.reportedSymptomNote, rawSpan);
+          continue;
+        }
+      }
+
       const unknownTarget = canonical || normalizeText(rawSpan) || `item_${i + 1}`;
       const key = `unknown:${unknownTarget}`;
       if (seenTargets.has(key)) continue;
       seenTargets.add(key);
+      const standaloneTrace = !matched && isPureTraceQualifierText(rawSpan);
 
       items.push({
         id: makeRestrictionId(unknownTarget, i + 1),
@@ -1088,12 +1127,14 @@ export function buildFoodRestrictionsFromSemanticDeclarations(
         temporality: decl.temporality ?? 'permanent',
         status: 'pending_clarification',
         clinicalUncertainty: decl.clinicalUncertainty,
-        protectiveSafetyHold: decl.protectiveSafetyHold,
-        reportedSymptomNote: decl.reportedSymptomNote,
+        protectiveSafetyHold: standaloneTrace ? true : decl.protectiveSafetyHold,
+        reportedSymptomNote: standaloneTrace ? rawSpan : decl.reportedSymptomNote,
         divergenceNote: decl.divergenceNote,
         contradictionNote:
-          decl.clarificationReason?.trim() ||
-          `Termo "${rawSpan}" não reconhecido ou ambíguo — precisa esclarecer antes de assumir.`,
+          standaloneTrace
+            ? `Proteção preventiva ativa para "${rawSpan}" — confirme a qual alimento essa restrição se refere.`
+            : decl.clarificationReason?.trim() ||
+              `Termo "${rawSpan}" não reconhecido ou ambíguo — precisa esclarecer antes de assumir.`,
         source,
         recordedAt: nowIso,
       });
@@ -1304,11 +1345,25 @@ export function parseNaoComoRestrictions(
     // Symptom-only follow-up sentence (e.g. "Não como camarão. Minha garganta fecha e fui pro hospital."):
     // Escalate the immediately preceding food item(s) to protective allergy hold WITHOUT emitting a fake unknown food!
     const clauseContainsAnyKnownFood = matchKnownFoodTarget(clauseNorm) !== null;
+    const clauseIsPureTrace = !clauseContainsAnyKnownFood && isPureTraceQualifierText(clauseNorm);
+    if (clauseIsPureTrace && lastClauseDeclarationIndices.length > 0) {
+      for (const idx of lastClauseDeclarationIndices) {
+        const prevDecl = declarations[idx];
+        if (!prevDecl || prevDecl.polarity === 'eats_normally' || prevDecl.polarity === 'negated_restriction') {
+          continue;
+        }
+        prevDecl.protectiveSafetyHold = true;
+        prevDecl.reportedSymptomNote = appendTraceQualifierNote(prevDecl.reportedSymptomNote, clause);
+      }
+      continue;
+    }
+
     const clauseHasExplicitFoodContext =
       clauseHasAllergy ||
       clauseHasIntolerance ||
       clauseHasEthical ||
       clauseHasUncertainNarrative ||
+      clauseIsPureTrace ||
       NEGATIVE_EATING_RE.test(clauseNorm);
 
     // In free-form chat, ignore non-food personal/work/family clauses that contain NO known food
@@ -1458,6 +1513,15 @@ export function parseNaoComoRestrictions(
           ((clauseHasSevereReaction || clauseHasStrongDigestive || clauseHasUncertainNarrative) &&
             SYMPTOM_CONTINUATION_FRAGMENT_RE.test(segNorm)))
       ) {
+        if (TRACE_QUALIFIER_FRAGMENT_RE.test(segNorm)) {
+          for (const idx of thisClauseDeclarationIndices) {
+            const prevDecl = declarations[idx];
+            if (prevDecl) {
+              prevDecl.protectiveSafetyHold = true;
+              prevDecl.reportedSymptomNote = appendTraceQualifierNote(prevDecl.reportedSymptomNote, seg);
+            }
+          }
+        }
         continue;
       }
 
@@ -1852,19 +1916,65 @@ export function sanitizeNonFoodPendingRestrictions(
     return { items: [], remediatedCount: 0 };
   }
   let remediatedCount = 0;
-  const next = items.map((item) => {
+  const next: FoodRestrictionItem[] = items.map((item) => ({ ...item }));
+
+  // Find confirmed allergy / protected food restriction that a legacy duplicate trace qualifier belongs to
+  const findLinkedActiveAllergen = (traceItem: FoodRestrictionItem): FoodRestrictionItem | undefined => {
+    const confirmedAllergies = next.filter(
+      (it) =>
+        it.id !== traceItem.id &&
+        it.status === 'confirmed' &&
+        (it.classification === 'allergy' || it.protectiveSafetyHold),
+    );
+    if (confirmedAllergies.length === 0) return undefined;
+    return (
+      confirmedAllergies.find(
+        (it) => it.recordedAt === traceItem.recordedAt && it.source === traceItem.source,
+      ) ??
+      confirmedAllergies.find((it) => it.source === traceItem.source) ??
+      confirmedAllergies[0]
+    );
+  };
+
+  for (let i = 0; i < next.length; i += 1) {
+    const item = next[i];
     if (isNonFoodPersonalPendingItem(item)) {
       remediatedCount += 1;
-      return {
+      next[i] = {
         ...item,
-        status: 'retracted' as const,
+        status: 'retracted',
         retractedAt: item.retractedAt ?? nowIso,
         retractionReason: 'Removido na sanitização: trecho pessoal não alimentar.',
         updatedAt: nowIso,
       };
+      continue;
     }
-    return item;
-  });
+    // Consolidate legacy duplicate trace-only pending item (e.g. "inclusive a traços") onto its linked
+    // confirmed allergy WITHOUT dropping trace protection; if no allergen is linked, keep pending protection!
+    if (
+      item.status === 'pending_clarification' &&
+      (!item.allergenCategory || item.allergenCategory === 'unknown') &&
+      isPureTraceQualifierText(item.rawText || item.normalizedTarget)
+    ) {
+      const linked = findLinkedActiveAllergen(item);
+      if (linked) {
+        linked.protectiveSafetyHold = true;
+        linked.reportedSymptomNote = appendTraceQualifierNote(
+          linked.reportedSymptomNote,
+          item.rawText || item.normalizedTarget,
+        );
+        linked.updatedAt = nowIso;
+        remediatedCount += 1;
+        next[i] = {
+          ...item,
+          status: 'retracted',
+          retractedAt: item.retractedAt ?? nowIso,
+          retractionReason: 'Qualificador de traços consolidado na restrição alimentar principal.',
+          updatedAt: nowIso,
+        };
+      }
+    }
+  }
   return { items: next, remediatedCount };
 }
 
@@ -1872,9 +1982,8 @@ export function hasMaterialPendingFoodSafetyBlock(state: GutoState): {
   blocked: boolean;
   pendingItems: FoodRestrictionItem[];
 } {
-  const pendingItems = getPendingFoodClarifications(state.foodRestrictions).filter(
-    (item) => !isNonFoodPersonalPendingItem(item),
-  );
+  const sanitized = sanitizeNonFoodPendingRestrictions(state.foodRestrictions).items;
+  const pendingItems = getPendingFoodClarifications(sanitized);
   return {
     blocked: pendingItems.length > 0,
     pendingItems,
