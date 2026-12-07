@@ -1664,6 +1664,7 @@ const TRANSACTIONAL_WRITE_TOOLS = new Set([
   'complete_today_workout',
   'complete_official_mission',
   'cancel_or_reschedule_commitment',
+  'resolve_pending_proposal',
   'resolve_food_restriction',
   'update_calibration_profile',
   'evaluate_exercise_progression',
@@ -1680,6 +1681,7 @@ const TRANSACTIONAL_PROPOSAL_TOOLS = new Set([
   'propose_commitment_change',
   'propose_official_diet_change',
   'propose_permanent_memory_or_setting',
+  'propose_safety_readiness_confirmation',
 ]);
 
 const WORKOUT_DOMAIN_OPERATION_TOOLS = new Set([
@@ -1891,7 +1893,7 @@ export function buildOfficialWorkoutContextReply(
     }
     return `${ex.name}${loadStr}`;
   });
-  const timePart = workout.scheduledTime ? ` (${workout.scheduledTime})` : '';
+  const timePart = workout.scheduledTime ? ` (${workout.scheduledTime}, ${workout.durationMin} min)` : ` (${workout.durationMin} min)`;
   if (lang === 'it-IT') {
     return `Sessione ufficiale di oggi — ${workout.title}${timePart}: ${exerciseSummaries.join(', ')}. Nessun nuovo cambio è stato applicato in questo turno.`;
   }
@@ -1899,6 +1901,103 @@ export function buildOfficialWorkoutContextReply(
     return `Today's official session — ${workout.title}${timePart}: ${exerciseSummaries.join(', ')}. No new change was applied in this turn.`;
   }
   return `Sessão oficial de hoje — ${workout.title}${timePart}: ${exerciseSummaries.join(', ')}. Nenhuma nova troca foi aplicada neste turno.`;
+}
+
+const COMMITTED_CALENDAR_CLAIM_RE =
+  /\b(?:i'?ve\s+(?:put|added|scheduled|saved|placed|logged|booked)|i\s+(?:put|added|scheduled|saved|placed|booked)\b.{0,40}\b(?:calendar|schedule|agenda)|it'?s\s+(?:now\s+)?on\s+your\s+calendar|coloquei\b.{0,35}\b(?:agenda|calendario|percurso)|adicionei\b.{0,35}\b(?:agenda|calendario|percurso)|agendei\b|salvei\b.{0,35}\b(?:agenda|calendario|percurso)|ja\s+esta\s+na\s+(?:sua\s+)?agenda|ho\s+(?:aggiunto|messo|salvato|inserito|fissato)\b.{0,40}\b(?:calendario|agenda|percorso)|e\s+gia\s+in\s+calendario)\b/i;
+
+const PENDING_CONFIRMATION_CUE_RE =
+  /\b(?:card|confirm|conferm|proposta|proposal|aprova|approva|accept|accett|aguard|attesa|await|pending|pendente|basta\s+confirmar|clic|toccar|tap)\b/i;
+
+function replyFalselyClaimsCommittedCalendarOrPlan(reply: string): boolean {
+  const norm = normalizeText(reply);
+  if (!norm) return false;
+  return COMMITTED_CALENDAR_CLAIM_RE.test(norm) && !PENDING_CONFIRMATION_CUE_RE.test(norm);
+}
+
+const WEEKDAY_MENTION_MAP: Array<{ dow: number; re: RegExp }> = [
+  { dow: 0, re: /\b(?:domingo|sunday|domenica)\b/i },
+  { dow: 1, re: /\b(?:segunda(?:-feira)?|monday|lunedi)\b/i },
+  { dow: 2, re: /\b(?:terca(?:-feira)?|tuesday|martedi)\b/i },
+  { dow: 3, re: /\b(?:quarta(?:-feira)?|wednesday|mercoledi)\b/i },
+  { dow: 4, re: /\b(?:quinta(?:-feira)?|thursday|giovedi)\b/i },
+  { dow: 5, re: /\b(?:sexta(?:-feira)?|friday|venerdi)\b/i },
+  { dow: 6, re: /\b(?:sabado|saturday|sabato)\b/i },
+];
+
+const WORKOUT_DURATION_CONTEXT_RE =
+  /\b(?:treino|sessao|ficha|workout|session|allenamento|seduta|scheda)\b/i;
+
+function detectContradictedWorkoutDuration(
+  reply: string,
+  postState: GutoState,
+): {
+  contradicted: boolean;
+  claimedMinutes: number;
+  officialMinutes: number;
+  sessionTitle: string;
+} | null {
+  const norm = normalizeText(reply);
+  if (!norm || !WORKOUT_DURATION_CONTEXT_RE.test(norm)) return null;
+
+  const matches = [...norm.matchAll(/\b(\d{1,3})\s*(?:min(?:utos?|utes?|uti)?)\b/gi)];
+  if (matches.length === 0) return null;
+  const mentionedMinutes = matches
+    .map((m) => Number(m[1]))
+    .filter((n) => Number.isFinite(n) && n >= 5 && n <= 180);
+  if (mentionedMinutes.length === 0) return null;
+
+  const mentionedDows = WEEKDAY_MENTION_MAP.filter((w) => w.re.test(norm)).map((w) => w.dow);
+  const todayDow = new Date(`${postState.activeDate}T12:00:00Z`).getUTCDay();
+
+  let officialMinutes = 0;
+  let baseMinutes = 0;
+  let sessionTitle = postState.workout.title;
+
+  if (mentionedDows.length === 1 && mentionedDows[0] !== todayDow) {
+    const planDay = postState.weeklyPlan?.days?.find((d) => d.dayOfWeek === mentionedDows[0]);
+    if (!planDay || planDay.isRestDay || planDay.exercises.length === 0) return null;
+    officialMinutes = planDay.durationMin;
+    baseMinutes = planDay.durationMin;
+    sessionTitle = planDay.title;
+  } else if (postState.workout.status !== 'descanso' && postState.workout.exercises.length > 0) {
+    officialMinutes = postState.workout.durationMin;
+    baseMinutes = postState.workout.baseDurationMin || postState.workout.durationMin;
+    sessionTitle = postState.workout.title;
+  } else if (mentionedDows.length === 1) {
+    const planDay = postState.weeklyPlan?.days?.find((d) => d.dayOfWeek === mentionedDows[0]);
+    if (!planDay || planDay.isRestDay || planDay.exercises.length === 0) return null;
+    officialMinutes = planDay.durationMin;
+    baseMinutes = planDay.durationMin;
+    sessionTitle = planDay.title;
+  } else {
+    return null;
+  }
+
+  if (officialMinutes <= 0) return null;
+  if (mentionedMinutes.includes(officialMinutes)) return null;
+  const claimed = mentionedMinutes.find((m) => m !== officialMinutes && m !== baseMinutes);
+  if (claimed === undefined) return null;
+
+  return {
+    contradicted: true,
+    claimedMinutes: claimed,
+    officialMinutes,
+    sessionTitle,
+  };
+}
+
+function buildOfficialWorkoutDurationCorrectionLine(
+  lang: AppLanguage,
+  params: { sessionTitle: string; officialMinutes: number },
+): string {
+  if (lang === 'it-IT') {
+    return `Lo stato ufficiale della sessione "${params.sessionTitle}" è di ${params.officialMinutes} min (nessuna modifica è stata applicata).`;
+  }
+  if (lang === 'en-US') {
+    return `Your official session "${params.sessionTitle}" is currently ${params.officialMinutes} min (no change was applied).`;
+  }
+  return `O estado oficial da sessão "${params.sessionTitle}" segue em ${params.officialMinutes} min (nenhuma alteração foi aplicada).`;
 }
 
 export function buildOfficialAlternativesReply(
@@ -2159,7 +2258,9 @@ export function verifyTurnOfficialOutcome(params: {
         const durationChanged =
           postState.workout.durationMin !== preState.workout.durationMin ||
           postState.workout.adaptedForMinutes !== preState.workout.adaptedForMinutes;
-        if (durationChanged && postState.workout.status !== 'concluido') {
+        const opportunisticCreated =
+          preState.workout.exercises.length === 0 && postState.workout.exercises.length > 0;
+        if ((durationChanged || opportunisticCreated) && postState.workout.status !== 'concluido') {
           outcomeKind = 'verified_mutation';
           verifiedMutationsCount += 1;
         } else {
@@ -2168,6 +2269,25 @@ export function verifyTurnOfficialOutcome(params: {
           if (!firstFailureReason) {
             firstFailureReason = 'a adaptação de duração não foi verificada no estado oficial';
           }
+        }
+      }
+    } else if (
+      toolName === 'cancel_or_reschedule_commitment' ||
+      toolName === 'resolve_commitment_status' ||
+      toolName === 'resolve_pending_proposal'
+    ) {
+      const commitmentsChanged =
+        JSON.stringify(postState.commitments) !== JSON.stringify(preState.commitments);
+      const proposalsChanged =
+        JSON.stringify(postState.proposals) !== JSON.stringify(preState.proposals);
+      if (commitmentsChanged || proposalsChanged) {
+        outcomeKind = 'verified_mutation';
+        verifiedMutationsCount += 1;
+      } else {
+        outcomeKind = 'unknown';
+        unknownActionsCount += 1;
+        if (!firstFailureReason) {
+          firstFailureReason = 'nenhum compromisso ou proposta pendente foi alterado no estado oficial';
         }
       }
     } else if (toolName === 'log_daily_intake') {
@@ -2279,6 +2399,15 @@ export function verifyTurnOfficialOutcome(params: {
   let replyWasGoverned = false;
   let officialConfirmationLine: string | undefined;
 
+  const falseCommittedCalendarClaim = replyFalselyClaimsCommittedCalendarOrPlan(turnResult.reply);
+  const contradictedDuration =
+    verifiedWorkoutSwaps.length === 0
+      ? detectContradictedWorkoutDuration(turnResult.reply, postState)
+      : null;
+  const commitmentsAddedInTurn =
+    postState.commitments.filter((c) => c.status !== 'cancelado').length >
+    preState.commitments.filter((c) => c.status !== 'cancelado').length;
+
   if (kind === 'verified_mutation' && verifiedWorkoutSwaps.length > 0) {
     officialConfirmationLine = buildOfficialWorkoutSwapConfirmationLine(
       lang,
@@ -2294,11 +2423,33 @@ export function verifyTurnOfficialOutcome(params: {
     officialConfirmationLine = buildOfficialMutationNotAppliedLine(lang, firstFailureReason);
     governedReply = officialConfirmationLine;
     replyWasGoverned = true;
-  } else if (kind === 'pending_proposal' && verifiedWorkoutSwaps.length === 0 && inWorkoutOperationContext) {
+  } else if (
+    kind === 'pending_proposal' &&
+    verifiedWorkoutSwaps.length === 0 &&
+    (inWorkoutOperationContext || falseCommittedCalendarClaim)
+  ) {
     officialConfirmationLine = buildOfficialPendingProposalReply(
       lang,
       Array.isArray(turnResult.createdProposals) ? turnResult.createdProposals : [],
     );
+    governedReply = officialConfirmationLine;
+    replyWasGoverned = true;
+  } else if (verifiedMutationsCount === 0 && !commitmentsAddedInTurn && falseCommittedCalendarClaim) {
+    officialConfirmationLine = buildOfficialMutationNotAppliedLine(
+      lang,
+      lang === 'en-US'
+        ? 'no commitment was added to your calendar'
+        : lang === 'it-IT'
+          ? 'nessun impegno è stato aggiunto al calendario'
+          : 'nenhum compromisso foi gravado na agenda',
+    );
+    governedReply = officialConfirmationLine;
+    replyWasGoverned = true;
+  } else if (contradictedDuration && verifiedMutationsCount === 0) {
+    officialConfirmationLine = buildOfficialWorkoutDurationCorrectionLine(lang, {
+      sessionTitle: contradictedDuration.sessionTitle,
+      officialMinutes: contradictedDuration.officialMinutes,
+    });
     governedReply = officialConfirmationLine;
     replyWasGoverned = true;
   } else if (verifiedWorkoutSwaps.length === 0 && alternativesRan) {

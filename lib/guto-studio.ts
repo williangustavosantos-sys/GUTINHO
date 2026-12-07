@@ -33,7 +33,11 @@ import {
 import { runWithServerRevisionReevaluation } from './guto-commands';
 import { validateExercisesMediaPrescribability } from './guto-exercise-catalog';
 import { interpretFoodDeclarationsSemantically } from './guto-food-safety';
-import { buildPersonalizedWeeklyPlan, buildWorkoutSessionForDate } from './guto-plans';
+import {
+  buildPersonalizedWeeklyPlan,
+  buildWorkoutSessionForDate,
+  getDayOfWeekIndex,
+} from './guto-plans';
 import { createCleanOnboardingState, getLocalIsoDate } from './guto-seed';
 import { serverFileGutoRepository } from './guto-storage';
 import { scanSessionBiomechanicalRisks } from './guto-training-kb';
@@ -47,6 +51,7 @@ import type {
   CoachAdaptationAlert,
   CustomExerciseSubmission,
   GutoState,
+  LoadAdjustmentScope,
   MembershipTransitionRecord,
   OfficialDietPlan,
   PrescribedMealSlot,
@@ -1480,6 +1485,8 @@ function resolvePunctualLoadAdjustmentsFromDraft(
   }
   const learned = state.learnedLoadsByExercise ?? {};
   const rationaleNorm = normalizeExerciseLookupKey(draft.rationale);
+  const dateMatch = draft.rationale.match(/\b(\d{4}-\d{2}-\d{2})\b/);
+  const inferredTargetDate = dateMatch?.[1];
   const inferred: NonNullable<PrescriptionCollaborationDraft['loadAdjustments']> = [];
   for (const entry of Object.values(learned)) {
     if (
@@ -1499,6 +1506,9 @@ function resolvePunctualLoadAdjustmentsFromDraft(
         decision: entry.decision,
         reasonCode: entry.reasonCode,
         sourceFeedbackDate: entry.updatedOnDate,
+        targetDate: inferredTargetDate,
+        targetDayOfWeek: inferredTargetDate ? getDayOfWeekIndex(inferredTargetDate) : undefined,
+        scope: 'single_session',
       });
     }
   }
@@ -1709,6 +1719,7 @@ export async function publishCollaborationDraft(params: {
   reviewerName: string;
   editedDays?: WeeklyPlanDay[];
   editedLoadAdjustments?: Array<{ exerciseKey: string; approvedLoadKg: number }>;
+  approvedScope?: LoadAdjustmentScope;
   editedSlots?: PrescribedMealSlot[];
   sourceLabel?: string;
   reviewNote?: string;
@@ -1849,25 +1860,68 @@ export async function publishCollaborationDraft(params: {
           };
         }
 
+        // Autoridade concedida corresponde EXATAMENTE ao alcance apresentado antes do aceite:
+        // - 'single_session' (padrão pontual): aplica SOMENTE na sessão autorizada e preserva a ficha-base semanal.
+        // - 'all_occurrences': altera todas as ocorrências na ficha semanal SOMENTE quando explicitamente autorizado.
+        const effectiveScope: LoadAdjustmentScope =
+          params.approvedScope === 'all_occurrences'
+            ? 'all_occurrences'
+            : params.approvedScope === 'single_session'
+              ? 'single_session'
+              : resolvedAdjustments[0]?.scope === 'all_occurrences'
+                ? 'all_occurrences'
+                : 'single_session';
+        const scopedAdjustments = resolvedAdjustments.map((adj) => ({
+          ...adj,
+          scope: effectiveScope,
+          targetDate: adj.targetDate ?? latest.workout.date,
+          targetDayOfWeek:
+            adj.targetDayOfWeek ??
+            getDayOfWeekIndex(adj.targetDate ?? latest.workout.date),
+        }));
+        const authorizedTargetDate = scopedAdjustments[0]?.targetDate ?? latest.workout.date;
+        const authorizedTargetDow = getDayOfWeekIndex(authorizedTargetDate);
+
         let matchedAnyExercise = false;
-        const nextDays: WeeklyPlanDay[] = latest.weeklyPlan.days.map((day) => {
-          if (day.isRestDay || day.exercises.length === 0) return day;
-          const nextExercises = day.exercises.map((ex) => {
-            const matchedAdj = resolvedAdjustments.find((adj) =>
-              exerciseMatchesAdjustment(ex, adj),
-            );
-            if (!matchedAdj) return ex;
-            matchedAnyExercise = true;
-            return {
-              ...ex,
-              sets: ex.sets.map((s) => ({
-                ...s,
-                weightKg: matchedAdj.approvedLoadKg,
-              })),
-            };
+        let nextWeeklyPlan: WeeklyTrainingPlan = latest.weeklyPlan;
+
+        if (effectiveScope === 'all_occurrences') {
+          const nextDays: WeeklyPlanDay[] = latest.weeklyPlan.days.map((day) => {
+            if (day.isRestDay || day.exercises.length === 0) return day;
+            const nextExercises = day.exercises.map((ex) => {
+              const matchedAdj = scopedAdjustments.find((adj) =>
+                exerciseMatchesAdjustment(ex, adj),
+              );
+              if (!matchedAdj) return ex;
+              matchedAnyExercise = true;
+              return {
+                ...ex,
+                sets: ex.sets.map((s) => ({
+                  ...s,
+                  weightKg: matchedAdj.approvedLoadKg,
+                })),
+              };
+            });
+            return { ...day, exercises: nextExercises };
           });
-          return { ...day, exercises: nextExercises };
-        });
+          nextWeeklyPlan = {
+            ...latest.weeklyPlan,
+            updatedAt: nowIso,
+            needsProfessionalReview: false,
+            reviewReason: undefined,
+            days: nextDays,
+          };
+        } else {
+          // Escopo pontual ('single_session'): valida presença na sessão alvo SEM mutar `weeklyPlan.days`!
+          const targetDay = latest.weeklyPlan.days.find((d) => d.dayOfWeek === authorizedTargetDow);
+          const candidateExercises = [
+            ...(latest.workout.date === authorizedTargetDate ? latest.workout.exercises : []),
+            ...(targetDay && !targetDay.isRestDay ? targetDay.exercises : []),
+          ];
+          matchedAnyExercise = candidateExercises.some((ex) =>
+            scopedAdjustments.some((adj) => exerciseMatchesAdjustment(ex, adj)),
+          );
+        }
 
         if (!matchedAnyExercise) {
           return {
@@ -1876,45 +1930,41 @@ export async function publishCollaborationDraft(params: {
             result: {
               ok: false,
               status: 422,
-              error: 'Nenhum exercício correspondente encontrado na ficha semanal atual.',
+              error: 'Nenhum exercício correspondente encontrado na sessão autorizada.',
             },
           };
         }
 
-        const nextWeeklyPlan: WeeklyTrainingPlan = {
-          ...latest.weeklyPlan,
-          updatedAt: nowIso,
-          needsProfessionalReview: false,
-          reviewReason: undefined,
-          days: nextDays,
-        };
-
-        const nextWorkout: WorkoutSession =
+        const shouldApplyToCurrentWorkout =
           latest.workout.status !== 'concluido' &&
           latest.workout.status !== 'descanso' &&
-          latest.workout.exercises.length > 0
-            ? {
-                ...latest.workout,
-                exercises: latest.workout.exercises.map((ex) => {
-                  const matchedAdj = resolvedAdjustments.find((adj) =>
-                    exerciseMatchesAdjustment(ex, adj),
-                  );
-                  if (!matchedAdj) return ex;
-                  return {
-                    ...ex,
-                    sets: ex.sets.map((s) =>
-                      s.completed ? s : { ...s, weightKg: matchedAdj.approvedLoadKg },
-                    ),
-                  };
-                }),
-              }
-            : latest.workout;
+          latest.workout.exercises.length > 0 &&
+          (effectiveScope === 'all_occurrences' ||
+            latest.workout.date === authorizedTargetDate);
+
+        const nextWorkout: WorkoutSession = shouldApplyToCurrentWorkout
+          ? {
+              ...latest.workout,
+              exercises: latest.workout.exercises.map((ex) => {
+                const matchedAdj = scopedAdjustments.find((adj) =>
+                  exerciseMatchesAdjustment(ex, adj),
+                );
+                if (!matchedAdj) return ex;
+                return {
+                  ...ex,
+                  sets: ex.sets.map((s) =>
+                    s.completed ? s : { ...s, weightKg: matchedAdj.approvedLoadKg },
+                  ),
+                };
+              }),
+            }
+          : latest.workout;
 
         const nextLearned = latest.learnedLoadsByExercise
           ? { ...latest.learnedLoadsByExercise }
           : undefined;
         if (nextLearned) {
-          for (const adj of resolvedAdjustments) {
+          for (const adj of scopedAdjustments) {
             for (const [k, entry] of Object.entries(nextLearned)) {
               const keyMatch =
                 k === adj.exerciseKey ||
@@ -1927,6 +1977,9 @@ export async function publishCollaborationDraft(params: {
                   ...entry,
                   nextLoadKg: adj.approvedLoadKg,
                   reviewStatus: 'approved',
+                  approvedScope: effectiveScope,
+                  approvedTargetDate:
+                    effectiveScope === 'single_session' ? adj.targetDate : undefined,
                   reviewedById: params.reviewerId,
                   reviewedByName: params.reviewerName,
                   reviewedAt: nowIso,
@@ -1937,7 +1990,12 @@ export async function publishCollaborationDraft(params: {
           }
         }
 
-        const summaryLines = resolvedAdjustments.map((adj) =>
+        const scopeLabel =
+          effectiveScope === 'all_occurrences'
+            ? 'todas as ocorrências na ficha semanal (progressão permanente autorizada)'
+            : `somente sessão de ${authorizedTargetDate} (ficha-base semanal preservada)`;
+
+        const summaryLines = scopedAdjustments.map((adj) =>
           adj.approvedLoadKg !== adj.recommendedLoadKg
             ? `${adj.exerciseName}: ${adj.previousLoadKg}kg → ${adj.approvedLoadKg}kg (editado pelo Coach; sugerido ${adj.recommendedLoadKg}kg)`
             : `${adj.exerciseName}: ${adj.previousLoadKg}kg → ${adj.approvedLoadKg}kg (aprovado pelo Coach)`,
@@ -1947,7 +2005,7 @@ export async function publishCollaborationDraft(params: {
           if (
             alert.kind === 'progression_review' &&
             !alert.acknowledgedByCoach &&
-            resolvedAdjustments.some((adj) => {
+            scopedAdjustments.some((adj) => {
               const alertHay = normalizeExerciseLookupKey(
                 `${alert.originalTitle} ${alert.summary} ${(alert.appliedChanges ?? []).join(' ')}`,
               );
@@ -1970,7 +2028,7 @@ export async function publishCollaborationDraft(params: {
               ? {
                   ...d,
                   kind: 'load_progression' as const,
-                  loadAdjustments: resolvedAdjustments,
+                  loadAdjustments: scopedAdjustments,
                   status: 'published' as const,
                   reviewedById: params.reviewerId,
                   reviewedByName: params.reviewerName,
@@ -1989,7 +2047,7 @@ export async function publishCollaborationDraft(params: {
           actorRole: actor.role,
           reason:
             params.reviewNote?.trim() ||
-            `Ajuste pontual de carga publicado pelo Coach: ${summaryLines.join('; ')}.`,
+            `Ajuste de carga publicado pelo Coach [${scopeLabel}]: ${summaryLines.join('; ')}.`,
           previousModality: latest.weeklyPlan.modality,
           previousPrescribedBy: latest.weeklyPlan.prescribedBy,
           previousAuthorName: latest.weeklyPlan.coachName,

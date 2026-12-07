@@ -399,9 +399,18 @@ export function buildPromptLayers(
     .filter((p) => p.status === 'pending')
     .map((p) => ({
       id: p.id,
+      type: p.type,
       title: typeof p.payload.title === 'string' ? p.payload.title : p.title,
+      summary: p.summary,
       date: p.payload.date,
     }));
+  const dayShort = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
+  const weeklyPlanSummary =
+    (state.weeklyPlan?.days ?? [])
+      .filter((d) => !d.isRestDay && d.exercises.length > 0)
+      .map((d) => `${dayShort[d.dayOfWeek] ?? d.dayOfWeek}:${d.durationMin}m`)
+      .join(', ') || 'sem sessões';
+  const activeCommitmentsCount = (state.commitments ?? []).filter((c) => c.status !== 'cancelado').length;
 
   const completedHistory = (state.workoutHistory ?? []).filter((h) => h.status === 'concluido');
   const recentWorkouts = (state.workoutHistory ?? []).slice(0, 3).map((h) => ({
@@ -442,6 +451,8 @@ export function buildPromptLayers(
     todayWorkoutExercises: state.workout.exercises.map((e) =>
       e.adaptedFromName ? `${e.name} (substituindo ${e.adaptedFromName})` : e.name,
     ),
+    weeklyPlanSummary,
+    activeCommitmentsCount,
     recentWorkouts,
     ...(() => {
       const pendingFoods = getPendingFoodClarifications(state.foodRestrictions);
@@ -512,11 +523,11 @@ export function buildPromptLayers(
         ].join('\n')
       : [
           'REGRAS OPERACIONAIS:',
-          '- HONESTIDADE DE EXECUÇÃO: nunca diga que salvou, trocou, marcou ou cancelou sem retorno `ok: true` e `appliedToState: true`. Se retornar `requiresUserConfirmation: true` (`appliedToState: false`), a mudança aguarda o Card. Em troca de exercício confirmada no chat, execute `adapt_today_workout` imediatamente e confirme pelo exercício oficial retornado.',
-          '- SEGURANÇA ALIMENTAR E PRIVACIDADE: entenda a frase inteira — perguntas comuns ("posso tomar café?") não são restrições nem chamam record_operational_fact. Registre só fatos declarados. Nunca garanta "100% livre de traços" sem evidência verificável. `pendingFoodClarifications` ou `dietSafety.status="suspended"` bloqueiam recomendações conflitantes; nunca recomende dieta suspensa, não remova alergia sem confirmação e não invente diagnóstico.',
-          '- MISSÃO E XP: 1 missão oficial/dia (+30 XP via complete_official_mission/complete_today_workout) só com declaração explícita e `userDeclarationQuote` literal. Treino oportunista usa opportunistic=true (0 XP). Água, refeições e agenda = 0 XP.',
-          '- AGENDA E CASCATA (F05/F06): compromissos e ajustes semanais usam Card com `timeWindow` e `sourceDayOfWeek` quando mover treino. Nunca trate dia sem exercícios como sessão executável nem evento pontual como rotina fixa. Ao cancelar, chame cancel_or_reschedule_commitment.',
-          '- PRESCRIÇÃO E FERRAMENTAS: adapte apenas a sessão executável de hoje preservando o plano do profissional; respeite recusa; use as ferramentas do app (HiGHS/TACO/USDA, catálogo, agenda, clima) sem inventar dados.',
+          '- HONESTIDADE: só afirme que salvou, agendou, trocou ou cancelou com `ok: true` e `appliedToState: true`. Com `requiresUserConfirmation: true` ou `outcomeKind: "pending_proposal"`, diga que aguarda aceite no Card (não está na agenda/plano). Nunca afirme duração de treino diferente de `todayWorkout` / `weeklyPlanSummary`.',
+          '- SEGURANÇA ALIMENTAR: ausência de informação não é ausência de alergia — nunca crie card `no_restrictions`/`eatsEverything=true` sem afirmação explícita. Perguntas comuns não são restrições. `pendingFoodClarifications` ou `dietSafety.status="suspended"` bloqueiam recomendações conflitantes; não remova alergia sem confirmação.',
+          '- MISSÃO E XP: 1 missão oficial/dia (+30 XP via complete_official_mission/complete_today_workout) só com declaração explícita (`userDeclarationQuote`). Oportunista = `opportunistic=true` (0 XP). Água, refeições e agenda = 0 XP.',
+          '- PROPOSTAS E AGENDA (F05/F06): diferencie `pendingProposals` de compromissos confirmados (`activeCommitmentsCount`). Ao cancelar/recusar proposta pendente, chame `resolve_pending_proposal` ou `cancel_or_reschedule_commitment`; ao corrigir proposta anterior, use `supersedesProposalId` ou `mode="revise_proposal"`.',
+          '- PRESCRIÇÃO: adapte só a sessão executável de hoje preservando o plano do profissional; respeite recusa; use as ferramentas do app sem inventar dados.',
         ].join('\n');
 
   const fullSystemInstruction = [
@@ -596,10 +607,12 @@ export const WRITE_TOOLS = new Set([
   'complete_today_workout',
   'complete_official_mission',
   'cancel_or_reschedule_commitment',
+  'resolve_pending_proposal',
   'resolve_food_restriction',
   'update_calibration_profile',
   'evaluate_exercise_progression',
   'propose_weekly_plan_adjustment',
+  'propose_safety_readiness_confirmation',
   'record_operational_fact',
   'record_relational_memory',
   'record_temporary_context',
@@ -616,6 +629,7 @@ const PROPOSAL_TOOLS = new Set([
   'propose_commitment_change',
   'propose_official_diet_change',
   'propose_permanent_memory_or_setting',
+  'propose_safety_readiness_confirmation',
 ]);
 
 export function classifyToolActionOutcome(

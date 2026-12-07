@@ -88,6 +88,7 @@ export default function StudioPortal() {
   const [planNote, setPlanNote] = useState('');
   const [modalityBusy, setModalityBusy] = useState<string | null>(null);
   const [draftLoadEdits, setDraftLoadEdits] = useState<Record<string, Record<string, string>>>({});
+  const [draftScopeChoice, setDraftScopeChoice] = useState<Record<string, 'single_session' | 'all_occurrences'>>({});
 
   // Banco GUTO (89 catalog + custom exercises)
   const [bancoStats, setBancoStats] = useState<{
@@ -1660,6 +1661,28 @@ export default function StudioPortal() {
                                         </div>
                                       );
                                     })}
+                                    <label className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-cyan-50/70 dark:bg-slate-900/60 border border-cyan-200/70 dark:border-slate-700 px-2.5 py-1.5 text-[11px]">
+                                      <span className="font-bold text-cyan-900 dark:text-cyan-200">
+                                        Alcance da autorização:
+                                      </span>
+                                      <select
+                                        value={draftScopeChoice[draft.id] ?? (adjustments[0]?.scope ?? 'single_session')}
+                                        onChange={(e) =>
+                                          setDraftScopeChoice((prev) => ({
+                                            ...prev,
+                                            [draft.id]: e.target.value as 'single_session' | 'all_occurrences',
+                                          }))
+                                        }
+                                        className="rounded-lg bg-white dark:bg-slate-800 border border-cyan-300 dark:border-slate-600 px-2 py-0.5 text-[11px] font-semibold"
+                                      >
+                                        <option value="single_session">
+                                          Somente sessão de {adjustments[0]?.targetDate ?? studentView.progress.activeDate} (preserva ficha semanal)
+                                        </option>
+                                        <option value="all_occurrences">
+                                          Todas as ocorrências na ficha semanal (progressão permanente)
+                                        </option>
+                                      </select>
+                                    </label>
                                   </div>
                                 )}
                                 <div className="flex flex-wrap items-center justify-end gap-1.5 pt-1">
@@ -1681,6 +1704,9 @@ export default function StudioPortal() {
                                     type="button"
                                     disabled={Boolean(modalityBusy)}
                                     onClick={() => {
+                                      const chosenScope =
+                                        draftScopeChoice[draft.id] ??
+                                        (adjustments[0]?.scope ?? 'single_session');
                                       const editedLoadAdjustments = isPunctualLoad
                                         ? adjustments.map((adj) => ({
                                             exerciseKey: adj.exerciseKey,
@@ -1695,11 +1721,13 @@ export default function StudioPortal() {
                                         {
                                           draftId: draft.id,
                                           ...(editedLoadAdjustments
-                                            ? { editedLoadAdjustments }
+                                            ? { editedLoadAdjustments, approvedScope: chosenScope }
                                             : {}),
                                         },
                                         isPunctualLoad
-                                          ? 'Ajuste pontual de carga publicado na prescrição oficial.'
+                                          ? chosenScope === 'all_occurrences'
+                                            ? 'Progressão permanente aplicada a todas as ocorrências na ficha semanal.'
+                                            : 'Ajuste pontual de carga aplicado somente à sessão autorizada (ficha semanal preservada).'
                                           : `Rascunho colaborativo (${draft.domain}) publicado como plano oficial.`,
                                       );
                                     }}

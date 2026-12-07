@@ -353,6 +353,10 @@ export async function PUT(
                   approvedLoadKg: number;
                 }>)
               : undefined,
+            approvedScope:
+              body.approvedScope === 'all_occurrences' || body.approvedScope === 'single_session'
+                ? body.approvedScope
+                : undefined,
             editedSlots: Array.isArray(body.slots)
               ? (body.slots as PrescribedMealSlot[])
               : undefined,

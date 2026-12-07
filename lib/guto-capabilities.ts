@@ -21,9 +21,11 @@ import {
   generateDeterministicId,
   getActiveMemories,
   getMemoriesNeedingFollowUp,
+  invalidateContradictedSafetyProposals,
   isProfessionalProtectedDietPlan,
   isProfessionalProtectedWeeklyPlan,
   parseTimeToMinutes,
+  rejectProposal,
   resolveOfficialDailyMission,
   resolveSafetyReadiness,
   swapWorkoutExercise,
@@ -319,6 +321,12 @@ function executeRecordOperationalFactSync(
     );
     nextState = {
       ...nextState,
+      proposals: invalidateContradictedSafetyProposals(
+        nextState.proposals,
+        'food',
+        `Restrição/alergia alimentar registrada (${summary}) invalida proposta alimentar anterior.`,
+        nowIso,
+      ),
       activation: {
         ...nextState.activation,
         calibration: {
@@ -336,6 +344,15 @@ function executeRecordOperationalFactSync(
   // FOOD_EXCLUSION ("não gosta de tilápia") e BEHAVIORAL_PREFERENCE NUNCA vazam para o Coach de treino.
   let sessionRisks: ReturnType<typeof scanSessionBiomechanicalRisks> = [];
   if (rawType === 'PHYSICAL_CONSTRAINT' && !resolveOnly) {
+    nextState = {
+      ...nextState,
+      proposals: invalidateContradictedSafetyProposals(
+        nextState.proposals,
+        'physical',
+        `Limitação física relatada (${summary}) invalida proposta anterior de ausência de limitações.`,
+        nowIso,
+      ),
+    };
     nextState = appendCoachAdaptationAlert(nextState, {
       date: state.activeDate,
       kind: 'limitation_flagged',
@@ -908,7 +925,7 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
     declaration: {
       name: 'propose_commitment_change',
       description:
-        'Cria Card de Confirmação no Percurso. mode="schedule" cria novo sem cancelar outros; mode="revise_proposal" exige targetProposalId exato para corrigir card pendente; mode="reschedule" reagenda compromisso já confirmado.',
+        'Cria Card de Confirmação no Percurso. mode="schedule" cria novo (passe supersedesProposalId se estiver corrigindo/substituindo um card pendente anterior); mode="revise_proposal" exige targetProposalId exato para corrigir card pendente; mode="reschedule" reagenda compromisso já confirmado.',
       parameters: {
         type: Type.OBJECT,
         properties: {
@@ -920,6 +937,7 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
           category: { type: Type.STRING, description: 'viagem, trabalho, saude, pessoal ou estudo.' },
           priority: { type: Type.STRING, description: 'alta, media ou baixa.' },
           targetProposalId: { type: Type.STRING, description: 'ID exato da proposta pendente (obrigatório em revise_proposal).' },
+          supersedesProposalId: { type: Type.STRING, description: 'Opcional: ID exato de proposta pendente anterior que deve ser encerrada ao criar esta proposta corrigida.' },
           commitmentId: { type: Type.STRING, description: 'ID do compromisso confirmado (para reschedule).' },
           rescheduleTodayWorkout: {
             type: Type.BOOLEAN,
@@ -969,14 +987,17 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
         : null;
       const priority = (asString(args.priority) as CommitmentPriority | null) ?? 'alta';
       const targetProposalId = asString(args.targetProposalId);
+      const supersedesProposalId = asString(args.supersedesProposalId) ?? (mode === 'revise_proposal' ? targetProposalId : null);
       const commitmentId = asString(args.commitmentId);
       const nowIso = new Date().toISOString();
+      const newProposalId = generateDeterministicId('prop');
 
       let inheritedCategory: CommitmentCategory | null = null;
       let nextProposals = state.proposals;
 
-      // IDENTIDADE EXPLÍCITA: NUNCA cancela outra viagem/compromisso por palavra-chave fuzzy!
-      // Somente `mode === 'revise_proposal'` com ID exato substitui uma proposta pendente.
+      // IDENTIDADE EXPLÍCITA: nunca cancela outra viagem/compromisso por palavra-chave fuzzy!
+      // Encerra proposta pendente anterior somente via `mode === 'revise_proposal'` (targetProposalId)
+      // ou via `supersedesProposalId` explícito ao corrigir uma proposta.
       if (mode === 'revise_proposal') {
         if (!targetProposalId) {
           return {
@@ -1003,7 +1024,27 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
         }
         inheritedCategory = (targetProp.payload.category as CommitmentCategory | undefined) ?? null;
         nextProposals = state.proposals.map((p) =>
-          p.id === targetProposalId ? { ...p, status: 'rejected' as const, resolvedAt: nowIso } : p,
+          p.id === targetProposalId
+            ? {
+                ...p,
+                status: 'rejected' as const,
+                resolvedAt: nowIso,
+                invalidationReason: `Substituída por proposta revisada (${title}).`,
+                supersededByProposalId: newProposalId,
+              }
+            : p,
+        );
+      } else if (supersedesProposalId) {
+        nextProposals = state.proposals.map((p) =>
+          p.id === supersedesProposalId && p.status === 'pending'
+            ? {
+                ...p,
+                status: 'rejected' as const,
+                resolvedAt: nowIso,
+                invalidationReason: `Substituída por proposta corrigida (${title}).`,
+                supersededByProposalId: newProposalId,
+              }
+            : p,
         );
       }
 
@@ -1067,7 +1108,7 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
           : 'Só entra oficialmente no Percurso depois que você confirmar.';
 
       const proposal: PendingProposal = {
-        id: generateDeterministicId('prop'),
+        id: newProposalId,
         type: mode === 'reschedule' ? 'reschedule_commitment' : 'schedule_commitment',
         title: proposalTitle,
         summary: `${title} em ${date} (${formattedStart}–${formattedEnd})`,
@@ -1982,6 +2023,7 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
           isRestDay: { type: Type.BOOLEAN, description: 'true para tornar o dia alvo descanso.' },
           durationMin: { type: Type.NUMBER, description: 'Duração planejada em minutos.' },
           timeWindow: { type: Type.STRING, description: 'Horário planejado (ex: 19:00) para aparecer claramente no card antes da confirmação.' },
+          supersedesProposalId: { type: Type.STRING, description: 'Opcional: ID exato de proposta pendente anterior que deve ser encerrada ao criar esta proposta corrigida.' },
           reason: { type: Type.STRING, description: 'Motivo da reorganização.' },
         },
         required: ['dayOfWeek', 'label'],
@@ -2095,8 +2137,23 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
       const timeSuffix = timeWindow ? ` às ${timeWindow}` : '';
 
       const nowIso = new Date().toISOString();
+      const supersedesProposalId = asString(args.supersedesProposalId);
+      const newProposalId = generateDeterministicId('prop');
+      const baseProposals = supersedesProposalId
+        ? state.proposals.map((p) =>
+            p.id === supersedesProposalId && p.status === 'pending'
+              ? {
+                  ...p,
+                  status: 'rejected' as const,
+                  resolvedAt: nowIso,
+                  invalidationReason: `Substituída por proposta semanal corrigida (${resolvedTitle}).`,
+                  supersededByProposalId: newProposalId,
+                }
+              : p,
+          )
+        : state.proposals;
       const proposal: PendingProposal = {
-        id: generateDeterministicId('prop'),
+        id: newProposalId,
         type: 'update_weekly_plan',
         title:
           sourceWeekdayName && !isRestDay
@@ -2120,7 +2177,7 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
       };
 
       return {
-        nextState: { ...state, proposals: [proposal, ...state.proposals] },
+        nextState: { ...state, proposals: [proposal, ...baseProposals] },
         result: {
           ok: true,
           humanLabel: 'Aguardando confirmação',
@@ -4317,19 +4374,68 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
           result: { ok: false, summary: 'Compromisso não informado', error: 'Informe commitmentIdOrTitle.' },
         };
       }
-      const normNeedle = commitmentIdOrTitle.toLowerCase().trim();
+      const normNeedle = normalizeText(commitmentIdOrTitle);
       const matched = state.commitments.find(
         (c) =>
-          c.id === commitmentIdOrTitle ||
-          c.title.toLowerCase().includes(normNeedle),
+          c.status !== 'cancelado' &&
+          (c.id === commitmentIdOrTitle || normalizeText(c.title).includes(normNeedle)),
       );
       if (!matched) {
+        // Se ainda era uma PROPOSTA PENDENTE (não confirmada em commitments) e o usuário cancelou,
+        // resolve/rejeita a proposta correspondente preservando histórico e compromissos independentes.
+        if (action === 'cancel') {
+          const pendingMatches = state.proposals.filter((p) => {
+            if (p.status !== 'pending') return false;
+            if (p.id === commitmentIdOrTitle) return true;
+            const titleHay = normalizeText(`${String(p.payload.title ?? '')} ${p.title} ${p.summary}`);
+            return normNeedle.length >= 3 && titleHay.includes(normNeedle);
+          });
+          if (pendingMatches.length === 1) {
+            const targetProp = pendingMatches[0];
+            const reason = asString(args.reason) ?? 'Proposta cancelada pelo usuário antes da confirmação.';
+            const rejectedState = appendDecisionAudit(
+              rejectProposal(state, targetProp.id, reason),
+              {
+                toolName: 'cancel_or_reschedule_commitment',
+                humanLabel: 'Proposta pendente cancelada',
+                summary: `Proposta ainda não confirmada "${targetProp.title}" (${targetProp.id}) cancelada/encerrada.`,
+                ok: true,
+                timestamp: new Date().toISOString(),
+                xpAwarded: 0,
+              },
+            );
+            return {
+              nextState: rejectedState,
+              result: {
+                ok: true,
+                humanLabel: 'Proposta pendente cancelada',
+                summary: `Proposta ainda não confirmada "${targetProp.title}" cancelada (não havia compromisso oficial confirmado na agenda).`,
+                data: {
+                  appliedToState: true,
+                  wasUnconfirmedProposal: true,
+                  resolvedPendingProposalId: targetProp.id,
+                  title: targetProp.title,
+                },
+              },
+            };
+          }
+          if (pendingMatches.length > 1) {
+            return {
+              nextState: state,
+              result: {
+                ok: false,
+                summary: 'Mais de uma proposta pendente correspondente',
+                error: `Existem ${pendingMatches.length} propostas pendentes correspondentes (${pendingMatches.map((p) => `${p.id}: ${p.title}`).join(', ')}). Informe o ID exato.`,
+              },
+            };
+          }
+        }
         return {
           nextState: state,
           result: {
             ok: false,
-            summary: 'Compromisso não encontrado',
-            error: `Compromisso "${commitmentIdOrTitle}" não encontrado.`,
+            summary: 'Compromisso ou proposta não encontrado',
+            error: `Nenhum compromisso confirmado ou proposta pendente correspondente a "${commitmentIdOrTitle}" foi encontrado.`,
           },
         };
       }
@@ -4364,6 +4470,100 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
             commitmentId: matched.id,
             title: matched.title,
             invalidatedProactiveCount: res.invalidatedActionsCount,
+          },
+        },
+      };
+    },
+  },
+  {
+    name: 'resolve_pending_proposal',
+    domain: 'core',
+    permission: 'safe_autonomous',
+    humanLabel: 'Proposta pendente encerrada',
+    declaration: {
+      name: 'resolve_pending_proposal',
+      description:
+        'Cancela ou recusa explicitamente uma PROPOSTA PENDENTE (card ainda não confirmado pelo usuário) no banco oficial, preservando o histórico e sem afetar compromissos independentes. Use quando o usuário recusar, cancelar ou corrigir uma proposta anterior que deve deixar de ficar pendente.',
+      parameters: {
+        type: Type.OBJECT,
+        properties: {
+          proposalId: {
+            type: Type.STRING,
+            description: 'ID exato da proposta pendente (preferencial, obtido em pendingProposals).',
+          },
+          titleQuery: {
+            type: Type.STRING,
+            description: 'Trecho do título/resumo da proposta pendente se não houver ID.',
+          },
+          reason: {
+            type: Type.STRING,
+            description: 'Motivo objetivo do cancelamento/recusa/correção.',
+          },
+        },
+      },
+    },
+    execute: (state, args) => {
+      const proposalId = asString(args.proposalId);
+      const titleQuery = asString(args.titleQuery);
+      const reason = asString(args.reason) ?? 'Proposta recusada/cancelada pelo usuário.';
+      if (!proposalId && !titleQuery) {
+        return {
+          nextState: state,
+          result: {
+            ok: false,
+            summary: 'Identificador da proposta obrigatório',
+            error: 'Informe proposalId ou titleQuery da proposta pendente a encerrar.',
+          },
+        };
+      }
+      const normQuery = titleQuery ? normalizeText(titleQuery) : '';
+      const matches = state.proposals.filter((p) => {
+        if (p.status !== 'pending') return false;
+        if (proposalId) return p.id === proposalId;
+        const hay = normalizeText(`${String(p.payload.title ?? '')} ${p.title} ${p.summary}`);
+        return normQuery.length >= 3 && hay.includes(normQuery);
+      });
+      if (matches.length === 0) {
+        return {
+          nextState: state,
+          result: {
+            ok: false,
+            summary: 'Proposta pendente não encontrada',
+            error: `Nenhuma proposta pendente encontrada para "${proposalId ?? titleQuery}".`,
+          },
+        };
+      }
+      if (matches.length > 1) {
+        return {
+          nextState: state,
+          result: {
+            ok: false,
+            summary: 'Mais de uma proposta pendente correspondente',
+            error: `Mais de uma proposta pendente corresponde (${matches.map((m) => `${m.id}: ${m.title}`).join(', ')}). Informe proposalId exato.`,
+          },
+        };
+      }
+      const target = matches[0];
+      const nowIso = new Date().toISOString();
+      const nextState = appendDecisionAudit(rejectProposal(state, target.id, reason), {
+        toolName: 'resolve_pending_proposal',
+        humanLabel: 'Proposta pendente recusada',
+        summary: `Proposta pendente "${target.title}" (${target.id}) encerrada: ${reason}`,
+        ok: true,
+        timestamp: nowIso,
+        xpAwarded: 0,
+      });
+      return {
+        nextState,
+        result: {
+          ok: true,
+          humanLabel: 'Proposta pendente recusada',
+          summary: `Proposta pendente "${target.title}" encerrada (não está mais aberta).`,
+          data: {
+            appliedToState: true,
+            resolvedPendingProposalId: target.id,
+            previousTitle: target.title,
+            status: 'rejected',
           },
         },
       };
@@ -4636,7 +4836,7 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
     declaration: {
       name: 'propose_safety_readiness_confirmation',
       description:
-        'Cria um CARD OFICIAL de aprovação explícita pelo usuário para confirmar prontidão física (ex: "não tenho dores nem limitações" ou limitações já declaradas) OU prontidão alimentar (ex: "não tenho alergias nem restrições" ou restrições já esclarecidas). Separe sempre físico e alimentação em cards distintos. NUNCA libera treino ou dieta antes de o usuário aprovar o card.',
+        'Cria um CARD OFICIAL de aprovação explícita pelo usuário para confirmar prontidão física OU prontidão alimentar. REGRA CRÍTICA: ausência de informação (usuário dizendo que ainda não declarou/informou se tem alergias ou limitações) NÃO É ausência de alergia — NUNCA crie declarationKind="no_restrictions" ou eatsEverything=true se a pessoa disse que ainda não declarou ou está em dúvida! Separe sempre físico e alimentação em cards distintos.',
       parameters: {
         type: Type.OBJECT,
         properties: {
@@ -4646,7 +4846,7 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
           },
           declarationKind: {
             type: Type.STRING,
-            description: '"no_restrictions" (ausência confirmada) ou "restrictions_declared" (restrições/limitações declaradas).',
+            description: '"no_restrictions" (SOMENTE quando a pessoa afirmou explicitamente não ter alergias/limitações) ou "restrictions_declared" (restrições/limitações declaradas).',
           },
           summary: {
             type: Type.STRING,
@@ -4662,7 +4862,7 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
           },
           eatsEverything: {
             type: Type.BOOLEAN,
-            description: 'Opcional (domain=food): true somente se o usuário confirmou não ter alergias nem restrições.',
+            description: 'Opcional (domain=food): true SOMENTE se o usuário afirmou explicitamente não ter alergias nem restrições.',
           },
         },
         required: ['domain', 'summary'],
@@ -4681,6 +4881,12 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
           },
         };
       }
+      const declarationKind = asString(args.declarationKind) ?? 'no_restrictions';
+      const limitations = typeof args.limitations === 'string' ? args.limitations.trim() : undefined;
+      const naoComoText = typeof args.naoComoText === 'string' ? args.naoComoText.trim() : undefined;
+      const eatsEverything = typeof args.eatsEverything === 'boolean' ? args.eatsEverything : undefined;
+      const claimsNoRestrictions = declarationKind === 'no_restrictions' || eatsEverything === true;
+
       if (domain === 'food') {
         const pendingBlock = hasMaterialPendingFoodSafetyBlock(state);
         if (pendingBlock.blocked) {
@@ -4698,16 +4904,52 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
             },
           };
         }
+        const activeFoodRestrictions = (state.foodRestrictions ?? []).filter(
+          (r) => r.status !== 'retracted',
+        );
+        const activeFoodFacts = getActiveOperationalFacts(state.operationalFacts, state.activeDate).filter(
+          (f) => f.factType === 'FOOD_CONSTRAINT' || f.factType === 'FOOD_EXCLUSION',
+        );
+        if (claimsNoRestrictions && (activeFoodRestrictions.length > 0 || activeFoodFacts.length > 0)) {
+          return {
+            nextState: state,
+            result: {
+              ok: false,
+              humanLabel: 'Proposta contradita por restrição ativa',
+              summary: 'Já existe restrição ou alergia alimentar registrada no perfil — não é permitido propor card afirmando ausência de restrições.',
+              error: 'Contradição de segurança alimentar: restrições/alergias já registradas impedem card de ausência de restrições.',
+              data: { appliedToState: false },
+            },
+          };
+        }
+      }
+      if (domain === 'physical' && claimsNoRestrictions) {
+        const activePhysical = getActiveOperationalFacts(state.operationalFacts, state.activeDate, {
+          factType: 'PHYSICAL_CONSTRAINT',
+        });
+        if (activePhysical.length > 0) {
+          return {
+            nextState: state,
+            result: {
+              ok: false,
+              humanLabel: 'Proposta contradita por limitação física',
+              summary: 'Já existe limitação física registrada — não é permitido propor card afirmando ausência de limitações.',
+              error: 'Contradição de segurança física: limitação ativa impede card de ausência de limitações.',
+              data: { appliedToState: false },
+            },
+          };
+        }
       }
       const nowIso = new Date().toISOString();
       const summary = asString(args.summary) ?? (domain === 'physical' ? 'Confirmar condições físicas para treino' : 'Confirmar condições alimentares para dieta');
-      const declarationKind = asString(args.declarationKind) ?? 'no_restrictions';
-      const limitations = typeof args.limitations === 'string' ? args.limitations.trim() : undefined;
-      const naoComoText = typeof args.naoComoText === 'string' ? args.naoComoText.trim() : undefined;
-      const eatsEverything = typeof args.eatsEverything === 'boolean' ? args.eatsEverything : undefined;
+      const newProposalId = generateDeterministicId('prop-ready');
+      const activeRestrictionIds =
+        domain === 'food'
+          ? (state.foodRestrictions ?? []).filter((r) => r.status !== 'retracted').map((r) => r.id)
+          : undefined;
 
       const proposal: PendingProposal = {
-        id: generateDeterministicId('prop-ready'),
+        id: newProposalId,
         type: 'confirm_safety_readiness',
         title:
           domain === 'physical'
@@ -4725,13 +4967,26 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
           ...(naoComoText !== undefined ? { naoComoText } : {}),
           ...(eatsEverything !== undefined ? { eatsEverything } : {}),
         },
+        ...(activeRestrictionIds !== undefined ? { basedOnRestrictionIds: activeRestrictionIds } : {}),
         status: 'pending',
         createdAt: nowIso,
       };
 
+      const nextProposals = state.proposals.map((p) =>
+        p.type === 'confirm_safety_readiness' && p.status === 'pending' && p.payload.domain === domain
+          ? {
+              ...p,
+              status: 'rejected' as const,
+              resolvedAt: nowIso,
+              invalidationReason: 'Substituída por nova proposta de confirmação de prontidão.',
+              supersededByProposalId: newProposalId,
+            }
+          : p,
+      );
+
       const nextState: GutoState = {
         ...state,
-        proposals: [proposal, ...state.proposals.filter((p) => !(p.type === 'confirm_safety_readiness' && p.status === 'pending' && p.payload.domain === domain))],
+        proposals: [proposal, ...nextProposals],
       };
 
       return {
@@ -4828,11 +5083,19 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
           ],
         };
       }
+      let foodConfirmBlockedReason: string | null = null;
       if (wantsFoodConfirmCard && resolveSafetyReadiness(nextState).food !== 'confirmed') {
         const pendingBlock = hasMaterialPendingFoodSafetyBlock(nextState);
-        if (!pendingBlock.blocked) {
+        const activeFoodList = (nextState.foodRestrictions ?? []).filter((r) => r.status !== 'retracted');
+        const contradictsNoRestrictions = eatsEverything === true && activeFoodList.length > 0;
+        if (pendingBlock.blocked) {
+          foodConfirmBlockedReason = `Pendência alimentar em aberto (${pendingBlock.pendingItems.map((p) => p.rawText).join(', ')}) impede liberação genérica da dieta.`;
+        } else if (contradictsNoRestrictions) {
+          foodConfirmBlockedReason = 'Já existem restrições/alergias alimentares registradas — confirmação genérica de ausência de restrições bloqueada.';
+        } else {
+          const newFoodPropId = generateDeterministicId('prop-ready-food');
           const prop: PendingProposal = {
-            id: generateDeterministicId('prop-ready-food'),
+            id: newFoodPropId,
             type: 'confirm_safety_readiness',
             title: 'Confirmar prontidão alimentar',
             summary: eatsEverything === true
@@ -4846,6 +5109,7 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
               ...(eatsEverything !== undefined ? { eatsEverything } : {}),
               ...(rawNaoComo !== undefined ? { naoComoText: rawNaoComo.trim() } : {}),
             },
+            basedOnRestrictionIds: activeFoodList.map((r) => r.id),
             status: 'pending',
             createdAt: nowIso,
           };
@@ -4854,10 +5118,32 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
             ...nextState,
             proposals: [
               prop,
-              ...nextState.proposals.filter((p) => !(p.type === 'confirm_safety_readiness' && p.status === 'pending' && p.payload.domain === 'food')),
+              ...nextState.proposals.map((p) =>
+                p.type === 'confirm_safety_readiness' && p.status === 'pending' && p.payload.domain === 'food'
+                  ? { ...p, status: 'rejected' as const, resolvedAt: nowIso, invalidationReason: 'Substituída por nova proposta de prontidão alimentar.', supersededByProposalId: newFoodPropId }
+                  : p,
+              ),
             ],
           };
         }
+      }
+      const hasOtherCalibrationEdits =
+        asNumber(args.age) !== null ||
+        asNumber(args.weightKg) !== null ||
+        asNumber(args.heightCm) !== null ||
+        rawLimitations !== undefined ||
+        rawNaoComo !== undefined;
+      if (foodConfirmBlockedReason && !hasOtherCalibrationEdits && createdProposals.length === 0) {
+        return {
+          nextState,
+          result: {
+            ok: false,
+            humanLabel: 'Confirmação alimentar bloqueada',
+            summary: foodConfirmBlockedReason,
+            error: foodConfirmBlockedReason,
+            data: { appliedToState: false },
+          },
+        };
       }
 
       const pendingFoodClarifications = (nextState.foodRestrictions ?? [])
@@ -4949,11 +5235,19 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
           ],
         };
       }
+      let foodConfirmBlockedReason: string | null = null;
       if (wantsFoodConfirmCard && resolveSafetyReadiness(nextState).food !== 'confirmed') {
         const pendingBlock = hasMaterialPendingFoodSafetyBlock(nextState);
-        if (!pendingBlock.blocked) {
+        const activeFoodList = (nextState.foodRestrictions ?? []).filter((r) => r.status !== 'retracted');
+        const contradictsNoRestrictions = eatsEverything === true && activeFoodList.length > 0;
+        if (pendingBlock.blocked) {
+          foodConfirmBlockedReason = `Pendência alimentar em aberto (${pendingBlock.pendingItems.map((p) => p.rawText).join(', ')}) impede liberação genérica da dieta.`;
+        } else if (contradictsNoRestrictions) {
+          foodConfirmBlockedReason = 'Já existem restrições/alergias alimentares registradas — confirmação genérica de ausência de restrições bloqueada.';
+        } else {
+          const newFoodPropId = generateDeterministicId('prop-ready-food');
           const prop: PendingProposal = {
-            id: generateDeterministicId('prop-ready-food'),
+            id: newFoodPropId,
             type: 'confirm_safety_readiness',
             title: 'Confirmar prontidão alimentar',
             summary: eatsEverything === true
@@ -4967,6 +5261,7 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
               ...(eatsEverything !== undefined ? { eatsEverything } : {}),
               ...(naoComoText !== undefined ? { naoComoText: naoComoText.trim() } : {}),
             },
+            basedOnRestrictionIds: activeFoodList.map((r) => r.id),
             status: 'pending',
             createdAt: nowIso,
           };
@@ -4975,10 +5270,32 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
             ...nextState,
             proposals: [
               prop,
-              ...nextState.proposals.filter((p) => !(p.type === 'confirm_safety_readiness' && p.status === 'pending' && p.payload.domain === 'food')),
+              ...nextState.proposals.map((p) =>
+                p.type === 'confirm_safety_readiness' && p.status === 'pending' && p.payload.domain === 'food'
+                  ? { ...p, status: 'rejected' as const, resolvedAt: nowIso, invalidationReason: 'Substituída por nova proposta de prontidão alimentar.', supersededByProposalId: newFoodPropId }
+                  : p,
+              ),
             ],
           };
         }
+      }
+      const hasOtherCalibrationEdits =
+        asNumber(args.age) !== null ||
+        asNumber(args.weightKg) !== null ||
+        asNumber(args.heightCm) !== null ||
+        rawLimitations !== undefined ||
+        naoComoText !== undefined;
+      if (foodConfirmBlockedReason && !hasOtherCalibrationEdits && createdProposals.length === 0) {
+        return {
+          nextState,
+          result: {
+            ok: false,
+            humanLabel: 'Confirmação alimentar bloqueada',
+            summary: foodConfirmBlockedReason,
+            error: foodConfirmBlockedReason,
+            data: { appliedToState: false },
+          },
+        };
       }
 
       const pendingFoodClarifications = (nextState.foodRestrictions ?? [])

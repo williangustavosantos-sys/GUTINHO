@@ -458,12 +458,13 @@ test('P0.2: Coach revisa recomendação pontual de carga (aprovar, editar com li
     assert.equal(unsafeEdit.ok, false);
     assert.equal(unsafeEdit.status, 400);
 
-    // 3) Coach edita dentro dos limites seguros (30 -> 29.5 kg) e aprova sem reconstruir ficha
+    // 3) Coach edita dentro dos limites seguros (30 -> 29.5 kg) e aprova explicitamente como progressão semanal permanente
     const editedApprove = await publishCollaborationDraft({
       userId,
       draftId: punctualDraft.id,
       reviewerId: 'coach-marco-rossi',
       reviewerName: 'Coach Marco Rossi',
+      approvedScope: 'all_occurrences',
       editedLoadAdjustments: [
         { exerciseKey: punctualDraft.loadAdjustments![0].exerciseKey, approvedLoadKg: 29.5 },
       ],
@@ -585,10 +586,12 @@ test('P0.2: Coach revisa recomendação pontual de carga (aprovar, editar com li
       reviewerName: 'Coach Marco Rossi',
     });
     assert.equal(legacyPublished.ok, true, 'Rascunho legado sem loadAdjustments deve publicar sem erro');
-    assert.equal(
-      (await serverFileGutoRepository.load(userId))?.workout.exercises[0].sets[0].weightKg,
-      31,
-    );
+    const afterLegacyPublish = (await serverFileGutoRepository.load(userId))!;
+    // Como a data-alvo do rascunho legado é 2026-06-22 (escopo pontual), 2026-06-15 permanece em 29.5 kg
+    assert.equal(afterLegacyPublish.workout.exercises[0].sets[0].weightKg, 29.5);
+    // E ao chegar na sessão autorizada de 2026-06-22, o aluno recebe 31 kg sem vazar para a ficha semanal!
+    const onLegacyTargetDate = advanceStateToDate(afterLegacyPublish, '2026-06-22');
+    assert.equal(onLegacyTargetDate.workout.exercises[0].sets[0].weightKg, 31);
   } finally {
     await cleanup();
   }

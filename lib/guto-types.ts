@@ -317,6 +317,8 @@ export interface ProactivePlannedAction {
   invalidationReason?: string;
 }
 
+export type LoadAdjustmentScope = 'single_session' | 'all_occurrences';
+
 export interface CollaborationLoadAdjustment {
   exerciseKey: string;
   exerciseName: string;
@@ -327,6 +329,9 @@ export interface CollaborationLoadAdjustment {
   reasonCode: string;
   sourceFeedbackDate: string;
   targetDate?: string;
+  targetDayOfWeek?: DayOfWeekIndex;
+  targetSessionTitle?: string;
+  scope?: LoadAdjustmentScope;
 }
 
 export interface PrescriptionCollaborationDraft {
@@ -445,6 +450,9 @@ export interface PendingProposal {
   status: 'pending' | 'approved' | 'rejected';
   createdAt: string;
   resolvedAt?: string;
+  invalidationReason?: string;
+  supersededByProposalId?: string;
+  basedOnRestrictionIds?: string[];
 }
 
 export type OfficialActionOutcomeKind =
@@ -629,6 +637,8 @@ export interface LearnedExerciseLoad {
   updatedOnDate: string; // YYYY-MM-DD
   updatedAt: string; // ISO
   reviewStatus?: 'pending_review' | 'approved' | 'rejected';
+  approvedScope?: LoadAdjustmentScope;
+  approvedTargetDate?: string;
   reviewedById?: string;
   reviewedByName?: string;
   reviewedAt?: string;

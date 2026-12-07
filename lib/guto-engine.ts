@@ -2,6 +2,7 @@ import {
   buildPersonalizedDietPlan,
   buildPersonalizedWeeklyPlan,
   buildWorkoutSessionForDate,
+  getDayOfWeekIndex,
   getLocalizedWeekdayName,
 } from './guto-plans';
 import { createCleanOnboardingState, createInitialGutoState, shiftIsoDate } from './guto-seed';
@@ -258,8 +259,9 @@ export function resolveOfficialDailyMission(
   if (existing) return existing;
 
   const physicalPending = resolveSafetyReadiness(state).physical !== 'confirmed';
+  const workoutBlockedByPlan = Boolean(state.weeklyPlan?.safetyBlocked);
   const isWorkoutPlanned =
-    date === state.activeDate && !physicalPending
+    date === state.activeDate && !physicalPending && !workoutBlockedByPlan
       ? state.workout.status !== 'descanso' && state.workout.exercises.length > 0
       : (() => {
           const dow = new Date(`${date}T12:00:00Z`).getUTCDay();
@@ -986,35 +988,36 @@ export function evaluateDailyMissionPenaltyEligibility(
   const physicalReadiness = evaluatePhysicalReadinessStatus(state);
   const dietSafety = evaluateDietPlanSafetyStatus(state);
 
-  if (physicalReadiness.status === 'pending_confirmation') {
-    return {
-      eligible: false,
-      blockedBySafetyOrConfirmation: true,
-      reason: 'physical_readiness_pending',
-      protectedReason:
-        physicalReadiness.reason ??
-        'Confirmação obrigatória de segurança física pendente — sem penalização de XP.',
-      mission,
-    };
-  }
-
-  if (
-    mission.type === 'WORKOUT' &&
-    (physicalReadiness.status === 'paused_for_safety' || Boolean(state.weeklyPlan.safetyBlocked))
-  ) {
-    return {
-      eligible: false,
-      blockedBySafetyOrConfirmation: true,
-      reason:
-        physicalReadiness.status === 'paused_for_safety'
-          ? 'workout_paused_for_safety'
-          : 'workout_safety_blocked',
-      protectedReason:
-        physicalReadiness.reason ??
-        state.weeklyPlan.safetyConflictReason ??
-        'Sessão pausada por segurança física — sem penalização de XP.',
-      mission,
-    };
+  // Proteção decorre da indisponibilidade efetiva DA MISSÃO OFICIAL correspondente:
+  // - Segurança física bloqueia apenas WORKOUT (nunca protege automaticamente HYDRATION ou DIET).
+  // - Segurança alimentar bloqueia apenas DIET (nunca protege automaticamente WORKOUT ou HYDRATION).
+  if (mission.type === 'WORKOUT') {
+    if (physicalReadiness.status === 'pending_confirmation') {
+      return {
+        eligible: false,
+        blockedBySafetyOrConfirmation: true,
+        reason: 'physical_readiness_pending',
+        protectedReason:
+          physicalReadiness.reason ??
+          'Confirmação obrigatória de segurança física pendente para o treino — sem penalização de XP.',
+        mission,
+      };
+    }
+    if (physicalReadiness.status === 'paused_for_safety' || Boolean(state.weeklyPlan.safetyBlocked)) {
+      return {
+        eligible: false,
+        blockedBySafetyOrConfirmation: true,
+        reason:
+          physicalReadiness.status === 'paused_for_safety'
+            ? 'workout_paused_for_safety'
+            : 'workout_safety_blocked',
+        protectedReason:
+          physicalReadiness.reason ??
+          state.weeklyPlan.safetyConflictReason ??
+          'Sessão pausada por segurança física — sem penalização de XP.',
+        mission,
+      };
+    }
   }
 
   if (mission.type === 'DIET' && dietSafety.suspended) {
@@ -1544,6 +1547,15 @@ export function findApplicableLearnedLoadRecommendations(
     ) {
       continue;
     }
+    // Autorização pontual (`single_session`) vale SOMENTE para a data autorizada; nunca vaza para outros dias!
+    if (
+      match.reviewStatus === 'approved' &&
+      match.approvedScope === 'single_session' &&
+      match.approvedTargetDate &&
+      match.approvedTargetDate !== workout.date
+    ) {
+      continue;
+    }
 
     const baseLoadKg = ex.sets[0]?.weightKg ?? 0;
     if (baseLoadKg === match.nextLoadKg) continue;
@@ -1744,75 +1756,101 @@ export function advanceStateToDate(state: GutoState, targetDate: string): GutoSt
       workingAfterPenalty.learnedLoadsByExercise,
     );
   } else if (applicableRecommendations.length > 0) {
-    const nowIso = new Date().toISOString();
-    const changeLines = applicableRecommendations.map(
+    // Se o Coach já autorizou pontualmente uma carga especificamente para `targetDate`,
+    // aplica SOMENTE essa autorização na sessão de `targetDate` (preservando a ficha semanal).
+    const coachApprovedForTargetDate = applicableRecommendations.filter(
       (r) =>
-        `${r.exerciseName}: ${r.baseLoadKg}kg → ${r.recommendedLoadKg}kg (${r.decision} · ${r.reasonCode})`,
+        r.entry.reviewStatus === 'approved' &&
+        r.entry.approvedScope === 'single_session' &&
+        r.entry.approvedTargetDate === targetDate,
     );
-    const reviewSummary = `Recomendação de progressão aguardando revisão profissional (sessão de ${targetDate} mantida na carga prescrita): ${changeLines.join('; ')}.`;
-    const alertAlreadyExists = nextAlerts.some(
-      (a) => a.date === targetDate && a.kind === 'progression_review' && a.summary === reviewSummary,
-    );
-    if (!alertAlreadyExists) {
-      nextAlerts = [
-        {
-          id: generateDeterministicId('calert'),
-          date: targetDate,
-          createdAt: nowIso,
-          kind: 'progression_review' as const,
-          originalTitle: rawNextWorkout.title,
-          summary: reviewSummary,
-          appliedChanges: changeLines,
-          preservesOriginalPrescription: true,
-        },
-        ...nextAlerts,
-      ].slice(0, 40);
+    if (coachApprovedForTargetDate.length > 0) {
+      const approvedMap: NonNullable<GutoState['learnedLoadsByExercise']> = {};
+      for (const rec of coachApprovedForTargetDate) {
+        approvedMap[rec.entry.exerciseKey] = rec.entry;
+      }
+      nextWorkout = applyLearnedLoadsToWorkoutSession(rawNextWorkout, approvedMap);
     }
 
-    const draftRationale = `Sugestão de ajuste de carga para revisão do Coach (${targetDate}): ${changeLines.join('; ')}. Prescrição oficial mantida intacta até aprovação.`;
-    const structuredAdjustments = applicableRecommendations
-      .filter((r) => r.decision === 'PROGRESS' || r.decision === 'REGRESS')
-      .map((r) => ({
-        exerciseKey: r.entry.exerciseKey,
-        exerciseName: r.exerciseName,
-        previousLoadKg: r.baseLoadKg,
-        recommendedLoadKg: r.recommendedLoadKg,
-        decision: r.decision as 'PROGRESS' | 'REGRESS',
-        reasonCode: r.reasonCode,
-        sourceFeedbackDate: r.updatedOnDate,
-        targetDate,
-      }));
-    const draftAlreadyExists = nextCollaborationDrafts.some(
-      (d) =>
-        d.domain === 'workout' &&
-        d.status === 'pending_review' &&
-        (d.rationale === draftRationale ||
-          (d.kind === 'load_progression' &&
-            Array.isArray(d.loadAdjustments) &&
-            d.loadAdjustments.length === structuredAdjustments.length &&
-            structuredAdjustments.every((sa) =>
-              d.loadAdjustments!.some(
-                (da) =>
-                  da.exerciseKey === sa.exerciseKey &&
-                  da.recommendedLoadKg === sa.recommendedLoadKg &&
-                  da.sourceFeedbackDate === sa.sourceFeedbackDate,
-              ),
-            ))),
+    const pendingRecommendations = applicableRecommendations.filter(
+      (r) => r.entry.reviewStatus !== 'approved' && r.entry.reviewStatus !== 'rejected',
     );
-    if (!draftAlreadyExists && structuredAdjustments.length > 0) {
-      nextCollaborationDrafts = [
-        {
-          id: generateDeterministicId('cdraft'),
-          domain: 'workout' as const,
-          kind: 'load_progression' as const,
-          status: 'pending_review' as const,
-          proposedBy: 'guto' as const,
-          proposedAt: nowIso,
-          rationale: draftRationale,
-          loadAdjustments: structuredAdjustments,
-        },
-        ...nextCollaborationDrafts,
-      ].slice(0, 40);
+    if (pendingRecommendations.length > 0) {
+      const nowIso = new Date().toISOString();
+      const targetDow = getDayOfWeekIndex(targetDate);
+      const changeLines = pendingRecommendations.map(
+        (r) =>
+          `${r.exerciseName}: ${r.baseLoadKg}kg → ${r.recommendedLoadKg}kg (${r.decision} · ${r.reasonCode})`,
+      );
+      const reviewSummary = `Recomendação pontual de progressão aguardando revisão profissional (somente sessão de ${targetDate}; ficha-base semanal mantida intacta): ${changeLines.join('; ')}.`;
+      const alertAlreadyExists = nextAlerts.some(
+        (a) => a.date === targetDate && a.kind === 'progression_review' && a.summary === reviewSummary,
+      );
+      if (!alertAlreadyExists) {
+        nextAlerts = [
+          {
+            id: generateDeterministicId('calert'),
+            date: targetDate,
+            createdAt: nowIso,
+            kind: 'progression_review' as const,
+            originalTitle: rawNextWorkout.title,
+            summary: reviewSummary,
+            appliedChanges: changeLines,
+            preservesOriginalPrescription: true,
+          },
+          ...nextAlerts,
+        ].slice(0, 40);
+      }
+
+      const draftRationale = `Sugestão pontual de ajuste de carga para revisão do Coach — somente sessão de ${targetDate} (${rawNextWorkout.title}; ficha-base semanal preservada): ${changeLines.join('; ')}.`;
+      const structuredAdjustments = pendingRecommendations
+        .filter((r) => r.decision === 'PROGRESS' || r.decision === 'REGRESS')
+        .map((r) => ({
+          exerciseKey: r.entry.exerciseKey,
+          exerciseName: r.exerciseName,
+          previousLoadKg: r.baseLoadKg,
+          recommendedLoadKg: r.recommendedLoadKg,
+          decision: r.decision as 'PROGRESS' | 'REGRESS',
+          reasonCode: r.reasonCode,
+          sourceFeedbackDate: r.updatedOnDate,
+          targetDate,
+          targetDayOfWeek: targetDow,
+          targetSessionTitle: rawNextWorkout.title,
+          scope: 'single_session' as const,
+        }));
+      const draftAlreadyExists = nextCollaborationDrafts.some(
+        (d) =>
+          d.domain === 'workout' &&
+          d.status === 'pending_review' &&
+          (d.rationale === draftRationale ||
+            (d.kind === 'load_progression' &&
+              Array.isArray(d.loadAdjustments) &&
+              d.loadAdjustments.length === structuredAdjustments.length &&
+              structuredAdjustments.every((sa) =>
+                d.loadAdjustments!.some(
+                  (da) =>
+                    da.exerciseKey === sa.exerciseKey &&
+                    da.recommendedLoadKg === sa.recommendedLoadKg &&
+                    da.sourceFeedbackDate === sa.sourceFeedbackDate &&
+                    da.targetDate === sa.targetDate,
+                ),
+              ))),
+      );
+      if (!draftAlreadyExists && structuredAdjustments.length > 0) {
+        nextCollaborationDrafts = [
+          {
+            id: generateDeterministicId('cdraft'),
+            domain: 'workout' as const,
+            kind: 'load_progression' as const,
+            status: 'pending_review' as const,
+            proposedBy: 'guto' as const,
+            proposedAt: nowIso,
+            rationale: draftRationale,
+            loadAdjustments: structuredAdjustments,
+          },
+          ...nextCollaborationDrafts,
+        ].slice(0, 40);
+      }
     }
   }
 
@@ -2878,6 +2916,25 @@ export function cancelOrRescheduleCommitmentWithCascade(
     }
   }
 
+  // 7) On cancel, invalidate any pending proposals linked to this cancelled commitment (preserving history)
+  const nextProposals =
+    params.action === 'cancel'
+      ? state.proposals.map((p) => {
+          if (p.status !== 'pending') return p;
+          const isBound =
+            p.payload.commitmentId === target.id ||
+            ((p.type === 'schedule_commitment' || p.type === 'reschedule_commitment') &&
+              textReferencesCommitment(String(p.payload.title ?? p.title)));
+          if (!isBound) return p;
+          return {
+            ...p,
+            status: 'rejected' as const,
+            resolvedAt: nowIso,
+            invalidationReason: `Compromisso "${target.title}" cancelado — proposta dependente encerrada.`,
+          };
+        })
+      : state.proposals;
+
   const affectedDate = params.action === 'reschedule' ? (params.nextDate ?? target.date) : target.date;
   const remainingConflicts = detectScheduleConflicts(nextCommitments, affectedDate);
   const updatedFreeWindows = calculateFreeWindows(nextCommitments, affectedDate);
@@ -2896,6 +2953,7 @@ export function cancelOrRescheduleCommitmentWithCascade(
     {
       ...state,
       commitments: nextCommitments,
+      proposals: nextProposals,
       proactivePlannedActions: nextPlanned,
       xpProtection: nextXpProtection,
       dailyMissions: nextDailyMissions,
@@ -3560,7 +3618,18 @@ export function commitProposal(
     if (!domain) {
       return { ok: false, nextState: state, message: 'Domínio de prontidão inválido na proposta.' };
     }
+    const rejectObsoleteCard = (reason: string): { ok: false; nextState: GutoState; message: string } => ({
+      ok: false,
+      nextState: rejectProposal(state, proposalId, reason),
+      message: reason,
+    });
     if (domain === 'physical') {
+      const activePhysicalLimitations = collectActivePhysicalLimitations(state);
+      if (payload.declarationKind === 'no_restrictions' && activePhysicalLimitations.length > 0) {
+        return rejectObsoleteCard(
+          `Confirmação física obsoleta/contradita: há limitação física ativa (${activePhysicalLimitations[0]}). O card de ausência de limitações foi invalidado.`,
+        );
+      }
       const limitationsVal =
         typeof payload.limitations === 'string' ? payload.limitations.trim() : undefined;
       const updated = updateCalibrationProfileAndReevaluate(
@@ -3592,13 +3661,33 @@ export function commitProposal(
     }
 
     // domain === 'food'
-    const pendingCheck = hasMaterialPendingFoodSafetyBlock(working);
+    const pendingCheck = hasMaterialPendingFoodSafetyBlock(state);
     if (pendingCheck.blocked) {
-      return {
-        ok: false,
-        nextState: state,
-        message: `Confirmação alimentar bloqueada: ainda há pendência alimentar não esclarecida (${pendingCheck.pendingItems.map((p) => p.rawText).join(', ')}).`,
-      };
+      return rejectObsoleteCard(
+        `Confirmação alimentar bloqueada: ainda há pendência alimentar não esclarecida (${pendingCheck.pendingItems.map((p) => p.rawText).join(', ')}). Card obsoleto invalidado.`,
+      );
+    }
+    const activeFoodRestrictions = (state.foodRestrictions ?? []).filter(
+      (r) => r.status !== 'retracted',
+    );
+    const activeFoodFacts = getActiveOperationalFacts(state.operationalFacts, state.activeDate).filter(
+      (f) => f.factType === 'FOOD_CONSTRAINT' || f.factType === 'FOOD_EXCLUSION',
+    );
+    const claimsNoRestrictions =
+      payload.declarationKind === 'no_restrictions' || payload.eatsEverything === true;
+    if (claimsNoRestrictions && (activeFoodRestrictions.length > 0 || activeFoodFacts.length > 0)) {
+      return rejectObsoleteCard(
+        'Confirmação alimentar contradita: já existe restrição/alergia alimentar registrada no perfil. Este card obsoleto foi invalidado e a proteção alimentar permanece ativa.',
+      );
+    }
+    if (Array.isArray(proposal.basedOnRestrictionIds)) {
+      const currentIds = activeFoodRestrictions.map((r) => r.id).sort();
+      const snapshotIds = [...proposal.basedOnRestrictionIds].sort();
+      if (JSON.stringify(currentIds) !== JSON.stringify(snapshotIds)) {
+        return rejectObsoleteCard(
+          'Confirmação alimentar desatualizada: novas restrições alimentares foram registradas após a criação deste card. Reavalie antes de confirmar.',
+        );
+      }
     }
     const eatsEverythingVal =
       typeof payload.eatsEverything === 'boolean' ? payload.eatsEverything : undefined;
@@ -3636,16 +3725,70 @@ export function commitProposal(
   return { ok: false, nextState: state, message: 'Tipo de proposta não suportado.' };
 }
 
-export function rejectProposal(state: GutoState, proposalId: string): GutoState {
+export function rejectProposal(
+  state: GutoState,
+  proposalId: string,
+  invalidationReason?: string,
+  supersededByProposalId?: string,
+): GutoState {
   const nowIso = new Date().toISOString();
   return {
     ...state,
     proposals: state.proposals.map((p) =>
       p.id === proposalId && p.status === 'pending'
-        ? { ...p, status: 'rejected', resolvedAt: nowIso }
+        ? {
+            ...p,
+            status: 'rejected' as const,
+            resolvedAt: nowIso,
+            ...(invalidationReason ? { invalidationReason } : {}),
+            ...(supersededByProposalId ? { supersededByProposalId } : {}),
+          }
         : p,
     ),
   };
+}
+
+/**
+ * Invalida propostas pendentes contraditas por novos fatos de segurança (alimentar ou físico),
+ * preservando o histórico em `state.proposals` e impedindo aceite tardio de cards obsoletos.
+ */
+export function invalidateContradictedSafetyProposals(
+  proposals: PendingProposal[],
+  domain: 'food' | 'physical',
+  reason: string,
+  nowIso: string = new Date().toISOString(),
+): PendingProposal[] {
+  return proposals.map((p) => {
+    if (p.status !== 'pending') return p;
+    if (domain === 'food') {
+      const isContradictedFoodReadiness =
+        p.type === 'confirm_safety_readiness' && p.payload.domain === 'food';
+      const isContradictedDietChange = p.type === 'update_official_diet';
+      if (isContradictedFoodReadiness || isContradictedDietChange) {
+        return {
+          ...p,
+          status: 'rejected' as const,
+          resolvedAt: nowIso,
+          invalidationReason: reason,
+        };
+      }
+    }
+    if (domain === 'physical') {
+      const isContradictedPhysReadiness =
+        p.type === 'confirm_safety_readiness' &&
+        p.payload.domain === 'physical' &&
+        p.payload.declarationKind === 'no_restrictions';
+      if (isContradictedPhysReadiness) {
+        return {
+          ...p,
+          status: 'rejected' as const,
+          resolvedAt: nowIso,
+          invalidationReason: reason,
+        };
+      }
+    }
+    return p;
+  });
 }
 
 /**
@@ -4386,6 +4529,24 @@ export function updateCalibrationProfileAndReevaluate(
                 }
               : state.dietPlan;
 
+  let nextProposals = state.proposals;
+  if (foodFieldTouched && !confirmFoodReadiness && (hasActiveRestrictions || hasPendingFoodBlock)) {
+    nextProposals = invalidateContradictedSafetyProposals(
+      nextProposals,
+      'food',
+      'Restrição/alergia alimentar declarada ou pendente contradiz proposta alimentar anterior.',
+      nowIso,
+    );
+  }
+  if (patch.limitations !== undefined && patch.limitations.trim().length > 0 && !confirmPhysicalReadiness) {
+    nextProposals = invalidateContradictedSafetyProposals(
+      nextProposals,
+      'physical',
+      'Limitação física declarada contradiz proposta anterior de ausência de limitações.',
+      nowIso,
+    );
+  }
+
   let nextState: GutoState = {
     ...state,
     timezone: nextTz,
@@ -4405,6 +4566,7 @@ export function updateCalibrationProfileAndReevaluate(
     },
     operationalFacts: nextFacts,
     foodRestrictions: nextFoodRestrictions,
+    proposals: nextProposals,
     weeklyPlan: nextWeeklyPlan,
     workout: nextWorkout,
     dietPlan: nextDietPlan,
