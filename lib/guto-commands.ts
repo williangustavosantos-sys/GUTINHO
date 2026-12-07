@@ -4,6 +4,7 @@ import {
   appendDecisionAudit,
   applyInitialCalibration,
   authorizeMissionCompletion,
+  authorizePrescriptionChange,
   cancelOrRescheduleCommitmentWithCascade,
   commitProposal,
   completeOfficialDailyMission,
@@ -805,6 +806,23 @@ export async function executeAuthoritativeDuoCommand(params: {
               },
             };
           }
+          const sessionAuth = authorizePrescriptionChange({
+            state: serverState,
+            domain: 'workout',
+            changeKind: 'session_adaptation',
+            actor: { role: 'student' },
+          });
+          if (!sessionAuth.allowed) {
+            return {
+              nextState: serverState,
+              shouldPersist: false,
+              result: {
+                ok: false,
+                xpAwarded: 0,
+                error: sessionAuth.reason,
+              },
+            };
+          }
           const clampedMin = Math.max(10, Math.min(180, Math.round(cmd.minutes)));
           const adapted = adaptWorkoutForMinutes(serverState.workout, clampedMin);
           const nextState = stampKey(
@@ -842,6 +860,23 @@ export async function executeAuthoritativeDuoCommand(params: {
                 ok: false,
                 xpAwarded: 0,
                 error: physicalReadiness.reason ?? 'Confirme condições físicas no chat antes de trocar exercícios.',
+              },
+            };
+          }
+          const sessionAuth = authorizePrescriptionChange({
+            state: serverState,
+            domain: 'workout',
+            changeKind: 'session_adaptation',
+            actor: { role: 'student' },
+          });
+          if (!sessionAuth.allowed) {
+            return {
+              nextState: serverState,
+              shouldPersist: false,
+              result: {
+                ok: false,
+                xpAwarded: 0,
+                error: sessionAuth.reason,
               },
             };
           }

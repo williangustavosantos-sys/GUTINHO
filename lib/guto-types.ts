@@ -163,7 +163,12 @@ export interface CoachAdaptationAlert {
   id: string;
   date: string; // YYYY-MM-DD
   createdAt: string;
-  kind: 'workout_adapted' | 'limitation_flagged' | 'workout_completed' | 'missed_session';
+  kind:
+    | 'workout_adapted'
+    | 'limitation_flagged'
+    | 'workout_completed'
+    | 'missed_session'
+    | 'progression_review';
   originalTitle: string;
   summary: string;
   appliedChanges: string[];

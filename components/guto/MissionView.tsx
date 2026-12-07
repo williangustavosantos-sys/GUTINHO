@@ -26,6 +26,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  authorizePrescriptionChange,
   calculateWorkoutSummary,
   evaluatePhysicalReadinessStatus,
   getActiveMemories,
@@ -140,6 +141,13 @@ export default function MissionView({
   const summary = calculateWorkoutSummary(workout);
   const officialMission = resolveOfficialDailyMission(state);
   const physicalReadiness = evaluatePhysicalReadinessStatus(state);
+  const sessionAdaptationAuth = authorizePrescriptionChange({
+    state,
+    domain: 'workout',
+    changeKind: 'session_adaptation',
+    actor: { role: 'student' },
+  });
+  const canAdaptSession = sessionAdaptationAuth.allowed;
   const isAlreadyValidated =
     officialMission.status === 'COMPLETED' ||
     state.validatedWorkoutDates.includes(state.activeDate);
@@ -276,6 +284,11 @@ export default function MissionView({
 
   const handleAdaptSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canAdaptSession) {
+      setTimeSheetOpen(false);
+      setFeedback(sessionAdaptationAuth.reason);
+      return;
+    }
     const parsed = Number(minutesInput);
     if (!Number.isFinite(parsed) || parsed < 15 || parsed > 120) {
       setFeedback(
@@ -686,10 +699,22 @@ export default function MissionView({
 
           <button
             type="button"
-            onClick={() => setTimeSheetOpen(true)}
-            className="shrink-0 guto-cyan-outline rounded-full py-2.5 px-3 inline-flex items-center gap-1 text-[10.5px] font-extrabold text-[#0D2235] dark:text-cyan-100 cursor-pointer"
+            disabled={!canAdaptSession}
+            title={!canAdaptSession ? sessionAdaptationAuth.reason : undefined}
+            onClick={() => {
+              if (!canAdaptSession) {
+                setFeedback(sessionAdaptationAuth.reason);
+                return;
+              }
+              setTimeSheetOpen(true);
+            }}
+            className={`shrink-0 rounded-full py-2.5 px-3 inline-flex items-center gap-1 text-[10.5px] font-extrabold ${
+              canAdaptSession
+                ? 'guto-cyan-outline text-[#0D2235] dark:text-cyan-100 cursor-pointer'
+                : 'bg-slate-100 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 text-slate-400 dark:text-slate-500 cursor-not-allowed'
+            }`}
           >
-            <SlidersHorizontal className="w-3.5 h-3.5 text-cyan-600" />
+            <SlidersHorizontal className={`w-3.5 h-3.5 ${canAdaptSession ? 'text-cyan-600' : 'text-slate-400'}`} />
             {lang === 'it-IT' ? 'Tempo' : lang === 'en-US' ? 'Time' : 'Tempo'}
           </button>
 
@@ -991,11 +1016,21 @@ export default function MissionView({
           <div className="shrink-0 flex items-center justify-between gap-2">
             <button
               type="button"
-              onClick={() => setSwapOpen((prev) => !prev)}
-              className={`rounded-full px-3 py-1.5 text-[10.5px] font-extrabold inline-flex items-center gap-1.5 cursor-pointer transition-all ${
-                swapOpen
-                  ? 'guto-cyan-cta'
-                  : 'guto-cyan-outline text-[#0D2235] dark:text-cyan-100'
+              disabled={!canAdaptSession}
+              title={!canAdaptSession ? sessionAdaptationAuth.reason : undefined}
+              onClick={() => {
+                if (!canAdaptSession) {
+                  setFeedback(sessionAdaptationAuth.reason);
+                  return;
+                }
+                setSwapOpen((prev) => !prev);
+              }}
+              className={`rounded-full px-3 py-1.5 text-[10.5px] font-extrabold inline-flex items-center gap-1.5 transition-all ${
+                !canAdaptSession
+                  ? 'bg-slate-100 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 text-slate-400 dark:text-slate-500 cursor-not-allowed'
+                  : swapOpen
+                    ? 'guto-cyan-cta cursor-pointer'
+                    : 'guto-cyan-outline text-[#0D2235] dark:text-cyan-100 cursor-pointer'
               }`}
             >
               <ArrowLeftRight className="w-3.5 h-3.5" />

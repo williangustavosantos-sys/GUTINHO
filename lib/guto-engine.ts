@@ -1137,12 +1137,31 @@ function hasPartialOrRestrictiveScope(rawClause: string, normClause: string): bo
  *   completude vs escopo parcial/restritivo e predicado explícito de conclusão), sem lista rígida de frases.
  * - Preserva o relato explícito de boa-fé (sem exigir foto, GPS, registro de séries ou confirmação repetida).
  */
+const VALID_EXPLICIT_MISSION_OUTCOMES = new Set<DailyMissionOutcome>([
+  'completed',
+  'interrupted_adapted',
+  'partial',
+  'interrupted',
+  'not_done',
+]);
+
 export function authorizeMissionCompletion(
   params: MissionCompletionAuthorizationInput,
 ): MissionCompletionAuthorizationResult {
-  const outcome = params.outcome ?? 'unknown';
+  const rawOutcome = params.outcome;
+  const outcome = rawOutcome ?? 'unknown';
+  const isValidExplicitOutcome =
+    typeof rawOutcome === 'string' &&
+    VALID_EXPLICIT_MISSION_OUTCOMES.has(rawOutcome as DailyMissionOutcome);
 
   if (params.opportunistic) {
+    if (rawOutcome !== undefined && !isValidExplicitOutcome) {
+      return {
+        allowed: false,
+        requiresExplicitUserConfirmation: true,
+        reason: `Desfecho inválido ("${String(rawOutcome)}"). Informe completed, interrupted_adapted, partial, interrupted ou not_done.`,
+      };
+    }
     if (params.authority.kind === 'model_turn' && params.authority.mode === 'proactive') {
       return {
         allowed: false,
@@ -1152,12 +1171,11 @@ export function authorizeMissionCompletion(
     return { allowed: true };
   }
 
-  if (outcome === 'unknown') {
+  if (!isValidExplicitOutcome) {
     return {
       allowed: false,
       requiresExplicitUserConfirmation: true,
-      reason:
-        'Desfecho real da missão ausente ou desconhecido (unknown). Informe completed, interrupted_adapted, partial, interrupted ou not_done.',
+      reason: `Desfecho real da missão ausente ou inválido ("${String(outcome)}"). Informe completed, interrupted_adapted, partial, interrupted ou not_done.`,
     };
   }
 
@@ -1356,16 +1374,27 @@ export function appendCoachAdaptationAlert(
   };
 }
 
+export interface LearnedLoadMatch {
+  exerciseId: string;
+  exerciseName: string;
+  baseLoadKg: number;
+  recommendedLoadKg: number;
+  decision: NonNullable<GutoState['learnedLoadsByExercise']>[string]['decision'];
+  reasonCode: string;
+  updatedOnDate: string;
+  entry: NonNullable<GutoState['learnedLoadsByExercise']>[string];
+}
+
 /**
- * Aplica cargas aprendidas por progressão dupla na próxima sessão aplicável
- * SEM alterar o `weeklyPlan` (prescrição-base do Coach).
+ * Calcula quais recomendações de carga aprendidas (`learnedLoadsByExercise`) se aplicam
+ * aos exercícios de uma sessão, SEM mutar a sessão nem o `weeklyPlan`.
  */
-export function applyLearnedLoadsToWorkoutSession(
+export function findApplicableLearnedLoadRecommendations(
   workout: WorkoutSession,
   learnedLoads?: GutoState['learnedLoadsByExercise'],
-): WorkoutSession {
+): LearnedLoadMatch[] {
   if (!learnedLoads || Object.keys(learnedLoads).length === 0 || workout.status === 'descanso') {
-    return workout;
+    return [];
   }
 
   const normalizeKey = (raw: string) =>
@@ -1376,8 +1405,8 @@ export function applyLearnedLoadsToWorkoutSession(
       .replace(/[^a-z0-9]+/g, '_')
       .replace(/^_|_$/g, '');
 
-  let changed = false;
-  const exercises = workout.exercises.map((ex) => {
+  const matches: LearnedLoadMatch[] = [];
+  for (const ex of workout.exercises) {
     const candidates = [
       ex.catalogId ? normalizeKey(ex.catalogId) : null,
       ex.kbId ? normalizeKey(ex.kbId) : null,
@@ -1403,25 +1432,54 @@ export function applyLearnedLoadsToWorkoutSession(
     }
 
     if (!match || match.decision === 'PAIN_SAFETY_HOLD' || match.nextLoadKg <= 0) {
-      return ex;
+      continue;
     }
 
-    const baseLoad = ex.sets[0]?.weightKg ?? 0;
-    if (baseLoad === match.nextLoadKg) return ex;
+    const baseLoadKg = ex.sets[0]?.weightKg ?? 0;
+    if (baseLoadKg === match.nextLoadKg) continue;
 
-    changed = true;
-    const noteSuffix = `Carga ajustada por progressão (${match.previousLoadKg}kg → ${match.nextLoadKg}kg; prescrição-base preservada).`;
+    matches.push({
+      exerciseId: ex.id,
+      exerciseName: ex.name,
+      baseLoadKg,
+      recommendedLoadKg: match.nextLoadKg,
+      decision: match.decision,
+      reasonCode: match.reasonCode,
+      updatedOnDate: match.updatedOnDate,
+      entry: match,
+    });
+  }
+
+  return matches;
+}
+
+/**
+ * Aplica cargas aprendidas por progressão dupla na próxima sessão aplicável
+ * SEM alterar o `weeklyPlan` (prescrição-base do Coach).
+ */
+export function applyLearnedLoadsToWorkoutSession(
+  workout: WorkoutSession,
+  learnedLoads?: GutoState['learnedLoadsByExercise'],
+): WorkoutSession {
+  const recommendations = findApplicableLearnedLoadRecommendations(workout, learnedLoads);
+  if (recommendations.length === 0) return workout;
+
+  const recByExerciseId = new Map(recommendations.map((r) => [r.exerciseId, r]));
+  const exercises = workout.exercises.map((ex) => {
+    const rec = recByExerciseId.get(ex.id);
+    if (!rec) return ex;
+
+    const noteSuffix = `Carga ajustada por progressão (${rec.entry.previousLoadKg}kg → ${rec.recommendedLoadKg}kg; prescrição-base preservada).`;
     return {
       ...ex,
       notes: ex.notes ? `${ex.notes} · ${noteSuffix}` : noteSuffix,
       sets: ex.sets.map((s) => ({
         ...s,
-        weightKg: match!.nextLoadKg,
+        weightKg: rec.recommendedLoadKg,
       })),
     };
   });
 
-  if (!changed) return workout;
   return {
     ...workout,
     exercises,
@@ -1535,10 +1593,71 @@ export function advanceStateToDate(state: GutoState, targetDate: string): GutoSt
     targetDate,
     workingAfterPenalty.settings.objective,
   );
-  const nextWorkout = applyLearnedLoadsToWorkoutSession(
+
+  const sessionAdaptationAuth = authorizePrescriptionChange({
+    state: workingAfterPenalty,
+    domain: 'workout',
+    changeKind: 'session_adaptation',
+    actor: { role: 'student' },
+  });
+  const applicableRecommendations = findApplicableLearnedLoadRecommendations(
     rawNextWorkout,
     workingAfterPenalty.learnedLoadsByExercise,
   );
+
+  let nextWorkout = rawNextWorkout;
+  let nextCollaborationDrafts = [...(workingAfterPenalty.collaborationDrafts ?? [])];
+
+  if (sessionAdaptationAuth.allowed) {
+    nextWorkout = applyLearnedLoadsToWorkoutSession(
+      rawNextWorkout,
+      workingAfterPenalty.learnedLoadsByExercise,
+    );
+  } else if (applicableRecommendations.length > 0) {
+    const nowIso = new Date().toISOString();
+    const changeLines = applicableRecommendations.map(
+      (r) =>
+        `${r.exerciseName}: ${r.baseLoadKg}kg → ${r.recommendedLoadKg}kg (${r.decision} · ${r.reasonCode})`,
+    );
+    const reviewSummary = `Recomendação de progressão aguardando revisão profissional (sessão de ${targetDate} mantida na carga prescrita): ${changeLines.join('; ')}.`;
+    const alertAlreadyExists = nextAlerts.some(
+      (a) => a.date === targetDate && a.kind === 'progression_review' && a.summary === reviewSummary,
+    );
+    if (!alertAlreadyExists) {
+      nextAlerts = [
+        {
+          id: generateDeterministicId('calert'),
+          date: targetDate,
+          createdAt: nowIso,
+          kind: 'progression_review' as const,
+          originalTitle: rawNextWorkout.title,
+          summary: reviewSummary,
+          appliedChanges: changeLines,
+          preservesOriginalPrescription: true,
+        },
+        ...nextAlerts,
+      ].slice(0, 40);
+    }
+
+    const draftRationale = `Sugestão de ajuste de carga para revisão do Coach (${targetDate}): ${changeLines.join('; ')}. Prescrição oficial mantida intacta até aprovação.`;
+    const draftAlreadyExists = nextCollaborationDrafts.some(
+      (d) => d.domain === 'workout' && d.status === 'pending_review' && d.rationale === draftRationale,
+    );
+    if (!draftAlreadyExists) {
+      nextCollaborationDrafts = [
+        {
+          id: generateDeterministicId('cdraft'),
+          domain: 'workout' as const,
+          status: 'pending_review' as const,
+          proposedBy: 'guto' as const,
+          proposedAt: nowIso,
+          rationale: draftRationale,
+        },
+        ...nextCollaborationDrafts,
+      ].slice(0, 40);
+    }
+  }
+
   const nextMemories = normalizeMemoriesForDate(workingAfterPenalty.memories, targetDate);
 
   return {
@@ -1547,6 +1666,7 @@ export function advanceStateToDate(state: GutoState, targetDate: string): GutoSt
     workout: nextWorkout,
     workoutHistory: nextHistory,
     coachAlerts: nextAlerts,
+    collaborationDrafts: nextCollaborationDrafts,
     dailyMissions: nextDailyMissions,
     memories: nextMemories,
   };

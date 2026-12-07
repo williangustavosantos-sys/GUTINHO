@@ -22,6 +22,7 @@ import {
   getActiveMemories,
   getMemoriesNeedingFollowUp,
   isProfessionalProtectedDietPlan,
+  isProfessionalProtectedWeeklyPlan,
   parseTimeToMinutes,
   resolveOfficialDailyMission,
   resolveSafetyReadiness,
@@ -1673,6 +1674,33 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
               appliedToState: false,
               verifiedWorkoutStatus: state.workout.status,
               verifiedExerciseCount: state.workout.exercises.length,
+            },
+          },
+        };
+      }
+
+      const sessionAuth = authorizePrescriptionChange({
+        state,
+        domain: 'workout',
+        changeKind: 'session_adaptation',
+        actor: { role: 'student' },
+      });
+      if (!sessionAuth.allowed) {
+        return {
+          nextState: state,
+          result: {
+            ok: false,
+            humanLabel: 'Adaptação bloqueada pelo Coach',
+            summary: `${sessionAuth.reason} A sessão de hoje não foi alterada; posso negociar uma alternativa ou preparar uma proposta para o Coach.`,
+            error: sessionAuth.reason,
+            data: {
+              outcomeKind: 'failed',
+              appliedToState: false,
+              blockedByCoachAuthority: true,
+              code: sessionAuth.code,
+              canPrepareCoachProposal: true,
+              sessionId: state.workout.id,
+              durationMin: state.workout.durationMin,
             },
           },
         };
@@ -3517,6 +3545,17 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
         };
       }
 
+      const sessionAdaptationAuth = authorizePrescriptionChange({
+        state,
+        domain: 'workout',
+        changeKind: 'session_adaptation',
+        actor: { role: 'student' },
+      });
+      const hasLoadChangeRecommendation =
+        evaluation.decision === 'PROGRESS' || evaluation.decision === 'REGRESS';
+      const requiresProfessionalReview =
+        hasLoadChangeRecommendation && !sessionAdaptationAuth.allowed;
+
       let nextState: GutoState = {
         ...state,
         exerciseFeedbackHistory: [...existingHistory, feedback].slice(-120),
@@ -3532,12 +3571,27 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
           appliedChanges: [`PAIN_SAFETY_HOLD em ${exerciseName}`],
           preservesOriginalPrescription: true,
         });
+      } else if (requiresProfessionalReview) {
+        nextState = appendCoachAdaptationAlert(nextState, {
+          date: state.activeDate,
+          kind: 'progression_review',
+          originalTitle: matchingSessionEx?.name ?? exerciseName,
+          summary: `Recomendação de progressão registrada para revisão do Coach (${evaluation.currentWorkingLoadKg}kg → ${evaluation.recommendedNextLoadKg}kg); aplicação automática bloqueada pela regra atual.`,
+          appliedChanges: [
+            `${matchingSessionEx?.name ?? exerciseName}: ${evaluation.currentWorkingLoadKg}kg → ${evaluation.recommendedNextLoadKg}kg (${evaluation.decision})`,
+          ],
+          preservesOriginalPrescription: true,
+        });
       }
 
       nextState = appendDecisionAudit(nextState, {
         toolName: 'evaluate_exercise_progression',
-        humanLabel: 'Progressão dupla avaliada',
-        summary: `${exerciseName}: ${evaluation.decision} (${evaluation.currentWorkingLoadKg}kg -> ${evaluation.recommendedNextLoadKg}kg)`,
+        humanLabel: requiresProfessionalReview
+          ? 'Recomendação enviada para revisão do Coach'
+          : 'Progressão dupla avaliada',
+        summary: requiresProfessionalReview
+          ? `${exerciseName}: recomendação ${evaluation.decision} (${evaluation.currentWorkingLoadKg}kg -> ${evaluation.recommendedNextLoadKg}kg) aguardando revisão do Coach.`
+          : `${exerciseName}: ${evaluation.decision} (${evaluation.currentWorkingLoadKg}kg -> ${evaluation.recommendedNextLoadKg}kg)`,
         ok: true,
         timestamp: new Date().toISOString(),
       });
@@ -3546,13 +3600,18 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
         nextState,
         result: {
           ok: true,
-          humanLabel: `Progressão: ${evaluation.decision}`,
-          summary: evaluation.explanation,
+          humanLabel: requiresProfessionalReview
+            ? 'Recomendação para revisão do Coach'
+            : `Progressão: ${evaluation.decision}`,
+          summary: requiresProfessionalReview
+            ? `${evaluation.explanation} Como a adaptação automática está desabilitada pelo Coach, a carga prescrita será mantida e esta recomendação ficará disponível para revisão profissional.`
+            : evaluation.explanation,
           data: {
             exerciseName,
             ...evaluation,
-            appliedToNextSession:
-              evaluation.decision === 'PROGRESS' || evaluation.decision === 'REGRESS',
+            appliedToNextSession: hasLoadChangeRecommendation && sessionAdaptationAuth.allowed,
+            requiresProfessionalReview,
+            isProfessionalProtected: isProfessionalProtectedWeeklyPlan(state.weeklyPlan),
             preservesCoachBasePlan: true,
             priorSessionsConsidered: priorForExercise.length,
           },
