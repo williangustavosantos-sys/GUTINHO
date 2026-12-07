@@ -242,9 +242,13 @@ test('Fidelity P2 & P3: Canonical +30/-20 XP, +100 Pacto buffer excluded from pe
     'Cancelled commitment must not trigger orphaned follow-up',
   );
 
-  // Missed day advances with canonical -20 XP penalty (not -30)
-  const monClean = completeActivationPacto(
-    createCleanOnboardingState({ dateIso: '2026-06-15', language: 'pt-BR' }),
+  // Missed available day advances with canonical -20 XP penalty (not -30)
+  const monClean = updateCalibrationProfileAndReevaluate(
+    completeActivationPacto(
+      createCleanOnboardingState({ dateIso: '2026-06-15', language: 'pt-BR' }),
+    ),
+    { confirmPhysicalReadiness: true },
+    'chat',
   );
   const tuesday = advanceStateToDate(monClean, '2026-06-16');
   assert.equal(

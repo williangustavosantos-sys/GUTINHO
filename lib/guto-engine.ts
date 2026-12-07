@@ -257,8 +257,9 @@ export function resolveOfficialDailyMission(
   const existing = (state.dailyMissions ?? []).find((m) => m.operationalDay === date);
   if (existing) return existing;
 
+  const physicalPending = resolveSafetyReadiness(state).physical !== 'confirmed';
   const isWorkoutPlanned =
-    date === state.activeDate
+    date === state.activeDate && !physicalPending
       ? state.workout.status !== 'descanso' && state.workout.exercises.length > 0
       : (() => {
           const dow = new Date(`${date}T12:00:00Z`).getUTCDay();
@@ -933,6 +934,110 @@ export function evaluatePhysicalReadinessStatus(state: GutoState): PhysicalReadi
   };
 }
 
+export interface MissionPenaltyEligibilityResult {
+  eligible: boolean;
+  blockedBySafetyOrConfirmation: boolean;
+  reason: string | null;
+  protectedReason?: string;
+  mission: NonNullable<GutoState['dailyMissions']>[number];
+}
+
+/**
+ * Autoridade operacional única de elegibilidade para penalização (-20 XP) de missão não cumprida.
+ * O GUTO nunca penaliza uma missão cuja execução ele próprio impediu por segurança
+ * ou por confirmação obrigatória ainda pendente.
+ */
+export function evaluateDailyMissionPenaltyEligibility(
+  state: GutoState,
+  operationalDate: string = state.activeDate,
+): MissionPenaltyEligibilityResult {
+  const mission = resolveOfficialDailyMission(state, operationalDate);
+
+  if (!state.activation.completed || !state.pacto.active) {
+    return {
+      eligible: false,
+      blockedBySafetyOrConfirmation: false,
+      reason: 'activation_or_pacto_incomplete',
+      mission,
+    };
+  }
+  if (state.xpProtection.active) {
+    return {
+      eligible: false,
+      blockedBySafetyOrConfirmation: false,
+      reason: 'xp_protection_active',
+      mission,
+    };
+  }
+  if (
+    mission.status !== 'OPEN' ||
+    (state.xpEventKeys ?? []).includes(`daily_mission:${operationalDate}`) ||
+    (state.xpEventKeys ?? []).includes(`daily_mission_miss:${operationalDate}`) ||
+    state.validatedWorkoutDates.includes(operationalDate)
+  ) {
+    return {
+      eligible: false,
+      blockedBySafetyOrConfirmation: false,
+      reason: 'mission_already_resolved',
+      mission,
+    };
+  }
+
+  const physicalReadiness = evaluatePhysicalReadinessStatus(state);
+  const dietSafety = evaluateDietPlanSafetyStatus(state);
+
+  if (physicalReadiness.status === 'pending_confirmation') {
+    return {
+      eligible: false,
+      blockedBySafetyOrConfirmation: true,
+      reason: 'physical_readiness_pending',
+      protectedReason:
+        physicalReadiness.reason ??
+        'Confirmação obrigatória de segurança física pendente — sem penalização de XP.',
+      mission,
+    };
+  }
+
+  if (
+    mission.type === 'WORKOUT' &&
+    (physicalReadiness.status === 'paused_for_safety' || Boolean(state.weeklyPlan.safetyBlocked))
+  ) {
+    return {
+      eligible: false,
+      blockedBySafetyOrConfirmation: true,
+      reason:
+        physicalReadiness.status === 'paused_for_safety'
+          ? 'workout_paused_for_safety'
+          : 'workout_safety_blocked',
+      protectedReason:
+        physicalReadiness.reason ??
+        state.weeklyPlan.safetyConflictReason ??
+        'Sessão pausada por segurança física — sem penalização de XP.',
+      mission,
+    };
+  }
+
+  if (mission.type === 'DIET' && dietSafety.suspended) {
+    return {
+      eligible: false,
+      blockedBySafetyOrConfirmation: true,
+      reason: dietSafety.requiresFoodReadinessConfirmation
+        ? 'food_readiness_pending'
+        : 'diet_safety_suspended',
+      protectedReason:
+        dietSafety.reason ?? 'Dieta suspensa por segurança alimentar — sem penalização de XP.',
+      mission,
+    };
+  }
+
+  return {
+    eligible: true,
+    blockedBySafetyOrConfirmation: false,
+    reason: null,
+    mission,
+  };
+}
+
 export interface DietSafetyStatus {
   suspended: boolean;
   reason: string | null;
@@ -1431,7 +1536,12 @@ export function findApplicableLearnedLoadRecommendations(
       }
     }
 
-    if (!match || match.decision === 'PAIN_SAFETY_HOLD' || match.nextLoadKg <= 0) {
+    if (
+      !match ||
+      match.decision === 'PAIN_SAFETY_HOLD' ||
+      match.reviewStatus === 'rejected' ||
+      match.nextLoadKg <= 0
+    ) {
       continue;
     }
 
@@ -1531,43 +1641,41 @@ export function advanceStateToDate(state: GutoState, targetDate: string): GutoSt
       ].slice(0, 60);
     }
 
-    if (
-      prevWorkout.status !== 'concluido' &&
-      targetDate > prevWorkout.date &&
-      !state.xpProtection.active
-    ) {
-      nextAlerts = [
-        {
-          id: generateDeterministicId('calert'),
-          date: prevWorkout.date,
-          createdAt: new Date().toISOString(),
-          kind: 'missed_session' as const,
-          originalTitle: prevWorkout.title,
-          summary: `Sessão planejada "${prevWorkout.title}" (${prevWorkout.date}) não foi concluída.`,
-          appliedChanges: ['Sessão não concluída na data prevista'],
-          preservesOriginalPrescription: true,
-        },
-        ...nextAlerts,
-      ].slice(0, 40);
-    }
   }
 
-  // Canonical -20 XP penalty when the previous operational day's official mission was NOT completed and NOT protected
+  // Avalia elegibilidade de penalização pela autoridade operacional única:
+  // missões bloqueadas por segurança ou confirmação obrigatória pendente NUNCA sofrem -20 XP nem viram FAILED.
   let workingAfterPenalty = state;
   const prevDate = state.activeDate;
-  const prevMission = resolveOfficialDailyMission(state, prevDate);
-  const canPenalizePrevDay =
-    targetDate > prevDate &&
-    state.activation.completed &&
-    state.pacto.active &&
+  const penaltyEligibility = evaluateDailyMissionPenaltyEligibility(state, prevDate);
+  const prevMission = penaltyEligibility.mission;
+
+  if (
+    prevWorkout.status !== 'descanso' &&
+    prevWorkout.exercises.length > 0 &&
+    !alreadyArchived &&
+    prevWorkout.status !== 'concluido' &&
+    targetDate > prevWorkout.date &&
     !state.xpProtection.active &&
-    prevMission.status === 'OPEN' &&
-    !(state.xpEventKeys ?? []).includes(`daily_mission:${prevDate}`) &&
-    !(state.xpEventKeys ?? []).includes(`daily_mission_miss:${prevDate}`) &&
-    !state.validatedWorkoutDates.includes(prevDate);
+    !penaltyEligibility.blockedBySafetyOrConfirmation
+  ) {
+    nextAlerts = [
+      {
+        id: generateDeterministicId('calert'),
+        date: prevWorkout.date,
+        createdAt: new Date().toISOString(),
+        kind: 'missed_session' as const,
+        originalTitle: prevWorkout.title,
+        summary: `Sessão planejada "${prevWorkout.title}" (${prevWorkout.date}) não foi concluída.`,
+        appliedChanges: ['Sessão não concluída na data prevista'],
+        preservesOriginalPrescription: true,
+      },
+      ...nextAlerts,
+    ].slice(0, 40);
+  }
 
   let nextDailyMissions = [...(state.dailyMissions ?? [])];
-  if (canPenalizePrevDay) {
+  if (targetDate > prevDate && penaltyEligibility.eligible) {
     const penaltyRes = awardIdempotentXp(
       workingAfterPenalty,
       `daily_mission_miss:${prevDate}`,
@@ -1586,13 +1694,35 @@ export function advanceStateToDate(state: GutoState, targetDate: string): GutoSt
       failedMission,
       ...nextDailyMissions.filter((m) => m.operationalDay !== prevDate),
     ].slice(0, 60);
+  } else if (targetDate > prevDate && penaltyEligibility.blockedBySafetyOrConfirmation) {
+    const protectedMission = {
+      ...prevMission,
+      status: 'PROTECTED' as const,
+      xpDelta: 0,
+      protectedReason: penaltyEligibility.protectedReason,
+    };
+    nextDailyMissions = [
+      protectedMission,
+      ...nextDailyMissions.filter((m) => m.operationalDay !== prevDate),
+    ].slice(0, 60);
   }
 
-  const rawNextWorkout = buildWorkoutSessionForDate(
+  const builtNextWorkout = buildWorkoutSessionForDate(
     workingAfterPenalty.weeklyPlan,
     targetDate,
     workingAfterPenalty.settings.objective,
   );
+  const physicalConfirmedForNextDay = resolveSafetyReadiness(workingAfterPenalty).physical === 'confirmed';
+  const rawNextWorkout: WorkoutSession = physicalConfirmedForNextDay
+    ? builtNextWorkout
+    : {
+        ...builtNextWorkout,
+        status: 'pendente',
+        exercises: [],
+        activeExerciseId: undefined,
+        adaptationReason:
+          'Aguardando confirmação de condições físicas no chat antes de liberar o treino.',
+      };
 
   const sessionAdaptationAuth = authorizePrescriptionChange({
     state: workingAfterPenalty,
@@ -1640,18 +1770,46 @@ export function advanceStateToDate(state: GutoState, targetDate: string): GutoSt
     }
 
     const draftRationale = `Sugestão de ajuste de carga para revisão do Coach (${targetDate}): ${changeLines.join('; ')}. Prescrição oficial mantida intacta até aprovação.`;
+    const structuredAdjustments = applicableRecommendations
+      .filter((r) => r.decision === 'PROGRESS' || r.decision === 'REGRESS')
+      .map((r) => ({
+        exerciseKey: r.entry.exerciseKey,
+        exerciseName: r.exerciseName,
+        previousLoadKg: r.baseLoadKg,
+        recommendedLoadKg: r.recommendedLoadKg,
+        decision: r.decision as 'PROGRESS' | 'REGRESS',
+        reasonCode: r.reasonCode,
+        sourceFeedbackDate: r.updatedOnDate,
+        targetDate,
+      }));
     const draftAlreadyExists = nextCollaborationDrafts.some(
-      (d) => d.domain === 'workout' && d.status === 'pending_review' && d.rationale === draftRationale,
+      (d) =>
+        d.domain === 'workout' &&
+        d.status === 'pending_review' &&
+        (d.rationale === draftRationale ||
+          (d.kind === 'load_progression' &&
+            Array.isArray(d.loadAdjustments) &&
+            d.loadAdjustments.length === structuredAdjustments.length &&
+            structuredAdjustments.every((sa) =>
+              d.loadAdjustments!.some(
+                (da) =>
+                  da.exerciseKey === sa.exerciseKey &&
+                  da.recommendedLoadKg === sa.recommendedLoadKg &&
+                  da.sourceFeedbackDate === sa.sourceFeedbackDate,
+              ),
+            ))),
     );
-    if (!draftAlreadyExists) {
+    if (!draftAlreadyExists && structuredAdjustments.length > 0) {
       nextCollaborationDrafts = [
         {
           id: generateDeterministicId('cdraft'),
           domain: 'workout' as const,
+          kind: 'load_progression' as const,
           status: 'pending_review' as const,
           proposedBy: 'guto' as const,
           proposedAt: nowIso,
           rationale: draftRationale,
+          loadAdjustments: structuredAdjustments,
         },
         ...nextCollaborationDrafts,
       ].slice(0, 40);

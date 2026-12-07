@@ -14,6 +14,7 @@ import {
   proposeGutoDietCollaborationDraft,
   proposeGutoWorkoutCollaborationDraft,
   publishCollaborationDraft,
+  rejectCollaborationDraft,
   resolveCoachRecordForSession,
   updateStudentCalibrationByProfessional,
   updateStudentOfficialDietByProfessional,
@@ -302,8 +303,8 @@ export async function PUT(
       return NextResponse.json({ ok: true, view: res.view, draft: res.draft });
     }
 
-    // 7. Publicação de rascunho colaborativo (Treino pelo Coach competente; Dieta somente por Nutricionista habilitado!)
-    if (action === 'publish_collaboration_draft') {
+    // 7. Publicação ou recusa de rascunho colaborativo (ficha completa ou recomendação pontual de carga)
+    if (action === 'publish_collaboration_draft' || action === 'reject_collaboration_draft') {
       const draftId = typeof body.draftId === 'string' ? body.draftId : '';
       if (!draftId) {
         return NextResponse.json({ ok: false, error: 'draftId obrigatório.' }, { status: 400 });
@@ -316,7 +317,7 @@ export async function PUT(
         return NextResponse.json(
           {
             ok: false,
-            error: 'Apenas profissional habilitado em nutrição pode publicar rascunho colaborativo de dieta.',
+            error: 'Apenas profissional habilitado em nutrição pode decidir sobre rascunho colaborativo de dieta.',
           },
           { status: 403 },
         );
@@ -325,20 +326,40 @@ export async function PUT(
         return NextResponse.json(
           {
             ok: false,
-            error: 'Apenas o Coach competente vinculado pode publicar rascunho colaborativo de treino.',
+            error: 'Apenas o Coach competente vinculado pode decidir sobre rascunho colaborativo de treino.',
           },
           { status: 403 },
         );
       }
-      const res = await publishCollaborationDraft({
-        userId: cleanId,
-        draftId,
-        reviewerId: orgCheck.actorId,
-        reviewerName: orgCheck.actorName,
-        editedDays: Array.isArray(body.days) ? (body.days as WeeklyPlanDay[]) : undefined,
-        editedSlots: Array.isArray(body.slots) ? (body.slots as PrescribedMealSlot[]) : undefined,
-        sourceLabel: typeof body.sourceLabel === 'string' ? body.sourceLabel : undefined,
-      });
+      const isReject = action === 'reject_collaboration_draft' || body.decision === 'reject';
+      const res = isReject
+        ? await rejectCollaborationDraft({
+            userId: cleanId,
+            draftId,
+            reviewerId: orgCheck.actorId,
+            reviewerName: orgCheck.actorName,
+            reviewNote: typeof body.reviewNote === 'string' ? body.reviewNote : undefined,
+            actor: prescriptionActor,
+          })
+        : await publishCollaborationDraft({
+            userId: cleanId,
+            draftId,
+            reviewerId: orgCheck.actorId,
+            reviewerName: orgCheck.actorName,
+            editedDays: Array.isArray(body.days) ? (body.days as WeeklyPlanDay[]) : undefined,
+            editedLoadAdjustments: Array.isArray(body.editedLoadAdjustments)
+              ? (body.editedLoadAdjustments as Array<{
+                  exerciseKey: string;
+                  approvedLoadKg: number;
+                }>)
+              : undefined,
+            editedSlots: Array.isArray(body.slots)
+              ? (body.slots as PrescribedMealSlot[])
+              : undefined,
+            sourceLabel: typeof body.sourceLabel === 'string' ? body.sourceLabel : undefined,
+            reviewNote: typeof body.reviewNote === 'string' ? body.reviewNote : undefined,
+            actor: prescriptionActor,
+          });
       if (!res.ok) {
         return NextResponse.json({ ok: false, error: res.error }, { status: res.status });
       }

@@ -87,6 +87,7 @@ export default function StudioPortal() {
   const [editDays, setEditDays] = useState<WeeklyPlanDay[]>([]);
   const [planNote, setPlanNote] = useState('');
   const [modalityBusy, setModalityBusy] = useState<string | null>(null);
+  const [draftLoadEdits, setDraftLoadEdits] = useState<Record<string, Record<string, string>>>({});
 
   // Banco GUTO (89 catalog + custom exercises)
   const [bancoStats, setBancoStats] = useState<{
@@ -1593,39 +1594,123 @@ export default function StudioPortal() {
                     </div>
 
                     {studentView.collaborationDrafts.some((d) => d.status === 'pending_review') && (
-                      <div className="space-y-1.5">
+                      <div className="space-y-2">
                         <p className="text-[10px] font-extrabold uppercase text-slate-500">
-                          Rascunhos Colaborativos Pendentes
+                          Rascunhos &amp; Recomendações Pendentes
                         </p>
                         {studentView.collaborationDrafts
                           .filter((d) => d.status === 'pending_review')
-                          .map((draft) => (
-                            <div
-                              key={draft.id}
-                              className="guto-card rounded-2xl p-2.5 flex items-center justify-between gap-2 text-xs"
-                            >
-                              <div className="min-w-0">
-                                <span className="font-mono text-[10px] font-bold uppercase text-cyan-700 dark:text-cyan-300 mr-1.5">
-                                  [{draft.domain}]
-                                </span>
-                                <span>{draft.rationale}</span>
-                              </div>
-                              <button
-                                type="button"
-                                disabled={Boolean(modalityBusy)}
-                                onClick={() =>
-                                  void handleStudentModalityAction(
-                                    'publish_collaboration_draft',
-                                    { draftId: draft.id },
-                                    `Rascunho colaborativo (${draft.domain}) publicado como plano oficial.`,
-                                  )
-                                }
-                                className="shrink-0 guto-cyan-cta rounded-full px-3 py-1 text-[10.5px] font-extrabold cursor-pointer"
+                          .map((draft) => {
+                            const isPunctualLoad =
+                              draft.domain === 'workout' &&
+                              (draft.kind === 'load_progression' ||
+                                (Array.isArray(draft.loadAdjustments) &&
+                                  draft.loadAdjustments.length > 0));
+                            const adjustments = draft.loadAdjustments ?? [];
+                            return (
+                              <div
+                                key={draft.id}
+                                className="guto-card rounded-2xl p-3 space-y-2 text-xs"
                               >
-                                Revisar &amp; Publicar
-                              </button>
-                            </div>
-                          ))}
+                                <div className="flex items-start justify-between gap-2">
+                                  <div className="min-w-0">
+                                    <span className="font-mono text-[10px] font-bold uppercase text-cyan-700 dark:text-cyan-300 mr-1.5">
+                                      [{draft.domain}{isPunctualLoad ? ' · carga pontual' : ''}]
+                                    </span>
+                                    <span>{draft.rationale}</span>
+                                  </div>
+                                </div>
+                                {isPunctualLoad && adjustments.length > 0 && (
+                                  <div className="space-y-1.5 pt-1">
+                                    {adjustments.map((adj) => {
+                                      const rawVal =
+                                        draftLoadEdits[draft.id]?.[adj.exerciseKey] ??
+                                        String(adj.recommendedLoadKg);
+                                      return (
+                                        <div
+                                          key={adj.exerciseKey}
+                                          className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-white/80 dark:bg-slate-900/70 border border-cyan-200/70 dark:border-slate-700 px-2.5 py-1.5"
+                                        >
+                                          <span className="text-[11px] font-semibold">
+                                            {adj.exerciseName}:{' '}
+                                            <span className="font-mono">
+                                              {adj.previousLoadKg}kg → {adj.recommendedLoadKg}kg
+                                            </span>
+                                          </span>
+                                          <label className="inline-flex items-center gap-1 text-[11px] text-slate-600 dark:text-slate-300">
+                                            <span>Aprovar kg:</span>
+                                            <input
+                                              type="number"
+                                              min={1}
+                                              max={400}
+                                              step={0.5}
+                                              value={rawVal}
+                                              onChange={(e) =>
+                                                setDraftLoadEdits((prev) => ({
+                                                  ...prev,
+                                                  [draft.id]: {
+                                                    ...(prev[draft.id] ?? {}),
+                                                    [adj.exerciseKey]: e.target.value,
+                                                  },
+                                                }))
+                                              }
+                                              className="w-16 rounded-lg bg-white dark:bg-slate-800 border border-cyan-300 dark:border-slate-600 px-1.5 py-0.5 font-mono text-xs font-bold text-center"
+                                            />
+                                          </label>
+                                        </div>
+                                      );
+                                    })}
+                                  </div>
+                                )}
+                                <div className="flex flex-wrap items-center justify-end gap-1.5 pt-1">
+                                  <button
+                                    type="button"
+                                    disabled={Boolean(modalityBusy)}
+                                    onClick={() =>
+                                      void handleStudentModalityAction(
+                                        'reject_collaboration_draft',
+                                        { draftId: draft.id },
+                                        'Recomendação recusada; prescrição atual preservada e histórico de feedback mantido.',
+                                      )
+                                    }
+                                    className="rounded-full px-3 py-1 text-[10.5px] font-bold bg-rose-50 dark:bg-rose-950/40 border border-rose-300 dark:border-rose-700 text-rose-700 dark:text-rose-200 cursor-pointer"
+                                  >
+                                    Recusar
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={Boolean(modalityBusy)}
+                                    onClick={() => {
+                                      const editedLoadAdjustments = isPunctualLoad
+                                        ? adjustments.map((adj) => ({
+                                            exerciseKey: adj.exerciseKey,
+                                            approvedLoadKg: Number(
+                                              draftLoadEdits[draft.id]?.[adj.exerciseKey] ??
+                                                adj.recommendedLoadKg,
+                                            ),
+                                          }))
+                                        : undefined;
+                                      void handleStudentModalityAction(
+                                        'publish_collaboration_draft',
+                                        {
+                                          draftId: draft.id,
+                                          ...(editedLoadAdjustments
+                                            ? { editedLoadAdjustments }
+                                            : {}),
+                                        },
+                                        isPunctualLoad
+                                          ? 'Ajuste pontual de carga publicado na prescrição oficial.'
+                                          : `Rascunho colaborativo (${draft.domain}) publicado como plano oficial.`,
+                                      );
+                                    }}
+                                    className="shrink-0 guto-cyan-cta rounded-full px-3 py-1 text-[10.5px] font-extrabold cursor-pointer"
+                                  >
+                                    {isPunctualLoad ? 'Aprovar & Aplicar' : 'Revisar & Publicar'}
+                                  </button>
+                                </div>
+                              </div>
+                            );
+                          })}
                       </div>
                     )}
                   </div>

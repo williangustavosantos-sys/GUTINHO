@@ -317,14 +317,28 @@ export interface ProactivePlannedAction {
   invalidationReason?: string;
 }
 
+export interface CollaborationLoadAdjustment {
+  exerciseKey: string;
+  exerciseName: string;
+  previousLoadKg: number;
+  recommendedLoadKg: number;
+  approvedLoadKg?: number;
+  decision: 'PROGRESS' | 'REGRESS';
+  reasonCode: string;
+  sourceFeedbackDate: string;
+  targetDate?: string;
+}
+
 export interface PrescriptionCollaborationDraft {
   id: string;
   domain: 'workout' | 'diet';
+  kind?: 'full_plan' | 'load_progression';
   status: 'pending_review' | 'published' | 'rejected';
   proposedBy: 'guto';
   proposedAt: string;
   rationale: string;
   weeklyPlanDays?: WeeklyPlanDay[];
+  loadAdjustments?: CollaborationLoadAdjustment[];
   dietSlots?: PrescribedMealSlot[];
   dietTotals?: {
     calories: number;
@@ -614,6 +628,11 @@ export interface LearnedExerciseLoad {
   repTarget: string;
   updatedOnDate: string; // YYYY-MM-DD
   updatedAt: string; // ISO
+  reviewStatus?: 'pending_review' | 'approved' | 'rejected';
+  reviewedById?: string;
+  reviewedByName?: string;
+  reviewedAt?: string;
+  reviewNote?: string;
 }
 
 export type CognitiveDomain =

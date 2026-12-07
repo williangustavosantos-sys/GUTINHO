@@ -1460,8 +1460,247 @@ export async function proposeGutoDietCollaborationDraft(params: {
     : { ok: false, status: 404, error: 'Aluno não encontrado.' };
 }
 
+const SAFE_COACH_LOAD_MAX_KG = 400;
+
+function normalizeExerciseLookupKey(raw: string): string {
+  return raw
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_|_$/g, '');
+}
+
+function resolvePunctualLoadAdjustmentsFromDraft(
+  state: GutoState,
+  draft: PrescriptionCollaborationDraft,
+): NonNullable<PrescriptionCollaborationDraft['loadAdjustments']> {
+  if (Array.isArray(draft.loadAdjustments) && draft.loadAdjustments.length > 0) {
+    return draft.loadAdjustments;
+  }
+  const learned = state.learnedLoadsByExercise ?? {};
+  const rationaleNorm = normalizeExerciseLookupKey(draft.rationale);
+  const inferred: NonNullable<PrescriptionCollaborationDraft['loadAdjustments']> = [];
+  for (const entry of Object.values(learned)) {
+    if (
+      (entry.decision !== 'PROGRESS' && entry.decision !== 'REGRESS') ||
+      entry.reviewStatus === 'rejected' ||
+      entry.nextLoadKg <= 0
+    ) {
+      continue;
+    }
+    const nameKey = normalizeExerciseLookupKey(entry.exerciseName);
+    if (nameKey && rationaleNorm.includes(nameKey)) {
+      inferred.push({
+        exerciseKey: entry.exerciseKey,
+        exerciseName: entry.exerciseName,
+        previousLoadKg: entry.previousLoadKg,
+        recommendedLoadKg: entry.nextLoadKg,
+        decision: entry.decision,
+        reasonCode: entry.reasonCode,
+        sourceFeedbackDate: entry.updatedOnDate,
+      });
+    }
+  }
+  return inferred;
+}
+
+function exerciseMatchesAdjustment(
+  ex: WeeklyPlanDay['exercises'][number],
+  adj: { exerciseKey: string; exerciseName: string },
+): boolean {
+  const adjKey = normalizeExerciseLookupKey(adj.exerciseKey);
+  const adjNameKey = normalizeExerciseLookupKey(adj.exerciseName);
+  const candidates = [
+    ex.catalogId ? normalizeExerciseLookupKey(ex.catalogId) : '',
+    ex.kbId ? normalizeExerciseLookupKey(ex.kbId) : '',
+    normalizeExerciseLookupKey(ex.name),
+  ].filter(Boolean);
+  if (candidates.some((c) => c === adjKey || c === adjNameKey)) return true;
+  const exNameKey = normalizeExerciseLookupKey(ex.name);
+  return Boolean(adjNameKey && (exNameKey.includes(adjNameKey) || adjNameKey.includes(exNameKey)));
+}
+
 /**
- * Publica um rascunho de Colaboração (Treino ou Dieta) após revisão/edição do profissional habilitado.
+ * Recusa um rascunho colaborativo (ficha completa ou recomendação pontual de carga):
+ * - Preserva integralmente o histórico de feedback da Dupla (`exerciseFeedbackHistory`).
+ * - Marca a recomendação aprendida correspondente como `reviewStatus: 'rejected'` para impedir
+ *   reaplicação automática ou recriação duplicada no futuro.
+ * - Registra autoria e histórico da decisão profissional.
+ */
+export async function rejectCollaborationDraft(params: {
+  userId: string;
+  draftId: string;
+  reviewerId: string;
+  reviewerName: string;
+  reviewNote?: string;
+  actor?: PrescriptionChangeActor;
+}): Promise<
+  | { ok: true; view: CoachStudentSafeView }
+  | { ok: false; status: number; error: string }
+> {
+  const existing = await serverFileGutoRepository.load(params.userId);
+  if (!existing) return { ok: false, status: 404, error: 'Aluno não encontrado.' };
+
+  const draft = (existing.collaborationDrafts ?? []).find((d) => d.id === params.draftId);
+  if (!draft) return { ok: false, status: 404, error: 'Rascunho de colaboração não encontrado.' };
+  if (draft.status !== 'pending_review') {
+    return {
+      ok: false,
+      status: 409,
+      error: `Este rascunho já foi resolvido anteriormente (${draft.status}).`,
+    };
+  }
+
+  const actor: PrescriptionChangeActor = params.actor ?? {
+    actorId: params.reviewerId,
+    actorName: params.reviewerName,
+    role: draft.domain === 'diet' ? 'nutritionist' : 'coach',
+    canPrescribeWorkout: draft.domain === 'workout',
+    canPrescribeDiet: draft.domain === 'diet',
+  };
+  const auth = authorizePrescriptionChange({
+    state: existing,
+    domain: draft.domain,
+    changeKind: 'professional_publish',
+    actor,
+  });
+  if (!auth.allowed) {
+    return { ok: false, status: auth.status, error: auth.reason };
+  }
+
+  const nowIso = new Date().toISOString();
+  const note = params.reviewNote?.trim() || 'Recomendação recusada pelo profissional; prescrição atual mantida.';
+
+  await runWithServerRevisionReevaluation({
+    userId: params.userId,
+    execute: async (latest) => {
+      const target = (latest.collaborationDrafts ?? []).find((d) => d.id === params.draftId);
+      if (!target || target.status !== 'pending_review') {
+        return { nextState: latest, shouldPersist: false, result: false };
+      }
+
+      const adjustments =
+        target.domain === 'workout'
+          ? resolvePunctualLoadAdjustmentsFromDraft(latest, target)
+          : [];
+
+      const nextLearned = latest.learnedLoadsByExercise
+        ? { ...latest.learnedLoadsByExercise }
+        : undefined;
+      if (nextLearned && adjustments.length > 0) {
+        for (const adj of adjustments) {
+          for (const [k, entry] of Object.entries(nextLearned)) {
+            const keyMatch =
+              k === adj.exerciseKey ||
+              normalizeExerciseLookupKey(entry.exerciseKey) ===
+                normalizeExerciseLookupKey(adj.exerciseKey) ||
+              normalizeExerciseLookupKey(entry.exerciseName) ===
+                normalizeExerciseLookupKey(adj.exerciseName);
+            if (keyMatch && entry.nextLoadKg === adj.recommendedLoadKg) {
+              nextLearned[k] = {
+                ...entry,
+                reviewStatus: 'rejected',
+                reviewedById: params.reviewerId,
+                reviewedByName: params.reviewerName,
+                reviewedAt: nowIso,
+                reviewNote: note,
+              };
+            }
+          }
+        }
+      }
+
+      const nextAlerts = (latest.coachAlerts ?? []).map((alert) => {
+        if (
+          alert.kind === 'progression_review' &&
+          !alert.acknowledgedByCoach &&
+          adjustments.some((adj) => {
+            const alertHay = normalizeExerciseLookupKey(
+              `${alert.originalTitle} ${alert.summary} ${(alert.appliedChanges ?? []).join(' ')}`,
+            );
+            return alertHay.includes(normalizeExerciseLookupKey(adj.exerciseName));
+          })
+        ) {
+          return { ...alert, acknowledgedByCoach: true };
+        }
+        return alert;
+      });
+
+      let nextState: GutoState = {
+        ...latest,
+        learnedLoadsByExercise: nextLearned,
+        coachAlerts: nextAlerts,
+        collaborationDrafts: (latest.collaborationDrafts ?? []).map((d) =>
+          d.id === params.draftId
+            ? {
+                ...d,
+                status: 'rejected' as const,
+                reviewedById: params.reviewerId,
+                reviewedByName: params.reviewerName,
+                reviewedAt: nowIso,
+                reviewNote: note,
+              }
+            : d,
+        ),
+      };
+
+      nextState = appendPrescriptionHistory(nextState, {
+        domain: target.domain,
+        changeKind: 'collaboration_proposal',
+        actorId: params.reviewerId,
+        actorName: params.reviewerName,
+        actorRole: actor.role,
+        reason: `Recomendação recusada pelo profissional: ${note}`,
+        previousModality:
+          target.domain === 'workout' ? latest.weeklyPlan.modality : latest.dietPlan.modality,
+        previousPrescribedBy:
+          target.domain === 'workout'
+            ? latest.weeklyPlan.prescribedBy
+            : latest.dietPlan.prescribedBy,
+        previousAuthorName:
+          target.domain === 'workout' ? latest.weeklyPlan.coachName : latest.dietPlan.authorName,
+        previousSourceLabel:
+          target.domain === 'workout'
+            ? latest.weeklyPlan.sourceLabel
+            : latest.dietPlan.sourceLabel,
+        nextModality:
+          target.domain === 'workout' ? latest.weeklyPlan.modality : latest.dietPlan.modality,
+        nextPrescribedBy:
+          target.domain === 'workout'
+            ? latest.weeklyPlan.prescribedBy
+            : latest.dietPlan.prescribedBy,
+        nextAuthorName:
+          target.domain === 'workout' ? latest.weeklyPlan.coachName : latest.dietPlan.authorName,
+        nextSourceLabel:
+          target.domain === 'workout'
+            ? latest.weeklyPlan.sourceLabel
+            : latest.dietPlan.sourceLabel,
+      });
+
+      nextState = appendDecisionAudit(nextState, {
+        toolName: 'reject_collaboration_draft',
+        humanLabel: 'Recomendação recusada pelo profissional',
+        summary: `${params.reviewerName} recusou rascunho (${target.domain}): ${note}`,
+        ok: true,
+        timestamp: nowIso,
+      });
+
+      return { nextState, shouldPersist: true, result: true };
+    },
+  });
+
+  const finalView = await getCoachStudentView(params.userId, {
+    includeNutritionSafety: draft.domain === 'diet',
+  });
+  return finalView
+    ? { ok: true, view: finalView }
+    : { ok: false, status: 404, error: 'Aluno não encontrado.' };
+}
+
+/**
+ * Publica um rascunho de Colaboração (Treino completo, Recomendação pontual de carga ou Dieta)
+ * após revisão/edição do profissional habilitado.
  */
 export async function publishCollaborationDraft(params: {
   userId: string;
@@ -1469,8 +1708,11 @@ export async function publishCollaborationDraft(params: {
   reviewerId: string;
   reviewerName: string;
   editedDays?: WeeklyPlanDay[];
+  editedLoadAdjustments?: Array<{ exerciseKey: string; approvedLoadKg: number }>;
   editedSlots?: PrescribedMealSlot[];
   sourceLabel?: string;
+  reviewNote?: string;
+  actor?: PrescriptionChangeActor;
 }): Promise<
   | { ok: true; view: CoachStudentSafeView }
   | { ok: false; status: number; error: string }
@@ -1480,45 +1722,301 @@ export async function publishCollaborationDraft(params: {
 
   const draft = (state.collaborationDrafts ?? []).find((d) => d.id === params.draftId);
   if (!draft) return { ok: false, status: 404, error: 'Rascunho de colaboração não encontrado.' };
+  if (draft.status !== 'pending_review') {
+    return {
+      ok: false,
+      status: 409,
+      error: `Este rascunho já foi resolvido anteriormente (${draft.status}).`,
+    };
+  }
 
   const nowIso = new Date().toISOString();
   if (draft.domain === 'workout') {
-    const days = params.editedDays ?? draft.weeklyPlanDays;
-    if (!days || days.length !== 7) {
+    const actor: PrescriptionChangeActor = params.actor ?? {
+      actorId: params.reviewerId,
+      actorName: params.reviewerName,
+      role: 'coach',
+      canPrescribeWorkout: true,
+    };
+    const auth = authorizePrescriptionChange({
+      state,
+      domain: 'workout',
+      changeKind: 'professional_publish',
+      actor,
+    });
+    if (!auth.allowed) {
+      return { ok: false, status: auth.status, error: auth.reason };
+    }
+
+    const fullPlanDays = params.editedDays ?? draft.weeklyPlanDays;
+    if (fullPlanDays && fullPlanDays.length === 7) {
+      const publishedView = await updateStudentOfficialWeeklyPlanByCoach({
+        userId: params.userId,
+        coachName: params.reviewerName,
+        planName: params.sourceLabel || 'Colaboração GUTO + Coach',
+        days: fullPlanDays,
+        modality: 'collaboration',
+        note:
+          params.reviewNote?.trim() ||
+          `${params.reviewerName} revisou e publicou o rascunho colaborativo.`,
+        actor,
+      });
+      if (!publishedView) return { ok: false, status: 404, error: 'Aluno não encontrado.' };
+      await runWithServerRevisionReevaluation({
+        userId: params.userId,
+        execute: async (latest) => ({
+          nextState: {
+            ...latest,
+            collaborationDrafts: (latest.collaborationDrafts ?? []).map((d) =>
+              d.id === params.draftId
+                ? {
+                    ...d,
+                    status: 'published' as const,
+                    reviewedById: params.reviewerId,
+                    reviewedByName: params.reviewerName,
+                    reviewedAt: nowIso,
+                    reviewNote: params.reviewNote?.trim() || undefined,
+                  }
+                : d,
+            ),
+          },
+          shouldPersist: true,
+          result: true,
+        }),
+      });
+      const finalView = await getCoachStudentView(params.userId);
+      return finalView
+        ? { ok: true, view: finalView }
+        : { ok: false, status: 404, error: 'Aluno não encontrado.' };
+    }
+
+    // Recomendação pontual de carga: aplica apenas o ajuste aprovado/editado sem reconstruir a ficha inteira!
+    const punctualAdjustments = resolvePunctualLoadAdjustmentsFromDraft(state, draft);
+    if (punctualAdjustments.length === 0) {
       return { ok: false, status: 400, error: 'Rascunho de treino inválido.' };
     }
-    const publishedView = await updateStudentOfficialWeeklyPlanByCoach({
-      userId: params.userId,
-      coachName: params.reviewerName,
-      planName: params.sourceLabel || 'Colaboração GUTO + Coach',
-      days,
-      modality: 'collaboration',
-      note: `${params.reviewerName} revisou e publicou o rascunho colaborativo.`,
+
+    const overrideMap = new Map<string, number>();
+    for (const ov of params.editedLoadAdjustments ?? []) {
+      if (
+        typeof ov.approvedLoadKg !== 'number' ||
+        !Number.isFinite(ov.approvedLoadKg) ||
+        ov.approvedLoadKg <= 0 ||
+        ov.approvedLoadKg > SAFE_COACH_LOAD_MAX_KG
+      ) {
+        return {
+          ok: false,
+          status: 400,
+          error: `Carga editada inválida (${String(ov.approvedLoadKg)} kg): informe um valor seguro entre 1 e ${SAFE_COACH_LOAD_MAX_KG} kg.`,
+        };
+      }
+      overrideMap.set(normalizeExerciseLookupKey(ov.exerciseKey), Math.round(ov.approvedLoadKg * 2) / 2);
+    }
+
+    const resolvedAdjustments = punctualAdjustments.map((adj) => {
+      const override =
+        overrideMap.get(normalizeExerciseLookupKey(adj.exerciseKey)) ??
+        overrideMap.get(normalizeExerciseLookupKey(adj.exerciseName));
+      const approvedLoadKg = override ?? adj.recommendedLoadKg;
+      return { ...adj, approvedLoadKg };
     });
-    if (!publishedView) return { ok: false, status: 404, error: 'Aluno não encontrado.' };
-    await runWithServerRevisionReevaluation({
+
+    for (const adj of resolvedAdjustments) {
+      if (
+        !Number.isFinite(adj.approvedLoadKg) ||
+        adj.approvedLoadKg <= 0 ||
+        adj.approvedLoadKg > SAFE_COACH_LOAD_MAX_KG
+      ) {
+        return {
+          ok: false,
+          status: 400,
+          error: `Carga recomendada inválida para ${adj.exerciseName} (${adj.approvedLoadKg} kg).`,
+        };
+      }
+    }
+
+    const outcome = await runWithServerRevisionReevaluation<
+      { ok: true } | { ok: false; status: number; error: string }
+    >({
       userId: params.userId,
-      execute: async (latest) => ({
-        nextState: {
+      execute: async (latest) => {
+        const currentDraft = (latest.collaborationDrafts ?? []).find((d) => d.id === params.draftId);
+        if (!currentDraft || currentDraft.status !== 'pending_review') {
+          return {
+            nextState: latest,
+            shouldPersist: false,
+            result: { ok: false, status: 409, error: 'Este rascunho já foi resolvido anteriormente.' },
+          };
+        }
+
+        let matchedAnyExercise = false;
+        const nextDays: WeeklyPlanDay[] = latest.weeklyPlan.days.map((day) => {
+          if (day.isRestDay || day.exercises.length === 0) return day;
+          const nextExercises = day.exercises.map((ex) => {
+            const matchedAdj = resolvedAdjustments.find((adj) =>
+              exerciseMatchesAdjustment(ex, adj),
+            );
+            if (!matchedAdj) return ex;
+            matchedAnyExercise = true;
+            return {
+              ...ex,
+              sets: ex.sets.map((s) => ({
+                ...s,
+                weightKg: matchedAdj.approvedLoadKg,
+              })),
+            };
+          });
+          return { ...day, exercises: nextExercises };
+        });
+
+        if (!matchedAnyExercise) {
+          return {
+            nextState: latest,
+            shouldPersist: false,
+            result: {
+              ok: false,
+              status: 422,
+              error: 'Nenhum exercício correspondente encontrado na ficha semanal atual.',
+            },
+          };
+        }
+
+        const nextWeeklyPlan: WeeklyTrainingPlan = {
+          ...latest.weeklyPlan,
+          updatedAt: nowIso,
+          needsProfessionalReview: false,
+          reviewReason: undefined,
+          days: nextDays,
+        };
+
+        const nextWorkout: WorkoutSession =
+          latest.workout.status !== 'concluido' &&
+          latest.workout.status !== 'descanso' &&
+          latest.workout.exercises.length > 0
+            ? {
+                ...latest.workout,
+                exercises: latest.workout.exercises.map((ex) => {
+                  const matchedAdj = resolvedAdjustments.find((adj) =>
+                    exerciseMatchesAdjustment(ex, adj),
+                  );
+                  if (!matchedAdj) return ex;
+                  return {
+                    ...ex,
+                    sets: ex.sets.map((s) =>
+                      s.completed ? s : { ...s, weightKg: matchedAdj.approvedLoadKg },
+                    ),
+                  };
+                }),
+              }
+            : latest.workout;
+
+        const nextLearned = latest.learnedLoadsByExercise
+          ? { ...latest.learnedLoadsByExercise }
+          : undefined;
+        if (nextLearned) {
+          for (const adj of resolvedAdjustments) {
+            for (const [k, entry] of Object.entries(nextLearned)) {
+              const keyMatch =
+                k === adj.exerciseKey ||
+                normalizeExerciseLookupKey(entry.exerciseKey) ===
+                  normalizeExerciseLookupKey(adj.exerciseKey) ||
+                normalizeExerciseLookupKey(entry.exerciseName) ===
+                  normalizeExerciseLookupKey(adj.exerciseName);
+              if (keyMatch) {
+                nextLearned[k] = {
+                  ...entry,
+                  nextLoadKg: adj.approvedLoadKg,
+                  reviewStatus: 'approved',
+                  reviewedById: params.reviewerId,
+                  reviewedByName: params.reviewerName,
+                  reviewedAt: nowIso,
+                  reviewNote: params.reviewNote?.trim() || undefined,
+                };
+              }
+            }
+          }
+        }
+
+        const summaryLines = resolvedAdjustments.map((adj) =>
+          adj.approvedLoadKg !== adj.recommendedLoadKg
+            ? `${adj.exerciseName}: ${adj.previousLoadKg}kg → ${adj.approvedLoadKg}kg (editado pelo Coach; sugerido ${adj.recommendedLoadKg}kg)`
+            : `${adj.exerciseName}: ${adj.previousLoadKg}kg → ${adj.approvedLoadKg}kg (aprovado pelo Coach)`,
+        );
+
+        const nextAlerts = (latest.coachAlerts ?? []).map((alert) => {
+          if (
+            alert.kind === 'progression_review' &&
+            !alert.acknowledgedByCoach &&
+            resolvedAdjustments.some((adj) => {
+              const alertHay = normalizeExerciseLookupKey(
+                `${alert.originalTitle} ${alert.summary} ${(alert.appliedChanges ?? []).join(' ')}`,
+              );
+              return alertHay.includes(normalizeExerciseLookupKey(adj.exerciseName));
+            })
+          ) {
+            return { ...alert, acknowledgedByCoach: true };
+          }
+          return alert;
+        });
+
+        let nextState: GutoState = {
           ...latest,
+          weeklyPlan: nextWeeklyPlan,
+          workout: nextWorkout,
+          learnedLoadsByExercise: nextLearned,
+          coachAlerts: nextAlerts,
           collaborationDrafts: (latest.collaborationDrafts ?? []).map((d) =>
             d.id === params.draftId
               ? {
                   ...d,
+                  kind: 'load_progression' as const,
+                  loadAdjustments: resolvedAdjustments,
                   status: 'published' as const,
                   reviewedById: params.reviewerId,
                   reviewedByName: params.reviewerName,
                   reviewedAt: nowIso,
+                  reviewNote: params.reviewNote?.trim() || undefined,
                 }
               : d,
           ),
-        },
-        shouldPersist: true,
-        result: true,
-      }),
+        };
+
+        nextState = appendPrescriptionHistory(nextState, {
+          domain: 'workout',
+          changeKind: 'professional_publish',
+          actorId: params.reviewerId,
+          actorName: params.reviewerName,
+          actorRole: actor.role,
+          reason:
+            params.reviewNote?.trim() ||
+            `Ajuste pontual de carga publicado pelo Coach: ${summaryLines.join('; ')}.`,
+          previousModality: latest.weeklyPlan.modality,
+          previousPrescribedBy: latest.weeklyPlan.prescribedBy,
+          previousAuthorName: latest.weeklyPlan.coachName,
+          previousSourceLabel: latest.weeklyPlan.sourceLabel,
+          nextModality: nextWeeklyPlan.modality,
+          nextPrescribedBy: nextWeeklyPlan.prescribedBy,
+          nextAuthorName: nextWeeklyPlan.coachName,
+          nextSourceLabel: nextWeeklyPlan.sourceLabel,
+        });
+
+        nextState = appendDecisionAudit(nextState, {
+          toolName: 'publish_collaboration_draft',
+          humanLabel: 'Ajuste pontual de carga publicado',
+          summary: `${params.reviewerName} aplicou ajuste pontual: ${summaryLines.join('; ')}.`,
+          ok: true,
+          timestamp: nowIso,
+        });
+
+        return { nextState, shouldPersist: true, result: { ok: true } };
+      },
     });
+
+    if (!outcome.result.ok) return outcome.result;
     const finalView = await getCoachStudentView(params.userId);
-    return finalView ? { ok: true, view: finalView } : { ok: false, status: 404, error: 'Aluno não encontrado.' };
+    return finalView
+      ? { ok: true, view: finalView }
+      : { ok: false, status: 404, error: 'Aluno não encontrado.' };
   }
 
   // Domain === 'diet'
@@ -1533,6 +2031,7 @@ export async function publishCollaborationDraft(params: {
     sourceLabel: params.sourceLabel || 'Colaboração GUTO + Nutricionista',
     slots,
     modality: 'collaboration',
+    actor: params.actor,
   });
   if (!dietRes.ok) return dietRes;
 
@@ -1549,6 +2048,7 @@ export async function publishCollaborationDraft(params: {
                 reviewedById: params.reviewerId,
                 reviewedByName: params.reviewerName,
                 reviewedAt: nowIso,
+                reviewNote: params.reviewNote?.trim() || undefined,
               }
             : d,
         ),
@@ -1558,7 +2058,9 @@ export async function publishCollaborationDraft(params: {
     }),
   });
   const finalView = await getCoachStudentView(params.userId, { includeNutritionSafety: true });
-  return finalView ? { ok: true, view: finalView } : { ok: false, status: 404, error: 'Aluno não encontrado.' };
+  return finalView
+    ? { ok: true, view: finalView }
+    : { ok: false, status: 404, error: 'Aluno não encontrado.' };
 }
 
 /**
