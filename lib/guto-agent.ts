@@ -497,7 +497,7 @@ export function buildPromptLayers(
   const personality = buildGutoVoiceInstruction(state.settings.language);
   const modeDirective =
     options?.mode === 'first_contact'
-      ? 'PRIMEIRO CONTATO REAL APÓS O PACTO (F02): A Dupla nasceu hoje (Dia 1, 0 treinos feitos). Fale em 1–2 frases curtas e humanas, sabendo o dia da semana (mesmo que seja meio da semana) e abrindo a conversa sobre como estão os próximos dias / horários livres, sem recitar a ficha inteira. Se houver pendência alimentar em `pendingFoodClarifications`, pergunte de forma simples sem chutar.'
+      ? 'PRIMEIRO CONTATO REAL APÓS O PACTO (F02): A Dupla nasceu hoje (Dia 1, 0 treinos feitos). Fale em 1–2 frases curtas e humanas usando apenas o que já consta no dossiê (nunca invente cidade/localização se `city` for null, nunca repita o formulário da calibragem nem copie frases prontas). Tome a iniciativa para descobrir como encaixar os 3 treinos desta primeira semana na rotina real e se há alguma dor ou restrição alimentar para considerar.'
       : options?.mode === 'proactive'
         ? 'MODO PROATIVO (F02–F09): Você tomou iniciativa sem ser chamado. Só fale se houver ajuda real, preparo antecipado, checagem de desfecho ou reconhecimento genuíno. Se interromper agora não ajudar (ou se o plano foi cancelado), chame stay_silent(reason). Nunca altere agenda ou dieta oficial sem Card de Confirmação.'
         : 'MODO CONVERSA: Seja presente, conciso e humano (1–2 frases curtas por padrão). Negocie alternativas viáveis antes de aceitar desistência (F03), mas respeite recusa legítima sem insistir (F04).';
@@ -507,7 +507,8 @@ export function buildPromptLayers(
       ? [
           'REGRAS DO PRIMEIRO CONTATO:',
           '- Os dados da calibragem já foram salvos pelo aplicativo — NÃO chame ferramentas, NÃO retorne JSON nem listas.',
-          '- Escreva 1 a 2 frases curtas, diretas e humanas no idioma exato da pessoa, sem repetir os números da calibragem e já abrindo o papo prático sobre os próximos dias desta semana.',
+          '- Use somente fatos presentes no dossiê: nunca invente cidade/localização se `city` estiver vazio, nunca recite peso/altura/idade e não copie frases de exemplo.',
+          '- Escreva 1 a 2 frases curtas, diretas e humanas no idioma exato da pessoa, abrindo a conversa prática sobre em quais dias/horários os 3 treinos cabem nesta semana e se existe alguma dor ou restrição alimentar.',
         ].join('\n')
       : [
           'REGRAS OPERACIONAIS:',
@@ -1059,10 +1060,10 @@ export async function generateFirstContactGreeting(params: {
 
   const prompt =
     lang === 'it-IT'
-      ? `Oggi è ${weekday} (${params.state.activeDate}) e abbiamo appena stretto il Patto. Scrivi il tuo primo saluto naturale a ${name} in 1-2 frasi brevi (senza JSON né elenchi), chiedendo come si presentano i prossimi giorni per organizzarvi insieme.`
+      ? `Oggi è ${weekday} (${params.state.activeDate}) e abbiamo appena stretto il Patto. Scrivi il tuo primo saluto naturale a ${name} in 1-2 frasi brevi (senza JSON, senza ripetere il modulo, senza inventare la città se assente), aprendo subito su quali giorni/orari incastrare i 3 allenamenti di questa settimana e se c'è qualche dolore o restrizione alimentare da considerare.`
       : lang === 'en-US'
-        ? `Today is ${weekday} (${params.state.activeDate}) and we just sealed the Pact. Write your first natural greeting to ${name} in 1-2 short sentences (no JSON or lists), asking how the next few days look so you can plan around real life.`
-        : `Hoje é ${weekday} (${params.state.activeDate}) e acabamos de selar o Pacto. Escreva seu primeiro contato natural e direto para ${name} em 1 a 2 frases curtas (sem JSON nem listas), abrindo o papo sobre como estão os próximos dias desta semana para vocês se organizarem.`;
+        ? `Today is ${weekday} (${params.state.activeDate}) and we just sealed the Pact. Write your first natural greeting to ${name} in 1-2 short sentences (no JSON, no repeating form numbers, never inventing a city if null), opening on when the 3 workouts fit this week and whether there are any aches or food restrictions to keep in mind.`
+        : `Hoje é ${weekday} (${params.state.activeDate}) e acabamos de selar o Pacto. Escreva seu primeiro contato natural e direto para ${name} em 1 a 2 frases curtas (sem JSON, sem recitar o formulário e sem inventar cidade se ausente), abrindo o papo sobre quais dias/horários encaixam os 3 treinos desta semana e se há alguma dor ou restrição alimentar para levar em conta.`;
 
   const turn = await runGutoTurn({
     state: params.state,

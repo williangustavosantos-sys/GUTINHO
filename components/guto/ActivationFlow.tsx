@@ -418,7 +418,7 @@ export default function ActivationFlow({
   const ceremonyTimerRef = useRef<number | null>(null);
   const xpRafRef = useRef<number | null>(null);
 
-  const HOLD_DURATION_MS = 1350;
+  const HOLD_DURATION_MS = 2000;
 
   useEffect(() => {
     return () => {

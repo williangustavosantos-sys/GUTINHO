@@ -1458,6 +1458,136 @@ export function getActiveMemories(
   });
 }
 
+/**
+ * F08 — Cria uma sessão oportunista segura e autorizada em dia de descanso/hidratação:
+ * - Nunca fabrica treino vazio (exige sessão com exercícios reais do plano semanal).
+ * - Respeita permissão profissional (`allowSessionAdaptation`).
+ * - Preserva integralmente `weeklyPlan`, preserva a missão oficial de HIDRATAÇÃO do dia
+ *   e registra a atividade oportunista com +0 XP extra.
+ */
+export function createOpportunisticWorkoutSession(
+  state: GutoState,
+  params?: {
+    sourceDayOfWeek?: DayOfWeekIndex;
+    availableMinutes?: number;
+    reason?: string;
+  },
+): {
+  ok: boolean;
+  nextState: GutoState;
+  error?: string;
+  message?: string;
+} {
+  if (state.workout.status !== 'descanso' && state.workout.exercises.length > 0) {
+    return {
+      ok: false,
+      nextState: state,
+      error: 'Hoje já existe uma sessão de treino oficial planejada; adapte a sessão atual em vez de criar sessão oportunista.',
+    };
+  }
+
+  const auth = authorizePrescriptionChange({
+    state,
+    domain: 'workout',
+    changeKind: 'session_adaptation',
+    actor: { role: 'student' },
+  });
+  if (!auth.allowed) {
+    return {
+      ok: false,
+      nextState: state,
+      error: auth.reason,
+    };
+  }
+
+  const candidateDay =
+    (typeof params?.sourceDayOfWeek === 'number'
+      ? state.weeklyPlan.days.find(
+          (d) => d.dayOfWeek === params.sourceDayOfWeek && !d.isRestDay && d.exercises.length > 0,
+        )
+      : undefined) ??
+    state.weeklyPlan.days.find((d) => !d.isRestDay && d.exercises.length > 0);
+
+  if (!candidateDay || candidateDay.exercises.length === 0) {
+    return {
+      ok: false,
+      nextState: state,
+      error: 'Não há sessão executável com exercícios válidos no plano semanal para montar o treino oportunista.',
+    };
+  }
+
+  const freshExercises: WorkoutExercise[] = candidateDay.exercises.map((ex, idx) => ({
+    ...ex,
+    id: `${ex.id}-opp-${idx + 1}`,
+    sets: ex.sets.map((s, sIdx) => ({
+      ...s,
+      id: `${s.id}-opp-${sIdx + 1}`,
+      completed: false,
+    })),
+  }));
+
+  let opportunisticSession: WorkoutSession = {
+    id: generateDeterministicId('wk-opp'),
+    date: state.activeDate,
+    title: `${candidateDay.title} (Oportunista)`,
+    focus: candidateDay.focus,
+    objective: state.settings.objective,
+    durationMin: candidateDay.durationMin || 40,
+    baseDurationMin: candidateDay.durationMin || 40,
+    scheduledTime: state.settings.preferredWorkoutWindow || '18:00',
+    status: 'adaptado',
+    prescribedBy: state.weeklyPlan.prescribedBy,
+    coachName: state.weeklyPlan.coachName,
+    activeExerciseId: freshExercises[0]?.id,
+    adaptationReason:
+      params?.reason?.trim() ||
+      'Sessão oportunista em dia de hidratação (missão oficial de hidratação preservada; +0 XP extra).',
+    exercises: freshExercises,
+  };
+
+  if (typeof params?.availableMinutes === 'number' && Number.isFinite(params.availableMinutes)) {
+    opportunisticSession = adaptWorkoutForMinutes(opportunisticSession, params.availableMinutes);
+  }
+
+  // Preserva a missão oficial de HIDRATAÇÃO do dia e registra a atividade oportunista sem gerar XP extra
+  const currentMission = resolveOfficialDailyMission(state, state.activeDate);
+  const preservedMission = {
+    ...currentMission,
+    opportunisticActivities: Array.from(
+      new Set([
+        ...(currentMission.opportunisticActivities ?? []),
+        `Sessão oportunista: ${candidateDay.title} (${opportunisticSession.durationMin} min)`,
+      ]),
+    ),
+  };
+  const nextMissions = [
+    preservedMission,
+    ...(state.dailyMissions ?? []).filter((m) => m.operationalDay !== state.activeDate),
+  ].slice(0, 60);
+
+  const nextState = appendDecisionAudit(
+    {
+      ...state,
+      workout: opportunisticSession,
+      dailyMissions: nextMissions,
+    },
+    {
+      toolName: 'adapt_today_workout',
+      humanLabel: 'Sessão oportunista criada',
+      summary: `Sessão oportunista "${opportunisticSession.title}" (${opportunisticSession.durationMin} min) criada preservando a missão oficial de ${preservedMission.type} (+0 XP extra).`,
+      ok: true,
+      timestamp: new Date().toISOString(),
+      xpAwarded: 0,
+    },
+  );
+
+  return {
+    ok: true,
+    nextState,
+    message: `Sessão oportunista "${opportunisticSession.title}" pronta (${opportunisticSession.durationMin} min). Sua missão oficial de ${preservedMission.type} continua preservada e não há mérito extra (+0 XP).`,
+  };
+}
+
 export function adaptWorkoutForMinutes(
   workout: WorkoutSession,
   availableMinutes: number,

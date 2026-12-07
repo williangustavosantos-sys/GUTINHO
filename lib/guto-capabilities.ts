@@ -12,6 +12,7 @@ import {
   calculateWorkoutSummary,
   cancelOrRescheduleCommitmentWithCascade,
   completeOfficialDailyMission,
+  createOpportunisticWorkoutSession,
   detectScheduleConflicts,
   evaluateDietPlanSafetyStatus,
   finalizeWorkoutSession,
@@ -1565,7 +1566,7 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
     humanLabel: 'Treino adaptado hoje',
     declaration: {
       name: 'adapt_today_workout',
-      description: 'Adapta APENAS o treino de hoje (tempo e/ou troca de exercício). Carga é convertida automaticamente com limites seguros. Não gera XP.',
+      description: 'Adapta APENAS o treino de hoje (tempo e/ou troca de exercício), ou cria uma sessão oportunista segura e autorizada (opportunistic=true) em dia de hidratação/descanso sem apagar a missão oficial nem gerar XP extra.',
       parameters: {
         type: Type.OBJECT,
         properties: {
@@ -1573,12 +1574,59 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
           replaceExerciseName: { type: Type.STRING, description: 'Exercício atual a trocar.' },
           replacementKbIdOrName: { type: Type.STRING, description: 'kbId ou nome da alternativa.' },
           suggestedWeightKg: { type: Type.NUMBER, description: 'Opcional: ajuste dentro dos limites seguros.' },
+          opportunistic: { type: Type.BOOLEAN, description: 'true somente para criar sessão oportunista segura em dia de hidratação/descanso (+0 XP extra, preserva missão oficial).' },
+          sourceDayOfWeek: { type: Type.NUMBER, description: 'Opcional (0-6): dia do plano semanal usado como base na sessão oportunista.' },
           reason: { type: Type.STRING, description: 'Motivo objetivo da adaptação (ex: só 20 min hoje, equipamento ocupado, desconforto no ombro).' },
         },
       },
     },
     execute: (state, args) => {
       if (state.workout.status === 'descanso' || state.workout.exercises.length === 0) {
+        if (args.opportunistic === true) {
+          const availableMin = asNumber(args.availableMinutes) ?? undefined;
+          const sourceDowNum = asNumber(args.sourceDayOfWeek);
+          const sourceDayOfWeek =
+            sourceDowNum !== null && sourceDowNum >= 0 && sourceDowNum <= 6
+              ? (Math.round(sourceDowNum) as DayOfWeekIndex)
+              : undefined;
+          const opp = createOpportunisticWorkoutSession(state, {
+            sourceDayOfWeek,
+            availableMinutes: availableMin,
+            reason: asString(args.reason) ?? undefined,
+          });
+          if (!opp.ok) {
+            return {
+              nextState: state,
+              result: {
+                ok: false,
+                humanLabel: 'Sessão oportunista bloqueada',
+                summary: opp.error ?? 'Não foi possível criar sessão oportunista.',
+                error: opp.error,
+                data: { appliedToState: false, opportunistic: true },
+              },
+            };
+          }
+          return {
+            nextState: opp.nextState,
+            result: {
+              ok: true,
+              humanLabel: 'Sessão oportunista criada',
+              summary: opp.message ?? 'Sessão oportunista criada.',
+              xpAwarded: 0,
+              data: {
+                outcomeKind: 'verified_mutation',
+                appliedToState: true,
+                opportunistic: true,
+                sessionId: opp.nextState.workout.id,
+                exerciseCount: opp.nextState.workout.exercises.length,
+                durationMin: opp.nextState.workout.durationMin,
+                officialMissionType: resolveOfficialDailyMission(opp.nextState).type,
+                xpDelta: 0,
+                preservesOriginalWeeklyPlan: true,
+              },
+            },
+          };
+        }
         return {
           nextState: state,
           result: {
