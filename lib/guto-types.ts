@@ -444,6 +444,9 @@ export interface VerifiedWorkoutSwapReceipt {
   replacementCatalogId: string;
   replacementVideoUrl: string;
   appliedWeightKg: number;
+  loadRequiresManualAdjustment?: boolean;
+  sourceEquipment?: string;
+  replacementEquipment?: string;
   preservesWeeklyPlan: boolean;
   missionCompleted: boolean;
   xpDelta: number;
@@ -462,6 +465,7 @@ export interface TurnOfficialOutcome {
   idempotentReplay?: boolean;
   committedRevision?: number;
   winningAttempt?: number;
+  stageTimingsMs?: Record<string, number>;
 }
 
 export interface ExecutedToolAudit {

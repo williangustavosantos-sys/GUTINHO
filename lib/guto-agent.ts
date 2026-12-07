@@ -439,7 +439,9 @@ export function buildPromptLayers(
       state.workout.status === 'descanso' || state.workout.exercises.length === 0
         ? `Descanso / sem sessão executável (${state.workout.title})`
         : `${state.workout.title} às ${state.workout.scheduledTime} (${state.workout.status}, ${state.workout.durationMin}m${state.workout.prescribedBy === 'coach' ? `, prescrito pelo Coach ${state.workout.coachName ?? ''}` : ''}, ativo: ${activeEx?.name ?? 'fim'})`,
-    todayWorkoutExercises: state.workout.exercises.map((e) => e.name),
+    todayWorkoutExercises: state.workout.exercises.map((e) =>
+      e.adaptedFromName ? `${e.name} (substituindo ${e.adaptedFromName})` : e.name,
+    ),
     recentWorkouts,
     ...(() => {
       const pendingFoods = getPendingFoodClarifications(state.foodRestrictions);
@@ -585,6 +587,7 @@ export interface RunGutoTurnResult {
   declarationsCount: number;
   usage: TokenUsageStats;
   latencyMs: number;
+  stageTimingsMs?: Record<string, number>;
 }
 
 export const WRITE_TOOLS = new Set([
@@ -707,11 +710,15 @@ export async function runGutoTurn(params: {
         });
 
   // Dossiê contextual + fatia cognitiva pré-montados com recuperação semântica gemini-embedding-2
+  const dossierStart = Date.now();
   let currentDossier = await buildReadyContextDossier({
     state: workingState,
     userMessage: params.userMessage,
     ai: params.embeddingClient,
   });
+  const dossierMs = Date.now() - dossierStart;
+
+  const cognitiveStart = Date.now();
   const initialCognitiveSlice = await buildSemanticCognitiveContext({
     state: workingState,
     userMessage: params.userMessage,
@@ -725,12 +732,36 @@ export async function runGutoTurn(params: {
           ftsSearch: searchCognitiveFtsBm25,
         }),
   });
+  const cognitiveMs = Date.now() - cognitiveStart;
 
-  const recentHistory = Array.isArray(params.history)
+  // Continuidade: o histórico oficial persistido da Dupla no servidor tem precedência
+  // sobre o history enviado pelo cliente (evita duplicação e não perde contexto quando o cliente omite history).
+  const persistedHistory: Array<{ role: 'user' | 'guto'; content: string }> = Array.isArray(
+    workingState.messages,
+  )
+    ? workingState.messages
+        .filter((m) => m && typeof m.content === 'string' && m.content.trim().length > 0)
+        .slice(-10)
+        .map((m) => ({
+          role: m.role === 'user' ? ('user' as const) : ('guto' as const),
+          content: m.content.trim(),
+        }))
+    : [];
+  const clientHistory: Array<{ role: 'user' | 'guto'; content: string }> = Array.isArray(
+    params.history,
+  )
     ? params.history
         .filter((item) => item && typeof item.content === 'string' && item.content.trim().length > 0)
         .slice(-10)
+        .map((item) => ({
+          role: item.role === 'user' ? ('user' as const) : ('guto' as const),
+          content: item.content.trim(),
+        }))
     : [];
+  const recentHistory = persistedHistory.length > 0 ? persistedHistory : clientHistory;
+  let llmRoundsMs = 0;
+  let toolExecutionsMs = 0;
+  let dossierRefreshMs = 0;
   const contents: Content[] = recentHistory.map((item) => ({
     role: item.role === 'user' ? 'user' : 'model',
     parts: [{ text: item.content.trim() }],
@@ -761,6 +792,7 @@ export async function runGutoTurn(params: {
     // Coleta deltas por rodada em buffer isolado: rodadas intermediárias com tool-calling
     // NUNCA vazam texto especulativo para o stream antes do desfecho oficial final.
     const roundDeltas: string[] = [];
+    const llmStart = Date.now();
     const turn =
       params.onTextDelta && params.modelRunner.generateTurnStream
         ? await params.modelRunner.generateTurnStream({
@@ -778,6 +810,7 @@ export async function runGutoTurn(params: {
             declarations,
             allowWebSearch: params.allowWebSearch,
           });
+    llmRoundsMs += Date.now() - llmStart;
 
     usage = addTokenUsage(usage, turn.usage);
     if (turn.modelUsed) modelsUsedSet.add(turn.modelUsed);
@@ -805,11 +838,13 @@ export async function runGutoTurn(params: {
           resolvedWeather = await params.resolveLiveWeather();
         }
 
+        const toolStart = Date.now();
         const execution = await executeGutoCapabilityAsync(workingState, toolName, args, {
           liveWeather: resolvedWeather,
           userMessage: params.userMessage,
           mode: params.mode === 'proactive' ? 'proactive' : 'chat',
         });
+        toolExecutionsMs += Date.now() - toolStart;
         workingState = execution.nextState;
 
         if (toolName === 'unlock_capabilities' && execution.result.ok) {
@@ -898,11 +933,13 @@ export async function runGutoTurn(params: {
             c.name === 'record_temporary_context',
         )
       ) {
+        const refreshStart = Date.now();
         currentDossier = await buildReadyContextDossier({
           state: workingState,
           userMessage: params.userMessage,
           ai: params.embeddingClient,
         });
+        dossierRefreshMs += Date.now() - refreshStart;
       }
       continue;
     }
@@ -997,6 +1034,14 @@ export async function runGutoTurn(params: {
     declarationsCount: lastDeclCount,
     usage,
     latencyMs: Date.now() - startedAt,
+    stageTimingsMs: {
+      dossierMs,
+      cognitiveMs,
+      llmRoundsMs,
+      toolExecutionsMs,
+      dossierRefreshMs,
+      totalMs: Date.now() - startedAt,
+    },
   };
 }
 

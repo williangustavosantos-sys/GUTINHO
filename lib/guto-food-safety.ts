@@ -163,6 +163,10 @@ export interface SemanticFoodInterpretationResult {
   declarations: SemanticFoodDeclaration[];
   rejectedHallucinations: SemanticFoodDeclaration[];
   completenessRecoveredCount: number;
+  timingsMs?: {
+    totalMs: number;
+    attempts: Array<{ model: string; ms: number; ok: boolean; error?: string }>;
+  };
 }
 
 const FOOD_INTERPRETATION_SCHEMA = {
@@ -605,6 +609,7 @@ export async function interpretFoodDeclarationsSemantically(
     disableRemoteLlm?: boolean;
   } = {},
 ): Promise<SemanticFoodInterpretationResult> {
+  const startedAt = Date.now();
   const source = options.source ?? 'calibration';
   const nowIso = options.nowIso ?? new Date().toISOString();
   const trimmed = rawInput.trim();
@@ -615,6 +620,7 @@ export async function interpretFoodDeclarationsSemantically(
       declarations: [],
       rejectedHallucinations: [],
       completenessRecoveredCount: 0,
+      timingsMs: { totalMs: Date.now() - startedAt, attempts: [] },
     };
   }
 
@@ -630,34 +636,60 @@ export async function interpretFoodDeclarationsSemantically(
             })
           : getGeminiServerClient());
 
+  const attempts: Array<{ model: string; ms: number; ok: boolean; error?: string }> = [];
+  const SEMANTIC_FOOD_TIMEOUT_MS = 10_000;
+
   if (ai) {
     for (const model of SEMANTIC_FOOD_MODELS) {
+      const t0 = Date.now();
       try {
-        const response = await ai.models.generateContent({
-          model,
-          contents: [
-            {
-              role: 'user',
-              parts: [
-                {
-                  text: `Language hint: ${options.language ?? 'pt-BR'}\nUser food declaration:\n"""${trimmed}"""`,
+        const response = await new Promise<Awaited<ReturnType<typeof ai.models.generateContent>>>(
+          (resolve, reject) => {
+            const timer = setTimeout(() => {
+              reject(new Error(`FOOD_SEMANTIC_TIMEOUT (${SEMANTIC_FOOD_TIMEOUT_MS}ms) on ${model}`));
+            }, SEMANTIC_FOOD_TIMEOUT_MS);
+            ai.models
+              .generateContent({
+                model,
+                contents: [
+                  {
+                    role: 'user',
+                    parts: [
+                      {
+                        text: `Language hint: ${options.language ?? 'pt-BR'}\nUser food declaration:\n"""${trimmed}"""`,
+                      },
+                    ],
+                  },
+                ],
+                config: {
+                  systemInstruction: SEMANTIC_FOOD_SYSTEM_PROMPT,
+                  temperature: 0,
+                  responseMimeType: 'application/json',
+                  responseSchema: FOOD_INTERPRETATION_SCHEMA,
                 },
-              ],
-            },
-          ],
-          config: {
-            systemInstruction: SEMANTIC_FOOD_SYSTEM_PROMPT,
-            temperature: 0,
-            responseMimeType: 'application/json',
-            responseSchema: FOOD_INTERPRETATION_SCHEMA,
+              })
+              .then(
+                (res) => {
+                  clearTimeout(timer);
+                  resolve(res);
+                },
+                (err) => {
+                  clearTimeout(timer);
+                  reject(err);
+                },
+              );
           },
-        });
+        );
 
         const text = response.text?.trim();
-        if (!text) continue;
+        if (!text) {
+          attempts.push({ model, ms: Date.now() - t0, ok: false, error: 'empty_response' });
+          continue;
+        }
         const parsed = JSON.parse(text) as unknown;
         const rawDeclarations = sanitizeGeminiDeclarations(parsed);
         const guarded = guardGeminiFoodDeclarations(trimmed, rawDeclarations, source, nowIso);
+        attempts.push({ model, ms: Date.now() - t0, ok: true });
         return {
           items: guarded.items,
           mode: 'gemini_semantic',
@@ -665,9 +697,15 @@ export async function interpretFoodDeclarationsSemantically(
           declarations: guarded.groundedDeclarations,
           rejectedHallucinations: guarded.rejectedHallucinations,
           completenessRecoveredCount: guarded.completenessRecoveredCount,
+          timingsMs: { totalMs: Date.now() - startedAt, attempts },
         };
-      } catch {
-        // Try fallback model before safe deterministic clause parser
+      } catch (err) {
+        attempts.push({
+          model,
+          ms: Date.now() - t0,
+          ok: false,
+          error: err instanceof Error ? err.message.slice(0, 140) : String(err),
+        });
       }
     }
   }
@@ -679,5 +717,6 @@ export async function interpretFoodDeclarationsSemantically(
     declarations: [],
     rejectedHallucinations: [],
     completenessRecoveredCount: 0,
+    timingsMs: { totalMs: Date.now() - startedAt, attempts },
   };
 }

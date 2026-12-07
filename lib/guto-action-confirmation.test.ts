@@ -1054,3 +1054,468 @@ test('Action Confirmation: RevisionConflictError completely discards stale attem
   assert.equal(reloaded.waterByDate[initial.activeDate], 500, 'Concurrent water update preserved');
   assert.equal(reloaded.revision, 7);
 });
+
+// ============================================================================
+// 5. Entrega 1 Audit Fixes (Dot 07dc000):
+//    - Cross-equipment load safety (32 kg dumbbells -> machine NEVER saves 88 kg or 32 kg)
+//    - Pending food qualifier governance ("inclusive a traços" without inventing "severas")
+//    - Continuity without body.history ("e como ficou?" after applied swap)
+//    - Consultation/proposal confirmation truth (get_workout_context, find_exercise_alternatives, propose_*)
+// ============================================================================
+
+test('Entrega 1 Fix 1 (Load Safety): 32 kg dumbbells -> machine NEVER saves 88 kg or 32 kg; rejects model-invented load and leaves numeric load undefined (0) with manual adjustment note', async () => {
+  const base = makeCoachWorkoutDuo('pt-BR');
+  const initial: GutoState = {
+    ...base,
+    workout: {
+      ...base.workout,
+      exercises: [
+        {
+          ...base.workout.exercises[0],
+          id: 'ex-db-press',
+          kbId: 'supino_halter',
+          catalogId: 'supino_halter',
+          name: 'Supino reto com halteres',
+          equipment: 'halteres',
+          sets: [
+            { id: 's1', reps: 10, weightKg: 32, completed: false },
+            { id: 's2', reps: 10, weightKg: 32, completed: false },
+          ],
+        },
+        ...base.workout.exercises.slice(1),
+      ],
+      activeExerciseId: 'ex-db-press',
+    },
+  };
+
+  // A) Model tries to inject 88 kg (or 32 kg) on cross-equipment swap -> MUST BE REJECTED
+  for (const inventedLoad of [88, 32]) {
+    const memReject = makeInMemoryRepo(initial);
+    let round = 0;
+    const rejectOutcome = await executeHonestTransactionalTurn({
+      userId: initial.access.userId,
+      clientTurnId: `turn-reject-load-${inventedLoad}`,
+      repository: memReject.repo,
+      runTurn: (officialState) =>
+        runGutoTurn({
+          state: officialState,
+          userMessage: 'Troca o supino com halteres por supino na máquina hoje.',
+          clientTurnId: `turn-reject-load-${inventedLoad}`,
+          modelRunner: {
+            async generateTurn() {
+              round += 1;
+              if (round === 1) {
+                return {
+                  functionCalls: [
+                    {
+                      id: `fc-bad-load-${inventedLoad}`,
+                      name: 'adapt_today_workout',
+                      args: {
+                        replaceExerciseName: 'Supino reto com halteres',
+                        replacementKbIdOrName: 'supino_maquina',
+                        suggestedWeightKg: inventedLoad,
+                      },
+                    },
+                  ],
+                  modelContent: {
+                    role: 'model',
+                    parts: [
+                      {
+                        functionCall: {
+                          id: `fc-bad-load-${inventedLoad}`,
+                          name: 'adapt_today_workout',
+                          args: {
+                            replaceExerciseName: 'Supino reto com halteres',
+                            replacementKbIdOrName: 'supino_maquina',
+                            suggestedWeightKg: inventedLoad,
+                          },
+                        },
+                      },
+                    ],
+                  },
+                  modelUsed: 'mock-bad-load',
+                };
+              }
+              return { text: `Troquei com ${inventedLoad} kg!`, modelUsed: 'mock-bad-load' };
+            },
+          },
+        }),
+    });
+
+    assert.equal(rejectOutcome.officialOutcome.kind, 'failed');
+    assert.equal(rejectOutcome.officialOutcome.verifiedWorkoutSwaps.length, 0);
+    assert.ok(!rejectOutcome.reply.includes(`Troquei com ${inventedLoad}`));
+    const reloadedReject = await memReject.repo.load(initial.access.userId);
+    assert.ok(reloadedReject);
+    assert.equal(reloadedReject.workout.exercises[0].name, 'Supino reto com halteres');
+    assert.equal(reloadedReject.workout.exercises[0].sets[0].weightKg, 32);
+  }
+
+  // B) Valid cross-equipment swap without invented load -> succeeds with weightKg: 0 & loadRequiresManualAdjustment: true
+  const memOk = makeInMemoryRepo(initial);
+  let roundOk = 0;
+  const okOutcome = await executeHonestTransactionalTurn({
+    userId: initial.access.userId,
+    clientTurnId: 'turn-safe-cross-equip',
+    repository: memOk.repo,
+    runTurn: (officialState) =>
+      runGutoTurn({
+        state: officialState,
+        userMessage: 'Troca o supino com halteres por supino na máquina hoje.',
+        clientTurnId: 'turn-safe-cross-equip',
+        modelRunner: {
+          async generateTurn() {
+            roundOk += 1;
+            if (roundOk === 1) {
+              return {
+                functionCalls: [
+                  {
+                    id: 'fc-safe-swap',
+                    name: 'adapt_today_workout',
+                    args: {
+                      replaceExerciseName: 'Supino reto com halteres',
+                      replacementKbIdOrName: 'supino_maquina',
+                    },
+                  },
+                ],
+                modelContent: {
+                  role: 'model',
+                  parts: [
+                    {
+                      functionCall: {
+                        id: 'fc-safe-swap',
+                        name: 'adapt_today_workout',
+                        args: {
+                          replaceExerciseName: 'Supino reto com halteres',
+                          replacementKbIdOrName: 'supino_maquina',
+                        },
+                      },
+                    },
+                  ],
+                },
+                modelUsed: 'mock-safe-swap',
+              };
+            }
+            return { text: 'Troquei com 88 kg!', modelUsed: 'mock-safe-swap' };
+          },
+        },
+      }),
+  });
+
+  assert.equal(okOutcome.officialOutcome.kind, 'verified_mutation');
+  assert.equal(okOutcome.officialOutcome.verifiedWorkoutSwaps.length, 1);
+  const receipt = okOutcome.officialOutcome.verifiedWorkoutSwaps[0];
+  assert.equal(receipt.appliedWeightKg, 0);
+  assert.equal(receipt.loadRequiresManualAdjustment, true);
+  assert.ok(!okOutcome.reply.includes('88 kg') && !okOutcome.reply.includes('32 kg'));
+  assert.ok(okOutcome.reply.includes('não prescrevi carga numérica automática'));
+
+  const reloadedOk = await memOk.repo.load(initial.access.userId);
+  assert.ok(reloadedOk);
+  assert.equal(reloadedOk.workout.exercises[0].sets[0].weightKg, 0);
+  assert.ok((reloadedOk.workout.exercises[0].notes ?? '').includes('Carga não prescrita automaticamente'));
+});
+
+test('Entrega 1 Fix 2 (Pending Food Qualifier + Timings): governs reply when "inclusive a traços" is pending without inventing "severas" or linking traces without evidence', async () => {
+  const initial = makeCoachWorkoutDuo('pt-BR');
+  const mem = makeInMemoryRepo(initial);
+  const userMsg =
+    'Tenho alergia a ovo e proteína do leite, inclusive a traços. Também ando estressada no trabalho.';
+
+  let round = 0;
+  const runner: AgentModelRunner = {
+    async generateTurn() {
+      round += 1;
+      if (round === 1) {
+        return {
+          functionCalls: [
+            {
+              id: 'fc-food-1',
+              name: 'record_operational_fact',
+              args: {
+                factType: 'FOOD_CONSTRAINT',
+                summary: 'Alergia a ovo e proteína do leite, inclusive a traços',
+              },
+            },
+          ],
+          modelContent: {
+            role: 'model',
+            parts: [
+              {
+                functionCall: {
+                  id: 'fc-food-1',
+                  name: 'record_operational_fact',
+                  args: {
+                    factType: 'FOOD_CONSTRAINT',
+                    summary: 'Alergia a ovo e proteína do leite, inclusive a traços',
+                  },
+                },
+              },
+            ],
+          },
+          modelUsed: 'mock-food',
+        };
+      }
+      return {
+        text: 'Anotei suas alergias severas a ovo (inclusive a traços) e proteína do leite! Fique tranquila que sua comida está 100% livre de contaminação.',
+        modelUsed: 'mock-food',
+      };
+    },
+  };
+
+  const outcome = await executeHonestTransactionalTurn({
+    userId: initial.access.userId,
+    clientTurnId: 'turn-food-pending-trace',
+    repository: mem.repo,
+    runTurn: (officialState) =>
+      runGutoTurn({
+        state: officialState,
+        userMessage: userMsg,
+        clientTurnId: 'turn-food-pending-trace',
+        modelRunner: runner,
+      }),
+  });
+
+  assert.equal(outcome.officialOutcome.kind, 'verified_mutation');
+  assert.ok(outcome.officialOutcome.stageTimingsMs, 'stageTimingsMs must be recorded for latency measurement');
+  assert.ok(typeof outcome.officialOutcome.stageTimingsMs!.totalMs === 'number');
+  // Reply MUST NOT invent "severas" or promise 100% free of contamination, and MUST ask which food "inclusive a traços" applies to
+  assert.ok(!/severa/i.test(outcome.reply), `Reply invented severity: ${outcome.reply}`);
+  assert.ok(!/100%\s+livre/i.test(outcome.reply), `Reply promised zero contamination: ${outcome.reply}`);
+  assert.ok(/ovo/i.test(outcome.reply) && /proteína do leite/i.test(outcome.reply));
+  assert.ok(/traços/i.test(outcome.reply) && outcome.reply.includes('?'));
+});
+
+test('Entrega 1 Fix 3 (Continuity without body.history): "e como ficou?" after applied swap uses server persisted history and recovers the official saved session', async () => {
+  const initial = makeCoachWorkoutDuo('pt-BR');
+  const mem = makeInMemoryRepo(initial);
+
+  // Turn 1: apply real swap
+  let round1 = 0;
+  const swapOutcome = await executeHonestTransactionalTurn({
+    userId: initial.access.userId,
+    clientTurnId: 'turn-cont-1',
+    repository: mem.repo,
+    runTurn: (officialState) =>
+      runGutoTurn({
+        state: officialState,
+        userMessage: 'Pode trocar o supino reto por supino com halteres hoje.',
+        clientTurnId: 'turn-cont-1',
+        modelRunner: {
+          async generateTurn() {
+            round1 += 1;
+            if (round1 === 1) {
+              return {
+                functionCalls: [
+                  {
+                    id: 'fc-cont-swap',
+                    name: 'adapt_today_workout',
+                    args: {
+                      replaceExerciseName: initial.workout.exercises[0].name,
+                      replacementKbIdOrName: 'supino_halter',
+                    },
+                  },
+                ],
+                modelContent: {
+                  role: 'model',
+                  parts: [
+                    {
+                      functionCall: {
+                        id: 'fc-cont-swap',
+                        name: 'adapt_today_workout',
+                        args: {
+                          replaceExerciseName: initial.workout.exercises[0].name,
+                          replacementKbIdOrName: 'supino_halter',
+                        },
+                      },
+                    },
+                  ],
+                },
+                modelUsed: 'mock-cont',
+              };
+            }
+            return { text: 'Ok!', modelUsed: 'mock-cont' };
+          },
+        },
+      }),
+  });
+  assert.equal(swapOutcome.officialOutcome.kind, 'verified_mutation');
+  const newExName = swapOutcome.officialOutcome.verifiedWorkoutSwaps[0].replacementExerciseName;
+
+  // Turn 2: follow-up "e como ficou?" OMITTING history completely
+  let seenContentsCount = 0;
+  let round2 = 0;
+  const followUpOutcome = await executeHonestTransactionalTurn({
+    userId: initial.access.userId,
+    clientTurnId: 'turn-cont-2',
+    repository: mem.repo,
+    runTurn: (officialState) =>
+      runGutoTurn({
+        state: officialState,
+        userMessage: 'e como ficou?',
+        history: undefined, // Explicitly omitted!
+        clientTurnId: 'turn-cont-2',
+        modelRunner: {
+          async generateTurn({ contents }) {
+            round2 += 1;
+            if (round2 === 1) {
+              seenContentsCount = contents.length;
+              return {
+                functionCalls: [{ id: 'fc-ctx', name: 'get_workout_context', args: {} }],
+                modelContent: {
+                  role: 'model',
+                  parts: [{ functionCall: { id: 'fc-ctx', name: 'get_workout_context', args: {} } }],
+                },
+                modelUsed: 'mock-cont',
+              };
+            }
+            return { text: 'Ficou assim.', modelUsed: 'mock-cont' };
+          },
+        },
+      }),
+  });
+
+  // Persisted history (2 messages from Turn 1) + current user message = 3 contents
+  assert.ok(seenContentsCount >= 3, `Expected persisted server history in contents, got ${seenContentsCount}`);
+  assert.equal(followUpOutcome.officialOutcome.kind, 'read_only');
+  assert.ok(
+    followUpOutcome.reply.includes(newExName),
+    `Expected follow-up reply to include saved swapped exercise "${newExName}", got: ${followUpOutcome.reply}`,
+  );
+  assert.ok(
+    followUpOutcome.reply.includes(initial.workout.exercises[0].name),
+    `Expected follow-up reply to show original replaced exercise, got: ${followUpOutcome.reply}`,
+  );
+});
+
+test('Entrega 1 Fix 4 (Confirmation Truth on Read/Consultation/Proposal Tools): get_workout_context, find_exercise_alternatives, and propose_* NEVER allow "Troquei o supino" in JSON, SSE, or reloaded history', async () => {
+  const initial = makeCoachWorkoutDuo('pt-BR');
+  const fakeSwapClaim = 'Pronto! Troquei o supino reto por supino na máquina na sua sessão de hoje.';
+
+  const scenarios: Array<{
+    name: string;
+    toolName: string;
+    args: Record<string, unknown>;
+    expectedKind: 'read_only' | 'pending_proposal';
+  }> = [
+    {
+      name: 'get_workout_context',
+      toolName: 'get_workout_context',
+      args: {},
+      expectedKind: 'read_only',
+    },
+    {
+      name: 'find_exercise_alternatives',
+      toolName: 'find_exercise_alternatives',
+      args: { sourceExerciseName: 'Supino reto com barra', unavailableEquipment: 'barra' },
+      expectedKind: 'read_only',
+    },
+    {
+      name: 'propose_weekly_plan_adjustment',
+      toolName: 'propose_weekly_plan_adjustment',
+      args: { dayOfWeek: 6, sourceDayOfWeek: 1, label: 'Treino A', timeWindow: '19:00' },
+      expectedKind: 'pending_proposal',
+    },
+  ];
+
+  for (const sc of scenarios) {
+    // Route 1: SSE
+    const memSse = makeInMemoryRepo(initial);
+    let roundSse = 0;
+    const emitted: TransactionalStreamEvent[] = [];
+    const sseRes = await executeHonestTransactionalStreamTurn({
+      userId: initial.access.userId,
+      clientTurnId: `turn-guard-sse-${sc.name}`,
+      repository: memSse.repo,
+      emit: (event, data) => emitted.push({ event, data }),
+      runTurn: (officialState, callbacks) =>
+        runGutoTurn({
+          state: officialState,
+          userMessage: 'Pode trocar o supino?',
+          clientTurnId: `turn-guard-sse-${sc.name}`,
+          onToolAction: callbacks.onToolAction,
+          onTextDelta: callbacks.onTextDelta,
+          modelRunner: {
+            async generateTurnStream({ onTextDelta }) {
+              roundSse += 1;
+              if (roundSse === 1) {
+                return {
+                  functionCalls: [{ id: `fc-${sc.name}`, name: sc.toolName, args: sc.args }],
+                  modelContent: {
+                    role: 'model',
+                    parts: [{ functionCall: { id: `fc-${sc.name}`, name: sc.toolName, args: sc.args } }],
+                  },
+                  modelUsed: 'mock-hallucinator',
+                };
+              }
+              onTextDelta?.(fakeSwapClaim);
+              return { text: fakeSwapClaim, modelUsed: 'mock-hallucinator' };
+            },
+            async generateTurn() {
+              throw new Error('Should use generateTurnStream');
+            },
+          },
+        }),
+    });
+
+    assert.equal(sseRes.officialOutcome?.kind, sc.expectedKind, `SSE kind mismatch for ${sc.name}`);
+    assert.equal(sseRes.officialOutcome?.verifiedWorkoutSwaps.length, 0);
+    const streamed = emitted
+      .filter((e) => e.event === 'delta')
+      .map((e) => String(e.data.text ?? ''))
+      .join('');
+    const doneReply = String(emitted.find((e) => e.event === 'done')?.data.reply ?? '');
+    assert.equal(streamed, doneReply);
+    assert.ok(!streamed.includes('Troquei o supino'), `SSE leaked false swap confirmation for ${sc.name}: ${streamed}`);
+
+    const reloadedSse = await memSse.repo.load(initial.access.userId);
+    assert.ok(reloadedSse);
+    assert.equal(reloadedSse.workout.exercises[0].name, initial.workout.exercises[0].name);
+    assert.equal(
+      reloadedSse.messages.find((m) => m.id === `msg-g-turn-guard-sse-${sc.name}`)?.content,
+      doneReply,
+    );
+
+    // Route 2: JSON
+    const memJson = makeInMemoryRepo(initial);
+    let roundJson = 0;
+    const jsonRes = await executeHonestTransactionalTurn({
+      userId: initial.access.userId,
+      clientTurnId: `turn-guard-json-${sc.name}`,
+      repository: memJson.repo,
+      runTurn: (officialState) =>
+        runGutoTurn({
+          state: officialState,
+          userMessage: 'Pode trocar o supino?',
+          clientTurnId: `turn-guard-json-${sc.name}`,
+          modelRunner: {
+            async generateTurn() {
+              roundJson += 1;
+              if (roundJson === 1) {
+                return {
+                  functionCalls: [{ id: `fc-j-${sc.name}`, name: sc.toolName, args: sc.args }],
+                  modelContent: {
+                    role: 'model',
+                    parts: [{ functionCall: { id: `fc-j-${sc.name}`, name: sc.toolName, args: sc.args } }],
+                  },
+                  modelUsed: 'mock-hallucinator',
+                };
+              }
+              return { text: fakeSwapClaim, modelUsed: 'mock-hallucinator' };
+            },
+          },
+        }),
+    });
+
+    assert.equal(jsonRes.officialOutcome.kind, sc.expectedKind, `JSON kind mismatch for ${sc.name}`);
+    assert.equal(jsonRes.officialOutcome.verifiedWorkoutSwaps.length, 0);
+    assert.ok(!jsonRes.reply.includes('Troquei o supino'), `JSON leaked false swap confirmation for ${sc.name}: ${jsonRes.reply}`);
+    const reloadedJson = await memJson.repo.load(initial.access.userId);
+    assert.ok(reloadedJson);
+    assert.equal(reloadedJson.workout.exercises[0].name, initial.workout.exercises[0].name);
+    assert.equal(
+      reloadedJson.messages.find((m) => m.id === `msg-g-turn-guard-json-${sc.name}`)?.content,
+      jsonRes.reply,
+    );
+  }
+});

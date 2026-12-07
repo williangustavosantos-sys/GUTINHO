@@ -527,19 +527,34 @@ export function scanSessionBiomechanicalRisks(
 }
 
 /**
- * Converte e valida a carga de substituição dentro de limites biomecânicos seguros.
- * Bloqueia cargas absurdas (ex: 999 kg) vindas do modelo ou de payload externo.
+ * Valida a carga de substituição sem equiparar equipamentos diferentes nem aceitar
+ * números inventados pelo modelo ou tetos genéricos como prescrição oficial.
+ * - Peso corporal -> 0 kg.
+ * - Troca entre equipamentos diferentes (ex.: halteres -> máquina, barra -> máquina):
+ *   NÃO converte por razão fixa nem copia a carga original. Sem ajuste explicitamente
+ *   confirmado, não grava carga numérica como prescrição (weightKg: 0 + loadRequiresManualAdjustment: true).
+ * - Mesmo equipamento: preserva a carga original (com fator conservador se houver dor) e
+ *   nunca permite que o modelo infle a carga acima da prescrição original.
  */
 export function computeSafeConvertedLoad(params: {
   sourceKb: ExerciseKnowledgeRecord | null;
   replacementKb: ExerciseKnowledgeRecord;
+  sourceEquipment?: EquipmentType;
   currentWeightKg: number;
   hasPain: boolean;
   requestedWeightKg?: number;
-}): { ok: boolean; weightKg: number; error?: string } {
+  explicitUserConfirmedLoad?: boolean;
+}): {
+  ok: boolean;
+  weightKg: number;
+  loadRequiresManualAdjustment?: boolean;
+  error?: string;
+} {
   const MAX_SAFE_KG = 260;
+  const srcEquip = params.sourceEquipment ?? params.sourceKb?.equipment;
+  const repEquip = params.replacementKb.equipment;
 
-  if (params.replacementKb.equipment === 'peso_corporal') {
+  if (repEquip === 'peso_corporal') {
     if (typeof params.requestedWeightKg === 'number' && params.requestedWeightKg > 40) {
       return {
         ok: false,
@@ -550,18 +565,44 @@ export function computeSafeConvertedLoad(params: {
     return { ok: true, weightKg: 0 };
   }
 
-  let baselineKg = Math.max(0, Math.round(params.currentWeightKg));
-  if (
-    baselineKg > 0 &&
-    params.sourceKb &&
-    params.sourceKb.loadRatioVsBarbell > 0 &&
-    params.replacementKb.loadRatioVsBarbell > 0
-  ) {
-    const rawConverted =
-      (baselineKg / params.sourceKb.loadRatioVsBarbell) * params.replacementKb.loadRatioVsBarbell;
-    const painFactor = params.hasPain ? 0.85 : 1.0;
-    baselineKg = Math.max(4, Math.round((rawConverted * painFactor) / 2) * 2);
+  // Troca entre equipamentos diferentes: cargas não são equivalentes entre equipamentos
+  // (ex.: halteres -> máquina). Não prescreve carga numérica automática nem aceita número do modelo.
+  const isCrossEquipment = Boolean(srcEquip && repEquip && srcEquip !== repEquip);
+  if (isCrossEquipment) {
+    if (
+      typeof params.requestedWeightKg === 'number' &&
+      params.requestedWeightKg > 0 &&
+      !params.explicitUserConfirmedLoad
+    ) {
+      return {
+        ok: false,
+        weightKg: 0,
+        loadRequiresManualAdjustment: true,
+        error: `Não é seguro prescrever ${params.requestedWeightKg} kg automaticamente na troca de equipamento (${srcEquip} → ${repEquip}). Aplique a troca sem carga numérica automática para ajuste confirmado na sessão ou revisão profissional.`,
+      };
+    }
+    if (
+      typeof params.requestedWeightKg === 'number' &&
+      params.explicitUserConfirmedLoad
+    ) {
+      if (!Number.isFinite(params.requestedWeightKg) || params.requestedWeightKg < 0 || params.requestedWeightKg > MAX_SAFE_KG) {
+        return {
+          ok: false,
+          weightKg: 0,
+          error: `Carga informada (${params.requestedWeightKg} kg) fora dos limites físicos seguros (0 a ${MAX_SAFE_KG} kg).`,
+        };
+      }
+      return { ok: true, weightKg: Math.round(params.requestedWeightKg), loadRequiresManualAdjustment: false };
+    }
+    return { ok: true, weightKg: 0, loadRequiresManualAdjustment: true };
   }
+
+  // Mesmo equipamento: preserva a carga original (ou reduz 15% se houver dor), sem inflar acima da prescrição.
+  const baseOriginal = Math.max(0, Math.round(params.currentWeightKg));
+  const baselineKg =
+    baseOriginal > 0 && params.hasPain
+      ? Math.max(2, Math.round((baseOriginal * 0.85) / 2) * 2)
+      : baseOriginal;
 
   if (typeof params.requestedWeightKg === 'number') {
     if (!Number.isFinite(params.requestedWeightKg) || params.requestedWeightKg < 0 || params.requestedWeightKg > MAX_SAFE_KG) {
@@ -571,15 +612,12 @@ export function computeSafeConvertedLoad(params: {
         error: `Carga sugerida (${params.requestedWeightKg} kg) fora dos limites físicos seguros (0 a ${MAX_SAFE_KG} kg).`,
       };
     }
-    if (baselineKg > 0) {
-      const upperBound = Math.min(MAX_SAFE_KG, Math.max(baselineKg + 12, Math.round(baselineKg * 1.4)));
-      if (params.requestedWeightKg > upperBound) {
-        return {
-          ok: false,
-          weightKg: baselineKg,
-          error: `Carga sugerida (${params.requestedWeightKg} kg) excede o teto seguro de conversão (${upperBound} kg) para "${params.replacementKb.name}".`,
-        };
-      }
+    if (baseOriginal > 0 && params.requestedWeightKg > baseOriginal && !params.explicitUserConfirmedLoad) {
+      return {
+        ok: false,
+        weightKg: baselineKg,
+        error: `Carga sugerida (${params.requestedWeightKg} kg) excede a prescrição original (${baseOriginal} kg) sem confirmação explícita.`,
+      };
     }
     return { ok: true, weightKg: Math.round(params.requestedWeightKg) };
   }
@@ -639,7 +677,12 @@ export function findCompatibleExerciseAlternatives(params: {
           currentWeightKg: params.currentWeightKg,
           hasPain: activeLimitationFlags.length > 0,
         });
-        suggestedWeightKg = rec.equipment === 'peso_corporal' ? 0 : conv.weightKg;
+        suggestedWeightKg =
+          rec.equipment === 'peso_corporal'
+            ? 0
+            : conv.loadRequiresManualAdjustment
+              ? null
+              : conv.weightKg;
       }
 
       const reasons: string[] = [];

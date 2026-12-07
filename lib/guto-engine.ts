@@ -52,6 +52,7 @@ import type {
   CommitmentPriority,
   DailyMissionOutcome,
   DayOfWeekIndex,
+  EquipmentType,
   EvolutionStageId,
   EvolutionStageInfo,
   ExecutedToolAudit,
@@ -1539,6 +1540,9 @@ export function swapWorkoutExercise(
   replacementCatalogId?: string;
   replacementVideoUrl?: string;
   appliedWeightKg?: number;
+  loadRequiresManualAdjustment?: boolean;
+  sourceEquipment?: string;
+  replacementEquipment?: string;
   error?: string;
 } {
   if (workout.status === 'descanso' || workout.exercises.length === 0) {
@@ -1652,11 +1656,31 @@ export function swapWorkoutExercise(
   const currentWeightKg =
     original.sets.find((s) => !s.completed)?.weightKg ?? original.sets[0]?.weightKg ?? 0;
 
+  const normalizeEquip = (raw: string | undefined): EquipmentType | undefined => {
+    if (!raw) return undefined;
+    const n = normalizeText(raw);
+    if (n.includes('barra') || n.includes('barbell')) return 'barra';
+    if (n.includes('halter') || n.includes('dumbbell')) return 'halteres';
+    if (n.includes('maquina') || n.includes('machine') || n.includes('smith')) return 'maquina';
+    if (n.includes('cabo') || n.includes('cable') || n.includes('polia')) return 'cabo';
+    if (n.includes('corporal') || n.includes('bodyweight')) return 'peso_corporal';
+    if (n.includes('banco') || n.includes('bench')) return 'banco';
+    return undefined;
+  };
+
+  const sourceEquipment: EquipmentType | undefined =
+    original.equipment ?? sourceKb?.equipment ?? normalizeEquip(getCatalogById(original.catalogId ?? '')?.equipment);
+  const resolvedEquipment: EquipmentType | undefined =
+    replacementKb?.equipment ?? normalizeEquip(catalogMatch?.equipment) ?? original.equipment;
+
   let appliedWeightKg = currentWeightKg;
+  let loadRequiresManualAdjustment = false;
+
   if (replacementKb) {
     const safeLoad = computeSafeConvertedLoad({
       sourceKb,
       replacementKb,
+      sourceEquipment,
       currentWeightKg,
       hasPain: Boolean(params.hasPain),
       requestedWeightKg: params.suggestedWeightKg,
@@ -1669,21 +1693,52 @@ export function swapWorkoutExercise(
       };
     }
     appliedWeightKg = safeLoad.weightKg;
-  } else if (typeof params.suggestedWeightKg === 'number' && Number.isFinite(params.suggestedWeightKg)) {
-    if (params.suggestedWeightKg < 0 || params.suggestedWeightKg > 400) {
-      return {
-        ok: false,
-        nextWorkout: workout,
-        error: 'Carga sugerida fora dos limites físicos seguros (0–400 kg).',
-      };
+    loadRequiresManualAdjustment = Boolean(safeLoad.loadRequiresManualAdjustment);
+  } else {
+    const isCrossEquipment = Boolean(
+      sourceEquipment && resolvedEquipment && sourceEquipment !== resolvedEquipment,
+    );
+    if (resolvedEquipment === 'peso_corporal') {
+      appliedWeightKg = 0;
+    } else if (isCrossEquipment) {
+      if (typeof params.suggestedWeightKg === 'number' && params.suggestedWeightKg > 0) {
+        return {
+          ok: false,
+          nextWorkout: workout,
+          error: `Não é seguro prescrever ${params.suggestedWeightKg} kg automaticamente na troca de equipamento (${sourceEquipment} → ${resolvedEquipment}).`,
+        };
+      }
+      appliedWeightKg = 0;
+      loadRequiresManualAdjustment = true;
+    } else if (typeof params.suggestedWeightKg === 'number' && Number.isFinite(params.suggestedWeightKg)) {
+      if (
+        params.suggestedWeightKg < 0 ||
+        params.suggestedWeightKg > 260 ||
+        (currentWeightKg > 0 && params.suggestedWeightKg > currentWeightKg)
+      ) {
+        return {
+          ok: false,
+          nextWorkout: workout,
+          error: `Carga sugerida (${params.suggestedWeightKg} kg) excede a prescrição original (${currentWeightKg} kg) ou limites seguros.`,
+        };
+      }
+      appliedWeightKg = Math.round(params.suggestedWeightKg);
     }
-    appliedWeightKg = Math.round(params.suggestedWeightKg);
   }
 
   const resolvedName = catalogMatch
     ? getExerciseName(catalogMatch.id, lang)
     : replacementKb!.name;
-  const resolvedEquipment = replacementKb?.equipment ?? original.equipment;
+
+  const crossEquipmentNote = loadRequiresManualAdjustment
+    ? `Carga não prescrita automaticamente na troca de equipamento (${sourceEquipment ?? 'original'} → ${resolvedEquipment ?? 'substituto'}); ajuste a carga na sessão ou solicite revisão profissional.`
+    : undefined;
+  const baseNotes = replacementKb?.cue ?? original.notes;
+  const mergedNotes = crossEquipmentNote
+    ? baseNotes
+      ? `${baseNotes} · ${crossEquipmentNote}`
+      : crossEquipmentNote
+    : baseNotes;
 
   const nextExercises = workout.exercises.map((ex, idx) => {
     if (idx !== targetIdx) return ex;
@@ -1696,7 +1751,7 @@ export function swapWorkoutExercise(
       movementPattern: replacementKb?.movementPattern ?? ex.movementPattern,
       equipment: resolvedEquipment,
       restSeconds: replacementKb?.defaultRestSeconds ?? ex.restSeconds,
-      notes: replacementKb?.cue ?? ex.notes,
+      notes: mergedNotes,
       adaptedFromName: ex.adaptedFromName ?? ex.name,
       sets: ex.sets.map((s) =>
         s.completed
@@ -1717,6 +1772,9 @@ export function swapWorkoutExercise(
     replacementCatalogId: catalogMatch?.id,
     replacementVideoUrl: catalogMatch?.videoUrl,
     appliedWeightKg,
+    loadRequiresManualAdjustment,
+    sourceEquipment,
+    replacementEquipment: resolvedEquipment,
     nextWorkout: {
       ...workout,
       status: workout.status === 'concluido' ? 'concluido' : 'adaptado',

@@ -7,6 +7,7 @@ import {
   cancelOrRescheduleCommitmentWithCascade,
   commitProposal,
   completeOfficialDailyMission,
+  evaluateDietPlanSafetyStatus,
   finalizeWorkoutSession,
   generateDeterministicId,
   getActiveMemories,
@@ -28,6 +29,7 @@ import {
 } from './guto-i18n';
 import {
   getActiveOperationalFacts,
+  getPendingFoodClarifications,
   resolveFoodRestrictionClarificationDetailed,
 } from './guto-memory';
 import {
@@ -1577,6 +1579,7 @@ export interface TransactionalTurnPayload {
   createdProposals: PendingProposal[] | unknown[];
   modelsUsed: string[];
   latencyMs: number;
+  stageTimingsMs?: Record<string, number>;
   officialOutcome?: TurnOfficialOutcome;
 }
 
@@ -1700,7 +1703,17 @@ export function buildOfficialWorkoutSwapConfirmationLine(
   lang: AppLanguage,
   receipt: VerifiedWorkoutSwapReceipt,
 ): string {
-  const weightPart = receipt.appliedWeightKg > 0 ? ` (${receipt.appliedWeightKg} kg)` : '';
+  const needsManualLoad = Boolean(receipt.loadRequiresManualAdjustment) || receipt.appliedWeightKg <= 0;
+  if (needsManualLoad) {
+    if (lang === 'it-IT') {
+      return `Cambio applicato alla sessione di oggi: ${receipt.originalExerciseName} → ${receipt.replacementExerciseName}. Essendo cambiato l'attrezzo, non ho prescritto un carico numerico automatico: regolalo in sicurezza durante la sessione o conferma con il professionista. Piano settimanale preservato.`;
+    }
+    if (lang === 'en-US') {
+      return `Swap applied to today's session: ${receipt.originalExerciseName} → ${receipt.replacementExerciseName}. Because the equipment changed, I didn't auto-prescribe a numeric load — adjust it safely in session or confirm with your coach. Weekly plan preserved.`;
+    }
+    return `Troca aplicada na sessão de hoje: ${receipt.originalExerciseName} → ${receipt.replacementExerciseName}. Como mudou o equipamento, não prescrevi carga numérica automática — ajuste na sessão com segurança ou confirme com o profissional. Plano semanal preservado.`;
+  }
+  const weightPart = ` (${receipt.appliedWeightKg} kg)`;
   if (lang === 'it-IT') {
     return `Cambio applicato alla sessione di oggi: ${receipt.originalExerciseName} → ${receipt.replacementExerciseName}${weightPart}. Piano settimanale preservato.`;
   }
@@ -1728,6 +1741,137 @@ export function buildOfficialMutationNotAppliedLine(
   return cleanReason
     ? `Não foi possível confirmar essa alteração no estado oficial (${cleanReason}). Nada foi alterado.`
     : `Não foi possível confirmar essa alteração no estado oficial. Nada foi alterado.`;
+}
+
+function formatLocalizedFoodTarget(target: string, lang: AppLanguage): string {
+  const key = target.trim().toLowerCase();
+  const labels: Record<string, { 'pt-BR': string; 'it-IT': string; 'en-US': string }> = {
+    egg: { 'pt-BR': 'ovo', 'it-IT': 'uova', 'en-US': 'egg' },
+    ovo: { 'pt-BR': 'ovo', 'it-IT': 'uova', 'en-US': 'egg' },
+    milk_protein: { 'pt-BR': 'proteína do leite', 'it-IT': 'proteine del latte', 'en-US': 'milk protein' },
+    milk: { 'pt-BR': 'leite', 'it-IT': 'latte', 'en-US': 'milk' },
+    lactose: { 'pt-BR': 'lactose', 'it-IT': 'lattosio', 'en-US': 'lactose' },
+    gluten: { 'pt-BR': 'glúten', 'it-IT': 'glutine', 'en-US': 'gluten' },
+    peanut: { 'pt-BR': 'amendoim', 'it-IT': 'arachidi', 'en-US': 'peanut' },
+    soy: { 'pt-BR': 'soja', 'it-IT': 'soia', 'en-US': 'soy' },
+    shellfish: { 'pt-BR': 'frutos do mar', 'it-IT': 'crostacei', 'en-US': 'shellfish' },
+  };
+  return labels[key]?.[lang] ?? target;
+}
+
+export function buildOfficialFoodPendingClarificationReply(
+  lang: AppLanguage,
+  postState: GutoState,
+): string {
+  const confirmed = (postState.foodRestrictions ?? [])
+    .filter((r) => r.status === 'confirmed')
+    .map((r) => formatLocalizedFoodTarget(r.normalizedTarget || r.rawText, lang));
+  const uniqueConfirmed = Array.from(new Set(confirmed.filter(Boolean)));
+  const pending = getPendingFoodClarifications(postState.foodRestrictions);
+  const pendingLabels = pending.map((p) => `"${p.rawText}"`).join(', ');
+  const dietSafety = evaluateDietPlanSafetyStatus(postState);
+
+  if (lang === 'it-IT') {
+    const confPart = uniqueConfirmed.length > 0 ? `Ho registrato: ${uniqueConfirmed.join(', ')}. ` : '';
+    const blockPart = dietSafety.suspended ? 'Il piano alimentare attuale resta in blocco preventivo. ' : '';
+    return `${confPart}${blockPart}Per non sbagliare, ${pendingLabels} si riferisce a quale di questi alimenti (o a entrambi)?`;
+  }
+  if (lang === 'en-US') {
+    const confPart = uniqueConfirmed.length > 0 ? `I recorded: ${uniqueConfirmed.join(', ')}. ` : '';
+    const blockPart = dietSafety.suspended ? 'Your current meal plan remains on preventive hold. ' : '';
+    return `${confPart}${blockPart}Just to be exact, which of those foods (or both) does ${pendingLabels} apply to?`;
+  }
+  const confPart = uniqueConfirmed.length > 0 ? `Registrei: ${uniqueConfirmed.join(', ')}. ` : '';
+  const blockPart = dietSafety.suspended ? 'A dieta atual segue em bloqueio preventivo. ' : '';
+  return `${confPart}${blockPart}Para não atribuir errado, ${pendingLabels} se refere a qual desses alimentos (ou a ambos)?`;
+}
+
+export function buildOfficialWorkoutContextReply(
+  lang: AppLanguage,
+  postState: GutoState,
+): string {
+  const workout = postState.workout;
+  if (workout.status === 'descanso' || workout.exercises.length === 0) {
+    if (lang === 'it-IT') return `Oggi è giorno di riposo (${workout.title}). Nessuna modifica è stata applicata.`;
+    if (lang === 'en-US') return `Today is a rest day (${workout.title}). Nothing was changed.`;
+    return `Hoje é dia de descanso (${workout.title}). Nenhuma alteração foi feita.`;
+  }
+  const exerciseSummaries = workout.exercises.map((ex) => {
+    const weight = ex.sets.find((s) => !s.completed)?.weightKg ?? ex.sets[0]?.weightKg ?? 0;
+    const loadStr =
+      weight > 0
+        ? ` (${weight} kg)`
+        : ex.adaptedFromName
+          ? lang === 'it-IT'
+            ? ' (carico da regolare in sessione)'
+            : lang === 'en-US'
+              ? ' (load to adjust in session)'
+              : ' (carga a ajustar na sessão)'
+          : '';
+    if (ex.adaptedFromName) {
+      if (lang === 'it-IT') return `${ex.name}${loadStr} [al posto di ${ex.adaptedFromName}]`;
+      if (lang === 'en-US') return `${ex.name}${loadStr} [replacing ${ex.adaptedFromName}]`;
+      return `${ex.name}${loadStr} [no lugar de ${ex.adaptedFromName}]`;
+    }
+    return `${ex.name}${loadStr}`;
+  });
+  const timePart = workout.scheduledTime ? ` (${workout.scheduledTime})` : '';
+  if (lang === 'it-IT') {
+    return `Sessione ufficiale di oggi — ${workout.title}${timePart}: ${exerciseSummaries.join(', ')}. Nessun nuovo cambio è stato applicato in questo turno.`;
+  }
+  if (lang === 'en-US') {
+    return `Today's official session — ${workout.title}${timePart}: ${exerciseSummaries.join(', ')}. No new change was applied in this turn.`;
+  }
+  return `Sessão oficial de hoje — ${workout.title}${timePart}: ${exerciseSummaries.join(', ')}. Nenhuma nova troca foi aplicada neste turno.`;
+}
+
+export function buildOfficialAlternativesReply(
+  lang: AppLanguage,
+  altData?: Record<string, unknown>,
+): string {
+  const source = typeof altData?.sourceExercise === 'string' ? altData.sourceExercise : '';
+  const rawAlts = Array.isArray(altData?.alternatives) ? altData.alternatives : [];
+  const names = rawAlts
+    .map((a) => (a && typeof a === 'object' && typeof (a as Record<string, unknown>).name === 'string' ? String((a as Record<string, unknown>).name) : ''))
+    .filter(Boolean)
+    .slice(0, 4);
+
+  if (names.length === 0) {
+    if (lang === 'it-IT') return 'Non ho trovato alternative compatibili nel catalogo ufficiale. Nessuna modifica è stata applicata alla sessione di oggi.';
+    if (lang === 'en-US') return 'I did not find compatible alternatives in the official catalog. Nothing was changed in today’s session.';
+    return 'Não encontrei alternativas compatíveis no catálogo oficial. Nada foi alterado na sessão de hoje.';
+  }
+  if (lang === 'it-IT') {
+    const srcPart = source ? ` per ${source}` : '';
+    return `Opzioni compatibili${srcPart}: ${names.join(', ')}. Non ho ancora cambiato la sessione di oggi — dimmi quale preferisci se vuoi applicare la sostituzione.`;
+  }
+  if (lang === 'en-US') {
+    const srcPart = source ? ` for ${source}` : '';
+    return `Compatible options${srcPart}: ${names.join(', ')}. I haven't changed today's session yet — let me know which one you'd like to apply.`;
+  }
+  const srcPart = source ? ` para ${source}` : '';
+  return `Opções compatíveis${srcPart}: ${names.join(', ')}. Ainda não alterei a sessão de hoje — me diz qual você prefere se quiser aplicar a troca.`;
+}
+
+export function buildOfficialPendingProposalReply(
+  lang: AppLanguage,
+  proposals: unknown[],
+): string {
+  const first = proposals[0] as PendingProposal | undefined;
+  const detail = first?.summary || first?.title || '';
+  if (lang === 'it-IT') {
+    return detail
+      ? `Ho preparato una proposta in attesa di tua conferma nel card: ${detail}. Nessuna modifica ufficiale è ancora stata applicata.`
+      : 'Ho preparato una proposta in attesa di tua conferma nel card. Nessuna modifica ufficiale è ancora stata applicata.';
+  }
+  if (lang === 'en-US') {
+    return detail
+      ? `I prepared a proposal awaiting your confirmation on the card: ${detail}. No official change has been applied yet.`
+      : 'I prepared a proposal awaiting your confirmation on the card. No official change has been applied yet.';
+  }
+  return detail
+    ? `Preparei uma proposta aguardando sua confirmação no card: ${detail}. Nenhuma alteração oficial foi aplicada ainda.`
+    : 'Preparei uma proposta aguardando sua confirmação no card. Nenhuma alteração oficial foi aplicada ainda.';
 }
 
 export function verifyCommittedWorkoutSwap(params: {
@@ -1789,6 +1933,33 @@ export function verifyCommittedWorkoutSwap(params: {
 
   const appliedWeightKg =
     swappedEx.sets.find((s) => !s.completed)?.weightKg ?? swappedEx.sets[0]?.weightKg ?? 0;
+  const preWeightKg =
+    preEx.sets.find((s) => !s.completed)?.weightKg ?? preEx.sets[0]?.weightKg ?? 0;
+  const preCatalog =
+    (preEx.catalogId ? getCatalogById(preEx.catalogId) : null) ??
+    (preEx.kbId ? getCatalogById(preEx.kbId) : null);
+  const sourceEquipment =
+    (typeof swapData?.sourceEquipment === 'string' ? swapData.sourceEquipment : undefined) ??
+    preCatalog?.equipment ??
+    preEx.equipment;
+  const replacementEquipment =
+    (typeof swapData?.replacementEquipment === 'string' ? swapData.replacementEquipment : undefined) ??
+    catalogEntry.equipment;
+  const crossEquipment = Boolean(
+    sourceEquipment && replacementEquipment && sourceEquipment !== replacementEquipment,
+  );
+
+  // Segurança de carga: troca entre equipamentos diferentes NUNCA pode gravar carga numérica automática
+  // (ex: 32 kg halteres -> 88 kg ou 32 kg máquina), e mesmo equipamento não pode inflar acima da prescrição.
+  if (crossEquipment && appliedWeightKg > 0) {
+    return null;
+  }
+  if (!crossEquipment && preWeightKg > 0 && appliedWeightKg > preWeightKg) {
+    return null;
+  }
+
+  const loadRequiresManualAdjustment =
+    swapData?.loadRequiresManualAdjustment === true || (crossEquipment && appliedWeightKg === 0);
 
   return {
     kind: 'workout_exercise_swap',
@@ -1800,6 +1971,9 @@ export function verifyCommittedWorkoutSwap(params: {
     replacementCatalogId: catalogEntry.id,
     replacementVideoUrl: catalogEntry.videoUrl,
     appliedWeightKg,
+    loadRequiresManualAdjustment,
+    sourceEquipment,
+    replacementEquipment,
     preservesWeeklyPlan: true,
     missionCompleted: false,
     xpDelta: 0,
@@ -2001,6 +2175,30 @@ export function verifyTurnOfficialOutcome(params: {
     kind = 'read_only';
   }
 
+  const foodMutationRan = normalizedActions.some((a, idx) => {
+    if (a.outcomeKind !== 'verified_mutation') return false;
+    if (a.toolName === 'update_calibration_profile' || a.toolName === 'resolve_food_restriction') {
+      return true;
+    }
+    if (a.toolName === 'record_operational_fact') {
+      const ft = executions[idx]?.data?.factType;
+      return ft === 'FOOD_CONSTRAINT' || ft === 'FOOD_EXCLUSION';
+    }
+    return false;
+  });
+  const hasPendingFoodClarification =
+    getPendingFoodClarifications(postState.foodRestrictions).length > 0;
+
+  const alternativesExec = executions.find(
+    (e) => e.toolName === 'find_exercise_alternatives' && e.ok,
+  );
+  const alternativesRan = normalizedActions.some(
+    (a) => a.toolName === 'find_exercise_alternatives' && a.ok,
+  );
+  const workoutContextRan = normalizedActions.some(
+    (a) => a.toolName === 'get_workout_context' && a.ok,
+  );
+
   let governedReply = turnResult.reply;
   let replyWasGoverned = false;
   let officialConfirmationLine: string | undefined;
@@ -2012,8 +2210,27 @@ export function verifyTurnOfficialOutcome(params: {
     );
     governedReply = officialConfirmationLine;
     replyWasGoverned = true;
+  } else if (kind === 'verified_mutation' && foodMutationRan && hasPendingFoodClarification) {
+    officialConfirmationLine = buildOfficialFoodPendingClarificationReply(lang, postState);
+    governedReply = officialConfirmationLine;
+    replyWasGoverned = true;
   } else if (kind === 'failed' || kind === 'unknown') {
     officialConfirmationLine = buildOfficialMutationNotAppliedLine(lang, firstFailureReason);
+    governedReply = officialConfirmationLine;
+    replyWasGoverned = true;
+  } else if (kind === 'pending_proposal' && verifiedWorkoutSwaps.length === 0 && inWorkoutOperationContext) {
+    officialConfirmationLine = buildOfficialPendingProposalReply(
+      lang,
+      Array.isArray(turnResult.createdProposals) ? turnResult.createdProposals : [],
+    );
+    governedReply = officialConfirmationLine;
+    replyWasGoverned = true;
+  } else if (verifiedWorkoutSwaps.length === 0 && alternativesRan) {
+    officialConfirmationLine = buildOfficialAlternativesReply(lang, alternativesExec?.data);
+    governedReply = officialConfirmationLine;
+    replyWasGoverned = true;
+  } else if (verifiedWorkoutSwaps.length === 0 && workoutContextRan) {
+    officialConfirmationLine = buildOfficialWorkoutContextReply(lang, postState);
     governedReply = officialConfirmationLine;
     replyWasGoverned = true;
   }
@@ -2029,6 +2246,7 @@ export function verifyTurnOfficialOutcome(params: {
       officialConfirmationLine,
       committedRevision,
       winningAttempt: attempt,
+      ...(turnResult.stageTimingsMs ? { stageTimingsMs: turnResult.stageTimingsMs } : {}),
     },
     governedReply,
     replyWasGoverned,
@@ -2366,6 +2584,9 @@ export async function executeHonestTransactionalStreamTurn<
       idempotentReplay: outcome.idempotentReplay,
       modelsUsed: outcome.modelsUsed,
       latencyMs: outcome.latencyMs,
+      ...(outcome.officialOutcome.stageTimingsMs
+        ? { stageTimingsMs: outcome.officialOutcome.stageTimingsMs }
+        : {}),
       ttftMs: firstEmitAt - streamStartedAt,
       streamedChunks,
       attempts: outcome.attempts,

@@ -87,10 +87,8 @@ test('training KB finds shoulder-friendly non-barbell alternative when bench is 
   for (const alt of result.alternatives) {
     assert.notEqual(alt.equipment, 'barra');
     assert.equal(alt.shoulderFriendly, true);
-    assert.ok(
-      alt.equipment === 'peso_corporal' ||
-        (alt.suggestedWeightKg !== null && alt.suggestedWeightKg > 0),
-    );
+    // Troca entre equipamentos diferentes (barra -> halteres/máquina/cabo) NUNCA prescreve carga numérica automática
+    assert.ok(alt.equipment === 'peso_corporal' || alt.suggestedWeightKg === null);
   }
 
   const state = createInitialGutoState('2026-05-12');
@@ -101,6 +99,10 @@ test('training KB finds shoulder-friendly non-barbell alternative when bench is 
   assert.equal(swapped.ok, true);
   assert.equal(swapped.replacedName, 'Supino reto com barra');
   assert.equal(swapped.nextWorkout.exercises[0].adaptedFromName, 'Supino reto com barra');
+  assert.equal(swapped.appliedWeightKg, 0);
+  if (result.alternatives[0].equipment !== 'peso_corporal') {
+    assert.equal(swapped.loadRequiresManualAdjustment, true);
+  }
 });
 
 test('nutrition KB calculates deterministic rice -> polenta gram substitution without mutating official diet', () => {

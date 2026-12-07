@@ -1622,6 +1622,9 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
       let activeReplacementCatalogId: string | undefined;
       let activeReplacementVideoUrl: string | undefined;
       let appliedSwapWeightKg: number | undefined;
+      let loadRequiresManualAdjustment = false;
+      let sourceEquipment: string | undefined;
+      let replacementEquipment: string | undefined;
 
       if (availableMinutes !== null) {
         if (availableMinutes < 15 || availableMinutes > 120) {
@@ -1671,8 +1674,13 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
           : null;
         activeReplacementVideoUrl = swap.replacementVideoUrl ?? catalogEntry?.videoUrl;
         appliedSwapWeightKg = swap.appliedWeightKg ?? swappedEx?.sets[0]?.weightKg ?? 0;
+        loadRequiresManualAdjustment = Boolean(swap.loadRequiresManualAdjustment);
+        sourceEquipment = swap.sourceEquipment;
+        replacementEquipment = swap.replacementEquipment;
         changes.push(
-          `"${swap.replacedName}" trocado por "${swap.replacementName}" (${appliedSwapWeightKg} kg)`,
+          loadRequiresManualAdjustment
+            ? `"${swap.replacedName}" trocado por "${swap.replacementName}" (carga não definida automaticamente na troca de equipamento — ajuste na sessão ou revisão profissional)`
+            : `"${swap.replacedName}" trocado por "${swap.replacementName}" (${appliedSwapWeightKg} kg)`,
         );
       }
 
@@ -1753,6 +1761,9 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
               activeReplacementVideoUrl && activeReplacementVideoUrl.endsWith('.mp4'),
             ),
             appliedWeightKg: appliedSwapWeightKg ?? null,
+            loadRequiresManualAdjustment,
+            sourceEquipment: sourceEquipment ?? null,
+            replacementEquipment: replacementEquipment ?? null,
             hasChatReason: Boolean(reason),
             otherRiskyExercisesInSession: remainingRisks,
             exercises: finalWorkout.exercises.map((e) => ({
