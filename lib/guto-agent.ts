@@ -566,6 +566,7 @@ export interface ActionExecutionDetail {
 export interface RunGutoTurnResult {
   reply: string;
   userMessage?: string;
+  history?: Array<{ role: 'user' | 'guto'; content: string }>;
   nextState: GutoState;
   actions: ExecutedToolAudit[];
   actionExecutions?: ActionExecutionDetail[];
@@ -978,6 +979,7 @@ export async function runGutoTurn(params: {
   return {
     reply: finalReply,
     userMessage: params.userMessage,
+    history: recentHistory,
     nextState: workingState,
     actions: executedActions,
     actionExecutions,

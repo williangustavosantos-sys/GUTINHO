@@ -1559,6 +1559,7 @@ export interface TurnActionExecutionInput {
 export interface TransactionalTurnPayload {
   reply: string;
   userMessage?: string;
+  history?: Array<{ role: 'user' | 'guto'; content: string }>;
   nextState: GutoState;
   actions:
     | ExecutedToolAudit[]
@@ -1618,9 +1619,9 @@ const EXERCISE_TOKEN_STOPWORDS = new Set([
   'barra', 'halter', 'halteres', 'maquina', 'cabo', 'banco', 'bilanciere', 'manubri', 'barbell', 'dumbbell', 'machine', 'cable', 'flat', 'reto', 'piana',
 ]);
 
-function referencesTodaySessionExercise(state: GutoState, userMessage?: string): boolean {
-  const raw = userMessage?.trim() ?? '';
-  if (!raw || raw.endsWith('?')) return false;
+function textReferencesTodaySessionExercise(state: GutoState, text?: string): boolean {
+  const raw = text?.trim() ?? '';
+  if (!raw) return false;
   if (state.workout.status === 'descanso' || state.workout.exercises.length === 0) return false;
 
   const normMsg = normalizeText(raw);
@@ -1655,6 +1656,42 @@ function referencesTodaySessionExercise(state: GutoState, userMessage?: string):
         return true;
       }
     }
+  }
+  return false;
+}
+
+const WORKOUT_CONSULTATION_TOOLS = new Set([
+  'find_exercise_alternatives',
+  'get_workout_context',
+  'lookup_exercise_catalog',
+]);
+
+function previousTurnHadOpenWorkoutContext(
+  preState: GutoState,
+  history?: Array<{ role: 'user' | 'guto'; content: string }>,
+): boolean {
+  if (preState.workout.status === 'descanso' || preState.workout.exercises.length === 0) {
+    return false;
+  }
+  const existingMsgs = Array.isArray(preState.messages) ? preState.messages : [];
+  const lastGutoMsg = [...existingMsgs].reverse().find((m) => m.role === 'guto');
+  if (lastGutoMsg) {
+    const hadOpenConsultation =
+      (lastGutoMsg.actions ?? []).some((a) => WORKOUT_CONSULTATION_TOOLS.has(a.toolName)) &&
+      lastGutoMsg.officialOutcome?.kind !== 'verified_mutation';
+    if (hadOpenConsultation) return true;
+    if (
+      lastGutoMsg.officialOutcome?.kind !== 'verified_mutation' &&
+      textReferencesTodaySessionExercise(preState, lastGutoMsg.content)
+    ) {
+      return true;
+    }
+  }
+  const lastHistoryGuto = Array.isArray(history)
+    ? [...history].reverse().find((h) => h.role === 'guto')
+    : undefined;
+  if (lastHistoryGuto && textReferencesTodaySessionExercise(preState, lastHistoryGuto.content)) {
+    return true;
   }
   return false;
 }
@@ -1922,7 +1959,11 @@ export function verifyTurnOfficialOutcome(params: {
     });
   }
 
-  const targetsSessionExercise = referencesTodaySessionExercise(preState, turnResult.userMessage);
+  const inWorkoutOperationContext =
+    textReferencesTodaySessionExercise(preState, turnResult.userMessage) ||
+    textReferencesTodaySessionExercise(preState, turnResult.reply) ||
+    previousTurnHadOpenWorkoutContext(preState, turnResult.history);
+
   const executedWorkoutDomainTool = normalizedActions.some((a, idx) => {
     if (WORKOUT_DOMAIN_OPERATION_TOOLS.has(a.toolName)) return true;
     const execData = executions[idx]?.data;
@@ -1933,7 +1974,7 @@ export function verifyTurnOfficialOutcome(params: {
   });
 
   const unverifiedWorkoutOperation =
-    targetsSessionExercise &&
+    inWorkoutOperationContext &&
     !executedWorkoutDomainTool &&
     verifiedWorkoutSwaps.length === 0 &&
     pendingProposalsCount === 0;

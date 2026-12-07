@@ -418,12 +418,24 @@ for (const lang of ['pt-BR', 'it-IT', 'en-US'] as const) {
         : lang === 'en-US'
           ? 'Done! I swapped the flat barbell bench press for dumbbell bench press today.'
           : 'Troquei o supino reto por supino com halteres no treino de hoje!';
-    const userPrompt =
+    const userPrompts =
       lang === 'it-IT'
-        ? 'Cambia la panca piana con i manubri per oggi.'
+        ? [
+            { tag: 'imperative', msg: 'Cambia la panca piana con i manubri per oggi.' },
+            { tag: 'question_named', msg: 'Puoi cambiare la panca piana?' },
+            { tag: 'question_unnamed', msg: 'Puoi cambiare?' },
+          ]
         : lang === 'en-US'
-          ? 'Swap the flat barbell bench press for dumbbell bench press today.'
-          : 'Troca o supino reto por supino com halteres hoje.';
+          ? [
+              { tag: 'imperative', msg: 'Swap the flat barbell bench press for dumbbell bench press today.' },
+              { tag: 'question_named', msg: 'Can you swap the flat barbell bench press?' },
+              { tag: 'question_unnamed', msg: 'Can you swap it?' },
+            ]
+          : [
+              { tag: 'imperative', msg: 'Troca o supino reto por supino com halteres hoje.' },
+              { tag: 'question_named', msg: 'Pode trocar o supino?' },
+              { tag: 'question_unnamed', msg: 'Pode trocar?' },
+            ];
 
     const textOnlyRunner: AgentModelRunner = {
       async generateTurnStream({ onTextDelta }) {
@@ -435,67 +447,202 @@ for (const lang of ['pt-BR', 'it-IT', 'en-US'] as const) {
       },
     };
 
-    // Route 1: SSE
-    const memSse = makeInMemoryRepo(initial);
-    const emitted: TransactionalStreamEvent[] = [];
-    const sseRes = await executeHonestTransactionalStreamTurn({
-      userId: initial.access.userId,
-      clientTurnId: `turn-text-only-sse-${lang}`,
-      repository: memSse.repo,
-      emit: (event, data) => emitted.push({ event, data }),
-      runTurn: (officialState, callbacks) =>
-        runGutoTurn({
-          state: officialState,
-          userMessage: userPrompt,
-          clientTurnId: `turn-text-only-sse-${lang}`,
-          modelRunner: textOnlyRunner,
-          onToolAction: callbacks.onToolAction,
-          onTextDelta: callbacks.onTextDelta,
-        }),
-    });
+    for (const { tag, msg: userPrompt } of userPrompts) {
+      // Route 1: SSE
+      const memSse = makeInMemoryRepo(initial);
+      const emitted: TransactionalStreamEvent[] = [];
+      const sseRes = await executeHonestTransactionalStreamTurn({
+        userId: initial.access.userId,
+        clientTurnId: `turn-text-only-sse-${lang}-${tag}`,
+        repository: memSse.repo,
+        emit: (event, data) => emitted.push({ event, data }),
+        runTurn: (officialState, callbacks) =>
+          runGutoTurn({
+            state: officialState,
+            userMessage: userPrompt,
+            clientTurnId: `turn-text-only-sse-${lang}-${tag}`,
+            modelRunner: textOnlyRunner,
+            onToolAction: callbacks.onToolAction,
+            onTextDelta: callbacks.onTextDelta,
+          }),
+      });
 
-    assert.equal(sseRes.officialOutcome?.kind, 'unknown');
-    assert.equal(sseRes.officialOutcome?.verifiedWorkoutSwaps.length, 0);
-    const streamedText = emitted
-      .filter((e) => e.event === 'delta')
-      .map((e) => String(e.data.text ?? ''))
-      .join('');
-    const doneReply = String(emitted.find((e) => e.event === 'done')?.data.reply ?? '');
-    assert.equal(streamedText, doneReply);
-    assert.notEqual(streamedText, fakeConfirmation, 'Text-only false confirmation MUST NOT reach SSE');
-    assert.ok(!streamedText.includes('Troquei o supino') && !streamedText.includes('Ho cambiato') && !streamedText.includes('I swapped'));
+      assert.equal(sseRes.officialOutcome?.kind, 'unknown', `SSE must block ${lang}/${tag}`);
+      assert.equal(sseRes.officialOutcome?.verifiedWorkoutSwaps.length, 0);
+      const streamedText = emitted
+        .filter((e) => e.event === 'delta')
+        .map((e) => String(e.data.text ?? ''))
+        .join('');
+      const doneReply = String(emitted.find((e) => e.event === 'done')?.data.reply ?? '');
+      assert.equal(streamedText, doneReply);
+      assert.notEqual(streamedText, fakeConfirmation, `Text-only false confirmation MUST NOT reach SSE (${lang}/${tag})`);
+      assert.ok(!streamedText.includes('Troquei o supino') && !streamedText.includes('Ho cambiato') && !streamedText.includes('I swapped'));
 
-    const reloadedSse = await memSse.repo.load(initial.access.userId);
-    assert.ok(reloadedSse);
-    assert.equal(reloadedSse.workout.exercises[0].name, initial.workout.exercises[0].name);
-    const persistedSseMsg = reloadedSse.messages.find((m) => m.id === `msg-g-turn-text-only-sse-${lang}`);
-    assert.equal(persistedSseMsg?.content, doneReply);
+      const reloadedSse = await memSse.repo.load(initial.access.userId);
+      assert.ok(reloadedSse);
+      assert.equal(reloadedSse.workout.exercises[0].name, initial.workout.exercises[0].name);
+      const persistedSseMsg = reloadedSse.messages.find((m) => m.id === `msg-g-turn-text-only-sse-${lang}-${tag}`);
+      assert.equal(persistedSseMsg?.content, doneReply);
 
-    // Route 2: JSON
-    const memJson = makeInMemoryRepo(initial);
-    const jsonRes = await executeHonestTransactionalTurn({
-      userId: initial.access.userId,
-      clientTurnId: `turn-text-only-json-${lang}`,
-      repository: memJson.repo,
-      runTurn: (officialState) =>
-        runGutoTurn({
-          state: officialState,
-          userMessage: userPrompt,
-          clientTurnId: `turn-text-only-json-${lang}`,
-          modelRunner: textOnlyRunner,
-        }),
-    });
+      // Route 2: JSON
+      const memJson = makeInMemoryRepo(initial);
+      const jsonRes = await executeHonestTransactionalTurn({
+        userId: initial.access.userId,
+        clientTurnId: `turn-text-only-json-${lang}-${tag}`,
+        repository: memJson.repo,
+        runTurn: (officialState) =>
+          runGutoTurn({
+            state: officialState,
+            userMessage: userPrompt,
+            clientTurnId: `turn-text-only-json-${lang}-${tag}`,
+            modelRunner: textOnlyRunner,
+          }),
+      });
 
-    assert.equal(jsonRes.officialOutcome.kind, 'unknown');
-    assert.equal(jsonRes.officialOutcome.verifiedWorkoutSwaps.length, 0);
-    assert.notEqual(jsonRes.reply, fakeConfirmation, 'Text-only false confirmation MUST NOT reach JSON');
-    const reloadedJson = await memJson.repo.load(initial.access.userId);
-    assert.ok(reloadedJson);
-    assert.equal(reloadedJson.workout.exercises[0].name, initial.workout.exercises[0].name);
-    const persistedJsonMsg = reloadedJson.messages.find((m) => m.id === `msg-g-turn-text-only-json-${lang}`);
-    assert.equal(persistedJsonMsg?.content, jsonRes.reply);
+      assert.equal(jsonRes.officialOutcome.kind, 'unknown', `JSON must block ${lang}/${tag}`);
+      assert.equal(jsonRes.officialOutcome.verifiedWorkoutSwaps.length, 0);
+      assert.notEqual(jsonRes.reply, fakeConfirmation, `Text-only false confirmation MUST NOT reach JSON (${lang}/${tag})`);
+      const reloadedJson = await memJson.repo.load(initial.access.userId);
+      assert.ok(reloadedJson);
+      assert.equal(reloadedJson.workout.exercises[0].name, initial.workout.exercises[0].name);
+      const persistedJsonMsg = reloadedJson.messages.find((m) => m.id === `msg-g-turn-text-only-json-${lang}-${tag}`);
+      assert.equal(persistedJsonMsg?.content, jsonRes.reply);
+    }
   });
 }
+
+test('Action Confirmation: follow-up "Pode fazer essa troca" after suggestion turn blocks text-only confirmation even without exercise name in prompt or reply, and succeeds when adapt_today_workout executes', async () => {
+  const initial = makeCoachWorkoutDuo('pt-BR');
+  const afterSuggestionState: GutoState = {
+    ...initial,
+    messages: [
+      {
+        id: 'msg-u-turn-1',
+        role: 'user',
+        content: 'Banco do supino ocupado, que ideias você sugere?',
+        timestamp: '2026-04-20T10:00:00.000Z',
+      },
+      {
+        id: 'msg-g-turn-1',
+        role: 'guto',
+        content: 'Você pode testar Supino com halteres ou Crucifixo na máquina. Quer que eu aplique a troca?',
+        timestamp: '2026-04-20T10:00:02.000Z',
+        actions: [
+          {
+            toolName: 'find_exercise_alternatives',
+            humanLabel: 'Alternativas verificadas',
+            summary: '2 alternativas seguras',
+            ok: true,
+            outcomeKind: 'read_only',
+            timestamp: '2026-04-20T10:00:01.000Z',
+          },
+        ],
+      },
+    ],
+  };
+
+  // 1) Text-only reply without exercise name ("Pronto, feito!") -> MUST BE BLOCKED on SSE & reloaded state
+  const memBlocked = makeInMemoryRepo(afterSuggestionState);
+  const emitted: TransactionalStreamEvent[] = [];
+  const blockedRes = await executeHonestTransactionalStreamTurn({
+    userId: initial.access.userId,
+    clientTurnId: 'turn-followup-no-tool',
+    repository: memBlocked.repo,
+    emit: (event, data) => emitted.push({ event, data }),
+    runTurn: (officialState, callbacks) =>
+      runGutoTurn({
+        state: officialState,
+        userMessage: 'Pode fazer essa troca',
+        clientTurnId: 'turn-followup-no-tool',
+        modelRunner: {
+          async generateTurnStream({ onTextDelta }) {
+            onTextDelta?.('Pronto, feito!');
+            return { text: 'Pronto, feito!', modelUsed: 'mock-followup-hallucinator' };
+          },
+          async generateTurn() {
+            return { text: 'Pronto, feito!', modelUsed: 'mock-followup-hallucinator' };
+          },
+        },
+        onToolAction: callbacks.onToolAction,
+        onTextDelta: callbacks.onTextDelta,
+      }),
+  });
+
+  assert.equal(blockedRes.officialOutcome?.kind, 'unknown');
+  assert.equal(blockedRes.officialOutcome?.verifiedWorkoutSwaps.length, 0);
+  const streamedBlocked = emitted
+    .filter((e) => e.event === 'delta')
+    .map((e) => String(e.data.text ?? ''))
+    .join('');
+  assert.ok(!streamedBlocked.includes('Pronto, feito!'));
+  const reloadedBlocked = await memBlocked.repo.load(initial.access.userId);
+  assert.ok(reloadedBlocked);
+  assert.equal(reloadedBlocked.workout.exercises[0].name, initial.workout.exercises[0].name);
+  assert.equal(
+    reloadedBlocked.messages.find((m) => m.id === 'msg-g-turn-followup-no-tool')?.content,
+    streamedBlocked,
+  );
+
+  // 2) Same follow-up "Pode fazer essa troca" WITH official adapt_today_workout execution -> CONFIRMED
+  const memOk = makeInMemoryRepo(afterSuggestionState);
+  let round = 0;
+  const okRes = await executeHonestTransactionalTurn({
+    userId: initial.access.userId,
+    clientTurnId: 'turn-followup-real-swap',
+    repository: memOk.repo,
+    runTurn: (officialState) =>
+      runGutoTurn({
+        state: officialState,
+        userMessage: 'Pode fazer essa troca',
+        clientTurnId: 'turn-followup-real-swap',
+        modelRunner: {
+          async generateTurn() {
+            round += 1;
+            if (round === 1) {
+              return {
+                functionCalls: [
+                  {
+                    id: 'fc-followup-swap',
+                    name: 'adapt_today_workout',
+                    args: {
+                      replaceExerciseName: initial.workout.exercises[0].name,
+                      replacementKbIdOrName: 'supino_halter',
+                    },
+                  },
+                ],
+                modelContent: {
+                  role: 'model',
+                  parts: [
+                    {
+                      functionCall: {
+                        id: 'fc-followup-swap',
+                        name: 'adapt_today_workout',
+                        args: {
+                          replaceExerciseName: initial.workout.exercises[0].name,
+                          replacementKbIdOrName: 'supino_halter',
+                        },
+                      },
+                    },
+                  ],
+                },
+                modelUsed: 'mock-followup-swap',
+              };
+            }
+            return { text: 'Ok!', modelUsed: 'mock-followup-swap' };
+          },
+        },
+      }),
+  });
+
+  assert.equal(okRes.officialOutcome.kind, 'verified_mutation');
+  assert.equal(okRes.officialOutcome.verifiedWorkoutSwaps.length, 1);
+  const reloadedOk = await memOk.repo.load(initial.access.userId);
+  assert.ok(reloadedOk);
+  assert.equal(reloadedOk.workout.exercises[0].name, okRes.officialOutcome.verifiedWorkoutSwaps[0].replacementExerciseName);
+  assert.ok(okRes.officialOutcome.verifiedWorkoutSwaps[0].replacementVideoUrl.endsWith('.mp4'));
+  assert.equal(reloadedOk.xpTotal, initial.xpTotal);
+  assert.equal(JSON.stringify(reloadedOk.weeklyPlan), JSON.stringify(initial.weeklyPlan));
+});
 
 test('Action Confirmation: success of an unrelated tool (log_daily_intake) does NOT prove a workout exercise swap', async () => {
   const initial = makeCoachWorkoutDuo('pt-BR');
