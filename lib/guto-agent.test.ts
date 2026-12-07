@@ -543,3 +543,23 @@ test('Scenario 6: Overdue memory follow-up triggers proactive check via unified 
   assert.equal(res.contacted, true);
   assert.ok(res.triggersEvaluated.some((t) => t.kind === 'memory_followup'));
 });
+
+test('A complete direct hydration query uses one model call and renders the official readback', async () => {
+  const { verifyTurnOfficialOutcome } = await import('./guto-commands');
+  const base = createInitialGutoState('2026-05-12');
+  const s = { ...base, waterByDate: { ...base.waterByDate, [base.activeDate]: 425 } };
+  const fn = { id: 'water-direct', name: 'get_nutrition_plan', args: { view: 'hydration', completeWithReadback: true } };
+  let calls = 0;
+  const result = await runGutoTurn({
+    state: s,
+    userMessage: 'Quanto de água entrou no registro hoje?',
+    modelRunner: { async generateTurn() {
+      calls += 1;
+      assert.equal(calls, 1);
+      return { functionCalls: [fn], modelContent: { role: 'model', parts: [{ functionCall: fn }] } };
+    } },
+  });
+  const reply = verifyTurnOfficialOutcome({ preState: s, postState: result.nextState, turnResult: result, attempt: 1, committedRevision: 2 }).governedReply;
+  assert.equal(calls, 1);
+  assert.match(reply, /425 ml/);
+});

@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { actionFieldKey, captureOfficialActionChanges, officialActionRows, sameActionValue } from './guto-action-readback';
 import {
   adaptWorkoutForMinutes,
   appendDecisionAudit,
@@ -10,6 +11,7 @@ import {
   completeOfficialDailyMission,
   evaluateDietPlanSafetyStatus,
   evaluatePhysicalReadinessStatus,
+  projectOfficialWorkoutStatus,
   finalizeWorkoutSession,
   generateDeterministicId,
   getActiveMemories,
@@ -31,6 +33,7 @@ import {
   getProposalRejectionLine,
 } from './guto-i18n';
 import {
+  collectAllConfirmedFoodExclusions,
   getActiveOperationalFacts,
   getPendingFoodClarifications,
   resolveFoodRestrictionClarificationDetailed,
@@ -61,6 +64,7 @@ import type {
   MealEntry,
   MemoryEntry,
   OfficialActionOutcomeKind,
+  OfficialActionFieldChange,
   OfficialTurnActionReceipt,
   OnboardingStep,
   PendingProposal,
@@ -1639,6 +1643,7 @@ export interface TurnActionExecutionInput {
   summary?: string;
   error?: string;
   data?: Record<string, unknown>;
+  changes?: OfficialActionFieldChange[];
 }
 
 export interface TransactionalTurnPayload {
@@ -1876,13 +1881,24 @@ export function buildOfficialWorkoutContextReply(
   postState: GutoState,
 ): string {
   const workout = postState.workout;
-  if (workout.status === 'descanso' || workout.exercises.length === 0) {
+  const official = projectOfficialWorkoutStatus(postState);
+  if (official.status !== 'rest' && official.status !== 'completed' && official.status !== 'executable') {
+    const { title, time, minutes, reason } = official;
+    const when = time ? ` (${time}, ${minutes} min)` : '';
+    return lang === 'it-IT'
+      ? `Allenamento previsto: ${title}${when}, non eseguibile ora. ${reason ?? ''}`.trim()
+      : lang === 'en-US'
+        ? `Planned workout: ${title}${when}, not available to start now. ${reason ?? ''}`.trim()
+        : `Treino previsto: ${title}${when}, não pode ser iniciado agora. ${reason ?? ''}`.trim();
+  }
+  if (official.status === 'rest') {
     if (lang === 'it-IT') return `Oggi è giorno di riposo (${workout.title}). Nessuna modifica è stata applicata.`;
     if (lang === 'en-US') return `Today is a rest day (${workout.title}). Nothing was changed.`;
     return `Hoje é dia de descanso (${workout.title}). Nenhuma alteração foi feita.`;
   }
   const exerciseSummaries = workout.exercises.map((ex) => {
     const weight = ex.sets.find((s) => !s.completed)?.weightKg ?? ex.sets[0]?.weightKg ?? 0;
+    const reps = ` · ${ex.sets.map((set) => set.reps).join("/")}`;
     const loadStr =
       weight > 0
         ? ` (${weight} kg)`
@@ -1894,11 +1910,11 @@ export function buildOfficialWorkoutContextReply(
               : ' (carga a ajustar na sessão)'
           : '';
     if (ex.adaptedFromName) {
-      if (lang === 'it-IT') return `${ex.name}${loadStr} [al posto di ${ex.adaptedFromName}]`;
-      if (lang === 'en-US') return `${ex.name}${loadStr} [replacing ${ex.adaptedFromName}]`;
-      return `${ex.name}${loadStr} [no lugar de ${ex.adaptedFromName}]`;
+      if (lang === 'it-IT') return `${ex.name}${loadStr}${reps} [al posto di ${ex.adaptedFromName}]`;
+      if (lang === 'en-US') return `${ex.name}${loadStr}${reps} [replacing ${ex.adaptedFromName}]`;
+      return `${ex.name}${loadStr}${reps} [no lugar de ${ex.adaptedFromName}]`;
     }
-    return `${ex.name}${loadStr}`;
+    return `${ex.name}${loadStr}${reps}`;
   });
   const timePart = workout.scheduledTime ? ` (${workout.scheduledTime}, ${workout.durationMin} min)` : ` (${workout.durationMin} min)`;
   if (lang === 'it-IT') {
@@ -2288,7 +2304,7 @@ function verifyWriteToolStateDiff(
         : { verified: false, reason: 'nenhuma alteração de calibragem foi persistida' };
     }
     default:
-      return { verified: true };
+      return { verified: false, reason: 'a operação não tem contrato de leitura oficial' };
   }
 }
 
@@ -2372,9 +2388,10 @@ export function verifyTurnOfficialOutcome(params: {
     : []
   ).filter((p): p is PendingProposal => Boolean(p && typeof p === 'object' && 'id' in p));
 
-  const verifiedPendingProposals = createdProposalsTyped.filter((cp) =>
-    postState.proposals.some((sp) => sp.id === cp.id && sp.status === 'pending'),
-  );
+  const createdIds = new Set(createdProposalsTyped.map((p) => p.id));
+  const preIds = new Set(preState.proposals.map((p) => p.id));
+  const verifiedPendingProposals = postState.proposals.filter((p) =>
+    createdIds.has(p.id) && !preIds.has(p.id) && p.status === 'pending');
   const pendingProposalReceipts = verifiedPendingProposals.map((p) => ({
     id: p.id,
     type: p.type,
@@ -2387,13 +2404,53 @@ export function verifyTurnOfficialOutcome(params: {
   }));
   let pendingProposalsCount = pendingProposalReceipts.length;
 
+  const knownChanges = new Map<number, OfficialActionFieldChange[]>();
+  const declaredWrites = executions.filter((e) => e.ok && TRANSACTIONAL_WRITE_TOOLS.has(e.toolName) && e.outcomeKind !== 'read_only');
+  const chains = new Map<string, { tool: string; first: unknown; last: unknown; indices: Set<number>; valid: boolean }>();
+  for (const [index, e] of executions.entries()) {
+    if (!e.ok || !TRANSACTIONAL_WRITE_TOOLS.has(e.toolName)) continue;
+    const hasSharedScope = declaredWrites.some((other) => other !== e &&
+      officialActionRows(other.toolName, preState).some((b) =>
+        officialActionRows(e.toolName, preState).some((a) => a.field === b.field)));
+    const changes = e.changes ?? (hasSharedScope ? [] : captureOfficialActionChanges(e.toolName, preState, postState));
+    knownChanges.set(index, changes);
+    for (const c of changes) {
+      const key = actionFieldKey(c.entityId, c.field);
+      const old = chains.get(key);
+      if (old) {
+        old.valid &&= sameActionValue(old.last, c.before) && !sameActionValue(c.before, c.after);
+        old.last = c.after;
+        old.indices.add(index);
+      } else {
+        chains.set(key, { tool: e.toolName, first: c.before, last: c.after, indices: new Set([index]), valid: !sameActionValue(c.before, c.after) });
+      }
+    }
+  }
+  const rejectedEvidence = new Set<number>();
+  for (const [key, c] of chains) {
+    const at = (state: GutoState) => officialActionRows(c.tool, state)
+      .find((r) => actionFieldKey(r.entityId, r.field) === key)?.value;
+    if (!c.valid || !sameActionValue(c.first, at(preState)) || !sameActionValue(c.last, at(postState))) {
+      for (const index of c.indices) rejectedEvidence.add(index);
+    }
+  }
+
   const count = Math.max(rawActions.length, executions.length);
   for (let i = 0; i < count; i += 1) {
     const raw = rawActions[i];
     const exec = executions[i];
     const toolName = exec?.toolName ?? raw?.toolName ?? 'unknown_tool';
     const ok = exec ? exec.ok : raw?.ok !== false;
-    const summary = exec?.summary ?? raw?.summary ?? '';
+    let summary = exec?.summary ?? raw?.summary ?? '';
+    if (toolName === 'log_daily_intake') {
+      const water = knownChanges.get(i)?.find((c) => c.field === 'waterMl');
+      if (water && typeof water.after === 'number' && typeof water.before === 'number') {
+        const ml = water.after - water.before;
+        summary = lang === 'it-IT' ? `Acqua: +${ml} ml (${water.after} ml oggi)`
+          : lang === 'en-US' ? `Water: +${ml} ml (${water.after} ml today)`
+          : `Água: +${ml} ml (${water.after} ml hoje)`;
+      }
+    }
     const error = exec?.error ?? raw?.error;
     const data = exec?.data;
 
@@ -2409,7 +2466,15 @@ export function verifyTurnOfficialOutcome(params: {
     ) {
       outcomeKind = 'pending_proposal';
       entityId = typeof data?.proposalId === 'string' ? data.proposalId : undefined;
-      if (pendingProposalsCount === 0) pendingProposalsCount = 1;
+      const pending = entityId ? verifiedPendingProposals.find((p) => p.id === entityId)
+        : verifiedPendingProposals.length === 1 ? verifiedPendingProposals[0] : undefined;
+      if (!pending) {
+        outcomeKind = 'unknown';
+        unknownActionsCount += 1;
+        const reason = 'o card indicado não consta como pendente no estado oficial';
+        firstFailureReason ??= reason;
+        failedActionReceipts.push({ toolName, reason });
+      } else entityId = pending.id;
     } else if (!ok) {
       outcomeKind = 'failed';
       failedActionsCount += 1;
@@ -2425,6 +2490,12 @@ export function verifyTurnOfficialOutcome(params: {
     ) {
       outcomeKind = 'read_only';
       readOnlyActionsCount += 1;
+    } else if (rejectedEvidence.has(i) || (exec && !knownChanges.get(i)?.length && data?.alreadyValidated !== true)) {
+      outcomeKind = 'unknown';
+      unknownActionsCount += 1;
+      const reason = 'a operação não tem uma alteração própria compatível com a leitura oficial';
+      firstFailureReason ??= reason;
+      failedActionReceipts.push({ toolName, reason });
     } else if (toolName === 'adapt_today_workout') {
       const isSwapAttempt =
         Boolean(data?.replacedExercise) ||
@@ -2477,7 +2548,9 @@ export function verifyTurnOfficialOutcome(params: {
       }
     } else {
       const diffCheck = verifyWriteToolStateDiff(toolName, preState, postState, data);
-      if (diffCheck.verified) {
+      const changes = knownChanges.get(i) ?? [];
+      const targetsEntity = diffCheck.entityId === undefined || changes.some((c) => c.entityId === diffCheck.entityId);
+      if (diffCheck.verified && targetsEntity && (changes.length || data?.alreadyValidated === true)) {
         outcomeKind = 'verified_mutation';
         entityId = diffCheck.entityId;
         verifiedMutationsCount += 1;
@@ -2500,6 +2573,10 @@ export function verifyTurnOfficialOutcome(params: {
       appliedToState: outcomeKind === 'verified_mutation',
       summary,
       ...(entityId ? { entityId } : {}),
+      ...(outcomeKind === 'verified_mutation' ? {
+        committedRevision,
+        changes: knownChanges.get(i) ?? [],
+      } : {}),
       ...(error ? { error } : {}),
     });
 
@@ -2548,7 +2625,7 @@ export function verifyTurnOfficialOutcome(params: {
   }
 
   const partialExecution =
-    (verifiedMutationsCount > 0 && (failedActionsCount > 0 || pendingProposalsCount > 0)) ||
+    (verifiedMutationsCount > 0 && (failedActionsCount > 0 || unknownActionsCount > 0 || pendingProposalsCount > 0)) ||
     (pendingProposalsCount > 0 && failedActionsCount > 0);
 
   let kind: OfficialActionOutcomeKind;
@@ -2600,7 +2677,7 @@ export function verifyTurnOfficialOutcome(params: {
       ? detectContradictedWorkoutDuration(turnResult.reply, postState)
       : null;
 
-  if (partialExecution && kind !== 'unknown') {
+  if (partialExecution) {
     // Turno multi-ação / execução parcial: governa a fala diretamente pelos recibos estruturados
     // (o que foi gravado + o que aguarda card + o que foi recusado/bloqueado), sem esconder falhas.
     officialConfirmationLine = buildOfficialPartialExecutionLine(lang, {
@@ -2667,6 +2744,52 @@ export function verifyTurnOfficialOutcome(params: {
   } else if (verifiedWorkoutSwaps.length === 0 && workoutContextRan) {
     officialConfirmationLine = buildOfficialWorkoutContextReply(lang, postState);
     governedReply = officialConfirmationLine;
+    replyWasGoverned = true;
+  }
+
+  // Render official reads from the same confirmed state as the corresponding UI.
+  const officialReads = new Set(normalizedActions.filter((a) => a.ok && a.outcomeKind === 'read_only').map((a) => a.toolName));
+  const parts: string[] = [];
+  if (workoutContextRan) parts.push(buildOfficialWorkoutContextReply(lang, postState));
+  const nutritionReads = executions.filter((e) => e.ok && e.toolName === 'get_nutrition_plan');
+  if (officialReads.has('get_nutrition_plan')) {
+    const water = postState.waterByDate[postState.activeDate] ?? 0;
+    const safety = evaluateDietPlanSafetyStatus(postState);
+    const status = safety.suspended ? (safety.reason ?? '') : '';
+    parts.push(lang === 'it-IT' ? `Oggi hai registrato ${water} ml d’acqua. ${status}`.trim()
+      : lang === 'en-US' ? `You logged ${water} ml of water today. ${status}`.trim()
+      : `Hoje você registrou ${water} ml de água. ${status}`.trim());
+    if (nutritionReads.some((e) => e.data?.view !== 'hydration')) {
+      const active = collectAllConfirmedFoodExclusions(postState);
+      if (active.length) parts.push((lang === 'it-IT' ? 'Esclusioni: ' : lang === 'en-US' ? 'Exclusions: ' : 'Exclusões: ') + active.join(', ') + '.');
+      if (!safety.suspended) {
+        const requested = nutritionReads.flatMap((e) => Array.isArray(e.data?.officialPlanSlots) ? e.data.officialPlanSlots.map((x: { category?: string }) => x.category) : []);
+        const slots = postState.dietPlan.slots.filter((slot) => requested.includes(slot.category));
+        if (slots.length) parts.push(slots.map((slot) => `${slot.label}: ${slot.items.map((item) => `${item.name} (${item.grams} g)`).join(', ')}`).join('; ') + '.');
+      }
+    }
+  }
+  if (officialReads.has('get_dupla_trajectory')) parts.push(`${postState.xpTotal} XP.`);
+  if (executions.some((e) => e.ok && e.toolName === 'query_memory_and_journey' && e.data?.view === 'agenda')) {
+    const upcoming = postState.commitments.filter((c) => c.date >= postState.activeDate && c.status !== 'cancelado');
+    parts.push(upcoming.length ? upcoming.map((c) => `${c.title} (${c.date} ${c.startTime})`).join('; ') + '.'
+      : lang === 'it-IT' ? 'Nessun impegno futuro confermato.' : lang === 'en-US' ? 'No confirmed upcoming commitments.' : 'Nenhum compromisso futuro confirmado.');
+    const pending = postState.proposals.filter((p) => p.status === 'pending' && (p.type === 'schedule_commitment' || p.type === 'reschedule_commitment'));
+    if (pending.length) parts.push((lang === 'it-IT' ? 'Proposte aperte: ' : lang === 'en-US' ? 'Open proposals: ' : 'Propostas pendentes: ') + pending.map((p) => p.title).join('; ') + '.');
+  }
+  if (officialReads.has('get_weekly_plan')) {
+    const days = postState.weeklyPlan.days.filter((d) => !d.isRestDay && d.exercises.length);
+    const locale = lang;
+    const dayLabel = (index: number) => new Intl.DateTimeFormat(locale, { weekday: 'long', timeZone: 'UTC' }).format(Date.UTC(2026, 0, 4 + index));
+    if (days.length) parts.push(days.map((day) => `${dayLabel(day.dayOfWeek)}: ${day.title}, ${day.scheduledTime ?? '—'}, ${day.durationMin} min`).join('; ') + '.');
+  }
+  if (parts.length) {
+    governedReply = [kind !== 'read_only' ? officialConfirmationLine ?? buildOfficialPartialExecutionLine(lang, { appliedReceipts, pendingProposalReceipts, failedActionReceipts }) : '', ...parts].filter(Boolean).join(' ');
+    officialConfirmationLine = governedReply;
+    replyWasGoverned = true;
+  } else if (!replyWasGoverned && kind === 'verified_mutation' && appliedReceipts.length) {
+    governedReply = buildOfficialPartialExecutionLine(lang, { appliedReceipts, pendingProposalReceipts, failedActionReceipts });
+    officialConfirmationLine = governedReply;
     replyWasGoverned = true;
   }
 

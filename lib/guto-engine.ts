@@ -826,6 +826,26 @@ export interface PhysicalReadinessStatus {
   unsafeExercises: Array<{ id: string; name: string; reason: string }>;
 }
 
+export function projectOfficialWorkoutStatus(state: GutoState) {
+  const workout = state.workout;
+  const planned = state.weeklyPlan.days.find((day) => day.dayOfWeek === getDayOfWeekIndex(state.activeDate));
+  const hasSession = workout.exercises.length > 0;
+  const needsPlannedFallback = !hasSession && planned && !planned.isRestDay;
+  const hasPlannedSession = hasSession || Boolean(needsPlannedFallback);
+  const physical = evaluatePhysicalReadinessStatus(state);
+  const status = workout.status === 'concluido' ? 'completed'
+    : !hasPlannedSession ? 'rest'
+    : !physical.ready ? physical.status
+    : hasSession && workout.status !== 'descanso' ? 'executable'
+    : 'planned_not_executable';
+  return {
+    id: workout.id, title: needsPlannedFallback ? planned.title : workout.title,
+    time: needsPlannedFallback ? planned.scheduledTime : workout.scheduledTime,
+    minutes: needsPlannedFallback ? planned.durationMin : workout.durationMin,
+    status, reason: status !== 'rest' && status !== 'completed' ? physical.reason : null,
+  };
+}
+
 export function collectActivePhysicalLimitations(state: GutoState): string[] {
   return Array.from(
     new Set(
@@ -2932,45 +2952,14 @@ export function cancelOrRescheduleCommitmentWithCascade(
     }
   }
 
-  // 7) On cancel, invalidate ANY pending proposal causally dependent on this cancelled commitment
-  // (explicit dependsOnCommitmentId / payload.commitmentId, OR schedule/reschedule/weekly-plan proposals
-  // referencing this commitment in title/summary/reason/impactDetail), strictly preserving independent proposals.
-  let invalidatedProposalsCount = 0;
-  const nextProposals =
-    params.action === 'cancel'
-      ? state.proposals.map((p) => {
-          if (p.status !== 'pending') return p;
-          const explicitBoundCommitmentId =
-            p.dependsOnCommitmentId ??
-            (typeof p.payload.commitmentId === 'string' ? p.payload.commitmentId : undefined);
-          if (explicitBoundCommitmentId && explicitBoundCommitmentId !== target.id) {
-            return p;
-          }
-          const isExplicitlyBound = explicitBoundCommitmentId === target.id;
-          const isCausallyReferencing =
-            (p.type === 'schedule_commitment' ||
-              p.type === 'reschedule_commitment' ||
-              p.type === 'update_weekly_plan') &&
-            textReferencesCommitment(
-              [
-                String(p.payload.title ?? ''),
-                p.title,
-                p.summary,
-                p.impactDetail,
-                typeof p.payload.reason === 'string' ? p.payload.reason : '',
-              ].join(' '),
-            );
-          if (!isExplicitlyBound && !isCausallyReferencing) return p;
-          invalidatedProposalsCount += 1;
-          return {
-            ...p,
-            status: 'rejected' as const,
-            resolvedAt: nowIso,
-            resolutionAction: 'cancelled' as const,
-            invalidationReason: `Compromisso "${target.title}" cancelado — proposta dependente encerrada.`,
-          };
-        })
-      : state.proposals;
+  // Cards are invalidated only by an explicit relationship to this commitment.
+  const proposalRoots = state.proposals.filter((p) => p.status === 'pending' &&
+    (p.dependsOnCommitmentId ?? (typeof p.payload.commitmentId === 'string' ? p.payload.commitmentId : undefined)) === target.id);
+  const proposalState = proposalRoots.reduce((current, p) => rejectProposal(
+    current, p.id, `Compromisso "${target.title}" alterado — proposta dependente encerrada.`, undefined, 'cancelled',
+  ), state);
+  const nextProposals = proposalState.proposals;
+  const invalidatedProposalsCount = nextProposals.filter((p, index) => p.status === 'rejected' && state.proposals[index]?.status === 'pending').length;
 
   const affectedDate = params.action === 'reschedule' ? (params.nextDate ?? target.date) : target.date;
   const remainingConflicts = detectScheduleConflicts(nextCommitments, affectedDate);
@@ -3418,6 +3407,10 @@ export function commitProposal(
   if (proposal.type === 'save_permanent_memory') {
     const content = String(payload.content ?? '').trim();
     const category = (payload.category as MemoryCategory) ?? 'ambiente';
+    if (category === 'restricao' || category === 'limitacao') {
+      const reason = 'Esta confirmação de segurança precisa de um card oficial do domínio.';
+      return { ok: false, nextState: rejectProposal(state, proposalId, reason), message: reason };
+    }
     const supersedesQuery = typeof payload.supersedesQuery === 'string' ? normalizeText(payload.supersedesQuery) : '';
 
     if (!content) {
@@ -3807,69 +3800,32 @@ export function rejectProposal(
 ): GutoState {
   const nowIso = new Date().toISOString();
   const effectiveAction = resolutionAction ?? (supersededByProposalId ? 'superseded' : 'rejected');
-  const targetProp = state.proposals.find((p) => p.id === proposalId);
-  const shouldCascadeDependents =
-    Boolean(targetProp) && (effectiveAction === 'rejected' || effectiveAction === 'cancelled');
-  const targetRawTitle =
-    typeof targetProp?.payload?.title === 'string' && targetProp.payload.title.trim()
-      ? targetProp.payload.title
-      : targetProp?.title ?? '';
-  const normTargetTitle = normalizeText(targetRawTitle);
-  const targetTokens = normTargetTitle
-    .split(/[^a-z0-9]+/)
-    .filter((tok) => tok.length >= 4 && !['para', 'com', 'sem', 'uma', 'this', 'that', 'with', 'confirmar', 'percurso'].includes(tok));
-  const referencesRejectedCommitmentProposal = (rawText: string): boolean => {
-    if (!targetProp || (targetProp.type !== 'schedule_commitment' && targetProp.type !== 'reschedule_commitment')) {
-      return false;
+  const target = state.proposals.find((p) => p.id === proposalId && p.status === 'pending');
+  if (!target) return state;
+  const closed = new Set([proposalId]);
+  let added = true;
+  while (added) {
+    added = false;
+    for (const p of state.proposals) {
+      const parent = p.dependsOnProposalId ?? (typeof p.payload.dependsOnProposalId === 'string' ? p.payload.dependsOnProposalId : undefined);
+      if (p.status !== 'pending' || closed.has(p.id) || !parent || !closed.has(parent)) continue;
+      closed.add(p.id);
+      added = true;
     }
-    const norm = normalizeText(rawText);
-    if (!norm || targetTokens.length === 0) return false;
-    if (normTargetTitle.length >= 5 && norm.includes(normTargetTitle)) return true;
-    const hits = targetTokens.filter((tok) => norm.includes(tok)).length;
-    return hits >= Math.min(2, targetTokens.length) && (targetTokens.length > 1 || targetTokens[0].length >= 5);
-  };
-
+  }
   return {
     ...state,
     proposals: state.proposals.map((p) => {
-      if (p.status !== 'pending') return p;
-      if (p.id === proposalId) {
-        return {
-          ...p,
-          status: 'rejected' as const,
-          resolvedAt: nowIso,
-          resolutionAction: effectiveAction,
-          ...(invalidationReason ? { invalidationReason } : {}),
-          ...(supersededByProposalId ? { supersededByProposalId } : {}),
-        };
-      }
-      if (shouldCascadeDependents) {
-        const explicitDepId =
-          p.dependsOnProposalId ??
-          (typeof p.payload.dependsOnProposalId === 'string' ? p.payload.dependsOnProposalId : undefined);
-        if (explicitDepId && explicitDepId !== proposalId) return p;
-        const isExplicitDep = explicitDepId === proposalId;
-        const isCausalDep =
-          p.type === 'update_weekly_plan' &&
-          referencesRejectedCommitmentProposal(
-            [
-              p.title,
-              p.summary,
-              p.impactDetail,
-              typeof p.payload.reason === 'string' ? p.payload.reason : '',
-            ].join(' '),
-          );
-        if (isExplicitDep || isCausalDep) {
-          return {
-            ...p,
-            status: 'rejected' as const,
-            resolvedAt: nowIso,
-            resolutionAction: 'cancelled' as const,
-            invalidationReason: `Proposta dependente encerrada porque "${targetRawTitle || proposalId}" foi cancelada/recusada.`,
-          };
-        }
-      }
-      return p;
+      if (p.status !== 'pending' || !closed.has(p.id)) return p;
+      const root = p.id === proposalId;
+      return {
+        ...p,
+        status: 'rejected' as const,
+        resolvedAt: nowIso,
+        resolutionAction: root ? effectiveAction : 'cancelled',
+        invalidationReason: root ? invalidationReason : `Proposta dependente de ${proposalId} encerrada.`,
+        ...(root && supersededByProposalId ? { supersededByProposalId } : {}),
+      };
     }),
   };
 }
@@ -4928,6 +4884,11 @@ const VALID_LANGUAGES: AppLanguage[] = ['pt-BR', 'en-US', 'it-IT'];
 /**
  * Valida snapshots v2 e migra snapshots legados v1 de forma segura sem quebrar continuidade.
  */
+// A legacy snapshot has no proven safety version. Never infer it from a pending card.
+function normalizeSafetyVersion(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+}
+
 export function validateGutoStateSnapshot(raw: unknown): GutoState | null {
   if (!raw || typeof raw !== 'object') return null;
   const candidate = raw as Record<string, unknown>;
@@ -5068,6 +5029,8 @@ export function validateGutoStateSnapshot(raw: unknown): GutoState | null {
         (candidate.safetyReadiness as Record<string, unknown>).food === 'confirmed')
         ? (candidate.safetyReadiness as SafetyReadinessState)
         : undefined,
+    foodSafetyVersion: normalizeSafetyVersion(candidate.foodSafetyVersion),
+    physicalSafetyVersion: normalizeSafetyVersion(candidate.physicalSafetyVersion),
     activation: normalizedActivation,
     pacto: normalizedPacto,
     xpProtection:

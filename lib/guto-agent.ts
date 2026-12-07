@@ -15,6 +15,7 @@ import {
 import {
   calculateEvolutionStage,
   calculateNutritionSummary,
+  projectOfficialWorkoutStatus,
   calculateStreakDays,
   collectActivePhysicalLimitations,
   evaluateDietPlanSafetyStatus,
@@ -42,6 +43,7 @@ import {
 } from '../src/db/guto-pg-repository.ts';
 import { getLocalizedWeekdayName } from './guto-plans';
 import { recordOfficialUserPresence } from './guto-time-and-bond';
+import { canCompleteOfficialRead, captureOfficialActionChanges } from './guto-action-readback';
 import { buildGutoVoiceInstruction } from './guto-voice';
 import {
   scanDeterministicProactiveTriggers,
@@ -54,6 +56,7 @@ import type {
   ExecutedToolAudit,
   GutoState,
   OfficialActionOutcomeKind,
+  OfficialActionFieldChange,
   PendingProposal,
   TurnOfficialOutcome,
 } from './guto-types';
@@ -394,9 +397,6 @@ export function buildPromptLayers(
   const streak = calculateStreakDays(state.xpByDate, state.activeDate);
   const daysTogether = computeDaysTogether(state.duoCreatedAt, state.activeDate);
   const weekday = getLocalizedWeekdayName(state.activeDate, state.settings.language);
-  const activeEx =
-    state.workout.exercises.find((e) => e.id === state.workout.activeExerciseId) ??
-    state.workout.exercises.find((e) => e.sets.some((s) => !s.completed));
 
   const coach = state.access.linkedProfessionals?.find((p) => p.role === 'treinador');
   const pendingProposals = state.proposals
@@ -475,10 +475,7 @@ export function buildPromptLayers(
       const m = resolveOfficialDailyMission(state);
       return `${m.type} (${m.status}${m.outcome ? `, ${m.outcome}` : ''}${(m.opportunisticActivities?.length ?? 0) > 0 ? ', +oportunista' : ''})`;
     })(),
-    todayWorkout:
-      state.workout.status === 'descanso' || state.workout.exercises.length === 0
-        ? `Descanso (${state.workout.title})`
-        : `${state.workout.title} ${state.workout.scheduledTime} (${state.workout.status}, ${state.workout.durationMin}m, ativo: ${activeEx?.name ?? 'fim'})`,
+    todayWorkout: projectOfficialWorkoutStatus(state),
     ...(state.workout.exercises.length > 0
       ? {
           todayWorkoutExercises: state.workout.exercises.map((e) => {
@@ -525,9 +522,6 @@ export function buildPromptLayers(
     ...(options?.dossier
       ? {
           operationalFacts: {
-            workoutConstraints: options.dossier.operationalFacts.workoutConstraints,
-            nutritionConstraintsAndExclusions:
-              options.dossier.operationalFacts.nutritionConstraintsAndExclusions,
             preferencesAndRoutine: options.dossier.operationalFacts.preferencesAndRoutine,
           },
           ...(options.dossier.relevantMemories.length > 0
@@ -574,10 +568,11 @@ export function buildPromptLayers(
         ].join('\n')
       : [
           'REGRAS OPERACIONAIS:',
-          '- HONESTIDADE: só afirme mutação aplicada com `ok:true` e `appliedToState:true`. Com `requiresUserConfirmation:true` ou `pending_proposal`, diga que aguarda aceite no Card. Nunca contradiga `todayWorkout`/`weeklyPlanSummary`.',
+          '- HONESTIDADE: só confirme recibos aplicados. Card pendente não é mudança; não contradiga o estado oficial.',
           '- SEGURANÇA ALIMENTAR: ausência de info não é ausência de alergia — nunca crie `no_restrictions`/`eatsEverything=true` sem declaração explícita. Perguntas não são restrições; respeite `pendingFoodClarifications` e `dietSafety.status="suspended"`.',
           '- MISSÃO E XP: 1 missão oficial/dia (+30 XP) só com `userDeclarationQuote` explícito. Oportunista = 0 XP; água/refeições/agenda = 0 XP.',
-          '- PROPOSTAS E AGENDA: diferencie `pendingProposals` de `upcomingCommitments`. Cancelar/recusar card pendente -> `resolve_pending_proposal`/`cancel_or_reschedule_commitment`; corrigir -> `supersedesProposalId`/`revise_proposal`.',
+          '- AGENDA: proposta ≠ compromisso. Desistência/recusa explícita encerra o card por ID mesmo se também houver consulta. Dependências: IDs. Correção: revise_proposal.',
+          '- LEITURA: água/dieta get_nutrition_plan, XP get_dupla_trajectory, treino get_workout_context/get_weekly_plan, agenda query_memory_and_journey(view=agenda). Consultas diretas completas: completeWithReadback=true. Alergia/dor: fato operacional e card de segurança, não memória geral.',
           '- PRESCRIÇÃO: respeite `workoutAuth` (adapte só a sessão de hoje se permitido, preservando a ficha do profissional) e use ferramentas sem inventar dados.',
         ].join('\n');
 
@@ -626,6 +621,7 @@ export interface ActionExecutionDetail {
   summary: string;
   error?: string;
   data?: Record<string, unknown>;
+  changes?: OfficialActionFieldChange[];
 }
 
 export interface RunGutoTurnResult {
@@ -897,6 +893,7 @@ export async function runGutoTurn(params: {
       contents.push(turn.modelContent);
 
       const responseParts: Part[] = [];
+      let completeFromReadback = params.mode !== 'proactive';
       for (const call of calls) {
         const toolName = call.name ?? 'unknown_tool';
         const args = (call.args ?? {}) as Record<string, unknown>;
@@ -911,6 +908,8 @@ export async function runGutoTurn(params: {
           mode: params.mode === 'proactive' ? 'proactive' : 'chat',
         });
         toolExecutionsMs += Date.now() - toolStart;
+        completeFromReadback &&= canCompleteOfficialRead(toolName, args, execution.result.ok);
+        const changes = captureOfficialActionChanges(toolName, workingState, execution.nextState);
         workingState = execution.nextState;
 
         if (toolName === 'unlock_capabilities' && execution.result.ok) {
@@ -941,6 +940,7 @@ export async function runGutoTurn(params: {
           summary: execution.result.summary,
           error: execution.result.error,
           data: execution.result.data,
+          changes,
         });
 
         toolTraces.push({
@@ -965,6 +965,10 @@ export async function runGutoTurn(params: {
         executedActions.push(actionRecord);
         params.onToolAction?.(actionRecord);
 
+        // A suspended prescription is never an input for recommendations. The
+        // archive stays in the server tool result and doesn't need to be sent back to Gemini.
+        const { suspendedPrescriptionArchive: _archive, ...modelData } = execution.result.data ?? {};
+        void _archive;
         responseParts.push({
           functionResponse: {
             id: call.id,
@@ -975,7 +979,7 @@ export async function runGutoTurn(params: {
               summary: execution.result.summary,
               error: execution.result.error,
               xpAwarded: execution.result.xpAwarded ?? 0,
-              data: execution.result.data ?? {},
+              data: modelData,
             },
           },
         });
@@ -986,6 +990,11 @@ export async function runGutoTurn(params: {
         break;
       }
 
+      if (completeFromReadback && actionExecutions.every((e) => e.outcomeKind === 'read_only')) {
+        // The transactional chat renderer will attach official values after readback.
+        finalReply = '';
+        break;
+      }
       contents.push({
         role: 'user',
         parts: responseParts,
