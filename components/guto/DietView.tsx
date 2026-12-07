@@ -456,6 +456,29 @@ export default function DietView({
               )}
 
               <div className="flex flex-wrap gap-1.5">
+                {onAskGuto && dietSafety.requiresFoodReadinessConfirmation && (
+                  <button
+                    type="button"
+                    data-testid="diet-confirm-food-readiness-cta"
+                    onClick={() =>
+                      onAskGuto(
+                        lang === 'en-US'
+                          ? 'I want to confirm my food restrictions and preferences before unlocking my meal plan.'
+                          : lang === 'it-IT'
+                            ? 'Voglio confermare le mie restrizioni e preferenze alimentari prima di sbloccare la dieta.'
+                            : 'Quero confirmar minhas restrições e preferências alimentares antes de liberar a dieta.',
+                      )
+                    }
+                    className="rounded-full guto-cyan-cta px-3 py-1.5 text-[10.5px] font-extrabold cursor-pointer"
+                  >
+                    {lang === 'en-US'
+                      ? 'Confirm in Chat'
+                      : lang === 'it-IT'
+                        ? 'Conferma in Chat'
+                        : 'Confirmar no Chat'}
+                  </button>
+                )}
+
                 {onAskGuto && dietSafety.pendingClarifications.length > 0 && (
                   <button
                     type="button"

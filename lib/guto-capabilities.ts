@@ -15,6 +15,7 @@ import {
   createOpportunisticWorkoutSession,
   detectScheduleConflicts,
   evaluateDietPlanSafetyStatus,
+  evaluatePhysicalReadinessStatus,
   finalizeWorkoutSession,
   formatMinutesToTime,
   generateDeterministicId,
@@ -23,6 +24,7 @@ import {
   isProfessionalProtectedDietPlan,
   parseTimeToMinutes,
   resolveOfficialDailyMission,
+  resolveSafetyReadiness,
   swapWorkoutExercise,
   updateCalibrationProfileAndReevaluate,
 } from './guto-engine';
@@ -50,6 +52,8 @@ import {
 } from './guto-memory';
 import { interpretFoodDeclarationsSemantically } from './guto-food-safety';
 import {
+  buildPersonalizedDietPlan,
+  buildWorkoutSessionForDate,
   getDayOfWeekIndex,
   getLocalizedWeekdayNameByIndex,
 } from './guto-plans';
@@ -331,10 +335,29 @@ function executeRecordOperationalFactSync(
   // FOOD_EXCLUSION ("não gosta de tilápia") e BEHAVIORAL_PREFERENCE NUNCA vazam para o Coach de treino.
   let sessionRisks: ReturnType<typeof scanSessionBiomechanicalRisks> = [];
   if (rawType === 'PHYSICAL_CONSTRAINT' && !resolveOnly) {
+    const prevReadiness = resolveSafetyReadiness(nextState);
+    const unlockedWorkout =
+      prevReadiness.physical !== 'confirmed' &&
+      nextState.workout.exercises.length === 0 &&
+      nextState.workout.status !== 'descanso'
+        ? buildWorkoutSessionForDate(
+            nextState.weeklyPlan,
+            nextState.activeDate,
+            nextState.settings.objective,
+          )
+        : nextState.workout;
+    nextState = {
+      ...nextState,
+      safetyReadiness: {
+        ...prevReadiness,
+        physical: 'confirmed',
+      },
+      workout: unlockedWorkout,
+    };
     nextState = appendCoachAdaptationAlert(nextState, {
       date: state.activeDate,
       kind: 'limitation_flagged',
-      originalTitle: state.workout.title,
+      originalTitle: nextState.workout.title,
       summary: `Restrição física relatada: ${summary}`,
       appliedChanges: [summary],
       preservesOriginalPrescription: true,
@@ -1581,6 +1604,19 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
       },
     },
     execute: (state, args) => {
+      const physicalReadiness = evaluatePhysicalReadinessStatus(state);
+      if (!physicalReadiness.ready) {
+        return {
+          nextState: state,
+          result: {
+            ok: false,
+            humanLabel: 'Confirmação física pendente',
+            summary: physicalReadiness.reason ?? 'Confirme condições físicas no chat antes de adaptar ou iniciar o treino.',
+            error: physicalReadiness.reason ?? 'Confirmação física pendente.',
+            data: { appliedToState: false, requiresPhysicalReadinessConfirmation: true },
+          },
+        };
+      }
       if (state.workout.status === 'descanso' || state.workout.exercises.length === 0) {
         if (args.opportunistic === true) {
           const availableMin = asNumber(args.availableMinutes) ?? undefined;
@@ -2115,7 +2151,19 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
       },
     },
     execute: (state, args, runtime) => {
-      if (state.workout.status === 'descanso') {
+      const physicalReadiness = evaluatePhysicalReadinessStatus(state);
+      if (!physicalReadiness.ready) {
+        return {
+          nextState: state,
+          result: {
+            ok: false,
+            xpAwarded: 0,
+            summary: physicalReadiness.reason ?? 'Confirme condições físicas antes de liberar o treino.',
+            error: physicalReadiness.reason ?? 'Confirmação física pendente.',
+          },
+        };
+      }
+      if (state.workout.status === 'descanso' || state.workout.exercises.length === 0) {
         return {
           nextState: state,
           result: {
@@ -4452,24 +4500,45 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
         };
       }
 
-      // Immediately synchronize dietPlan.safetyBlocked with the resolved food restrictions (F11)
+      // Immediately synchronize dietPlan.safetyBlocked and food readiness with the resolved food restrictions (F11)
       const postExclusions = collectAllConfirmedFoodExclusions(nextState);
+      const postPending = hasMaterialPendingFoodSafetyBlock(nextState);
+      const prevReadiness = resolveSafetyReadiness(nextState);
+      const nextFoodReadiness = !postPending.blocked ? 'confirmed' : prevReadiness.food;
+      const isProDiet = isProfessionalProtectedDietPlan(nextState.dietPlan);
+      const rebuiltDietPlan =
+        nextFoodReadiness === 'confirmed' &&
+        !postPending.blocked &&
+        !isProDiet &&
+        nextState.dietPlan.slots.length === 0
+          ? buildPersonalizedDietPlan({
+              calibration: nextState.activation.calibration,
+              settings: nextState.settings,
+              confirmedExclusions: postExclusions,
+            })
+          : nextState.dietPlan;
       const postValidation =
         postExclusions.length > 0
-          ? validateDietPlanAgainstRestrictions(nextState.dietPlan.slots, postExclusions)
+          ? validateDietPlanAgainstRestrictions(rebuiltDietPlan.slots, postExclusions)
           : { valid: true, violations: [] };
-      const postPending = hasMaterialPendingFoodSafetyBlock(nextState);
-      const isNowBlocked = !postValidation.valid || postPending.blocked;
+      const isNowBlocked =
+        nextFoodReadiness !== 'confirmed' || !postValidation.valid || postPending.blocked;
       nextState = {
         ...nextState,
+        safetyReadiness: {
+          ...prevReadiness,
+          food: nextFoodReadiness,
+        },
         dietPlan: {
-          ...nextState.dietPlan,
+          ...rebuiltDietPlan,
           safetyBlocked: isNowBlocked ? true : false,
           safetyConflictReason: !postValidation.valid
             ? `Prescrição alimentar suspensa por segurança: conflito em ${postValidation.violations.map((v) => `${v.foodName} (${v.slotLabel})`).join(', ')}.`
             : postPending.blocked
               ? `Restrição alimentar pendente de esclarecimento (${postPending.pendingItems.map((p) => p.rawText).join(', ')}).`
-              : undefined,
+              : nextFoodReadiness !== 'confirmed'
+                ? 'Aguardando confirmação de restrições alimentares no chat antes de liberar a dieta.'
+                : undefined,
         },
       };
 

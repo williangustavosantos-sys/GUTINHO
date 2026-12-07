@@ -16,6 +16,7 @@ import {
 } from './guto-time-and-bond';
 import {
   collectAllConfirmedFoodExclusions,
+  getActiveOperationalFacts,
   hasMaterialPendingFoodSafetyBlock,
   mergeStructuredFoodRestrictions,
   parseNaoComoRestrictions,
@@ -31,10 +32,13 @@ import {
   computeSafeConvertedLoad,
   lookupExerciseInKb,
   normalizeText,
+  scanSessionBiomechanicalRisks,
 } from './guto-training-kb';
 import {
+  filterExercisesBySafety,
   getCatalogById,
   getExerciseName,
+  isOfficialExercisePrescribable,
   ValidatedExerciseCatalog,
 } from './guto-exercise-catalog';
 import {
@@ -52,6 +56,7 @@ import type {
   CommitmentPriority,
   DailyMissionOutcome,
   DayOfWeekIndex,
+  DomainReadinessStatus,
   EquipmentType,
   EvolutionStageId,
   EvolutionStageInfo,
@@ -67,6 +72,7 @@ import type {
   NutritionSummary,
   PendingProposal,
   PrescriptionHistoryEntry,
+  SafetyReadinessState,
   ScheduleConflict,
   ThemeMode,
   TimeWindow,
@@ -793,6 +799,53 @@ export function completeOfficialDailyMission(
   };
 }
 
+/**
+ * Resolve a prontidão de segurança separada por domínio (física vs alimentar).
+ * Ausência de informação != confirmação de ausência:
+ * - Novas Duplas nascem explicitamente com `pending_confirmation` nos dois domínios.
+ * - Snapshots legados sem `safetyReadiness` mantêm compatibilidade como confirmados.
+ */
+export function resolveSafetyReadiness(state: GutoState): SafetyReadinessState {
+  if (state.safetyReadiness) {
+    return state.safetyReadiness;
+  }
+  return {
+    physical: 'confirmed',
+    food: 'confirmed',
+  };
+}
+
+export interface PhysicalReadinessStatus {
+  ready: boolean;
+  status: DomainReadinessStatus;
+  reason: string | null;
+}
+
+/**
+ * Verdade oficial única de prontidão física para Missão, adaptação de treino e sessão oportunista.
+ */
+export function evaluatePhysicalReadinessStatus(state: GutoState): PhysicalReadinessStatus {
+  const readiness = resolveSafetyReadiness(state);
+  if (readiness.physical !== 'confirmed') {
+    const lang = state.settings.language;
+    return {
+      ready: false,
+      status: 'pending_confirmation',
+      reason:
+        lang === 'it-IT'
+          ? 'Prima di sbloccare l’allenamento, conferma in chat se hai dolori, infortuni o limitazioni fisiche (oppure se è tutto ok).'
+          : lang === 'en-US'
+            ? 'Before unlocking your workout, confirm in chat whether you have any pain, injuries, or physical limitations (or none).'
+            : 'Antes de liberar o treino, confirme no chat se há alguma dor, lesão ou limitação física (ou confirme que está tudo liberado).',
+    };
+  }
+  return {
+    ready: true,
+    status: 'confirmed',
+    reason: null,
+  };
+}
+
 export interface DietSafetyStatus {
   suspended: boolean;
   reason: string | null;
@@ -804,6 +857,7 @@ export interface DietSafetyStatus {
   }>;
   violatedSlotCategories: MealCategory[];
   pendingClarifications: FoodRestrictionItem[];
+  requiresFoodReadinessConfirmation: boolean;
   requiresProfessionalReview: boolean;
   isProfessionalProtected: boolean;
   canOfferSafeAlternatives: boolean;
@@ -815,11 +869,13 @@ export interface DietSafetyStatus {
 /**
  * F11 — Verdade oficial única de segurança alimentar para TODAS as superfícies
  * (DietView, ferramentas do chat, dossiê do agente e Estúdio).
- * Combina o estado persistido `dietPlan.safetyBlocked`, pendências alimentares
- * não esclarecidas e validação ao vivo de todos os slots contra restrições ativas.
+ * Combina prontidão alimentar (`safetyReadiness.food`), `dietPlan.safetyBlocked`,
+ * pendências alimentares não esclarecidas e validação ao vivo de todos os slots.
  */
 export function evaluateDietPlanSafetyStatus(state: GutoState): DietSafetyStatus {
   const isPro = isProfessionalProtectedDietPlan(state.dietPlan);
+  const readiness = resolveSafetyReadiness(state);
+  const foodReadinessPending = readiness.food !== 'confirmed';
   const pendingCheck = hasMaterialPendingFoodSafetyBlock(state);
   const activeExclusions = collectAllConfirmedFoodExclusions(state);
   const liveValidation =
@@ -844,10 +900,18 @@ export function evaluateDietPlanSafetyStatus(state: GutoState): DietSafetyStatus
   }));
 
   const hasConflict = Boolean(state.dietPlan.safetyBlocked) || !liveValidation.valid;
-  const suspended = hasConflict || pendingCheck.blocked;
+  const suspended = foodReadinessPending || hasConflict || pendingCheck.blocked;
 
   let reason: string | null = null;
-  if (!liveValidation.valid) {
+  if (foodReadinessPending) {
+    const lang = state.settings.language;
+    reason =
+      lang === 'it-IT'
+        ? 'Conferma le tue restrizioni o preferenze alimentari in chat prima di sbloccare la dieta.'
+        : lang === 'en-US'
+          ? 'Confirm your food restrictions or preferences in chat before unlocking your meal plan.'
+          : 'Confirme suas restrições ou preferências alimentares no chat antes de liberar a dieta.';
+  } else if (!liveValidation.valid) {
     const itemsText = violations
       .map((v) => `${v.foodName} (${v.slotLabel})`)
       .join(', ');
@@ -870,9 +934,10 @@ export function evaluateDietPlanSafetyStatus(state: GutoState): DietSafetyStatus
     violations,
     violatedSlotCategories,
     pendingClarifications: pendingCheck.pendingItems,
+    requiresFoodReadinessConfirmation: foodReadinessPending,
     requiresProfessionalReview: Boolean(isPro && (suspended || state.dietPlan.needsProfessionalReview)),
     isProfessionalProtected: isPro,
-    canOfferSafeAlternatives: !isPro && !pendingCheck.blocked,
+    canOfferSafeAlternatives: !isPro && !pendingCheck.blocked && !foodReadinessPending,
     authorName: state.dietPlan.authorName,
     sourceLabel: state.dietPlan.sourceLabel,
     modality: state.dietPlan.modality ?? state.dietPlan.prescribedBy ?? 'guto',
@@ -1458,12 +1523,87 @@ export function getActiveMemories(
   });
 }
 
+function isExerciseSafeForOpportunisticSession(
+  ex: WorkoutExercise,
+  activeLimitations: string[],
+  joinedLimitationsNorm: string,
+): { safe: boolean; reason?: string } {
+  const catalogId = ex.catalogId ?? ex.kbId;
+  const catalogEntry =
+    (catalogId ? getCatalogById(catalogId) : undefined) ??
+    ValidatedExerciseCatalog.find(
+      (c) =>
+        normalizeText(c.canonicalNamePt) === normalizeText(ex.name) ||
+        Object.values(c.namesByLanguage).some((n) => normalizeText(n) === normalizeText(ex.name)),
+    );
+
+  // Regra P2 de mídia oficial: nenhum exercício entra em sessão oportunista sem vídeo MP4 físico válido
+  if (!catalogEntry || !isOfficialExercisePrescribable(catalogEntry)) {
+    return {
+      safe: false,
+      reason: `Exercício "${ex.name}" sem mídia oficial verificada no catálogo.`,
+    };
+  }
+
+  if (activeLimitations.length === 0) {
+    return { safe: true };
+  }
+
+  // 1) Scan biomecânico da KB existente
+  const kbRisks = scanSessionBiomechanicalRisks(
+    [{ id: ex.id, kbId: ex.kbId ?? catalogEntry.id, name: ex.name, sets: [{ completed: false }] }],
+    activeLimitations,
+  );
+  if (kbRisks.length > 0) {
+    return { safe: false, reason: kbRisks[0].reason };
+  }
+
+  // 2) Filtro determinístico de segurança do catálogo oficial
+  const safeIds = filterExercisesBySafety([catalogEntry.id], {
+    userBodyRegion: activeLimitations.join(' '),
+  });
+  if (!safeIds.includes(catalogEntry.id)) {
+    return {
+      safe: false,
+      reason: `Exercício "${ex.name}" contraindicado pelo filtro de segurança para a limitação ativa.`,
+    };
+  }
+
+  // 3) Verificação de padrão motor de empurrar de membros superiores sob dor no ombro
+  // (cobre supino máquina, supinos e peito/ombro empurrar, sem bloquear leg press de membros inferiores)
+  const hasShoulderPain = /(ombro|shoulder|spalla|manguito|rotador)/.test(joinedLimitationsNorm);
+  const isLowerBodyOnly = ['pernas', 'gluteos', 'panturrilha', 'core', 'abdomen'].includes(
+    catalogEntry.muscleGroup,
+  );
+  const mp = normalizeText(`${ex.movementPattern ?? ''} ${catalogEntry.movementPattern ?? ''}`);
+  const exText = normalizeText(`${ex.name} ${catalogEntry.canonicalNamePt} ${catalogEntry.id}`);
+  if (
+    hasShoulderPain &&
+    !isLowerBodyOnly &&
+    (catalogEntry.muscleGroup === 'peito' ||
+      catalogEntry.muscleGroup === 'ombro' ||
+      mp.includes('empurr') ||
+      mp.includes('push') ||
+      mp.includes('adduc') ||
+      /(supino|chest press|panca|bench|flexao|push.?up|crucifixo|voador|desenvolvimento|elevacao)/.test(exText))
+  ) {
+    return {
+      safe: false,
+      reason: `Exercício "${ex.name}" envolve empurrar/carga de ombro e conflita com a limitação ativa no ombro.`,
+    };
+  }
+
+  return { safe: true };
+}
+
 /**
  * F08 — Cria uma sessão oportunista segura e autorizada em dia de descanso/hidratação:
- * - Nunca fabrica treino vazio (exige sessão com exercícios reais do plano semanal).
- * - Respeita permissão profissional (`allowSessionAdaptation`).
- * - Preserva integralmente `weeklyPlan`, preserva a missão oficial de HIDRATAÇÃO do dia
- *   e registra a atividade oportunista com +0 XP extra.
+ * - Exige prontidão física confirmada (ausência de informação != liberação).
+ * - Respeita permissão profissional (`allowSessionAdaptation`), MAS permissão do Coach
+ *   NUNCA substitui verificação física e de mídia oficial.
+ * - Aplica segurança biomecânica + mídia MP4 física à sessão inteira.
+ * - Se não houver sessão compatível ou faltar informação decisiva, NÃO grava sessão pronta.
+ * - Preserva `weeklyPlan`, preserva a missão oficial de HIDRATAÇÃO e concede +0 XP extra.
  */
 export function createOpportunisticWorkoutSession(
   state: GutoState,
@@ -1486,6 +1626,17 @@ export function createOpportunisticWorkoutSession(
     };
   }
 
+  const physicalReadiness = evaluatePhysicalReadinessStatus(state);
+  if (!physicalReadiness.ready) {
+    return {
+      ok: false,
+      nextState: state,
+      error:
+        physicalReadiness.reason ??
+        'Falta confirmar condições físicas (dores ou limitações) antes de montar uma sessão oportunista.',
+    };
+  }
+
   const auth = authorizePrescriptionChange({
     state,
     domain: 'workout',
@@ -1500,15 +1651,30 @@ export function createOpportunisticWorkoutSession(
     };
   }
 
-  const candidateDay =
-    (typeof params?.sourceDayOfWeek === 'number'
-      ? state.weeklyPlan.days.find(
+  const activeLimitations = Array.from(
+    new Set(
+      [
+        ...getActiveOperationalFacts(state.operationalFacts, state.activeDate, {
+          factType: 'PHYSICAL_CONSTRAINT',
+        }).map((f) => f.summary || f.canonicalKey),
+        ...getActiveMemories(state, {
+          category: 'limitacao',
+          includeNeedsFollowUp: true,
+        }).map((m) => m.content),
+        state.activation.calibration.limitations?.trim() || '',
+      ].filter(Boolean),
+    ),
+  );
+  const joinedLimitationsNorm = normalizeText(activeLimitations.join(' '));
+
+  const candidateDays =
+    typeof params?.sourceDayOfWeek === 'number'
+      ? state.weeklyPlan.days.filter(
           (d) => d.dayOfWeek === params.sourceDayOfWeek && !d.isRestDay && d.exercises.length > 0,
         )
-      : undefined) ??
-    state.weeklyPlan.days.find((d) => !d.isRestDay && d.exercises.length > 0);
+      : state.weeklyPlan.days.filter((d) => !d.isRestDay && d.exercises.length > 0);
 
-  if (!candidateDay || candidateDay.exercises.length === 0) {
+  if (candidateDays.length === 0) {
     return {
       ok: false,
       nextState: state,
@@ -1516,7 +1682,40 @@ export function createOpportunisticWorkoutSession(
     };
   }
 
-  const freshExercises: WorkoutExercise[] = candidateDay.exercises.map((ex, idx) => ({
+  let selectedDay: WeeklyPlanDay | null = null;
+  const rejectionReasons: string[] = [];
+
+  for (const day of candidateDays) {
+    const unsafeReasons: string[] = [];
+    for (const ex of day.exercises) {
+      const check = isExerciseSafeForOpportunisticSession(
+        ex,
+        activeLimitations,
+        joinedLimitationsNorm,
+      );
+      if (!check.safe) {
+        unsafeReasons.push(check.reason ?? `Exercício "${ex.name}" bloqueado por segurança.`);
+      }
+    }
+    if (unsafeReasons.length === 0) {
+      selectedDay = day;
+      break;
+    }
+    rejectionReasons.push(`${day.title}: ${unsafeReasons[0]}`);
+  }
+
+  if (!selectedDay) {
+    return {
+      ok: false,
+      nextState: state,
+      error:
+        activeLimitations.length > 0
+          ? `Nenhuma sessão compatível com a limitação registrada (${activeLimitations[0]}) e mídia oficial verificada foi encontrada. ${rejectionReasons[0] ?? ''} Nenhuma sessão oportunista foi gravada.`
+          : `Nenhuma sessão com mídia oficial verificada foi encontrada para montar o treino oportunista. ${rejectionReasons[0] ?? ''}`,
+    };
+  }
+
+  const freshExercises: WorkoutExercise[] = selectedDay.exercises.map((ex, idx) => ({
     ...ex,
     id: `${ex.id}-opp-${idx + 1}`,
     sets: ex.sets.map((s, sIdx) => ({
@@ -1529,11 +1728,11 @@ export function createOpportunisticWorkoutSession(
   let opportunisticSession: WorkoutSession = {
     id: generateDeterministicId('wk-opp'),
     date: state.activeDate,
-    title: `${candidateDay.title} (Oportunista)`,
-    focus: candidateDay.focus,
+    title: `${selectedDay.title} (Oportunista)`,
+    focus: selectedDay.focus,
     objective: state.settings.objective,
-    durationMin: candidateDay.durationMin || 40,
-    baseDurationMin: candidateDay.durationMin || 40,
+    durationMin: selectedDay.durationMin || 40,
+    baseDurationMin: selectedDay.durationMin || 40,
     scheduledTime: state.settings.preferredWorkoutWindow || '18:00',
     status: 'adaptado',
     prescribedBy: state.weeklyPlan.prescribedBy,
@@ -1541,7 +1740,7 @@ export function createOpportunisticWorkoutSession(
     activeExerciseId: freshExercises[0]?.id,
     adaptationReason:
       params?.reason?.trim() ||
-      'Sessão oportunista em dia de hidratação (missão oficial de hidratação preservada; +0 XP extra).',
+      'Sessão oportunista segura em dia de hidratação (missão oficial de hidratação preservada; +0 XP extra).',
     exercises: freshExercises,
   };
 
@@ -1556,7 +1755,7 @@ export function createOpportunisticWorkoutSession(
     opportunisticActivities: Array.from(
       new Set([
         ...(currentMission.opportunisticActivities ?? []),
-        `Sessão oportunista: ${candidateDay.title} (${opportunisticSession.durationMin} min)`,
+        `Sessão oportunista: ${selectedDay.title} (${opportunisticSession.durationMin} min)`,
       ]),
     ),
   };
@@ -1574,7 +1773,7 @@ export function createOpportunisticWorkoutSession(
     {
       toolName: 'adapt_today_workout',
       humanLabel: 'Sessão oportunista criada',
-      summary: `Sessão oportunista "${opportunisticSession.title}" (${opportunisticSession.durationMin} min) criada preservando a missão oficial de ${preservedMission.type} (+0 XP extra).`,
+      summary: `Sessão oportunista "${opportunisticSession.title}" (${opportunisticSession.durationMin} min) criada após checagem de segurança e mídia, preservando a missão oficial de ${preservedMission.type} (+0 XP extra).`,
       ok: true,
       timestamp: new Date().toISOString(),
       xpAwarded: 0,
@@ -3105,6 +3304,15 @@ export function applyInitialCalibration(
     'obj',
   );
 
+  const prevReadiness = resolveSafetyReadiness(state);
+  const nextPhysicalReadiness: DomainReadinessStatus = calibration.limitations.trim()
+    ? 'confirmed'
+    : prevReadiness.physical;
+  const nextFoodReadiness: DomainReadinessStatus =
+    !calibration.eatsEverything && calibration.dietaryRestrictions.trim()
+      ? 'confirmed'
+      : prevReadiness.food;
+
   // Preserva integralmente prescrições protegidas pelo profissional (Coach ou Nutricionista)!
   const hasProWorkout = isProfessionalProtectedWeeklyPlan(state.weeklyPlan);
   const nextWeeklyPlan = hasProWorkout
@@ -3121,31 +3329,65 @@ export function applyInitialCalibration(
         language: state.settings.language,
       });
 
-  const nextWorkout = buildWorkoutSessionForDate(nextWeeklyPlan, state.activeDate, objective);
+  const builtWorkout = buildWorkoutSessionForDate(nextWeeklyPlan, state.activeDate, objective);
+  const nextWorkout: WorkoutSession =
+    nextPhysicalReadiness === 'confirmed'
+      ? builtWorkout
+      : {
+          ...builtWorkout,
+          status: 'pendente',
+          exercises: [],
+          activeExerciseId: undefined,
+          adaptationReason:
+            'Aguardando confirmação de condições físicas no chat antes de liberar o treino.',
+        };
 
   const hasProDiet = isProfessionalProtectedDietPlan(state.dietPlan);
   const nextDietPlan = hasProDiet
     ? {
         ...state.dietPlan,
         needsProfessionalReview: true,
+        safetyBlocked:
+          nextFoodReadiness !== 'confirmed' ? true : state.dietPlan.safetyBlocked,
+        safetyConflictReason:
+          nextFoodReadiness !== 'confirmed'
+            ? 'Aguardando confirmação de restrições alimentares no chat antes de liberar a dieta.'
+            : state.dietPlan.safetyConflictReason,
         reviewReason:
           state.dietPlan.reviewReason ??
           'Calibragem inicial concluída — dieta prescrita pelo profissional preservada para revisão.',
       }
-    : buildPersonalizedDietPlan({
-        calibration,
-        settings: {
+    : nextFoodReadiness !== 'confirmed'
+      ? {
+          ...state.dietPlan,
+          updatedAt: nowIso,
           dailyCalories,
           proteinGrams,
           carbsGrams,
           fatGrams,
-          language: state.settings.language,
-        },
-      });
+          safetyBlocked: true,
+          safetyConflictReason:
+            'Aguardando confirmação de restrições alimentares no chat antes de liberar a dieta.',
+          slots: [],
+        }
+      : buildPersonalizedDietPlan({
+          calibration,
+          settings: {
+            dailyCalories,
+            proteinGrams,
+            carbsGrams,
+            fatGrams,
+            language: state.settings.language,
+          },
+        });
 
   return {
     ...state,
     duoCreatedAt: isFreshBirth ? state.activeDate : state.duoCreatedAt,
+    safetyReadiness: {
+      physical: nextPhysicalReadiness,
+      food: nextFoodReadiness,
+    },
     activation: {
       ...state.activation,
       calibration,
@@ -3356,6 +3598,14 @@ export function updateCalibrationProfileAndReevaluate(
     userName?: string;
     interpretedFoodRestrictions?: FoodRestrictionItem[];
     /**
+     * Confirma explicitamente prontidão física (sem dores/limitações ou limitações declaradas).
+     */
+    confirmPhysicalReadiness?: boolean;
+    /**
+     * Confirma explicitamente prontidão alimentar (sem restrições ou restrições declaradas).
+     */
+    confirmFoodReadiness?: boolean;
+    /**
      * Only when explicitly authorized (e.g. via explicit user retraction with reason or `resolve_food_restriction`),
      * previously confirmed health restrictions (allergies/intolerances) may be retracted.
      */
@@ -3368,6 +3618,8 @@ export function updateCalibrationProfileAndReevaluate(
   const prevCal = state.activation.calibration;
   const {
     interpretedFoodRestrictions,
+    confirmPhysicalReadiness,
+    confirmFoodReadiness,
     allowRetractConfirmed,
     retractionReason,
     ...calPatch
@@ -3598,34 +3850,106 @@ export function updateCalibrationProfileAndReevaluate(
 
   const hasPendingFoodBlock = nextFoodRestrictions.some((r) => r.status === 'pending_clarification');
 
-  const nextDietPlan =
-    (materialChange || currentDietViolatesNewRestrictions) && isProDiet
+  const prevReadiness = resolveSafetyReadiness(state);
+  const nextPhysicalReadiness: DomainReadinessStatus =
+    confirmPhysicalReadiness || (nextCal.limitations ?? '').trim().length > 0
+      ? 'confirmed'
+      : prevReadiness.physical;
+  const nextFoodReadiness: DomainReadinessStatus =
+    (confirmFoodReadiness || foodFieldTouched) && !hasPendingFoodBlock
+      ? 'confirmed'
+      : prevReadiness.food;
+
+  const builtTodayWorkout = buildWorkoutSessionForDate(
+    nextWeeklyPlan,
+    state.activeDate,
+    nextObjective,
+  );
+  const nextWorkout: WorkoutSession =
+    nextPhysicalReadiness !== 'confirmed'
       ? {
-          ...state.dietPlan,
-          needsProfessionalReview: true,
-          safetyBlocked: currentDietViolatesNewRestrictions || state.dietPlan.safetyBlocked,
-          safetyConflictReason: safetyConflictText ?? state.dietPlan.safetyConflictReason,
-          reviewReason: currentDietViolatesNewRestrictions
-            ? 'Nova restrição alimentar conflita com item da dieta prescrita — plano profissional preservado e marcado para revisão urgente de segurança.'
-            : 'Perfil/restrições alimentares atualizados — revisar prescrição nutricional.',
+          ...state.workout,
+          status: 'pendente',
+          exercises: [],
+          activeExerciseId: undefined,
+          adaptationReason:
+            'Aguardando confirmação de condições físicas no chat antes de liberar o treino.',
         }
-      : currentDietViolatesNewRestrictions && !hasPendingFoodBlock
-        ? buildPersonalizedDietPlan({
-            calibration: nextCal,
-            settings: state.settings,
-            confirmedExclusions: activeExclusionTokens,
-          })
-        : currentDietViolatesNewRestrictions
-          ? {
-              ...state.dietPlan,
-              safetyBlocked: true,
-              safetyConflictReason: safetyConflictText,
-            }
-          : state.dietPlan;
+      : state.workout.status === 'concluido'
+        ? state.workout
+        : state.workout.exercises.length === 0 ||
+            nextWeeklyPlan !== state.weeklyPlan
+          ? builtTodayWorkout
+          : state.workout;
+
+  const nextDietPlan =
+    nextFoodReadiness !== 'confirmed'
+      ? isProDiet
+        ? {
+            ...state.dietPlan,
+            needsProfessionalReview: true,
+            safetyBlocked: true,
+            safetyConflictReason:
+              safetyConflictText ??
+              state.dietPlan.safetyConflictReason ??
+              'Aguardando confirmação de restrições alimentares no chat antes de liberar a dieta.',
+          }
+        : {
+            ...state.dietPlan,
+            updatedAt: nowIso,
+            safetyBlocked: true,
+            safetyConflictReason:
+              safetyConflictText ??
+              'Aguardando confirmação de restrições alimentares no chat antes de liberar a dieta.',
+            slots: [],
+          }
+      : (materialChange || currentDietViolatesNewRestrictions) && isProDiet
+        ? {
+            ...state.dietPlan,
+            needsProfessionalReview: true,
+            safetyBlocked:
+              currentDietViolatesNewRestrictions ||
+              (prevReadiness.food === 'confirmed' && Boolean(state.dietPlan.safetyBlocked)),
+            safetyConflictReason: currentDietViolatesNewRestrictions
+              ? safetyConflictText
+              : prevReadiness.food === 'confirmed'
+                ? state.dietPlan.safetyConflictReason
+                : undefined,
+            reviewReason: currentDietViolatesNewRestrictions
+              ? 'Nova restrição alimentar conflita com item da dieta prescrita — plano profissional preservado e marcado para revisão urgente de segurança.'
+              : 'Perfil/restrições alimentares atualizados — revisar prescrição nutricional.',
+          }
+        : !isProDiet &&
+            !hasPendingFoodBlock &&
+            (currentDietViolatesNewRestrictions ||
+              state.dietPlan.slots.length === 0 ||
+              prevReadiness.food !== 'confirmed')
+          ? buildPersonalizedDietPlan({
+              calibration: nextCal,
+              settings: state.settings,
+              confirmedExclusions: activeExclusionTokens,
+            })
+          : currentDietViolatesNewRestrictions
+            ? {
+                ...state.dietPlan,
+                safetyBlocked: true,
+                safetyConflictReason: safetyConflictText,
+              }
+            : prevReadiness.food !== 'confirmed' && isProDiet && !currentDietViolatesNewRestrictions
+              ? {
+                  ...state.dietPlan,
+                  safetyBlocked: false,
+                  safetyConflictReason: undefined,
+                }
+              : state.dietPlan;
 
   let nextState: GutoState = {
     ...state,
     timezone: nextTz,
+    safetyReadiness: {
+      physical: nextPhysicalReadiness,
+      food: nextFoodReadiness,
+    },
     settings: {
       ...state.settings,
       userName: nextUserName,
@@ -3639,6 +3963,7 @@ export function updateCalibrationProfileAndReevaluate(
     operationalFacts: nextFacts,
     foodRestrictions: nextFoodRestrictions,
     weeklyPlan: nextWeeklyPlan,
+    workout: nextWorkout,
     dietPlan: nextDietPlan,
   };
 
@@ -3988,6 +4313,15 @@ export function validateGutoStateSnapshot(raw: unknown): GutoState | null {
           ),
     duoCreatedAt:
       typeof candidate.duoCreatedAt === 'string' ? candidate.duoCreatedAt : defaults.duoCreatedAt,
+    safetyReadiness:
+      candidate.safetyReadiness &&
+      typeof candidate.safetyReadiness === 'object' &&
+      ((candidate.safetyReadiness as Record<string, unknown>).physical === 'pending_confirmation' ||
+        (candidate.safetyReadiness as Record<string, unknown>).physical === 'confirmed') &&
+      ((candidate.safetyReadiness as Record<string, unknown>).food === 'pending_confirmation' ||
+        (candidate.safetyReadiness as Record<string, unknown>).food === 'confirmed')
+        ? (candidate.safetyReadiness as SafetyReadinessState)
+        : undefined,
     activation: normalizedActivation,
     pacto: normalizedPacto,
     xpProtection:

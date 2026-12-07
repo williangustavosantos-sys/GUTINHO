@@ -8,6 +8,7 @@ import {
   commitProposal,
   completeOfficialDailyMission,
   evaluateDietPlanSafetyStatus,
+  evaluatePhysicalReadinessStatus,
   finalizeWorkoutSession,
   generateDeterministicId,
   getActiveMemories,
@@ -114,6 +115,8 @@ export type DuoDomainCommand =
       limitations?: string;
       naoComoText?: string;
       eatsEverything?: boolean;
+      confirmPhysicalReadiness?: boolean;
+      confirmFoodReadiness?: boolean;
     }
   | {
       type: 'resolve_food_restriction';
@@ -790,6 +793,18 @@ export async function executeAuthoritativeDuoCommand(params: {
         }
 
         case 'adapt_workout_minutes': {
+          const physicalReadiness = evaluatePhysicalReadinessStatus(serverState);
+          if (!physicalReadiness.ready) {
+            return {
+              nextState: serverState,
+              shouldPersist: false,
+              result: {
+                ok: false,
+                xpAwarded: 0,
+                error: physicalReadiness.reason ?? 'Confirme condições físicas no chat antes de adaptar o treino.',
+              },
+            };
+          }
           const clampedMin = Math.max(10, Math.min(180, Math.round(cmd.minutes)));
           const adapted = adaptWorkoutForMinutes(serverState.workout, clampedMin);
           const nextState = stampKey(
@@ -818,6 +833,18 @@ export async function executeAuthoritativeDuoCommand(params: {
         }
 
         case 'swap_workout_exercise': {
+          const physicalReadiness = evaluatePhysicalReadinessStatus(serverState);
+          if (!physicalReadiness.ready) {
+            return {
+              nextState: serverState,
+              shouldPersist: false,
+              result: {
+                ok: false,
+                xpAwarded: 0,
+                error: physicalReadiness.reason ?? 'Confirme condições físicas no chat antes de trocar exercícios.',
+              },
+            };
+          }
           const hasPain =
             getActiveMemories(serverState, {
               category: 'limitacao',
@@ -891,6 +918,18 @@ export async function executeAuthoritativeDuoCommand(params: {
         }
 
         case 'finalize_workout': {
+          const physicalReadiness = evaluatePhysicalReadinessStatus(serverState);
+          if (!physicalReadiness.ready) {
+            return {
+              nextState: serverState,
+              shouldPersist: false,
+              result: {
+                ok: false,
+                xpAwarded: 0,
+                error: physicalReadiness.reason ?? 'Confirme condições físicas no chat antes de finalizar o treino.',
+              },
+            };
+          }
           if (
             serverState.workout.status === 'descanso' ||
             serverState.workout.exercises.length === 0
@@ -1218,6 +1257,8 @@ export async function executeAuthoritativeDuoCommand(params: {
               limitations: cmd.limitations,
               dietaryRestrictions: cmd.naoComoText,
               eatsEverything: cmd.eatsEverything,
+              confirmPhysicalReadiness: cmd.confirmPhysicalReadiness,
+              confirmFoodReadiness: cmd.confirmFoodReadiness,
               interpretedFoodRestrictions: preInterpretedFoodRestrictions?.items,
             },
             'settings',

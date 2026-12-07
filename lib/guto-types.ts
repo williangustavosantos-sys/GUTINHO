@@ -545,6 +545,15 @@ export interface BodyCalibration {
   trainingLocation: string;
 }
 
+export type DomainReadinessStatus = 'pending_confirmation' | 'confirmed';
+
+export interface SafetyReadinessState {
+  physical: DomainReadinessStatus;
+  food: DomainReadinessStatus;
+  physicalConfirmedAt?: string;
+  foodConfirmedAt?: string;
+}
+
 export interface ActivationState {
   completed: boolean;
   currentStep: OnboardingStep;
@@ -697,6 +706,8 @@ export interface GutoState {
   timezone?: string; // IANA timezone e.g. America/Sao_Paulo, Europe/Rome
   duoCreatedAt?: string; // ISO date YYYY-MM-DD when the Duo was born
   activation: ActivationState;
+  /** Prontidão de segurança separada por domínio: ausência de informação != confirmação de ausência. */
+  safetyReadiness?: SafetyReadinessState;
   pacto: DuplaPacto;
   xpProtection: XpProtectionState;
   relationshipLifecycle?: {

@@ -60,7 +60,7 @@ export function createCleanOnboardingState(params?: {
     heightCm: 175,
     fitnessLevel: 'voltando' as const,
     dietaryRestrictions: '',
-    eatsEverything: true,
+    eatsEverything: false,
     limitations: '',
     trainingLocation:
       language === 'it-IT'
@@ -75,17 +75,32 @@ export function createCleanOnboardingState(params?: {
     objective: 'recomposicao',
     language,
   });
-  const workout = buildWorkoutSessionForDate(weeklyPlan, dateIso, 'recomposicao');
-  const dietPlan = buildPersonalizedDietPlan({
-    calibration: defaultCalibration,
-    settings: {
-      dailyCalories: 2100,
-      proteinGrams: 145,
-      carbsGrams: 240,
-      fatGrams: 62,
-      language,
-    },
-  });
+  // Ausência de informação != confirmação de ausência: nova Dupla nasce com prontidão física e alimentar
+  // pendentes de confirmação, sem plano executável publicado antes da conversa de segurança.
+  const pendingWorkout = {
+    ...buildWorkoutSessionForDate(weeklyPlan, dateIso, 'recomposicao'),
+    status: 'pendente' as const,
+    exercises: [],
+  };
+  const pendingDietPlan = {
+    updatedAt: `${dateIso}T00:00:00.000Z`,
+    prescribedBy: 'guto' as const,
+    modality: 'guto' as const,
+    safetyBlocked: true,
+    safetyConflictReason:
+      language === 'it-IT'
+        ? 'Conferma le tue restrizioni o preferenze alimentari in chat prima di sbloccare il piano alimentare.'
+        : language === 'en-US'
+          ? 'Confirm your food restrictions or preferences in chat before unlocking your meal plan.'
+          : 'Confirme suas restrições ou preferências alimentares no chat antes de liberar a dieta.',
+    sourceLabel:
+      language === 'it-IT'
+        ? 'In attesa di conferma alimentare'
+        : language === 'en-US'
+          ? 'Awaiting food safety confirmation'
+          : 'Aguardando confirmação de segurança alimentar',
+    slots: [],
+  };
 
   return {
     version: 2,
@@ -100,6 +115,10 @@ export function createCleanOnboardingState(params?: {
       healthDataAccepted: false,
       termsAccepted: false,
       calibration: defaultCalibration,
+    },
+    safetyReadiness: {
+      physical: 'pending_confirmation',
+      food: 'pending_confirmation',
     },
     pacto: {
       signedAt: dateIso,
@@ -121,11 +140,11 @@ export function createCleanOnboardingState(params?: {
       voiceEnabled: false,
       language,
     },
-    workout,
+    workout: pendingWorkout,
     weeklyPlan,
     workoutHistory: [],
     coachAlerts: [],
-    dietPlan,
+    dietPlan: pendingDietPlan,
     meals: [],
     waterByDate: {},
     commitments: [],

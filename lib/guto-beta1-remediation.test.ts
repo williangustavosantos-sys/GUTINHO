@@ -44,7 +44,10 @@ test('2B Mission & XP Authority: blocks partial, third-party, ambiguous, future,
     dateIso: '2026-06-08',
   });
   const calibrated = applyInitialCalibration(
-    clean,
+    {
+      ...clean,
+      safetyReadiness: { physical: 'confirmed', food: 'confirmed' },
+    },
     {
       ...clean.activation.calibration,
       fitnessLevel: 'treinando',

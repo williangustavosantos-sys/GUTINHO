@@ -62,6 +62,10 @@ function makeCoachWorkoutDuo(lang: AppLanguage = 'pt-BR', dateIso = '2026-04-20'
     xpTotal: 100,
     xpByDate: { [dateIso]: 0 },
     duoName: 'GUTO & Nina',
+    safetyReadiness: {
+      physical: 'confirmed',
+      food: 'confirmed',
+    },
     activation: {
       ...base.activation,
       completed: true,

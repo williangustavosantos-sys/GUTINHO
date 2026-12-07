@@ -27,6 +27,7 @@ import {
 } from 'lucide-react';
 import {
   calculateWorkoutSummary,
+  evaluatePhysicalReadinessStatus,
   getActiveMemories,
   resolveOfficialDailyMission,
 } from '@/lib/guto-engine';
@@ -138,6 +139,7 @@ export default function MissionView({
   const p2 = getPhase2Copy(lang);
   const summary = calculateWorkoutSummary(workout);
   const officialMission = resolveOfficialDailyMission(state);
+  const physicalReadiness = evaluatePhysicalReadinessStatus(state);
   const isAlreadyValidated =
     officialMission.status === 'COMPLETED' ||
     state.validatedWorkoutDates.includes(state.activeDate);
@@ -345,6 +347,85 @@ export default function MissionView({
       onNavigate('guto');
     }
   };
+
+  if (!physicalReadiness.ready) {
+    return (
+      <div
+        data-testid="mission-physical-readiness-pending"
+        className="flex-1 min-h-0 flex flex-col justify-between gap-3 overflow-hidden"
+      >
+        <div className="shrink-0 guto-card rounded-[20px] p-3 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-10 h-10 rounded-full bg-white/95 dark:bg-slate-900 border-2 border-amber-300/90 dark:border-amber-400/50 flex items-center justify-center shrink-0">
+              <Shield className="w-5 h-5 text-amber-500" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-[9.5px] font-extrabold uppercase tracking-[0.14em] text-amber-600 dark:text-amber-400">
+                {lang === 'en-US'
+                  ? 'SAFETY CHECK · PHYSICAL READINESS'
+                  : lang === 'it-IT'
+                    ? 'SICUREZZA · PRONTEZZA FISICA'
+                    : 'SEGURANÇA · PRONTIDÃO FÍSICA'}
+              </p>
+              <h1 className="font-display text-base font-extrabold tracking-tight text-[#0D2235] dark:text-white leading-none mt-0.5">
+                {lang === 'en-US'
+                  ? 'Workout awaiting confirmation'
+                  : lang === 'it-IT'
+                    ? 'Allenamento in attesa di conferma'
+                    : 'Treino aguardando confirmação'}
+              </h1>
+            </div>
+          </div>
+          <div className="shrink-0 inline-flex items-center gap-1 rounded-full bg-white/90 dark:bg-slate-800/90 border border-amber-200/80 dark:border-amber-500/30 px-2.5 py-1 text-[10px] font-mono font-extrabold text-[#0D2235] dark:text-amber-100">
+            <Calendar className="w-3 h-3 text-amber-500" />
+            <span>{formatBadgeDate(workout.date, p2.monthsUpper)}</span>
+          </div>
+        </div>
+
+        <div className="flex-1 min-h-0 guto-card rounded-[22px] p-5 flex flex-col items-center justify-center text-center gap-3 overflow-y-auto">
+          <div className="w-14 h-14 rounded-full bg-amber-50/90 dark:bg-amber-500/15 border-2 border-amber-200/90 dark:border-amber-500/35 flex items-center justify-center">
+            <Shield className="w-7 h-7 text-amber-500" />
+          </div>
+          <h2 className="font-display text-lg font-extrabold text-[#0D2235] dark:text-white">
+            {lang === 'en-US'
+              ? 'Confirm physical conditions first'
+              : lang === 'it-IT'
+                ? 'Conferma prima le tue condizioni fisiche'
+                : 'Confirme suas condições físicas primeiro'}
+          </h2>
+          <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300 max-w-xs">
+            {physicalReadiness.reason}
+          </p>
+          <div className="w-full max-w-xs pt-1">
+            <button
+              type="button"
+              onClick={() => {
+                if (onAskGuto) {
+                  onAskGuto(
+                    lang === 'en-US'
+                      ? 'I want to confirm my physical conditions before unlocking my workout.'
+                      : lang === 'it-IT'
+                        ? 'Voglio confermare le mie condizioni fisiche prima di sbloccare l’allenamento.'
+                        : 'Quero confirmar minhas condições físicas antes de liberar o treino.',
+                  );
+                } else {
+                  onNavigate?.('guto');
+                }
+              }}
+              className="w-full guto-cyan-cta rounded-full py-2.5 px-4 text-xs font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <MessageCircle className="w-4 h-4" />
+              {lang === 'en-US'
+                ? 'Confirm in Chat'
+                : lang === 'it-IT'
+                  ? 'Conferma in Chat'
+                  : 'Confirmar no Chat'}
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   if (isRestDay) {
     const hydrationDone = officialMission.status === 'COMPLETED';

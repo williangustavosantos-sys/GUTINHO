@@ -59,7 +59,11 @@ test('Step 4 Multi-Day 2-Duo Journey (SQLite WAL + Restart + Isolation Control +
       dateIso: day1,
     });
     const calibratedA = applyInitialCalibration(
-      { ...cleanA, settings: { ...cleanA.settings, userName: 'Rafael' } },
+      {
+        ...cleanA,
+        safetyReadiness: { physical: 'confirmed', food: 'confirmed' },
+        settings: { ...cleanA.settings, userName: 'Rafael' },
+      },
       {
         ...cleanA.activation.calibration,
         fitnessLevel: 'treinando',
@@ -126,7 +130,11 @@ test('Step 4 Multi-Day 2-Duo Journey (SQLite WAL + Restart + Isolation Control +
       dateIso: day1,
     });
     const calibratedB = applyInitialCalibration(
-      { ...cleanB, settings: { ...cleanB.settings, userName: 'Giulia' } },
+      {
+        ...cleanB,
+        safetyReadiness: { physical: 'confirmed', food: 'confirmed' },
+        settings: { ...cleanB.settings, userName: 'Giulia' },
+      },
       {
         ...cleanB.activation.calibration,
         fitnessLevel: 'treinando',

@@ -591,7 +591,10 @@ test('Pilot 2: Multi-day progression (advanceStateToDate) preserves original pre
     partnerName: 'Matheus',
   });
   state = applyInitialCalibration(
-    state,
+    {
+      ...state,
+      safetyReadiness: { physical: 'confirmed', food: 'confirmed' },
+    },
     {
       country: 'Brasil',
       city: 'São Paulo',
