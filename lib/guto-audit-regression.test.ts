@@ -763,6 +763,7 @@ test('P0 Operational Honesty: simulated PostgreSQL write failure emits ZERO acti
           waterByDate: { ...officialState.waterByDate, '2026-04-20': 350 },
         },
         actions: [{ toolName: 'log_daily_intake', ok: true }],
+        actionExecutions: [{ toolName: 'log_daily_intake', ok: true }],
         createdProposals: [],
         modelsUsed: ['mock-model'],
         latencyMs: 10,
@@ -772,7 +773,7 @@ test('P0 Operational Honesty: simulated PostgreSQL write failure emits ZERO acti
   assert.equal(okRes.ok, true);
   assert.equal(okRes.persisted, true);
   assert.ok(emittedOk.some((e) => e.event === 'action' && e.data.persisted === true));
-  assert.ok(emittedOk.some((e) => e.event === 'delta' && e.data.text === 'Anotei seu almoço!'));
+  assert.ok(emittedOk.some((e) => e.event === 'delta' && String(e.data.text).includes('350 ml')));
   assert.ok(emittedOk.some((e) => e.event === 'done' && e.data.persisted === true));
 });
 

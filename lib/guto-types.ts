@@ -493,6 +493,13 @@ export interface VerifiedWorkoutSwapReceipt {
   committedRevision: number;
 }
 
+export interface OfficialActionFieldChange {
+  entityId: string;
+  field: string;
+  before: unknown;
+  after: unknown;
+}
+
 export interface OfficialTurnActionReceipt {
   toolName: string;
   outcomeKind: OfficialActionOutcomeKind;
@@ -500,6 +507,8 @@ export interface OfficialTurnActionReceipt {
   appliedToState: boolean;
   summary: string;
   entityId?: string;
+  changes?: OfficialActionFieldChange[];
+  committedRevision?: number;
   error?: string;
 }
 

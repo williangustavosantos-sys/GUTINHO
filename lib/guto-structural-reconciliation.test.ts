@@ -493,12 +493,13 @@ test('4A. Cancelling a confirmed commitment invalidates dependent pending weekly
     ],
   };
 
-  // Dependent weekly-plan proposal (auto-linked by reason referencing "Viagem para Roma")
+  // Dependência explícita da viagem confirmada
   const depRes = executeGutoCapability(stateWithCommitments, 'propose_weekly_plan_adjustment', {
     sourceDayOfWeek: 3,
     dayOfWeek: 4,
     label: 'Costas e Bíceps',
     reason: 'Mover treino por causa da Viagem para Roma na quarta',
+    dependsOnCommitmentId: 'comm-viagem-roma',
   });
   assert.equal(depRes.result.ok, true);
   const depProposal = depRes.result.proposalCreated!;
@@ -555,6 +556,7 @@ test('4B. Rejecting/cancelling a pending commitment proposal cascades to depende
     dayOfWeek: 4,
     label: 'Costas e Bíceps',
     reason: 'Ajustar treino de quarta devido ao Congresso em Milão',
+    dependsOnProposalId: commProp.id,
   });
   const depPlanProp = depPlanRes.result.proposalCreated!;
   assert.equal(depPlanProp.dependsOnProposalId, commProp.id);
@@ -712,4 +714,95 @@ test('5B. Small memory sets and small cognitive maps make ZERO remote embedConte
   assert.equal(cogResult.retrievalMode, 'lexical_fallback');
   assert.equal(cogResult.activeLearnings.length, 1);
   assert.equal(embedCalls, 0, 'Mapa cognitivo pequeno (< 4 itens) não deve chamar embedContent');
+});
+
+test('Readback: two water receipts form a chronological chain or do not both verify', async () => {
+  const { captureOfficialActionChanges } = await import('./guto-action-readback');
+  const pre = buildReconciliationDuo();
+  const first = executeGutoCapability(pre, 'log_daily_intake', { waterMl: 180 });
+  const second = executeGutoCapability(first.nextState, 'log_daily_intake', { waterMl: 320 });
+  const act = (a: GutoState, z: GutoState) => ({
+    toolName: 'log_daily_intake', ok: true, summary: 'Água',
+    changes: captureOfficialActionChanges('log_daily_intake', a, z),
+  });
+  const verify = (post: GutoState, actions: ReturnType<typeof act>[]) => verifyTurnOfficialOutcome({
+    preState: pre, postState: post, attempt: 1, committedRevision: 7,
+    turnResult: { reply: 'Mudei sua ficha para 90 minutos.', actions, actionExecutions: actions,
+      nextState: post, createdProposals: [], modelsUsed: ['mock'], latencyMs: 1 },
+  });
+  const correct = verify(second.nextState, [act(pre, first.nextState), act(first.nextState, second.nextState)]);
+  assert.equal(correct.officialOutcome.verifiedMutationsCount, 2);
+  assert.deepEqual(correct.officialOutcome.actionReceipts?.map((a) => [a.committedRevision, a.changes?.[0]?.before, a.changes?.[0]?.after]), [[7, 0, 180], [7, 180, 500]]);
+  assert.doesNotMatch(correct.governedReply, /90 minutos/);
+  const duplicate = verify(first.nextState, [act(pre, first.nextState), act(pre, first.nextState)]);
+  assert.equal(duplicate.officialOutcome.verifiedMutationsCount, 0);
+});
+
+test('Official readback: French-style water amount and rested claim cannot replace Italian official values', () => {
+  const pre = buildReconciliationDuo({ language: 'it-IT', physical: 'pending_confirmation' });
+  const s = { ...pre, waterByDate: { ...pre.waterByDate, [pre.activeDate]: 385 }, workout: { ...pre.workout, exercises: [] } };
+  const ops = [{ toolName: 'get_workout_context', ok: true }, { toolName: 'get_nutrition_plan', ok: true, data: { view: 'hydration' } }];
+  const x = verifyTurnOfficialOutcome({
+    preState: s, postState: s, attempt: 1, committedRevision: s.revision,
+    turnResult: { reply: "Oggi riposi. Hai bevuto 900 ml.", actions: ops, actionExecutions: ops,
+      nextState: s, createdProposals: [], modelsUsed: ['mock'], latencyMs: 1 },
+  });
+  assert.match(x.governedReply, /385 ml/);
+  assert.match(x.governedReply, /non eseguibile ora/);
+  assert.match(x.governedReply, /18:00/);
+  assert.doesNotMatch(x.governedReply, /900|riposi/);
+});
+
+test('A proposal rejection closes grandchildren by ID and leaves same-title independent cards intact', async () => {
+  const { rejectProposal } = await import('./guto-engine');
+  const base = buildReconciliationDuo();
+  const parent = executeGutoCapability(base, 'propose_commitment_change', {
+    mode: 'schedule', title: 'Ensaio Cedro', date: '2026-12-09', startTime: '16:20', endTime: '17:00', category: 'pessoal',
+  }).result.proposalCreated!;
+  const child = { ...parent, id: 'child', dependsOnProposalId: parent.id };
+  const grandchild = { ...parent, id: 'grandchild', dependsOnProposalId: child.id };
+  const independent = { ...parent, id: 'independent' };
+  const before = { ...base, proposals: [parent, child, grandchild, independent] };
+  const s = rejectProposal(before, parent.id, 'desistência', undefined, 'cancelled');
+  assert.deepEqual(s.proposals.map((p) => p.status), ['rejected', 'rejected', 'rejected', 'pending']);
+  assert.equal(rejectProposal(s, parent.id), s);
+  const wrongEntity = verifyTurnOfficialOutcome({
+    preState: before, postState: s, attempt: 1, committedRevision: 4,
+    turnResult: { reply: 'Encerrei o outro.', actions: [{ toolName: 'resolve_pending_proposal', ok: true }],
+      actionExecutions: [{ toolName: 'resolve_pending_proposal', ok: true, data: { resolvedPendingProposalId: independent.id } }],
+      nextState: s, createdProposals: [], modelsUsed: ['mock'], latencyMs: 0 },
+  });
+  assert.equal(wrongEntity.officialOutcome.verifiedMutationsCount, 0);
+});
+
+test('PostgreSQL: a fresh safety card survives reload and only truly stale versions are rejected', {
+  skip: !(process.env.SQL_HOST && process.env.SQL_DB_NAME),
+}, async () => {
+  const { serverFileGutoRepository: pg } = await import('./guto-storage');
+  const { randomUUID } = await import('node:crypto');
+  const id = 'receipt-version-' + randomUUID();
+  const base = { ...buildReconciliationDuo({ userId: id, food: 'pending_confirmation' }), foodSafetyVersion: 4, physicalSafetyVersion: 6 };
+  const runtime = { userMessage: 'Não tenho alergias ou restrições alimentares.' };
+  const makeCard = (state: GutoState) => executeGutoCapability(state, 'propose_safety_readiness_confirmation',
+    { domain: 'food', declarationKind: 'no_restrictions', eatsEverything: true }, runtime);
+  const fresh = makeCard(base);
+  assert.equal(fresh.result.ok, true);
+  await pg.save(id, fresh.nextState);
+  const reloaded = (await pg.load(id))!;
+  assert.equal(reloaded.foodSafetyVersion, 4);
+  assert.equal(reloaded.physicalSafetyVersion, 6);
+  assert.equal(reloaded.proposals[0].basedOnFoodVersion, 4);
+  const accepted = await executeAuthoritativeDuoCommand({ userId: id, command: { type: 'confirm_proposal', proposalId: reloaded.proposals[0].id },
+    expectedRevision: reloaded.revision, idempotencyKey: randomUUID(), operationalDate: reloaded.activeDate, repository: pg });
+  assert.equal(accepted.ok, true, accepted.error ?? accepted.message);
+  assert.equal((await pg.load(id))!.proposals[0].status, 'approved');
+  const latest = (await pg.load(id))!;
+  const stale = makeCard(latest);
+  assert.ok(stale.result.proposalCreated);
+  await pg.save(id, { ...stale.nextState, foodSafetyVersion: (latest.foodSafetyVersion ?? 0) + 1 });
+  const moved = (await pg.load(id))!;
+  const rejected = await executeAuthoritativeDuoCommand({ userId: id, command: { type: 'confirm_proposal', proposalId: stale.result.proposalCreated!.id },
+    expectedRevision: moved.revision, idempotencyKey: randomUUID(), operationalDate: moved.activeDate, repository: pg });
+  assert.equal(rejected.ok, false);
+  assert.equal((await pg.load(id))!.proposals.find((p) => p.id === stale.result.proposalCreated!.id)?.status, 'rejected');
 });

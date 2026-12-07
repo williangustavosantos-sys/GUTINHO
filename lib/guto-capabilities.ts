@@ -1,3 +1,4 @@
+import { OFFICIAL_READBACK_TOOLS } from './guto-action-readback';
 import { Type, type FunctionDeclaration } from '@google/genai';
 import {
   adaptWorkoutForMinutes,
@@ -10,6 +11,8 @@ import {
   calculateNutritionSummary,
   calculateStreakDays,
   calculateWorkoutSummary,
+  projectOfficialWorkoutStatus,
+  collectActivePhysicalLimitations,
   cancelOrRescheduleCommitmentWithCascade,
   completeOfficialDailyMission,
   createOpportunisticWorkoutSession,
@@ -482,6 +485,7 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
       parameters: {
         type: Type.OBJECT,
         properties: {
+          view: { type: Type.STRING, enum: ['agenda'], description: 'agenda: apenas compromissos oficiais e cards pendentes.' },
           topicQuery: { type: Type.STRING, description: 'Filtro opcional por tema.' },
           date: { type: Type.STRING, description: 'Data YYYY-MM-DD opcional.' },
         },
@@ -490,6 +494,13 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
     execute: (state, args) => {
       const topicQuery = asString(args.topicQuery) ?? undefined;
       const targetDate = asString(args.date) ?? state.activeDate;
+      if (args.view === 'agenda') return {
+        nextState: state,
+        result: { ok: true, summary: 'Agenda consultada', data: { view: 'agenda', date: targetDate,
+          commitments: state.commitments.filter((c) => c.date >= state.activeDate && c.status !== 'cancelado'),
+          pending: state.proposals.filter((x) => x.status === 'pending').map(({ id, type, title }) => ({ id, type, title })),
+        } },
+      };
       const activeMemories = getActiveMemories(state, { query: topicQuery, includeNeedsFollowUp: true });
       const followUpMemories = getMemoriesNeedingFollowUp(state);
       const upcomingCommitments = state.commitments.filter(
@@ -1146,29 +1157,9 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
           };
         }
         inheritedCategory = (targetProp.payload.category as CommitmentCategory | undefined) ?? null;
-        nextProposals = state.proposals.map((p) =>
-          p.id === targetProposalId
-            ? {
-                ...p,
-                status: 'rejected' as const,
-                resolvedAt: nowIso,
-                invalidationReason: `Substituída por proposta revisada (${title}).`,
-                supersededByProposalId: newProposalId,
-              }
-            : p,
-        );
+        nextProposals = rejectProposal(state, targetProposalId, `Substituída por proposta revisada (${title}).`, newProposalId, 'superseded').proposals;
       } else if (supersedesProposalId) {
-        nextProposals = state.proposals.map((p) =>
-          p.id === supersedesProposalId && p.status === 'pending'
-            ? {
-                ...p,
-                status: 'rejected' as const,
-                resolvedAt: nowIso,
-                invalidationReason: `Substituída por proposta corrigida (${title}).`,
-                supersededByProposalId: newProposalId,
-              }
-            : p,
-        );
+        nextProposals = rejectProposal(state, supersedesProposalId, `Substituída por proposta corrigida (${title}).`, newProposalId, 'superseded').proposals;
       }
 
       if (mode === 'reschedule') {
@@ -1472,10 +1463,8 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
         state.workout.exercises.find((e) => e.sets.some((s) => !s.completed)) ??
         state.workout.exercises[0] ??
         null;
-      const limitations = getActiveMemories(state, {
-        category: 'limitacao',
-        includeNeedsFollowUp: true,
-      }).map((m) => m.content);
+      const official = projectOfficialWorkoutStatus(state);
+      const limitations = collectActivePhysicalLimitations(state);
       const sessionRisks = scanSessionBiomechanicalRisks(state.workout.exercises, limitations);
 
       return {
@@ -1483,12 +1472,14 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
         result: {
           ok: true,
           humanLabel: 'Treino consultado',
-          summary: `Treino "${state.workout.title}" (${state.workout.durationMin} min, ativo: ${activeExercise?.name ?? 'nenhum'}).`,
+          summary: `${official.title} (${official.minutes} min): ${official.status}.`,
           data: {
             title: state.workout.title,
             focus: state.workout.focus,
             objective: state.workout.objective,
-            status: state.workout.status,
+            status: official.status,
+            reason: official.reason,
+            scheduledTime: official.time,
             durationMin: state.workout.durationMin,
             baseDurationMin: state.workout.baseDurationMin,
             gymEnvironment: state.settings.gymEnvironment,
@@ -2146,6 +2137,8 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
           isRestDay: { type: Type.BOOLEAN, description: 'true para tornar o dia alvo descanso.' },
           durationMin: { type: Type.NUMBER, description: 'Duração planejada em minutos.' },
           timeWindow: { type: Type.STRING, description: 'Horário planejado (ex: 19:00) para aparecer claramente no card antes da confirmação.' },
+          dependsOnCommitmentId: { type: Type.STRING, description: 'ID oficial do compromisso que causa esta proposta, se houver.' },
+          dependsOnProposalId: { type: Type.STRING, description: 'ID do card pendente que causa esta proposta, se houver.' },
           supersedesProposalId: { type: Type.STRING, description: 'Opcional: ID exato de proposta pendente anterior que deve ser encerrada ao criar esta proposta corrigida.' },
           reason: { type: Type.STRING, description: 'Motivo da reorganização.' },
         },
@@ -2263,40 +2256,14 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
       const supersedesProposalId = asString(args.supersedesProposalId);
       const newProposalId = generateDeterministicId('prop');
       const baseProposals = supersedesProposalId
-        ? state.proposals.map((p) =>
-            p.id === supersedesProposalId && p.status === 'pending'
-              ? {
-                  ...p,
-                  status: 'rejected' as const,
-                  resolvedAt: nowIso,
-                  invalidationReason: `Substituída por proposta semanal corrigida (${resolvedTitle}).`,
-                  supersededByProposalId: newProposalId,
-                }
-              : p,
-          )
+        ? rejectProposal(state, supersedesProposalId, `Substituída por proposta semanal corrigida (${resolvedTitle}).`, newProposalId, 'superseded').proposals
         : state.proposals;
-      const explicitDepCommitmentId = asString(args.dependsOnCommitmentId) ?? undefined;
-      const explicitDepProposalId = asString(args.dependsOnProposalId) ?? undefined;
-      const normReason = normalizeText(reason);
-      const inferredDepCommitment =
-        explicitDepCommitmentId
-          ? undefined
-          : state.commitments.find((c) => {
-              if (c.status === 'cancelado') return false;
-              const normTitle = normalizeText(c.title);
-              return normTitle.length >= 5 && normReason.includes(normTitle);
-            });
-      const inferredDepProposal =
-        explicitDepProposalId
-          ? undefined
-          : baseProposals.find((p) => {
-              if (p.status !== 'pending') return false;
-              if (p.type !== 'schedule_commitment' && p.type !== 'reschedule_commitment') return false;
-              const normTitle = normalizeText(String(p.payload.title ?? p.title));
-              return normTitle.length >= 5 && normReason.includes(normTitle);
-            });
-      const resolvedDepCommitmentId = explicitDepCommitmentId ?? inferredDepCommitment?.id;
-      const resolvedDepProposalId = explicitDepProposalId ?? inferredDepProposal?.id;
+      const resolvedDepCommitmentId = asString(args.dependsOnCommitmentId) ?? undefined;
+      const resolvedDepProposalId = asString(args.dependsOnProposalId) ?? undefined;
+      if ((resolvedDepCommitmentId && !state.commitments.some((c) => c.id === resolvedDepCommitmentId && c.status !== 'cancelado'))
+        || (resolvedDepProposalId && !baseProposals.some((p) => p.id === resolvedDepProposalId && p.status === 'pending'))) {
+        return { nextState: state, result: { ok: false, summary: 'Dependência indisponível', error: 'Informe o ID oficial de um compromisso ativo ou card pendente.' } };
+      }
 
       const proposal: PendingProposal = {
         id: newProposalId,
@@ -2534,6 +2501,7 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
       parameters: {
         type: Type.OBJECT,
         properties: {
+          view: { type: Type.STRING, enum: ['hydration', 'diet'], description: 'hydration: só água; diet: dieta oficial e segurança.' },
           mealCategory: { type: Type.STRING, description: 'cafe, almoco, lanche, jantar ou pos_treino.' },
         },
       },
@@ -2541,6 +2509,10 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
     execute: (state, args) => {
       const cat = asString(args.mealCategory) as MealCategory | null;
       const summary = calculateNutritionSummary(state);
+      if (args.view === 'hydration') return {
+        nextState: state,
+        result: { ok: true, summary: 'Hidratação consultada', data: { view: 'hydration', waterMl: summary.waterMl, goalMl: state.settings.waterMl } },
+      };
       const dietSafety = evaluateDietPlanSafetyStatus(state);
       const slots = cat
         ? state.dietPlan.slots.filter((s) => s.category === cat)
@@ -4197,14 +4169,14 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
     humanLabel: 'Proposta permanente',
     declaration: {
       name: 'propose_permanent_memory_or_setting',
-      description: 'Cria Card de Confirmação para memória permanente (nova academia, restrição) ou metas diárias.',
+      description: 'Card de memória relacional ou metas. Não use para segurança física/alimentar.',
       parameters: {
         type: Type.OBJECT,
         properties: {
           kind: { type: Type.STRING, description: 'memory ou settings.' },
           title: { type: Type.STRING, description: 'Título curto.' },
           summary: { type: Type.STRING, description: 'O que muda permanentemente.' },
-          memoryCategory: { type: Type.STRING, description: 'ambiente, restricao, preferencia, objetivo ou rotina.' },
+          memoryCategory: { type: Type.STRING, description: 'ambiente, preferencia, objetivo ou rotina.' },
           content: { type: Type.STRING, description: 'Conteúdo da memória.' },
           supersedesQuery: { type: Type.STRING, description: 'Memória antiga a substituir.' },
           dailyCalories: { type: Type.NUMBER, description: 'Meta kcal (1000-6500).' },
@@ -4230,6 +4202,10 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
         };
       }
 
+      if (kind === 'memory' && (args.memoryCategory === 'restricao' || args.memoryCategory === 'limitacao')) {
+        return { nextState: state, result: { ok: false, summary: 'Segurança exige fatos oficiais', error:
+          'Use record_operational_fact para proteção preventiva e propose_safety_readiness_confirmation para o card oficial.' } };
+      }
       const nowIso = new Date().toISOString();
       const proposal: PendingProposal = {
         id: generateDeterministicId('prop'),
@@ -4659,6 +4635,7 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
             type: Type.STRING,
             description: 'Trecho do título/resumo da proposta pendente se não houver ID.',
           },
+          resolution: { type: Type.STRING, enum: ['reject', 'cancel'], description: 'Recusa do card ou desistência do evento proposto.' },
           reason: {
             type: Type.STRING,
             description: 'Motivo objetivo do cancelamento/recusa/correção.',
@@ -4709,7 +4686,7 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
       }
       const target = matches[0];
       const nowIso = new Date().toISOString();
-      const nextState = appendDecisionAudit(rejectProposal(state, target.id, reason, undefined, 'cancelled'), {
+      const nextState = appendDecisionAudit(rejectProposal(state, target.id, reason, undefined, args.resolution === 'reject' ? 'rejected' : 'cancelled'), {
         toolName: 'resolve_pending_proposal',
         humanLabel: 'Proposta pendente recusada',
         summary: `Proposta pendente "${target.title}" (${target.id}) encerrada: ${reason}`,
@@ -5591,7 +5568,18 @@ export function getFunctionDeclarationsForDomains(
 ): FunctionDeclaration[] {
   return GUTO_CAPABILITIES.filter(
     (cap) => domains.has(cap.domain) && !HIDDEN_LEGACY_TOOLS.has(cap.name),
-  ).map((cap) => cap.declaration);
+  ).map(({ declaration }) => OFFICIAL_READBACK_TOOLS.has(declaration.name ?? '') && declaration.parameters
+    ? {
+      ...declaration,
+      parameters: {
+        ...declaration.parameters,
+        properties: {
+          ...declaration.parameters.properties,
+          completeWithReadback: { type: Type.BOOLEAN, description: 'true se estas consultas juntas respondem a todo o pedido, sem interpretação adicional.' },
+        },
+      },
+    }
+    : declaration);
 }
 
 export function executeGutoCapability(
