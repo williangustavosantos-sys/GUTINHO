@@ -48,6 +48,7 @@ const VALID_POLARITIES = new Set<SemanticFoodDeclaration['polarity']>([
   'negated_restriction',
   'eats_normally',
   'ambiguous',
+  'informational_question',
 ]);
 
 const VALID_CLASSIFICATIONS = new Set<FoodRestrictionClassification>([
@@ -203,7 +204,7 @@ const FOOD_INTERPRETATION_SCHEMA = {
           },
           polarity: {
             type: Type.STRING,
-            enum: ['restrict', 'negated_restriction', 'eats_normally', 'ambiguous'],
+            enum: ['restrict', 'negated_restriction', 'eats_normally', 'ambiguous', 'informational_question'],
           },
           classification: {
             type: Type.STRING,
@@ -250,6 +251,7 @@ const SEMANTIC_FOOD_SYSTEM_PROMPT = [
   '   - General dairy avoidance ("não como leite/laticínios") -> canonicalTarget="milk_protein", allergenCategory="milk_protein".',
   '8. UNKNOWN / TYPOS / DOUBT ("plango", "não sei se tenho alergia a nozes", "acho que sou alérgico a camarão") MUST set needsClarification=true and polarity="ambiguous" — NEVER guess a typo!',
   '9. If the user says they eat everything or have no restrictions, return declarations=[].',
+  '10. INFORMATIONAL QUESTIONS & MEAL NAMES: Ordinary questions ("Posso tomar café?", "O que comer no café da manhã?", "Posso trocar arroz por batata?") are NOT food restrictions — set polarity="informational_question" or omit them. NEVER confuse meal names like "café da manhã" (breakfast) with a caffeine/coffee restriction.',
 ].join('\n');
 
 function escapeRegExp(s: string): string {
@@ -460,7 +462,16 @@ export function guardGeminiFoodDeclarations(
       coveredCategoriesFromUmbrella.add(it.allergenCategory);
     }
   }
+  const informationalQuestionTargets = new Set<string>();
   for (const decl of groundedDeclarations) {
+    if (decl.polarity === 'informational_question') {
+      const targetMatch =
+        matchKnownFoodTarget(normalizeGroundingPhrase(decl.canonicalTarget)) ??
+        matchKnownFoodTarget(normalizeGroundingPhrase(decl.rawSpan));
+      const key = targetMatch?.canonical ?? normalizeGroundingPhrase(decl.canonicalTarget);
+      if (key) informationalQuestionTargets.add(key);
+      continue;
+    }
     if (decl.polarity === 'negated_restriction' || decl.polarity === 'eats_normally') {
       const targetMatch =
         matchKnownFoodTarget(normalizeGroundingPhrase(decl.canonicalTarget)) ??
@@ -484,6 +495,15 @@ export function guardGeminiFoodDeclarations(
 
   for (const det of deterministicItems) {
     if (det.status === 'retracted') continue;
+    // If Gemini comprehended the whole message and classified this mention as an ordinary informational question,
+    // do NOT override it into a restriction unless deterministic parser saw an explicit allergy/severe-reaction!
+    if (
+      informationalQuestionTargets.has(det.normalizedTarget) &&
+      det.classification !== 'allergy' &&
+      !det.protectiveSafetyHold
+    ) {
+      continue;
+    }
 
     const existingItem = restrictedTargets.get(det.normalizedTarget);
     if (existingItem) {

@@ -1,12 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  advanceStateToDate,
   applyInitialCalibration,
   commitProposal,
   completeActivationPacto,
   evaluateDietPlanSafetyStatus,
   generateDeterministicId,
 } from './guto-engine';
+import { guardGeminiFoodDeclarations, interpretFoodDeclarationsSemantically } from './guto-food-safety';
 import {
   executeGutoCapability,
   executeGutoCapabilityAsync,
@@ -337,8 +339,10 @@ test('Blocker 2 & 3: Proposals never claim applied, multi-card reschedule never 
   );
 
   // Create TWO separate weekly-plan cards in the SAME turn (simulating the exact pilot bug!)
+  // Now requires explicit sourceDayOfWeek (3) when moving onto an empty rest day (4)
   const cardThuRes = executeGutoCapability(propCommitment.nextState, 'propose_weekly_plan_adjustment', {
     dayOfWeek: 4,
+    sourceDayOfWeek: 3,
     label: 'Treino B — Costas e Bíceps',
     focus: 'Costas e Bíceps',
     isRestDay: false,
@@ -695,4 +699,297 @@ test('Blocker 5: Pacto + 100 XP persist independently of Gemini availability, ne
   } finally {
     if (prevKey !== undefined) process.env.GEMINI_API_KEY = prevKey;
   }
+});
+
+test('Nina Audit 1: Mixed allergy + coffee question records ONLY egg (no caffeine invention), never leaks raw speech to calibration/Studio, and ordinary questions create ZERO restrictions', async () => {
+  const prevKey = process.env.GEMINI_API_KEY;
+  delete process.env.GEMINI_API_KEY;
+
+  try {
+    const email = `nina-a1-${Date.now()}@example.test`;
+    const created = await createStudioStudent({
+      organizationId: 'org-movimento-milano',
+      coachId: 'coach-marco-rossi',
+      name: 'Nina Auditoria',
+      email,
+      language: 'pt-BR',
+      activeDate: '2026-04-06',
+    });
+    const userId = created.student.userId;
+    const seeded = makeProfessionalEggDietState(userId);
+    await serverFileGutoRepository.save(userId, seeded);
+
+    // 1. Mixed message: real egg allergy + ordinary question about coffee at breakfast
+    const mixedUtterance = 'Tenho alergia a ovo, inclusive a traços. Aliás, posso tomar café no café da manhã?';
+    const mixedRes = await executeGutoCapabilityAsync(
+      seeded,
+      'record_operational_fact',
+      {
+        factType: 'FOOD_CONSTRAINT',
+        canonicalKey: 'alergia_ovo',
+        summary: 'Alergia a ovo, inclusive traços',
+        scope: 'profile',
+      },
+      { userMessage: mixedUtterance, mode: 'chat' },
+    );
+    assert.equal(mixedRes.result.ok, true);
+    const activeRestrictions = (mixedRes.nextState.foodRestrictions ?? []).filter(
+      (r) => r.status !== 'retracted',
+    );
+    assert.equal(
+      activeRestrictions.some((r) => /ovo|egg/i.test(r.normalizedTarget) && r.classification === 'allergy'),
+      true,
+      'Egg allergy must be recorded',
+    );
+    assert.equal(
+      activeRestrictions.some((r) => /cafe|caff/i.test(r.normalizedTarget)),
+      false,
+      'Caffeine MUST NOT be invented from breakfast or coffee question',
+    );
+    assert.equal(
+      mixedRes.nextState.dietPlan.safetyBlocked,
+      true,
+      'Conflicting egg diet must be suspended',
+    );
+    // Calibration dietaryRestrictions must store ONLY structured target, NEVER raw chat speech
+    assert.equal(mixedRes.nextState.activation.calibration.dietaryRestrictions, 'ovo');
+    assert.equal(
+      mixedRes.nextState.activation.calibration.dietaryRestrictions.includes('Aliás'),
+      false,
+    );
+
+    // Studio view for Coach (non-nutritionist) must NOT leak raw user speech or food chat
+    await serverFileGutoRepository.save(userId, mixedRes.nextState);
+    const coachView = await getCoachStudentView(userId);
+    assert.ok(coachView);
+    assert.equal(coachView.profile.calibration.dietaryRestrictions, '');
+    assert.equal(JSON.stringify(coachView).includes('Aliás, posso tomar café'), false);
+
+    // Studio view with includeNutritionSafety=true exposes ONLY structured target ('ovo'), never raw speech
+    const nutriView = await getCoachStudentView(userId, { includeNutritionSafety: true });
+    assert.ok(nutriView);
+    assert.equal(nutriView.profile.calibration.dietaryRestrictions, 'ovo');
+    assert.equal(nutriView.profile.calibration.dietaryRestrictions.includes('Aliás'), false);
+
+    // 2. Pure informational question creates ZERO food restrictions
+    const pureQuestion = 'Posso tomar café antes do treino ou no café da manhã?';
+    const semQuestion = await interpretFoodDeclarationsSemantically(pureQuestion, {
+      language: 'pt-BR',
+      source: 'chat',
+    });
+    assert.equal(semQuestion.items.length, 0, 'Ordinary coffee question must yield 0 restrictions');
+
+    const qToolRes = await executeGutoCapabilityAsync(
+      seeded,
+      'record_operational_fact',
+      {
+        factType: 'FOOD_EXCLUSION',
+        summary: 'Café',
+      },
+      { userMessage: pureQuestion, mode: 'chat' },
+    );
+    assert.equal(qToolRes.result.ok, true);
+    assert.equal(qToolRes.result.data?.ignoredAsNonRestriction, true);
+    assert.equal((qToolRes.nextState.foodRestrictions ?? []).length, 0);
+
+    // 3. guardGeminiFoodDeclarations respects informational_question polarity without fabricating caffeine
+    const guarded = guardGeminiFoodDeclarations(
+      'Posso tomar café no café da manhã?',
+      [
+        {
+          rawSpan: 'posso tomar café',
+          canonicalTarget: 'cafeina',
+          allergenCategory: 'specific_food',
+          polarity: 'informational_question',
+          classification: 'preference',
+          needsClarification: false,
+        },
+      ],
+    );
+    assert.equal(guarded.items.length, 0, 'informational_question must not be turned into a restriction');
+  } finally {
+    if (prevKey !== undefined) process.env.GEMINI_API_KEY = prevKey;
+  }
+});
+
+test('Nina Audit 2: Confirmed weekly scheduledTime persists to WorkoutSession, empty non-rest day is rejected, and Thursday cancel preserves Saturday proactive actions', () => {
+  const base = createInitialGutoState('2026-04-06'); // Monday
+  const state: GutoState = {
+    ...base,
+    weeklyPlan: {
+      ...base.weeklyPlan,
+      prescribedBy: 'guto',
+      modality: 'guto',
+      lockedByProfessional: false,
+      days: base.weeklyPlan.days.map((d) => {
+        if (d.dayOfWeek === 3) {
+          return {
+            ...d,
+            isRestDay: false,
+            title: 'Treino B — Costas e Bíceps',
+            focus: 'Costas e Bíceps',
+            durationMin: 50,
+            scheduledTime: '07:30',
+            exercises: base.workout.exercises,
+          };
+        }
+        if (d.dayOfWeek === 5) {
+          return {
+            ...d,
+            isRestDay: true,
+            title: 'Descanso',
+            focus: 'Recuperação',
+            durationMin: 0,
+            exercises: [],
+          };
+        }
+        return d;
+      }),
+    },
+  };
+
+  // 1. Proposing a non-rest workout day on Friday (empty rest day) WITHOUT sourceDayOfWeek MUST fail cleanly
+  const emptyDayAttempt = executeGutoCapability(state, 'propose_weekly_plan_adjustment', {
+    dayOfWeek: 5,
+    label: 'Treino Sexta',
+    isRestDay: false,
+    timeWindow: '19:00',
+  });
+  assert.equal(emptyDayAttempt.result.ok, false);
+  assert.equal(emptyDayAttempt.result.data?.requiresSourceDayOfWeek, true);
+
+  // 2. Moving Wednesday (3) -> Friday (5) at 19:00 propagates scheduledTime='19:00' to WeeklyPlanDay AND WorkoutSession
+  const moveRes = executeGutoCapability(state, 'propose_weekly_plan_adjustment', {
+    dayOfWeek: 5,
+    sourceDayOfWeek: 3,
+    label: 'Treino B — Costas e Bíceps',
+    isRestDay: false,
+    timeWindow: '19:00',
+    reason: 'Mover para sexta às 19h',
+  });
+  assert.equal(moveRes.result.ok, true);
+  const committed = commitProposal(moveRes.nextState, moveRes.result.proposalCreated!.id);
+  assert.equal(committed.ok, true);
+
+  const fridayPlan = committed.nextState.weeklyPlan.days.find((d) => d.dayOfWeek === 5);
+  assert.equal(fridayPlan?.isRestDay, false);
+  assert.equal(fridayPlan?.scheduledTime, '19:00');
+  assert.ok((fridayPlan?.exercises.length ?? 0) > 0);
+
+  const fridaySession = advanceStateToDate(committed.nextState, '2026-04-10').workout; // Friday
+  assert.equal(fridaySession.scheduledTime, '19:00', 'WorkoutSession must honor confirmed 19:00, NOT 07:30');
+  assert.ok(fridaySession.exercises.length > 0);
+
+  // 3. Schedule TWO distinct commitments (Thursday + Saturday) and cancel ONLY Thursday -> Saturday proactive actions remain planned!
+  const propThu = executeGutoCapability(committed.nextState, 'propose_commitment_change', {
+    mode: 'schedule',
+    title: 'Reunião importante',
+    date: '2026-04-09',
+    startTime: '14:00',
+    endTime: '16:00',
+    category: 'trabalho',
+  });
+  const afterThuCmt = commitProposal(propThu.nextState, propThu.result.proposalCreated!.id);
+  assert.equal(afterThuCmt.ok, true);
+
+  const propSat = executeGutoCapability(afterThuCmt.nextState, 'propose_commitment_change', {
+    mode: 'schedule',
+    title: 'Compromisso importante de sábado',
+    date: '2026-04-11',
+    startTime: '10:00',
+    endTime: '12:00',
+    category: 'pessoal',
+  });
+  const afterSatCmt = commitProposal(propSat.nextState, propSat.result.proposalCreated!.id);
+  assert.equal(afterSatCmt.ok, true);
+
+  const thuCmt = afterSatCmt.nextState.commitments.find((c) => c.date === '2026-04-09');
+  const satCmt = afterSatCmt.nextState.commitments.find((c) => c.date === '2026-04-11');
+  assert.ok(thuCmt && satCmt);
+
+  const cancelThu = executeGutoCapability(afterSatCmt.nextState, 'cancel_or_reschedule_commitment', {
+    commitmentIdOrTitle: thuCmt.id,
+    action: 'cancel',
+    reason: 'Reunião de quinta cancelada',
+  });
+  assert.equal(cancelThu.result.ok, true);
+
+  const thuActionsAfter = (cancelThu.nextState.proactivePlannedActions ?? []).filter(
+    (a) => a.commitmentId === thuCmt.id,
+  );
+  const satActionsAfter = (cancelThu.nextState.proactivePlannedActions ?? []).filter(
+    (a) => a.commitmentId === satCmt.id,
+  );
+  assert.ok(thuActionsAfter.length > 0);
+  assert.equal(
+    thuActionsAfter.every((a) => a.status === 'invalidated'),
+    true,
+    'Thursday proactive actions must be invalidated',
+  );
+  assert.ok(satActionsAfter.length > 0);
+  assert.equal(
+    satActionsAfter.every((a) => a.status === 'planned'),
+    true,
+    'Saturday proactive actions MUST remain planned after cancelling Thursday',
+  );
+});
+
+test('Nina Audit 3: Refuses adapting empty/rest session into 18-min workout, and applies real catalog exercise swap preserving catalogId & Coach weeklyPlan', async () => {
+  const base = createInitialGutoState('2026-04-06');
+  const restState: GutoState = {
+    ...base,
+    workout: {
+      ...base.workout,
+      status: 'descanso',
+      durationMin: 0,
+      baseDurationMin: 0,
+      exercises: [],
+    },
+  };
+
+  // 1. Attempting to adapt rest/empty session to 18 minutes MUST fail honestly
+  const badAdapt = executeGutoCapability(restState, 'adapt_today_workout', {
+    availableMinutes: 18,
+    reason: 'Só tenho 18 min',
+  });
+  assert.equal(badAdapt.result.ok, false);
+  assert.equal(badAdapt.result.data?.appliedToState, false);
+  assert.equal(badAdapt.nextState.workout.durationMin, 0);
+  assert.equal(badAdapt.nextState.workout.status, 'descanso');
+
+  // 2. Real exercise swap on an executable session using an official 89-exercise catalog item
+  const originalWeeklyFirstExercise = base.weeklyPlan.days
+    .find((d) => !d.isRestDay)
+    ?.exercises[0]?.name;
+  const originalSessionFirstName = base.workout.exercises[0]?.name;
+  assert.ok(originalSessionFirstName);
+
+  const swapRes = executeGutoCapability(base, 'adapt_today_workout', {
+    replaceExerciseName: originalSessionFirstName,
+    replacementKbIdOrName: 'Supino Reto com Halteres',
+    reason: 'Banco de supino ocupado',
+  });
+  assert.equal(swapRes.result.ok, true);
+  assert.equal(swapRes.result.data?.appliedToState, true);
+  assert.equal(swapRes.result.data?.preservesOriginalWeeklyPlan, true);
+  assert.ok(swapRes.result.data?.activeReplacementCatalogId, 'Swapped exercise must carry official catalogId for MP4 video');
+
+  const updatedFirst = swapRes.nextState.workout.exercises[0];
+  assert.notEqual(updatedFirst.name, originalSessionFirstName);
+  assert.ok(/halter/i.test(updatedFirst.name));
+  assert.ok(updatedFirst.catalogId);
+
+  // Original Coach weeklyPlan must remain completely untouched
+  assert.equal(
+    swapRes.nextState.weeklyPlan.days.find((d) => !d.isRestDay)?.exercises[0]?.name,
+    originalWeeklyFirstExercise,
+  );
+
+  // Persist & reload from repository to confirm swap survives reload
+  const testUserId = `nina-swap-${Date.now()}`;
+  await serverFileGutoRepository.save(testUserId, swapRes.nextState);
+  const reloaded = await serverFileGutoRepository.load(testUserId);
+  assert.ok(reloaded);
+  assert.equal(reloaded.workout.exercises[0]?.name, updatedFirst.name);
+  assert.equal(reloaded.workout.exercises[0]?.catalogId, updatedFirst.catalogId);
 });

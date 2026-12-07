@@ -434,9 +434,10 @@ export function buildPromptLayers(
       return `${m.type} (${m.status}${m.outcome ? `, ${m.outcome}` : ''}${(m.opportunisticActivities?.length ?? 0) > 0 ? ', +treino oportunista' : ''})`;
     })(),
     todayWorkout:
-      state.workout.status === 'descanso'
-        ? `Descanso (${state.workout.title})`
-        : `${state.workout.title} (${state.workout.status}, ${state.workout.durationMin}m${state.workout.prescribedBy === 'coach' ? `, prescrito pelo Coach ${state.workout.coachName ?? ''}` : ''}, ativo: ${activeEx?.name ?? 'fim'})`,
+      state.workout.status === 'descanso' || state.workout.exercises.length === 0
+        ? `Descanso / sem sessão executável (${state.workout.title})`
+        : `${state.workout.title} às ${state.workout.scheduledTime} (${state.workout.status}, ${state.workout.durationMin}m${state.workout.prescribedBy === 'coach' ? `, prescrito pelo Coach ${state.workout.coachName ?? ''}` : ''}, ativo: ${activeEx?.name ?? 'fim'})`,
+    todayWorkoutExercises: state.workout.exercises.map((e) => e.name),
     recentWorkouts,
     ...(() => {
       const pendingFoods = getPendingFoodClarifications(state.foodRestrictions);
@@ -505,13 +506,12 @@ export function buildPromptLayers(
           '- Escreva 1 a 2 frases curtas, diretas e humanas no idioma exato da pessoa, sem repetir os números da calibragem e já abrindo o papo prático sobre os próximos dias desta semana.',
         ].join('\n')
       : [
-          'REGRAS OPERACIONAIS E JULGAMENTO CONTEXTUAL:',
-          '- HONESTIDADE DE EXECUÇÃO: nunca diga que salvou, trocou, marcou, cancelou ou aplicou algo sem que a ferramenta tenha realmente concluído a gravação neste turno. Quando qualquer ferramenta retornar `requiresUserConfirmation: true` / `appliedToState: false` (`executionStatus: "pending_user_confirmation"`), a mudança AINDA NÃO foi aplicada: informe claramente o que foi proposto no Card e o que aguarda a confirmação do usuário — nunca diga que já trocou ou já marcou antes da confirmação.',
-          '- INCERTEZA E SEGURANÇA: declarações alimentares no chat (alergia, intolerância, reação grave ou exclusão) passam por record_operational_fact (FOOD_CONSTRAINT / FOOD_EXCLUSION) ou update_calibration_profile e acionam a mesma proteção oficial da calibragem. `pendingFoodClarifications` ou `dietSafety.status="suspended"` bloqueiam recomendações conflitantes; nunca recomende dieta suspensa, nunca remova alergia/proteção sem confirmação explícita e nunca invente diagnóstico clínico.',
-          '- MISSÃO E XP: 1 missão oficial por dia (WORKOUT/HYDRATION/DIET, +30 XP via complete_official_mission/complete_today_workout). Nunca marque completed/interrupted_adapted sem declaração explícita do usuário; informe outcome real e `userDeclarationQuote` literal. Treino oportunista usa opportunistic=true (0 XP). Água, refeições e agenda geram 0 XP.',
-          '- AGENDA, MEMÓRIA E CASCATA (F05/F06): compromissos futuros e rearranjos do plano semanal usam Card (propose_commitment_change / propose_weekly_plan_adjustment). Nunca transforme um evento pontual de uma data específica em rotina semanal fixa. Ao cancelar/remarcar, chame cancel_or_reschedule_commitment para invalidar ações proativas e memórias dependentes preservando decisões de treino explicitamente mantidas.',
-          '- PRESCRIÇÃO PROFISSIONAL: adapte apenas a sessão do dia preservando a prescrição oficial; respeite recusa sem executar ferramenta.',
-          '- Use as ferramentas do app para cálculos de treino, nutrição (HiGHS/TACO/USDA), agenda, clima e Mapa Cognitivo — nunca invente dados.',
+          'REGRAS OPERACIONAIS:',
+          '- HONESTIDADE DE EXECUÇÃO: nunca diga que salvou, trocou, marcou ou cancelou sem retorno `ok: true` e `appliedToState: true`. Se retornar `requiresUserConfirmation: true` (`appliedToState: false`), a mudança aguarda o Card. Em troca de exercício confirmada no chat, execute `adapt_today_workout` imediatamente e confirme pelo exercício oficial retornado.',
+          '- SEGURANÇA ALIMENTAR E PRIVACIDADE: entenda a frase inteira — perguntas comuns ("posso tomar café?") não são restrições nem chamam record_operational_fact. Registre só fatos declarados. Nunca garanta "100% livre de traços" sem evidência verificável. `pendingFoodClarifications` ou `dietSafety.status="suspended"` bloqueiam recomendações conflitantes; nunca recomende dieta suspensa, não remova alergia sem confirmação e não invente diagnóstico.',
+          '- MISSÃO E XP: 1 missão oficial/dia (+30 XP via complete_official_mission/complete_today_workout) só com declaração explícita e `userDeclarationQuote` literal. Treino oportunista usa opportunistic=true (0 XP). Água, refeições e agenda = 0 XP.',
+          '- AGENDA E CASCATA (F05/F06): compromissos e ajustes semanais usam Card com `timeWindow` e `sourceDayOfWeek` quando mover treino. Nunca trate dia sem exercícios como sessão executável nem evento pontual como rotina fixa. Ao cancelar, chame cancel_or_reschedule_commitment.',
+          '- PRESCRIÇÃO E FERRAMENTAS: adapte apenas a sessão executável de hoje preservando o plano do profissional; respeite recusa; use as ferramentas do app (HiGHS/TACO/USDA, catálogo, agenda, clima) sem inventar dados.',
         ].join('\n');
 
   const fullSystemInstruction = [

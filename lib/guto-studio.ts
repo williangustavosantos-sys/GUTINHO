@@ -742,6 +742,25 @@ export async function getCoachStudentView(
     coach?.canPrescribeDiet || coachRole === 'nutritionist' || coachRole === 'coach_nutritionist',
   );
 
+  const safeConfirmedFoodExclusions = collectAllConfirmedFoodExclusions(state);
+  const structuredFoodTargets = Array.from(
+    new Set(
+      (state.foodRestrictions ?? [])
+        .filter((r) => r.status !== 'retracted')
+        .map((r) => r.normalizedTarget.trim())
+        .filter(Boolean),
+    ),
+  );
+  const canSeeNutritionSafety = Boolean(options?.includeNutritionSafety || canPrescribeDiet);
+  const sanitizedCalibration = {
+    ...state.activation.calibration,
+    // Hard privacy wall: NEVER expose raw chat text via calibration.dietaryRestrictions or limitations
+    dietaryRestrictions: canSeeNutritionSafety
+      ? (structuredFoodTargets.length > 0 ? structuredFoodTargets : safeConfirmedFoodExclusions).join(', ')
+      : '',
+    limitations: redactSensitivePii(state.activation.calibration.limitations || ''),
+  };
+
   return {
     privacyGuarantee: 'private_duo_chat_excluded',
     student,
@@ -754,10 +773,10 @@ export async function getCoachStudentView(
       language: state.settings.language,
       objective: state.settings.objective,
       gymEnvironment: state.settings.gymEnvironment,
-      calibration: state.activation.calibration,
+      calibration: sanitizedCalibration,
       activePhysicalLimitations: physicalLimitations,
-      ...(options?.includeNutritionSafety || canPrescribeDiet
-        ? { confirmedFoodRestrictions: collectAllConfirmedFoodExclusions(state) }
+      ...(canSeeNutritionSafety
+        ? { confirmedFoodRestrictions: safeConfirmedFoodExclusions }
         : {}),
     },
     progress: {

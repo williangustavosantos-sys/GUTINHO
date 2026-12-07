@@ -32,6 +32,11 @@ import {
   normalizeText,
 } from './guto-training-kb';
 import {
+  getCatalogById,
+  getExerciseName,
+  ValidatedExerciseCatalog,
+} from './guto-exercise-catalog';
+import {
   computeMacrosForGrams,
   lookupFoodInTable,
   validateNutritionalPortionBounds,
@@ -1455,6 +1460,10 @@ export function adaptWorkoutForMinutes(
   workout: WorkoutSession,
   availableMinutes: number,
 ): WorkoutSession {
+  // Never fabricate a timed workout on a rest day or empty exercise list
+  if (workout.status === 'descanso' || workout.exercises.length === 0) {
+    return workout;
+  }
   const clampedMin = Math.max(15, Math.min(120, Math.round(availableMinutes)));
   const baseMin = Math.max(20, workout.baseDurationMin || workout.durationMin || 55);
   const ratio = clampedMin / baseMin;
@@ -1518,21 +1527,89 @@ export function swapWorkoutExercise(
     replacementKbIdOrName: string;
     suggestedWeightKg?: number;
     hasPain?: boolean;
+    language?: AppLanguage;
   },
 ): {
   ok: boolean;
   nextWorkout: WorkoutSession;
   replacedName?: string;
   replacementName?: string;
+  replacementCatalogId?: string;
   appliedWeightKg?: number;
   error?: string;
 } {
-  const replacementKb = lookupExerciseInKb(params.replacementKbIdOrName);
-  if (!replacementKb) {
+  if (workout.status === 'descanso' || workout.exercises.length === 0) {
     return {
       ok: false,
       nextWorkout: workout,
-      error: `Alternativa "${params.replacementKbIdOrName}" não encontrada na base de exercícios compatíveis.`,
+      error: 'Não há sessão executável com exercícios hoje para substituir.',
+    };
+  }
+
+  const lang = params.language ?? 'pt-BR';
+  const needleNorm = normalizeText(params.replacementKbIdOrName);
+  const canonicalizeExerciseTokens = (text: string): string[] =>
+    normalizeText(text)
+      .split(/[^a-z0-9]+/)
+      .filter((t) => t.length >= 3 && !['com', 'sem', 'para', 'the', 'with', 'con'].includes(t))
+      .map((t) =>
+        t
+          .replace(/^halteres$/, 'halter')
+          .replace(/^dumbbells$/, 'dumbbell')
+          .replace(/^cabos$/, 'cabo')
+          .replace(/^maquinas$/, 'maquina')
+          .replace(/^barras$/, 'barra'),
+      );
+  const needleTokens = canonicalizeExerciseTokens(needleNorm);
+
+  let catalogMatch = getCatalogById(params.replacementKbIdOrName) ?? null;
+  if (!catalogMatch && needleNorm) {
+    let bestScore = 0;
+    for (const ex of ValidatedExerciseCatalog) {
+      const names = [
+        ex.id,
+        ex.canonicalNamePt,
+        ex.namesByLanguage['pt-BR'],
+        ex.namesByLanguage['it-IT'],
+        ex.namesByLanguage['en-US'],
+        ...(ex.aliasesByLanguage['pt-BR'] ?? []),
+        ...(ex.aliasesByLanguage['it-IT'] ?? []),
+        ...(ex.aliasesByLanguage['en-US'] ?? []),
+      ].map(normalizeText);
+
+      let score = 0;
+      if (names.some((n) => n === needleNorm)) {
+        score = 1000;
+      } else {
+        const candidateTokens = new Set(names.flatMap(canonicalizeExerciseTokens));
+        const matchedTokens = needleTokens.filter((t) => candidateTokens.has(t)).length;
+        if (matchedTokens > 0) {
+          score = matchedTokens * 25 + (matchedTokens === needleTokens.length ? 40 : 0);
+        }
+        if (names.some((n) => n.includes(needleNorm))) {
+          score += 20;
+        } else if (names.some((n) => n.length >= 6 && needleNorm.includes(n))) {
+          score += 10;
+        }
+      }
+      if (score > bestScore) {
+        bestScore = score;
+        catalogMatch = ex;
+      }
+    }
+    if (bestScore < 25) {
+      catalogMatch = null;
+    }
+  }
+  const replacementKb =
+    lookupExerciseInKb(params.replacementKbIdOrName) ??
+    (catalogMatch ? lookupExerciseInKb(catalogMatch.namesByLanguage['pt-BR']) : null);
+
+  if (!replacementKb && !catalogMatch) {
+    return {
+      ok: false,
+      nextWorkout: workout,
+      error: `Alternativa "${params.replacementKbIdOrName}" não encontrada na base oficial de exercícios compatíveis.`,
     };
   }
 
@@ -1543,7 +1620,8 @@ export function swapWorkoutExercise(
       (ex) =>
         normalizeText(ex.name).includes(q) ||
         q.includes(normalizeText(ex.name)) ||
-        (ex.kbId && normalizeText(ex.kbId) === q),
+        (ex.kbId && normalizeText(ex.kbId) === q) ||
+        (ex.catalogId && normalizeText(ex.catalogId) === q),
     );
   }
   if (targetIdx === -1 && workout.activeExerciseId) {
@@ -1565,40 +1643,58 @@ export function swapWorkoutExercise(
   const currentWeightKg =
     original.sets.find((s) => !s.completed)?.weightKg ?? original.sets[0]?.weightKg ?? 0;
 
-  const safeLoad = computeSafeConvertedLoad({
-    sourceKb,
-    replacementKb,
-    currentWeightKg,
-    hasPain: Boolean(params.hasPain),
-    requestedWeightKg: params.suggestedWeightKg,
-  });
-
-  if (!safeLoad.ok) {
-    return {
-      ok: false,
-      nextWorkout: workout,
-      error: safeLoad.error ?? 'Carga fora dos limites físicos seguros.',
-    };
+  let appliedWeightKg = currentWeightKg;
+  if (replacementKb) {
+    const safeLoad = computeSafeConvertedLoad({
+      sourceKb,
+      replacementKb,
+      currentWeightKg,
+      hasPain: Boolean(params.hasPain),
+      requestedWeightKg: params.suggestedWeightKg,
+    });
+    if (!safeLoad.ok) {
+      return {
+        ok: false,
+        nextWorkout: workout,
+        error: safeLoad.error ?? 'Carga fora dos limites físicos seguros.',
+      };
+    }
+    appliedWeightKg = safeLoad.weightKg;
+  } else if (typeof params.suggestedWeightKg === 'number' && Number.isFinite(params.suggestedWeightKg)) {
+    if (params.suggestedWeightKg < 0 || params.suggestedWeightKg > 400) {
+      return {
+        ok: false,
+        nextWorkout: workout,
+        error: 'Carga sugerida fora dos limites físicos seguros (0–400 kg).',
+      };
+    }
+    appliedWeightKg = Math.round(params.suggestedWeightKg);
   }
+
+  const resolvedName = catalogMatch
+    ? getExerciseName(catalogMatch.id, lang)
+    : replacementKb!.name;
+  const resolvedEquipment = replacementKb?.equipment ?? original.equipment;
 
   const nextExercises = workout.exercises.map((ex, idx) => {
     if (idx !== targetIdx) return ex;
     return {
       ...ex,
-      kbId: replacementKb.id,
-      name: replacementKb.name,
-      muscleGroup: replacementKb.primaryMuscle,
-      movementPattern: replacementKb.movementPattern,
-      equipment: replacementKb.equipment,
-      restSeconds: replacementKb.defaultRestSeconds,
-      notes: replacementKb.cue,
+      kbId: replacementKb?.id ?? catalogMatch!.id,
+      catalogId: catalogMatch?.id ?? ex.catalogId,
+      name: resolvedName,
+      muscleGroup: replacementKb?.primaryMuscle ?? catalogMatch?.muscleGroup ?? ex.muscleGroup,
+      movementPattern: replacementKb?.movementPattern ?? ex.movementPattern,
+      equipment: resolvedEquipment,
+      restSeconds: replacementKb?.defaultRestSeconds ?? ex.restSeconds,
+      notes: replacementKb?.cue ?? ex.notes,
       adaptedFromName: ex.adaptedFromName ?? ex.name,
       sets: ex.sets.map((s) =>
         s.completed
           ? s
           : {
               ...s,
-              weightKg: safeLoad.weightKg,
+              weightKg: appliedWeightKg,
             },
       ),
     };
@@ -1607,8 +1703,9 @@ export function swapWorkoutExercise(
   return {
     ok: true,
     replacedName: original.name,
-    replacementName: replacementKb.name,
-    appliedWeightKg: safeLoad.weightKg,
+    replacementName: resolvedName,
+    replacementCatalogId: catalogMatch?.id,
+    appliedWeightKg,
     nextWorkout: {
       ...workout,
       status: workout.status === 'concluido' ? 'concluido' : 'adaptado',
@@ -1812,17 +1909,19 @@ export function cancelOrRescheduleCommitmentWithCascade(
     return false;
   };
 
-  // 1) Invalidate dependent proactive planned actions (match by commitmentId OR legacy linkedCommitmentId/summary)
+  // 1) Invalidate ONLY proactive planned actions linked to THIS commitment (never touch independent commitments!)
   let invalidatedActionsCount = 0;
   const existingPlanned = Array.isArray(state.proactivePlannedActions)
     ? state.proactivePlannedActions
     : [];
   let nextPlanned: ProactivePlannedAction[] = existingPlanned.map((act) => {
     const legacyLinkedId = (act as ProactivePlannedAction & { linkedCommitmentId?: string }).linkedCommitmentId;
-    const isLinked =
-      act.commitmentId === target.id ||
-      legacyLinkedId === target.id ||
-      textReferencesCommitment(act.summary);
+    const boundCommitmentId = act.commitmentId ?? legacyLinkedId;
+    // Strict isolation: if an action is explicitly bound to ANOTHER commitmentId, NEVER invalidate it by text match!
+    const isLinked = boundCommitmentId
+      ? boundCommitmentId === target.id
+      : textReferencesCommitment(act.summary) &&
+        (!act.commitmentDate || act.commitmentDate === target.date);
     if (isLinked && act.status === 'planned') {
       invalidatedActionsCount += 1;
       return {
@@ -1844,6 +1943,7 @@ export function cancelOrRescheduleCommitmentWithCascade(
       {
         id: generateDeterministicId('pact'),
         commitmentId: target.id,
+        commitmentDate: newDate,
         kind: 'pre_event_prep',
         scheduledDate: shiftIsoDate(newDate, -1),
         summary: `Preparação pré-evento para "${target.title}" (${newDate}).`,
@@ -1853,6 +1953,7 @@ export function cancelOrRescheduleCommitmentWithCascade(
       {
         id: generateDeterministicId('pact'),
         commitmentId: target.id,
+        commitmentDate: newDate,
         kind: 'post_event_outcome',
         scheduledDate: shiftIsoDate(newDate, 1),
         summary: `Verificar desfecho real após "${target.title}" (${newDate}).`,
@@ -2124,6 +2225,7 @@ export function commitProposal(
       {
         id: generateDeterministicId('pact'),
         commitmentId: newItem.id,
+        commitmentDate: newItem.date,
         kind: 'pre_event_prep',
         scheduledDate: shiftIsoDate(newItem.date, -1),
         summary: `Preparação pré-evento para "${newItem.title}" (${newItem.date}).`,
@@ -2133,6 +2235,7 @@ export function commitProposal(
       {
         id: generateDeterministicId('pact'),
         commitmentId: newItem.id,
+        commitmentDate: newItem.date,
         kind: 'post_event_outcome',
         scheduledDate: shiftIsoDate(newItem.date, 1),
         summary: `Verificar desfecho real após "${newItem.title}" (${newItem.date}).`,
@@ -2486,36 +2589,60 @@ export function commitProposal(
       return { ok: false, nextState: state, message: 'Dias do plano semanal inválidos.' };
     }
     const liveDaysByDow = new Map(working.weeklyPlan.days.map((d) => [d.dayOfWeek, d]));
+    const proposalTimeWindow =
+      typeof payload.timeWindow === 'string' && TIME_PATTERN.test(payload.timeWindow.trim())
+        ? payload.timeWindow.trim()
+        : undefined;
+    const updatedDays: WeeklyPlanDay[] = [];
+    for (const existing of working.weeklyPlan.days) {
+      const patch = dayPatches.find((u) => u.dayOfWeek === existing.dayOfWeek);
+      if (!patch) {
+        updatedDays.push(existing);
+        continue;
+      }
+      const copyFromDow =
+        'copyExercisesFromDayOfWeek' in patch && typeof patch.copyExercisesFromDayOfWeek === 'number'
+          ? (patch.copyExercisesFromDayOfWeek as DayOfWeekIndex)
+          : undefined;
+      const sourceDay = copyFromDow !== undefined ? liveDaysByDow.get(copyFromDow) : undefined;
+      const nextIsRest = patch.isRestDay ?? existing.isRestDay;
+      const resolvedExercises = nextIsRest
+        ? []
+        : Array.isArray(patch.exercises) && patch.exercises.length > 0
+          ? patch.exercises
+          : sourceDay && sourceDay.exercises.length > 0
+            ? sourceDay.exercises
+            : existing.exercises.length > 0
+              ? existing.exercises
+              : [];
+      if (!nextIsRest && resolvedExercises.length === 0) {
+        return {
+          ok: false,
+          nextState: state,
+          message:
+            'Não há uma sessão de treino executável definida para esse dia. Informe qual sessão será movida ou defina uma sessão válida antes de confirmar.',
+        };
+      }
+      const patchTime =
+        typeof patch.scheduledTime === 'string' && TIME_PATTERN.test(patch.scheduledTime.trim())
+          ? patch.scheduledTime.trim()
+          : !nextIsRest && proposalTimeWindow
+            ? proposalTimeWindow
+            : existing.scheduledTime;
+      updatedDays.push({
+        ...existing,
+        title: patch.title ?? existing.title,
+        focus: patch.focus ?? existing.focus,
+        isRestDay: nextIsRest,
+        durationMin: nextIsRest ? 0 : (patch.durationMin ?? existing.durationMin),
+        scheduledTime: patchTime,
+        exercises: resolvedExercises,
+      });
+    }
     const nextPlan: WeeklyTrainingPlan = {
       ...working.weeklyPlan,
       updatedAt: nowIso,
-      days: working.weeklyPlan.days.map((existing) => {
-        const patch = dayPatches.find((u) => u.dayOfWeek === existing.dayOfWeek);
-        if (!patch) return existing;
-        const copyFromDow =
-          'copyExercisesFromDayOfWeek' in patch && typeof patch.copyExercisesFromDayOfWeek === 'number'
-            ? (patch.copyExercisesFromDayOfWeek as DayOfWeekIndex)
-            : undefined;
-        const sourceDay = copyFromDow !== undefined ? liveDaysByDow.get(copyFromDow) : undefined;
-        const nextIsRest = patch.isRestDay ?? existing.isRestDay;
-        const resolvedExercises = nextIsRest
-          ? []
-          : Array.isArray(patch.exercises) && patch.exercises.length > 0
-            ? patch.exercises
-            : sourceDay && sourceDay.exercises.length > 0
-              ? sourceDay.exercises
-              : existing.exercises.length > 0
-                ? existing.exercises
-                : working.workout.exercises;
-        return {
-          ...existing,
-          title: patch.title ?? existing.title,
-          focus: patch.focus ?? existing.focus,
-          isRestDay: nextIsRest,
-          durationMin: patch.durationMin ?? existing.durationMin,
-          exercises: resolvedExercises,
-        };
-      }),
+      days: updatedDays,
     };
     const nextTodayWorkout =
       working.workout.status === 'concluido'

@@ -634,7 +634,7 @@ export interface SemanticFoodDeclaration {
   rawSpan: string;
   canonicalTarget: string;
   allergenCategory: FoodAllergenCategory;
-  polarity: 'restrict' | 'negated_restriction' | 'eats_normally' | 'ambiguous';
+  polarity: 'restrict' | 'negated_restriction' | 'eats_normally' | 'ambiguous' | 'informational_question';
   classification: FoodRestrictionClassification;
   temporality?: 'permanent' | 'temporary';
   needsClarification?: boolean;
@@ -896,6 +896,10 @@ const UNCERTAIN_ADVERSE_NARRATIVE_RE =
 const SYMPTOM_CONTINUATION_FRAGMENT_RE =
   /\b(?:i\s+|my\s+|me\s+|mi\s+|ho\s+|sono\s+|fiquei|tive|senti|felt|had|was|were|got|started|began|couldn'?t|can'?t|non\s+|nao\s+)\b/i;
 
+// Trace / cross-contamination qualifier fragments (e.g. "inclusive a traços", "even traces", "anche tracce")
+const TRACE_QUALIFIER_FRAGMENT_RE =
+  /\b(?:traco|tracos|trace|traces|tracce|traccia|contaminacao\s+cruzada|cross[\s-]contamination|contaminazione\s+crociata)\b/i;
+
 // Negated restriction phrases (PT-BR, IT-IT, EN-US): MUST NOT become allergies/restrictions!
 export const NEGATED_RESTRICTION_RE =
   /\b(?:(?:nao|n)\s+(?:tenho|possuo|sou|apresento)|nunca\s+tive|sem\s+nenhuma|sem\s+alergia|nenhuma\s+(?:alergia|intolerancia|restricao)|zero\s+(?:alergia|intolerancia|restricao)|non\s+(?:ho|sono|presento)|nessuna\s+(?:allergia|intolleranza|restrizione)|senza\s+(?:allergia|intolleranza)|(?:i\s+)?(?:do\s+not|don['’\s]*t|dont|does\s+not|doesn['’\s]*t)\s+have\s+(?:a\s+|an\s+|any\s+)?|(?:i\s+)?(?:am\s+not|['’]?m\s+not|ain['’\s]*t)\s+(?:allergic|intolerant)|no\s+(?:known\s+)?(?:food\s+|milk\s+|peanut\s+|nut\s+|gluten\s+|lactose\s+)?(?:allergy|allergies|intolerance|intolerances|restriction|restrictions)|not\s+(?:allergic|intolerant)|never\s+had\s+(?:a\s+|an\s+|any\s+)?(?:allergy|intolerance))\b/i;
@@ -918,7 +922,9 @@ export function matchKnownFoodTarget(fragmentNorm: string): {
   group?: string;
   allergenCategory: FoodAllergenCategory;
 } | null {
-  const cleaned = fragmentNorm
+  // Strip meal-slot phrases so "café da manhã" (breakfast) never falsely triggers "cafeina"
+  const withoutMealSlots = fragmentNorm.replace(/\bcafe\s+da\s+manha\b/g, ' ');
+  const cleaned = withoutMealSlots
     .replace(
       /\b(tenho|possuo|sou|alergia\s+a|alergia\s+ao|alergia\s+aos|alergia\s+as|alergia\s+de|alergico\s+a|alergica\s+a|intolerancia\s+a|intolerancia\s+ao|intolerancia\s+a|intolerante\s+a|intolerante\s+ao|nao\s+como|nao\s+gosto\s+de|odeio|evito|sem|zero|no|without|senza|ho\s+allergia\s+al|ho\s+allergia\s+alla|ho\s+allergia\s+alle|ho\s+allergia\s+ai|allergia\s+al|allergia\s+alla|allergia\s+alle|allergia\s+ai|allergico\s+al|allergica\s+al|intolleranza\s+al|intolleranza\s+alla|i\s+am\s+allergic\s+to|allergic\s+to|allergy\s+to|intolerant\s+to|mas\s+como|porem\s+como|adoro|gosto\s+de|consumo|como|mangio|eat|normally|normalmente|al|alla|alle|agli|ai|del|della|delle|to|of|a|ao|aos|as|da|do|das|dos)\b/g,
       ' ',
@@ -938,7 +944,7 @@ export function matchKnownFoodTarget(fragmentNorm: string): {
     for (const alias of entry.aliases) {
       const aNorm = normalizeText(alias);
       const regex = new RegExp(`(^|\\s)${aNorm.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(\\s|$)`);
-      if (cleaned === aNorm || regex.test(cleaned) || regex.test(fragmentNorm)) {
+      if (cleaned === aNorm || regex.test(cleaned) || regex.test(withoutMealSlots)) {
         if (!best || aNorm.length > best.len) {
           best = {
             canonical: entry.canonical,
@@ -1018,7 +1024,7 @@ export function buildFoodRestrictionsFromSemanticDeclarations(
     const decl = declarations[i];
     if (!decl) continue;
 
-    if (decl.polarity === 'negated_restriction') {
+    if (decl.polarity === 'negated_restriction' || decl.polarity === 'informational_question') {
       continue;
     }
 
@@ -1198,9 +1204,9 @@ export function parseNaoComoRestrictions(
   const fullNorm = normalizeFoodTokenText(trimmed);
   if (!fullNorm || NO_RESTRICTIONS_RE.test(fullNorm)) return [];
 
-  // 1) Split into semantic clauses FIRST (periods, semicolons, newlines, contrastive conjunctions)
+  // 1) Split into semantic clauses FIRST (periods, question marks, semicolons, newlines, contrastive conjunctions)
   const rawClauses = trimmed
-    .split(/(?:[\n;]+|(?<=\S)\.(?:\s+|$)|(?=\s+\b(?:mas|porem|porém|ma|però|pero|but|however)\b\s+))/i)
+    .split(/(?:[\n;]+|(?<=\S)[.](?:\s+|$)|(?<=\?)(?:\s+|$)|(?=\s+\b(?:mas|porem|porém|ma|però|pero|but|however)\b\s+))/i)
     .map((c) => c.replace(/^,\s*/, '').trim())
     .filter((c) => c.length > 0);
 
@@ -1225,6 +1231,19 @@ export function parseNaoComoRestrictions(
   for (const clause of clauses) {
     const clauseNorm = normalizeFoodTokenText(clause);
     if (!clauseNorm || NO_RESTRICTIONS_RE.test(clauseNorm)) continue;
+
+    // Structural interrogative clause without explicit allergy/intolerance/severe-reaction declaration:
+    // an ordinary question ("Posso tomar café?") is NOT a food restriction!
+    if (
+      clause.trim().endsWith('?') &&
+      !ALLERGY_CUE_RE.test(clauseNorm) &&
+      !INTOLERANCE_CUE_RE.test(clauseNorm) &&
+      !hasSevereReactionCue(clauseNorm) &&
+      !NEGATIVE_EATING_RE.test(clauseNorm)
+    ) {
+      lastClauseDeclarationIndices = [];
+      continue;
+    }
 
     // A) Negated restriction clause (e.g. "Não tenho alergia a leite", "I don't have a milk allergy")
     if (NEGATED_RESTRICTION_RE.test(clauseNorm) && !hasSevereReactionCue(clauseNorm)) {
@@ -1401,7 +1420,8 @@ export function parseNaoComoRestrictions(
       if (
         !matched &&
         matchedFoodsInClause > 0 &&
-        (segHasSevereReaction ||
+        (TRACE_QUALIFIER_FRAGMENT_RE.test(segNorm) ||
+          segHasSevereReaction ||
           segHasStrongDigestive ||
           ((clauseHasSevereReaction || clauseHasStrongDigestive || clauseHasUncertainNarrative) &&
             SYMPTOM_CONTINUATION_FRAGMENT_RE.test(segNorm)))

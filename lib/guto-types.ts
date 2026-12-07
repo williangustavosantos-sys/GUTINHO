@@ -302,6 +302,7 @@ export type DailyMissionOutcome =
 export interface ProactivePlannedAction {
   id: string;
   commitmentId?: string;
+  commitmentDate?: string; // YYYY-MM-DD of the commitment version that originated this action
   kind: 'pre_event_prep' | 'post_event_outcome' | 'weekly_opening' | 'opportunity_check' | 'milestone_recognition';
   scheduledDate: string; // YYYY-MM-DD
   summary: string;

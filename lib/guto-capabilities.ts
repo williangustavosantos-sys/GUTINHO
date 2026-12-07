@@ -170,6 +170,20 @@ const VALID_MEMORY_CATEGORIES: MemoryCategory[] = [
   'hipotese',
 ];
 
+function normalizeTimeWindowToHHMM(raw: string | null): string | undefined {
+  if (!raw) return undefined;
+  const trimmed = raw.trim();
+  const hhmm = trimmed.match(/\b([01]?\d|2[0-3]):([0-5]\d)\b/);
+  if (hhmm) {
+    return `${hhmm[1].padStart(2, '0')}:${hhmm[2]}`;
+  }
+  const hOnly = trimmed.match(/\b([01]?\d|2[0-3])\s*h(?:(\d{2}))?\b/i);
+  if (hOnly) {
+    return `${hOnly[1].padStart(2, '0')}:${(hOnly[2] ?? '00').padStart(2, '0')}`;
+  }
+  return undefined;
+}
+
 const ONE_OFF_EVENT_TIME_MARKER_RE =
   /\b(ess[ae]\s+(segunda|terca|terça|quarta|quinta|sexta|sabado|sábado|domingo|semana)|est[ae]\s+(segunda|terca|terça|quarta|quinta|sexta|sabado|sábado|domingo|semana)|ness[ae]\s+(segunda|terca|terça|quarta|quinta|sexta|sabado|sábado|domingo)|amanha|amanhã|hoje|this\s+(monday|tuesday|wednesday|thursday|friday|saturday|sunday|week)|tomorrow|today|quest[ao]\s+(lunedi|lunedì|martedi|martedì|mercoledi|mercoledì|giovedi|giovedì|venerdi|venerdì|sabato|domenica|settimana)|domani|oggi|\d{4}-\d{2}-\d{2}|\d{1,2}\/\d{1,2})\b/i;
 
@@ -201,6 +215,32 @@ function executeRecordOperationalFactSync(
   const nowIso = new Date().toISOString();
   const newId = generateDeterministicId('fact');
 
+  // Se a interpretação semântica concluiu que a fala não contém nenhuma restrição alimentar
+  // (ex.: pergunta comum sobre alimentação), não gravar fato nem inventar restrição.
+  if (
+    (rawType === 'FOOD_CONSTRAINT' || rawType === 'FOOD_EXCLUSION') &&
+    !resolveOnly &&
+    interpretedFoodRestrictions !== undefined &&
+    interpretedFoodRestrictions.length === 0
+  ) {
+    return {
+      nextState: state,
+      result: {
+        ok: true,
+        humanLabel: 'Nenhuma restrição declarada',
+        summary:
+          'A mensagem foi identificada como pergunta ou comentário sem restrição alimentar declarada; nenhuma restrição foi adicionada ao perfil.',
+        data: {
+          ignoredAsNonRestriction: true,
+          factType: rawType,
+          structuredFoodRestrictions: (state.foodRestrictions ?? []).filter(
+            (r) => r.status !== 'retracted',
+          ),
+        },
+      },
+    };
+  }
+
   const upserted = upsertOperationalFact({
     existingFacts: state.operationalFacts,
     factType: rawType,
@@ -220,25 +260,25 @@ function executeRecordOperationalFactSync(
     operationalFacts: upserted.facts,
   };
 
-  // Blocker 1 — Autoridade Única de Segurança Alimentar:
+  // Blocker 1 — Autoridade Única de Segurança Alimentar & Privacidade:
   // Qualquer declaração alimentar via chat (FOOD_CONSTRAINT ou FOOD_EXCLUSION) passa pelo
   // MESMO caminho oficial da calibragem (`updateCalibrationProfileAndReevaluate`), alimentando
-  // `state.foodRestrictions`, `dietPlan.safetyBlocked`, `needsProfessionalReview` e preservação de autoria.
+  // `state.foodRestrictions`, `dietPlan.safetyBlocked`, `needsProfessionalReview` e preservação de autoria,
+  // mas NUNCA grava a fala bruta do chat em `activation.calibration.dietaryRestrictions`.
   let dietSafetyAfter: ReturnType<typeof evaluateDietPlanSafetyStatus> | null = null;
   if ((rawType === 'FOOD_CONSTRAINT' || rawType === 'FOOD_EXCLUSION') && !resolveOnly) {
-    const rawDeclaration =
-      runtime?.userMessage?.trim() ||
-      (rawType === 'FOOD_CONSTRAINT' &&
+    const structuredDeclaration =
+      rawType === 'FOOD_CONSTRAINT' &&
       !/alerg|intoler|reac|reaç|anafil|respir|incha|gl[uú]ten|lactos|cel[ií]ac|traco|traço|allerg|breath|swell/i.test(
         summary,
       )
         ? `Alergia/intolerância alimentar: ${summary}`
-        : summary);
+        : summary;
     const existingCalText = nextState.activation.calibration.dietaryRestrictions?.trim() ?? '';
     const mergedNaoComo =
-      existingCalText && !normalizeText(existingCalText).includes(normalizeText(rawDeclaration))
-        ? `${existingCalText}; ${rawDeclaration}`
-        : existingCalText || rawDeclaration;
+      existingCalText && !normalizeText(existingCalText).includes(normalizeText(structuredDeclaration))
+        ? `${existingCalText}; ${structuredDeclaration}`
+        : existingCalText || structuredDeclaration;
     const mergedInterpreted =
       interpretedFoodRestrictions && interpretedFoodRestrictions.length > 0
         ? mergeStructuredFoodRestrictions(
@@ -257,6 +297,28 @@ function executeRecordOperationalFactSync(
       },
       'chat',
     );
+
+    // Sanitiza `activation.calibration.dietaryRestrictions` para conter SOMENTE os alvos
+    // estruturados ativos (nunca frases livres ou conversa pessoal do usuário).
+    const cleanStructuredTargets = Array.from(
+      new Set(
+        (nextState.foodRestrictions ?? [])
+          .filter((r) => r.status !== 'retracted')
+          .map((r) => r.normalizedTarget.trim())
+          .filter(Boolean),
+      ),
+    );
+    nextState = {
+      ...nextState,
+      activation: {
+        ...nextState.activation,
+        calibration: {
+          ...nextState.activation.calibration,
+          dietaryRestrictions: cleanStructuredTargets.join(', '),
+          eatsEverything: cleanStructuredTargets.length === 0,
+        },
+      },
+    };
     dietSafetyAfter = evaluateDietPlanSafetyStatus(nextState);
   }
 
@@ -508,9 +570,7 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
             language: state.settings.language,
             source: 'chat',
           });
-          if (semantic.items.length > 0) {
-            interpreted = semantic.items;
-          }
+          interpreted = semantic.items;
         } catch {
           // Fail-closed fallback inside updateCalibrationProfileAndReevaluate
         }
@@ -1450,6 +1510,25 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
       },
     },
     execute: (state, args) => {
+      if (state.workout.status === 'descanso' || state.workout.exercises.length === 0) {
+        return {
+          nextState: state,
+          result: {
+            ok: false,
+            humanLabel: 'Sem sessão executável hoje',
+            summary:
+              'Hoje é dia de descanso ou não há exercícios executáveis na sessão atual para adaptar ou substituir.',
+            error:
+              'Não é possível adaptar duração nem substituir exercícios em uma sessão de descanso ou sem exercícios definidos.',
+            data: {
+              appliedToState: false,
+              verifiedWorkoutStatus: state.workout.status,
+              verifiedExerciseCount: state.workout.exercises.length,
+            },
+          },
+        };
+      }
+
       const availableMinutes = asNumber(args.availableMinutes);
       const replacementKbIdOrName = asString(args.replacementKbIdOrName);
       const replaceExerciseName = asString(args.replaceExerciseName) ?? undefined;
@@ -1469,6 +1548,9 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
 
       let nextWorkout = state.workout;
       const changes: string[] = [];
+      let replacedExerciseName: string | undefined;
+      let activeReplacementName: string | undefined;
+      let activeReplacementCatalogId: string | undefined;
 
       if (availableMinutes !== null) {
         if (availableMinutes < 15 || availableMinutes > 120) {
@@ -1491,6 +1573,7 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
           replacementKbIdOrName,
           suggestedWeightKg,
           hasPain: activeLimitations.length > 0,
+          language: state.settings.language,
         });
         if (!swap.ok) {
           return {
@@ -1499,10 +1582,15 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
               ok: false,
               summary: 'Substituição de exercício recusada',
               error: swap.error,
+              data: { appliedToState: false },
             },
           };
         }
         nextWorkout = swap.nextWorkout;
+        replacedExerciseName = swap.replacedName;
+        activeReplacementName = swap.replacementName;
+        const swappedEx = nextWorkout.exercises.find((e) => e.name === swap.replacementName);
+        activeReplacementCatalogId = swappedEx?.catalogId;
         changes.push(
           `"${swap.replacedName}" trocado por "${swap.replacementName}" (${swap.appliedWeightKg ?? 0} kg)`,
         );
@@ -1560,14 +1648,22 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
           summary,
           xpAwarded: 0,
           data: {
+            appliedToState: true,
             durationMin: finalWorkout.durationMin,
             baseDurationMin: finalWorkout.baseDurationMin,
+            scheduledTime: finalWorkout.scheduledTime ?? null,
             status: finalWorkout.status,
             prescribedByCoach: finalWorkout.prescribedBy === 'coach',
+            preservesOriginalWeeklyPlan: true,
             coachAlertLogged: true,
+            replacedExercise: replacedExerciseName ?? null,
+            activeReplacementExercise: activeReplacementName ?? null,
+            activeReplacementCatalogId: activeReplacementCatalogId ?? null,
             otherRiskyExercisesInSession: remainingRisks,
             exercises: finalWorkout.exercises.map((e) => ({
               name: e.name,
+              kbId: e.kbId ?? null,
+              catalogId: e.catalogId ?? null,
               sets: e.sets.length,
               weightKg: e.sets[0]?.weightKg ?? 0,
             })),
@@ -1702,7 +1798,32 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
       const sourceDay = sourceDow !== undefined ? state.weeklyPlan.days.find((d) => d.dayOfWeek === sourceDow) : undefined;
       const existingDay = state.weeklyPlan.days.find((d) => d.dayOfWeek === dow);
       const isRestDay = Boolean(args.isRestDay);
-      const timeWindow = asString(args.timeWindow) ?? undefined;
+      const rawTimeWindow = asString(args.timeWindow);
+      const normalizedTimeWindow = normalizeTimeWindowToHHMM(rawTimeWindow);
+      const timeWindow = normalizedTimeWindow ?? rawTimeWindow ?? undefined;
+
+      // Não criar proposta de dia de treino sem sessão executável válida nem copiar treino arbitrário.
+      if (!isRestDay) {
+        const hasSourceExercises = Boolean(sourceDay && sourceDay.exercises.length > 0);
+        const hasExistingExercises = Boolean(existingDay && existingDay.exercises.length > 0);
+        if (!hasSourceExercises && !hasExistingExercises) {
+          return {
+            nextState: state,
+            result: {
+              ok: false,
+              humanLabel: 'Sessão executável necessária',
+              summary: `Não há sessão executável definida para ${weekdayName} sem indicar um dia de origem com treino.`,
+              error: `Não é possível agendar um dia de treino sem exercícios em ${weekdayName} nem copiar um treino aleatório. Informe sourceDayOfWeek de um dia com sessão executável no plano semanal.`,
+              data: {
+                appliedToState: false,
+                requiresSourceDayOfWeek: true,
+                targetDayOfWeek: dow,
+              },
+            },
+          };
+        }
+      }
+
       const resolvedTitle =
         !isRestDay && sourceDay && !sourceDay.isRestDay && normalizeText(rawLabel) === 'treino'
           ? sourceDay.title
@@ -1728,6 +1849,7 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
         focus: string;
         isRestDay: boolean;
         durationMin: number;
+        scheduledTime?: string;
         copyExercisesFromDayOfWeek?: DayOfWeekIndex;
       }> = [
         {
@@ -1736,6 +1858,7 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
           focus,
           isRestDay,
           durationMin,
+          ...(normalizedTimeWindow && !isRestDay ? { scheduledTime: normalizedTimeWindow } : {}),
           ...(sourceDow !== undefined && !isRestDay ? { copyExercisesFromDayOfWeek: sourceDow } : {}),
         },
       ];
