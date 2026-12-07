@@ -1433,51 +1433,13 @@ export default function ActivationFlow({
                     </div>
                   </div>
 
-                  {/* Dietary Restrictions — ALWAYS directly editable; typing automatically disables "Como de tudo" */}
-                  <div className="guto-card rounded-[16px] p-2.5 space-y-1.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="inline-flex items-center gap-1 text-[9.5px] font-extrabold uppercase tracking-wider text-cyan-700 dark:text-cyan-400">
-                        <Pencil className="w-3 h-3" />
-                        {copy.dietRestrictionsLabel}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setCal({
-                            ...cal,
-                            eatsEverything: true,
-                            dietaryRestrictions: '',
-                          })
-                        }
-                        className={`rounded-full px-2.5 py-0.5 text-[9.5px] font-extrabold uppercase tracking-wider cursor-pointer transition-colors inline-flex items-center gap-1 ${
-                          cal.eatsEverything
-                            ? 'guto-cyan-cta'
-                            : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200/80'
-                        }`}
-                      >
-                        {cal.eatsEverything && <Check className="w-2.5 h-2.5" />}
-                        {copy.eatEverythingBtn}
-                      </button>
-                    </div>
-                    <input
-                      type="text"
-                      value={cal.dietaryRestrictions}
-                      onChange={(e) => {
-                        const nextVal = e.target.value;
-                        setCal({
-                          ...cal,
-                          dietaryRestrictions: nextVal,
-                          eatsEverything: nextVal.trim().length === 0,
-                        });
-                      }}
-                      placeholder={
-                        cal.eatsEverything
-                          ? `${copy.noDietRestrictionsValue} (${copy.dietRestrictionsPlaceholder})`
-                          : copy.dietRestrictionsPlaceholder
-                      }
-                      aria-label={copy.dietRestrictionsLabel}
-                      className="w-full rounded-xl bg-white/95 dark:bg-slate-900/80 border border-cyan-200/80 dark:border-slate-700 px-3 py-2 text-xs font-semibold text-[#0D2235] dark:text-white placeholder:text-slate-400 focus:outline-none focus:border-cyan-500 focus:ring-2 focus:ring-cyan-400/25 transition-all"
-                    />
+                  {/* Calibragem enxuta: restrições alimentares e dores são descobertas via conversa (texto/áudio) após o Pacto */}
+                  <div className="guto-card rounded-[16px] px-3 py-2 text-[11px] text-slate-600 dark:text-slate-300 leading-snug">
+                    {lang === 'it-IT'
+                      ? 'Allergie, preferenze alimentari o dolori li scopriremo insieme in chat o audio subito dopo il Patto.'
+                      : lang === 'en-US'
+                        ? 'We’ll cover any allergies, food preferences, or aches naturally in chat or voice right after the Pact.'
+                        : 'Alergias, restrições alimentares ou dores a gente alinha na conversa (texto ou áudio) logo depois do Pacto.'}
                   </div>
                 </div>
               ) : (
@@ -1535,20 +1497,7 @@ export default function ActivationFlow({
                     </div>
                   </div>
 
-                  {/* Limitação Física */}
-                  <label className="guto-card rounded-[16px] p-2.5 block">
-                    <span className="inline-flex items-center gap-1 text-[9.5px] font-extrabold uppercase tracking-wider text-cyan-700 dark:text-cyan-400">
-                      <HeartPulse className="w-3 h-3" />
-                      {copy.limitationsLabel}
-                    </span>
-                    <input
-                      type="text"
-                      value={cal.limitations}
-                      onChange={(e) => setCal({ ...cal, limitations: e.target.value })}
-                      placeholder={copy.limitationsPlaceholder}
-                      className="mt-1 w-full rounded-xl bg-slate-50/90 dark:bg-slate-900/70 border border-cyan-200/70 dark:border-slate-700 px-2.5 py-1.5 text-xs font-semibold text-[#0D2235] dark:text-white"
-                    />
-                  </label>
+
 
                   {/* Local de Treino */}
                   <label className="guto-card rounded-[16px] p-2.5 block">

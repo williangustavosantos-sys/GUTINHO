@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { resolveRequestSession } from '@/lib/guto-auth';
 import { calculateEvolutionStage, calculateStreakDays } from '@/lib/guto-engine';
 import { serverFileGutoRepository } from '@/lib/guto-storage';
 import { getStudioDirectory } from '@/lib/guto-studio';
@@ -60,12 +61,22 @@ function countCompletedOfficialMissions(state: GutoState): number {
 
 /**
  * Arena Real (PostgreSQL):
- * - Semanal e Mensal: exclusivamente por empresa (nunca por Coach), somando mérito real (sem buffer +100 XP do Pacto).
+ * - Exige sessão autenticada (401 sem sessão válida).
+ * - Semanal e Mensal: exclusivamente por empresa do usuário autenticado (nunca por Coach nem vazando outra empresa),
+ *   somando mérito real (sem buffer +100 XP do Pacto).
  * - Geral (`period=total`, `scope=global`): ranking global de todas as Duplas ativas com nome da empresa ao lado.
  * - ZERO competidores fictícios.
  */
 export async function GET(req: NextRequest) {
   try {
+    const session = await resolveRequestSession(req);
+    if (!session) {
+      return NextResponse.json(
+        { ok: false, error: 'Sessão autenticada obrigatória para acessar a Arena.' },
+        { status: 401 },
+      );
+    }
+
     const periodRaw = req.nextUrl.searchParams.get('period') || 'weekly';
     const period: ArenaRankingPeriod =
       periodRaw === 'monthly' || periodRaw === 'total' ? periodRaw : 'weekly';
@@ -74,16 +85,45 @@ export async function GET(req: NextRequest) {
       period === 'total'
         ? 'global'
         : req.nextUrl.searchParams.get('scope') || 'team';
-    const orgIdFilter = req.nextUrl.searchParams.get('orgId')?.trim() || '';
-    const currentUserId = req.nextUrl.searchParams.get('userId')?.trim() || '';
 
-    const [allUserIds, directory] = await Promise.all([
+    const currentUserId = session.linkedUserId ?? session.userId;
+    const requestedOrgId = req.nextUrl.searchParams.get('orgId')?.trim() || '';
+
+    const [allUserIds, directory, currentUserState] = await Promise.all([
       serverFileGutoRepository.listAllUserIds(),
       getStudioDirectory(),
+      serverFileGutoRepository.load(currentUserId),
     ]);
 
     const studentById = new Map(directory.students.map((s) => [s.userId, s]));
     const orgById = new Map(directory.organizations.map((o) => [o.id, o]));
+    const currentStudentRec = studentById.get(currentUserId);
+    const sessionOrgId =
+      session.orgId ??
+      currentStudentRec?.orgId ??
+      currentUserState?.access.tenantId ??
+      'org-guto-individual';
+
+    // Apenas Admin pode consultar outra empresa explicitamente; demais papéis ficam restritos à própria empresa.
+    if (
+      scopeParam === 'team' &&
+      requestedOrgId &&
+      session.role !== 'admin' &&
+      requestedOrgId !== sessionOrgId
+    ) {
+      return NextResponse.json(
+        { ok: false, error: 'Acesso negado ao ranking de outra empresa.' },
+        { status: 403 },
+      );
+    }
+
+    const orgIdFilter =
+      scopeParam === 'team'
+        ? session.role === 'admin' && requestedOrgId
+          ? requestedOrgId
+          : sessionOrgId
+        : '';
+
     const rows: ArenaRankableRow[] = [];
     const metaByUser = new Map<
       string,
