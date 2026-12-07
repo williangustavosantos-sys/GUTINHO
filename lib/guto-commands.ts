@@ -834,7 +834,7 @@ export async function executeAuthoritativeDuoCommand(params: {
 
         case 'swap_workout_exercise': {
           const physicalReadiness = evaluatePhysicalReadinessStatus(serverState);
-          if (!physicalReadiness.ready) {
+          if (physicalReadiness.status === 'pending_confirmation') {
             return {
               nextState: serverState,
               shouldPersist: false,

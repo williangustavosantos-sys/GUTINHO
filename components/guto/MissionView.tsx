@@ -349,30 +349,47 @@ export default function MissionView({
   };
 
   if (!physicalReadiness.ready) {
+    const isPausedForSafety = physicalReadiness.status === 'paused_for_safety';
     return (
       <div
-        data-testid="mission-physical-readiness-pending"
+        data-testid={
+          isPausedForSafety
+            ? 'mission-workout-paused-for-safety'
+            : 'mission-physical-readiness-pending'
+        }
         className="flex-1 min-h-0 flex flex-col justify-between gap-3 overflow-hidden"
       >
         <div className="shrink-0 guto-card rounded-[20px] p-3 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-10 h-10 rounded-full bg-white/95 dark:bg-slate-900 border-2 border-amber-300/90 dark:border-amber-400/50 flex items-center justify-center shrink-0">
-              <Shield className="w-5 h-5 text-amber-500" />
+            <div className={`w-10 h-10 rounded-full bg-white/95 dark:bg-slate-900 border-2 flex items-center justify-center shrink-0 ${isPausedForSafety ? 'border-rose-300/90 dark:border-rose-400/50' : 'border-amber-300/90 dark:border-amber-400/50'}`}>
+              <Shield className={`w-5 h-5 ${isPausedForSafety ? 'text-rose-500' : 'text-amber-500'}`} />
             </div>
             <div className="min-w-0">
-              <p className="text-[9.5px] font-extrabold uppercase tracking-[0.14em] text-amber-600 dark:text-amber-400">
-                {lang === 'en-US'
-                  ? 'SAFETY CHECK · PHYSICAL READINESS'
-                  : lang === 'it-IT'
-                    ? 'SICUREZZA · PRONTEZZA FISICA'
-                    : 'SEGURANÇA · PRONTIDÃO FÍSICA'}
+              <p className={`text-[9.5px] font-extrabold uppercase tracking-[0.14em] ${isPausedForSafety ? 'text-rose-600 dark:text-rose-400' : 'text-amber-600 dark:text-amber-400'}`}>
+                {isPausedForSafety
+                  ? lang === 'en-US'
+                    ? 'SAFETY PAUSE · WORKOUT REVIEW'
+                    : lang === 'it-IT'
+                      ? 'PAUSA DI SICUREZZA · ALLENAMENTO'
+                      : 'PAUSA DE SEGURANÇA · TREINO'
+                  : lang === 'en-US'
+                    ? 'SAFETY CHECK · PHYSICAL READINESS'
+                    : lang === 'it-IT'
+                      ? 'SICUREZZA · PRONTEZZA FISICA'
+                      : 'SEGURANÇA · PRONTIDÃO FÍSICA'}
               </p>
               <h1 className="font-display text-base font-extrabold tracking-tight text-[#0D2235] dark:text-white leading-none mt-0.5">
-                {lang === 'en-US'
-                  ? 'Workout awaiting confirmation'
-                  : lang === 'it-IT'
-                    ? 'Allenamento in attesa di conferma'
-                    : 'Treino aguardando confirmação'}
+                {isPausedForSafety
+                  ? lang === 'en-US'
+                    ? 'Session paused for safety'
+                    : lang === 'it-IT'
+                      ? 'Sessione in pausa per sicurezza'
+                      : 'Treino pausado por segurança'
+                  : lang === 'en-US'
+                    ? 'Workout awaiting confirmation'
+                    : lang === 'it-IT'
+                      ? 'Allenamento in attesa di conferma'
+                      : 'Treino aguardando confirmação'}
               </h1>
             </div>
           </div>
@@ -383,30 +400,51 @@ export default function MissionView({
         </div>
 
         <div className="flex-1 min-h-0 guto-card rounded-[22px] p-5 flex flex-col items-center justify-center text-center gap-3 overflow-y-auto">
-          <div className="w-14 h-14 rounded-full bg-amber-50/90 dark:bg-amber-500/15 border-2 border-amber-200/90 dark:border-amber-500/35 flex items-center justify-center">
-            <Shield className="w-7 h-7 text-amber-500" />
+          <div className={`w-14 h-14 rounded-full border-2 flex items-center justify-center ${isPausedForSafety ? 'bg-rose-50/90 dark:bg-rose-500/15 border-rose-200/90 dark:border-rose-500/35' : 'bg-amber-50/90 dark:bg-amber-500/15 border-amber-200/90 dark:border-amber-500/35'}`}>
+            <Shield className={`w-7 h-7 ${isPausedForSafety ? 'text-rose-500' : 'text-amber-500'}`} />
           </div>
           <h2 className="font-display text-lg font-extrabold text-[#0D2235] dark:text-white">
-            {lang === 'en-US'
-              ? 'Confirm physical conditions first'
-              : lang === 'it-IT'
-                ? 'Conferma prima le tue condizioni fisiche'
-                : 'Confirme suas condições físicas primeiro'}
+            {isPausedForSafety
+              ? lang === 'en-US'
+                ? 'Incompatible exercises detected'
+                : lang === 'it-IT'
+                  ? 'Esercizi incompatibili rilevati'
+                  : 'Sessão pausada por limitação ativa'
+              : lang === 'en-US'
+                ? 'Confirm physical conditions first'
+                : lang === 'it-IT'
+                  ? 'Conferma prima le tue condizioni fisiche'
+                  : 'Confirme suas condições físicas primeiro'}
           </h2>
           <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300 max-w-xs">
             {physicalReadiness.reason}
           </p>
+          {isPausedForSafety && physicalReadiness.unsafeExercises.length > 0 && (
+            <div className="w-full max-w-xs rounded-xl bg-rose-50/80 dark:bg-rose-950/35 border border-rose-200/80 dark:border-rose-500/30 p-2.5 text-left space-y-1">
+              {physicalReadiness.unsafeExercises.map((u) => (
+                <p key={u.id} className="text-[11px] font-semibold text-rose-900 dark:text-rose-100">
+                  • {u.name}
+                </p>
+              ))}
+            </div>
+          )}
           <div className="w-full max-w-xs pt-1">
             <button
               type="button"
               onClick={() => {
                 if (onAskGuto) {
                   onAskGuto(
-                    lang === 'en-US'
-                      ? 'I want to confirm my physical conditions before unlocking my workout.'
-                      : lang === 'it-IT'
-                        ? 'Voglio confermare le mie condizioni fisiche prima di sbloccare l’allenamento.'
-                        : 'Quero confirmar minhas condições físicas antes de liberar o treino.',
+                    isPausedForSafety
+                      ? lang === 'en-US'
+                        ? 'My workout was paused for safety due to my limitation. Let’s adapt or clarify it.'
+                        : lang === 'it-IT'
+                          ? 'Il mio allenamento è in pausa per sicurezza a causa della mia limitazione. Adattiamolo o chiariamo.'
+                          : 'Meu treino ficou pausado por segurança por causa da minha limitação. Vamos adaptar ou esclarecer.'
+                      : lang === 'en-US'
+                        ? 'I want to confirm my physical conditions before unlocking my workout.'
+                        : lang === 'it-IT'
+                          ? 'Voglio confermare le mie condizioni fisiche prima di sbloccare l’allenamento.'
+                          : 'Quero confirmar minhas condições físicas antes de liberar o treino.',
                   );
                 } else {
                   onNavigate?.('guto');
@@ -415,11 +453,17 @@ export default function MissionView({
               className="w-full guto-cyan-cta rounded-full py-2.5 px-4 text-xs font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer"
             >
               <MessageCircle className="w-4 h-4" />
-              {lang === 'en-US'
-                ? 'Confirm in Chat'
-                : lang === 'it-IT'
-                  ? 'Conferma in Chat'
-                  : 'Confirmar no Chat'}
+              {isPausedForSafety
+                ? lang === 'en-US'
+                  ? 'Adapt in Chat'
+                  : lang === 'it-IT'
+                    ? 'Adatta in Chat'
+                    : 'Esclarecer no Chat'
+                : lang === 'en-US'
+                  ? 'Confirm in Chat'
+                  : lang === 'it-IT'
+                    ? 'Conferma in Chat'
+                    : 'Confirmar no Chat'}
             </button>
           </div>
         </div>

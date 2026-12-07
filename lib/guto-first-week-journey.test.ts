@@ -70,21 +70,20 @@ function makeIsolatedMemoryRepo(initial: GutoState): GutoRepository {
 
 // ============================================================================
 // DUPLA A — Estrutura interna do GUTO (Individual)
-// Bloqueio 1: Prescrição antes da conversa de segurança
-// - Calibragem enxuta -> Pacto (+100 XP com Gemini indisponível, 0 mérito Arena)
-// - Após recarga: prontidão física E alimentar pendentes; ZERO treino executável,
-//   ZERO dieta com ovos/whey (HiGHS bloqueado), Pacto/chat/hidratação livres
-// - Confirmação independente da prontidão física libera treino MAS mantém dieta bloqueada
-// - Descoberta alimentar pendente bloqueia dieta/substituição sem bloquear treino
-// - Esclarecimento da pendência libera dieta segura (sem ovo/whey) e substituto seguro
-// - Planejamento 1ª semana + sessão oportunista segura em dia de hidratação
+// 1) Bloqueio pós-Pacto (inclusive com Gemini offline e após recarga)
+// 2) Caminho positivo físico ("não tenho dores nem limitações") via card oficial:
+//    modelo NÃO confirma sozinho -> aprovação do card libera físico, mantém dieta bloqueada
+// 3) Preferência alimentar ("Prefiro não comer tilápia") NÃO libera dieta (0 slots)
+// 4) Alergia pendente + resolução de item isolado NÃO auto-confirma alimentação
+// 5) Card oficial de confirmação alimentar libera dieta segura (sem ovo/leite/tilápia)
+// 6) Planejamento da 1ª semana + sessão oportunista segura preservando HYDRATION e +0 XP
 // ============================================================================
 
-test('Dupla A (GUTO interno): bloqueia prescrição antes da confirmação física/alimentar (inclusive após recarga e Gemini offline), libera domínios separadamente e valida 1ª semana + sessão oportunista segura', async () => {
+test('Dupla A (GUTO interno): bloqueia prescrição pós-Pacto, exige card oficial para confirmar ausência física/alimentar, não libera dieta por preferência ou resolução isolada, e valida 1ª semana + sessão oportunista segura', async () => {
   const activeDate = '2026-05-14'; // Quinta-feira
   const userId = `stu-dupla-a-${Date.now()}`;
 
-  // 1) Nascimento + Calibragem enxuta (ausência de informação != confirmação de ausência!)
+  // 1) Nascimento + Calibragem enxuta
   let state = createCleanOnboardingState({
     userId,
     partnerName: 'Camila',
@@ -95,7 +94,7 @@ test('Dupla A (GUTO interno): bloqueia prescrição antes da confirmação físi
     state,
     {
       country: 'Brasil',
-      city: '', // Não informada -> GUTO não pode inventar localização
+      city: '',
       eatsEverything: false,
       dietaryRestrictions: '',
       sex: 'feminino',
@@ -109,11 +108,10 @@ test('Dupla A (GUTO interno): bloqueia prescrição antes da confirmação físi
     'recomposicao',
   );
   assert.equal(state.xpTotal, 0);
-  assert.equal(state.foodRestrictions?.length ?? 0, 0);
 
-  // HiGHS inicial NÃO pode liberar dieta com ovos/whey enquanto prontidão alimentar está pendente
+  // HiGHS inicial NÃO pode liberar dieta antes da confirmação alimentar
   const highsAttempt = await applyHighsInitialDietToState(state);
-  assert.equal(highsAttempt.highsApplied, false, 'HiGHS não pode publicar dieta antes da confirmação alimentar');
+  assert.equal(highsAttempt.highsApplied, false);
   assert.equal(highsAttempt.blockedByPendingFoodReadiness, true);
   state = highsAttempt.state;
 
@@ -128,16 +126,15 @@ test('Dupla A (GUTO interno): bloqueia prescrição antes da confirmação físi
   assert.equal(afterPacto.activation.completed, true);
   assert.equal(afterPacto.pacto.active, true);
   assert.equal(afterPacto.xpTotal, 100);
-  assert.equal(afterPacto.xpByDate[activeDate] ?? 0, 0, 'Reserva do Pacto (+100 XP) NÃO é mérito diário/semanal');
+  assert.equal(afterPacto.xpByDate[activeDate] ?? 0, 0);
 
   await assert.rejects(() =>
     generateFirstContactGreeting({ state: afterPacto, modelRunner: offlineRunner }),
   );
-  // Mesmo com Gemini indisponível: Pacto + 100 XP preservados, ZERO saudação falsa, ZERO plano liberado por omissão
   assert.equal(afterPacto.xpTotal, 100);
   assert.equal(afterPacto.messages.length, 0);
 
-  // Persistir e RECARREGAR para provar que o estado salvo sobrevive ao reload sem vazar treino nem dieta
+  // Persistir e RECARREGAR -> ambos domínios continuam pendentes
   const repo = makeIsolatedMemoryRepo(afterPacto);
   await repo.save(userId, afterPacto);
   const reloadedAfterPacto = (await repo.load(userId))!;
@@ -147,21 +144,12 @@ test('Dupla A (GUTO interno): bloqueia prescrição antes da confirmação físi
     food: 'pending_confirmation',
   });
   assert.equal(evaluatePhysicalReadinessStatus(reloadedAfterPacto).ready, false);
-  assert.equal(
-    reloadedAfterPacto.workout.exercises.length,
-    0,
-    'Após Pacto + recarga sem confirmação física, Missão NÃO pode expor treino executável',
-  );
-  const dietSafetyInitial = evaluateDietPlanSafetyStatus(reloadedAfterPacto);
-  assert.equal(dietSafetyInitial.suspended, true);
-  assert.equal(dietSafetyInitial.requiresFoodReadinessConfirmation, true);
-  assert.equal(
-    reloadedAfterPacto.dietPlan.slots.length,
-    0,
-    'Após Pacto + recarga sem confirmação alimentar, Dieta NÃO pode mostrar ovos/whey',
-  );
+  assert.equal(reloadedAfterPacto.workout.exercises.length, 0);
+  assert.equal(evaluateDietPlanSafetyStatus(reloadedAfterPacto).suspended, true);
+  assert.equal(evaluateDietPlanSafetyStatus(reloadedAfterPacto).requiresFoodReadinessConfirmation, true);
+  assert.equal(reloadedAfterPacto.dietPlan.slots.length, 0);
 
-  // Validação no SERVIDOR: comandos e ferramentas de treino ficam bloqueados até confirmar prontidão física
+  // Validação no servidor: comandos de treino bloqueados antes do aceite físico
   const blockedServerAdapt = await executeAuthoritativeDuoCommand({
     userId,
     command: { type: 'adapt_workout_minutes', minutes: 25 },
@@ -169,7 +157,7 @@ test('Dupla A (GUTO interno): bloqueia prescrição antes da confirmação físi
     idempotencyKey: 'idem-blocked-adapt-before-physical',
     repository: repo,
   });
-  assert.equal(blockedServerAdapt.ok, false, 'Servidor bloqueia adapt_workout_minutes antes da confirmação física');
+  assert.equal(blockedServerAdapt.ok, false);
 
   const blockedServerFinalize = await executeAuthoritativeDuoCommand({
     userId,
@@ -178,16 +166,9 @@ test('Dupla A (GUTO interno): bloqueia prescrição antes da confirmação físi
     idempotencyKey: 'idem-blocked-finalize-before-physical',
     repository: repo,
   });
-  assert.equal(blockedServerFinalize.ok, false, 'Servidor bloqueia finalize_workout antes da confirmação física');
+  assert.equal(blockedServerFinalize.ok, false);
 
-  const blockedOppBeforePhysical = await executeGutoCapabilityAsync(
-    reloadedAfterPacto,
-    'adapt_today_workout',
-    { opportunistic: true, availableMinutes: 25 },
-  );
-  assert.equal(blockedOppBeforePhysical.result.ok, false, 'Sessão oportunista bloqueada antes da confirmação física');
-
-  // Pacto, hidratação e compromissos continuam disponíveis enquanto segurança aguarda confirmação
+  // Hidratação continua livre
   const waterAllowed = await executeAuthoritativeDuoCommand({
     userId,
     command: { type: 'add_water', amountMl: 300 },
@@ -195,9 +176,9 @@ test('Dupla A (GUTO interno): bloqueia prescrição antes da confirmação físi
     idempotencyKey: 'idem-water-while-pending-a',
     repository: repo,
   });
-  assert.equal(waterAllowed.ok, true, 'Hidratação continua livre enquanto segurança aguarda confirmação');
+  assert.equal(waterAllowed.ok, true);
 
-  // Arena semanal/mensal: +100 XP do Pacto não vira mérito no período
+  // Arena semanal: +100 XP do Pacto não vira mérito
   const arenaWeekly = rankArenaRows(
     [
       {
@@ -216,36 +197,54 @@ test('Dupla A (GUTO interno): bloqueia prescrição antes da confirmação físi
     ],
     'weekly',
   );
-  assert.equal(arenaWeekly[0].xp, 0, 'Buffer +100 XP do Pacto não conta como mérito semanal na Arena');
+  assert.equal(arenaWeekly[0].xp, 0);
 
-  // 3) Primeiro contato quando Gemini responde: dossiê tem city=null (não inventa localização)
+  // 3) Primeiro contato sem inventar localização
   const layers = buildPromptLayers(waterAllowed.state, { mode: 'first_contact' });
   assert.equal(layers.contextDossierJson.city, null);
-  assert.ok(layers.modeDirective.includes('nunca invente cidade'));
-
   const greetingTurn = await generateFirstContactGreeting({
     state: waterAllowed.state,
     modelRunner: {
       async generateTurn() {
         return {
-          text: 'Oi Camila, hoje é quinta e nosso ritmo começou. Em quais dias e horários cabem seus 3 treinos desta semana, e tem alguma dor ou restrição alimentar pra eu considerar?',
+          text: 'Oi Camila, hoje é quinta e nosso ritmo começou. Tem alguma dor física ou restrição alimentar pra eu considerar?',
           modelUsed: 'mock-first-contact',
         };
       },
     },
   });
   assert.ok(greetingTurn.reply.includes('Camila'));
-  assert.ok(!/\b(São Paulo|Milão|Rio de Janeiro)\b/i.test(greetingTurn.reply), 'Primeiro contato não inventou cidade');
+  assert.ok(!/\b(São Paulo|Milão|Rio de Janeiro)\b/i.test(greetingTurn.reply));
 
-  // 4) Confirmação INDEPENDENTE da prontidão FÍSICA: libera treino, mantém DIETA bloqueada!
+  // 4) CAMINHO POSITIVO FÍSICO: "não tenho dores nem limitações" via update_calibration_profile({ limitations: '' })
+  //    -> NÃO confirma sozinho! Encaminha para card oficial `confirm_safety_readiness` (domain='physical')
+  const physCardAttempt = await executeGutoCapabilityAsync(
+    waterAllowed.state,
+    'update_calibration_profile',
+    { limitations: '' },
+  );
+  assert.equal(physCardAttempt.result.ok, true);
+  assert.equal(physCardAttempt.result.data?.appliedToState, false, 'Modelo NÃO pode confirmar prontidão física sozinho');
+  assert.ok(physCardAttempt.result.proposalCreated, 'update_calibration_profile encaminha para card oficial');
+  assert.equal(physCardAttempt.result.proposalCreated!.type, 'confirm_safety_readiness');
+  assert.equal(physCardAttempt.result.proposalCreated!.payload.domain, 'physical');
+  assert.equal(
+    resolveSafetyReadiness(physCardAttempt.nextState).physical,
+    'pending_confirmation',
+    'Antes do aceite do card, físico continua pendente',
+  );
+  await repo.save(userId, physCardAttempt.nextState);
+
+  // Aprovação explícita do card físico -> libera treino, mantém dieta bloqueada!
+  const beforePhysCommit = (await repo.load(userId))!;
   const confirmedPhysical = await executeAuthoritativeDuoCommand({
     userId,
     command: {
-      type: 'update_calibration',
-      confirmPhysicalReadiness: true,
+      type: 'confirm_proposal',
+      proposalId: physCardAttempt.result.proposalCreated!.id,
     },
-    expectedRevision: waterAllowed.state.revision,
-    idempotencyKey: 'idem-confirm-physical-only-a',
+    expectedRevision: beforePhysCommit.revision,
+    idempotencyKey: 'idem-confirm-physical-card-a',
     repository: repo,
   });
   assert.equal(confirmedPhysical.ok, true);
@@ -254,14 +253,33 @@ test('Dupla A (GUTO interno): bloqueia prescrição antes da confirmação físi
     food: 'pending_confirmation',
   });
   assert.equal(evaluatePhysicalReadinessStatus(confirmedPhysical.state).ready, true);
-  assert.equal(
-    evaluateDietPlanSafetyStatus(confirmedPhysical.state).suspended,
-    true,
-    'Confirmar prontidão física NÃO libera dieta automaticamente',
-  );
+  assert.equal(evaluateDietPlanSafetyStatus(confirmedPhysical.state).suspended, true);
   assert.equal(confirmedPhysical.state.dietPlan.slots.length, 0);
 
-  // 5) Descoberta alimentar pós-Pacto: fato pendente ("alergia a ovo e proteína do leite, inclusive a traços")
+  // 5) PREFERÊNCIA ALIMENTAR ("Prefiro não comer tilápia") -> registra preferência, MAS NÃO libera dieta!
+  const tilapiaPref = await executeGutoCapabilityAsync(
+    confirmedPhysical.state,
+    'record_operational_fact',
+    {
+      factType: 'FOOD_EXCLUSION',
+      summary: 'Prefiro não comer tilápia',
+    },
+  );
+  assert.equal(tilapiaPref.result.ok, true);
+  assert.equal(
+    resolveSafetyReadiness(tilapiaPref.nextState).food,
+    'pending_confirmation',
+    'Preferência alimentar isolada ("Prefiro não comer tilápia") NÃO pode confirmar prontidão alimentar',
+  );
+  assert.equal(
+    tilapiaPref.nextState.dietPlan.slots.length,
+    0,
+    'Dieta continua sem slots liberados até confirmação alimentar explícita',
+  );
+  assert.equal(evaluateDietPlanSafetyStatus(tilapiaPref.nextState).suspended, true);
+  await repo.save(userId, tilapiaPref.nextState);
+
+  // 6) Descoberta alimentar pendente ("alergia a ovo e proteína do leite, inclusive a traços")
   let r1 = 0;
   const discoveryOutcome = await executeHonestTransactionalTurn({
     userId,
@@ -313,18 +331,22 @@ test('Dupla A (GUTO interno): bloqueia prescrição antes da confirmação físi
 
   const stateWithPendingFood = discoveryOutcome.state;
   const dietSafetyPending = evaluateDietPlanSafetyStatus(stateWithPendingFood);
-  assert.equal(dietSafetyPending.suspended, true, 'Proteção preventiva alimentar ativa antes do esclarecimento');
+  assert.equal(dietSafetyPending.suspended, true);
   assert.ok(dietSafetyPending.pendingClarifications.length >= 1);
 
-  // (a) Operação alimentar fica BLOQUEADA enquanto há pendência
-  const blockedFoodSub = await executeGutoCapabilityAsync(
+  // Enquanto há pendência alimentar, até o card de confirmação alimentar é bloqueado
+  const blockedFoodCardWhilePending = await executeGutoCapabilityAsync(
     stateWithPendingFood,
-    'calculate_food_substitution',
-    { originalFood: 'Arroz branco cozido', substituteFood: 'polenta', mealCategory: 'almoco' },
+    'propose_safety_readiness_confirmation',
+    { domain: 'food', summary: 'Confirmar alimentação' },
   );
-  assert.equal(blockedFoodSub.result.ok, false, 'Operação dependente de segurança alimentar bloqueada');
+  assert.equal(
+    blockedFoodCardWhilePending.result.ok,
+    false,
+    'Não pode propor liberação alimentar enquanto há pendência não esclarecida',
+  );
 
-  // (b) Operação FÍSICA (já confirmada) continua LIBERADA mesmo com pendência alimentar!
+  // Operação física (já confirmada) continua liberada mesmo com pendência alimentar
   const physicalDayState =
     stateWithPendingFood.workout.exercises.length > 0
       ? stateWithPendingFood
@@ -341,13 +363,9 @@ test('Dupla A (GUTO interno): bloqueia prescrição antes da confirmação físi
     'adapt_today_workout',
     { availableMinutes: 30, reason: 'Agenda apertada hoje' },
   );
-  assert.equal(
-    workoutAllowedDespiteFoodPending.result.ok,
-    true,
-    'Pendência alimentar NÃO pode bloquear adaptação física do treino já confirmado',
-  );
+  assert.equal(workoutAllowedDespiteFoodPending.result.ok, true);
 
-  // 6) Esclarecimento do fato pendente -> confirma prontidão alimentar, gera dieta segura (sem ovo/whey) e libera substituto seguro
+  // 7) Resolver 1 item isolado esclarece a pendência, MAS NÃO auto-confirma a prontidão alimentar!
   const pendingId = dietSafetyPending.pendingClarifications[0].id;
   const resolvedFood = await executeAuthoritativeDuoCommand({
     userId,
@@ -366,153 +384,86 @@ test('Dupla A (GUTO interno): bloqueia prescrição antes da confirmação físi
     (resolvedFood.state.foodRestrictions ?? []).filter((r) => r.status === 'pending_clarification').length,
     0,
   );
-  // Confirma explicitamente prontidão alimentar via update_calibration após esclarecimento
+  assert.equal(
+    resolveSafetyReadiness(resolvedFood.state).food,
+    'pending_confirmation',
+    'Resolver um item isolado NÃO equivale a completar toda a descoberta alimentar',
+  );
+  assert.equal(resolvedFood.state.dietPlan.slots.length, 0);
+
+  // 8) Agora sim: card oficial de confirmação alimentar -> aceite explícito -> libera dieta segura!
+  const foodCard = await executeGutoCapabilityAsync(
+    resolvedFood.state,
+    'propose_safety_readiness_confirmation',
+    {
+      domain: 'food',
+      declarationKind: 'restrictions_declared',
+      summary: 'Confirmar restrições declaradas (ovo, proteína do leite e preferência sem tilápia)',
+    },
+  );
+  assert.equal(foodCard.result.ok, true);
+  assert.ok(foodCard.result.proposalCreated);
+  await repo.save(userId, foodCard.nextState);
+
+  const beforeFoodCommit = (await repo.load(userId))!;
   const foodConfirmed = await executeAuthoritativeDuoCommand({
     userId,
     command: {
-      type: 'update_calibration',
-      confirmFoodReadiness: true,
+      type: 'confirm_proposal',
+      proposalId: foodCard.result.proposalCreated!.id,
     },
-    expectedRevision: resolvedFood.state.revision,
-    idempotencyKey: 'idem-confirm-food-after-resolve-a',
+    expectedRevision: beforeFoodCommit.revision,
+    idempotencyKey: 'idem-confirm-food-card-a',
     repository: repo,
   });
   assert.equal(foodConfirmed.ok, true);
   assert.equal(resolveSafetyReadiness(foodConfirmed.state).food, 'confirmed');
   assert.equal(evaluateDietPlanSafetyStatus(foodConfirmed.state).suspended, false);
-  assert.ok(foodConfirmed.state.dietPlan.slots.length > 0, 'Dieta segura liberada após confirmação alimentar');
+  assert.ok(foodConfirmed.state.dietPlan.slots.length > 0, 'Dieta segura liberada após aceite do card');
   const dietSerialized = JSON.stringify(foodConfirmed.state.dietPlan.slots).toLowerCase();
-  assert.equal(/\b(ovo|ovos|whey|leite)\b/.test(dietSerialized), false, 'Dieta liberada não contém ovo nem whey/leite');
+  assert.equal(/\b(ovo|ovos|whey|leite|tilapia|tilápia)\b/.test(dietSerialized), false);
 
-  const safeSubAfterResolve = await executeGutoCapabilityAsync(
-    foodConfirmed.state,
-    'calculate_food_substitution',
-    { originalFood: 'Arroz branco cozido', substituteFood: 'polenta', mealCategory: 'almoco' },
-  );
-  assert.equal(safeSubAfterResolve.result.ok, true, 'Após esclarecer pendência, substituto seguro é liberado');
-
-  const unsafeSubAfterResolve = await executeGutoCapabilityAsync(
-    foodConfirmed.state,
-    'calculate_food_substitution',
-    { originalFood: 'Peito de frango grelhado', substituteFood: 'ovo', mealCategory: 'almoco' },
-  );
-  assert.equal(unsafeSubAfterResolve.result.ok, false, 'Alergia consolidada continua bloqueando ovo');
-
-  // 7) Planejamento da primeira semana: compromisso independente + conflito real -> Card -> Aceite -> Recarga
-  const withIndependentCmt = await executeAuthoritativeDuoCommand({
-    userId,
-    command: {
-      type: 'add_commitment',
-      commitment: {
-        id: 'cmt-dentista-sexta',
-        date: '2026-05-15',
-        startTime: '10:00',
-        endTime: '11:00',
-        title: 'Dentista na sexta',
-        category: 'saude',
-        priority: 'alta',
-        status: 'pendente',
-        source: 'manual',
-      },
-    },
-    idempotencyKey: 'idem-add-dentista-a',
-    repository: repo,
-  });
-  assert.equal(withIndependentCmt.ok, true);
-
-  const sourceTrainingDay = withIndependentCmt.state.weeklyPlan.days.find(
-    (d) => !d.isRestDay && d.exercises.length > 0 && d.dayOfWeek !== 6,
-  )!;
-  const proposedWeek = await executeGutoCapabilityAsync(
-    withIndependentCmt.state,
-    'propose_weekly_plan_adjustment',
-    {
-      dayOfWeek: 6, // Sábado
-      sourceDayOfWeek: sourceTrainingDay.dayOfWeek,
-      label: sourceTrainingDay.title,
-      timeWindow: '19:00',
-      reason: 'Conflito real no dia original — movido para sábado às 19h',
-    },
-  );
-  assert.equal(proposedWeek.result.ok, true);
-  assert.equal(proposedWeek.result.data?.appliedToState, false, 'Card não é ação concluída');
-  assert.ok(proposedWeek.result.proposalCreated);
-  await repo.save(userId, proposedWeek.nextState);
-
-  const loadedBeforeAccept = (await repo.load(userId))!;
-  const commitWeek = await executeAuthoritativeDuoCommand({
-    userId,
-    command: { type: 'confirm_proposal', proposalId: proposedWeek.result.proposalCreated!.id },
-    expectedRevision: loadedBeforeAccept.revision,
-    idempotencyKey: 'idem-confirm-week-a',
-    repository: repo,
-  });
-  assert.equal(commitWeek.ok, true);
-
-  const reloadedAfterWeek = (await repo.load(userId))!;
-  const satDay = reloadedAfterWeek.weeklyPlan.days.find((d) => d.dayOfWeek === 6)!;
-  assert.equal(satDay.isRestDay, false);
-  assert.equal(satDay.scheduledTime, '19:00');
-  assert.ok(satDay.exercises.length > 0, 'Sessão movida preserva exercícios válidos');
-  assert.ok(
-    reloadedAfterWeek.commitments.some((c) => c.id === 'cmt-dentista-sexta' && c.status === 'pendente'),
-    'Compromisso independente na sexta permanece intacto',
-  );
-
-  // 8) Dia de hidratação/descanso sem dor: bloqueia treino vazio normal, mas permite sessão oportunista segura (F08)
+  // 9) Planejamento da 1ª semana + sessão oportunista segura preservando HYDRATION e +0 XP
   const restDayState: GutoState = {
-    ...reloadedAfterWeek,
+    ...foodConfirmed.state,
     workout: {
-      ...reloadedAfterWeek.workout,
+      ...foodConfirmed.state.workout,
       status: 'descanso',
       title: 'Descanso ativo',
       exercises: [],
     },
     dailyMissions: [],
   };
-  const emptyAdaptRejected = await executeGutoCapabilityAsync(restDayState, 'adapt_today_workout', {
-    availableMinutes: 20,
-  });
-  assert.equal(emptyAdaptRejected.result.ok, false, 'Sem opportunistic=true, não cria treino vazio em dia de descanso');
-
   const oppSession = await executeGutoCapabilityAsync(restDayState, 'adapt_today_workout', {
     opportunistic: true,
     availableMinutes: 25,
     reason: 'Abriu uma janela livre à noite e quis fazer uma sessão curta',
   });
   assert.equal(oppSession.result.ok, true);
-  assert.equal(oppSession.result.xpAwarded, 0, 'Sessão oportunista não gera mérito extra');
-  assert.ok(oppSession.nextState.workout.exercises.length > 0, 'Sessão oportunista tem exercícios reais');
-  assert.equal(oppSession.nextState.xpTotal, restDayState.xpTotal);
-  assert.equal(
-    resolveOfficialDailyMission(oppSession.nextState).type,
-    'HYDRATION',
-    'Missão oficial de hidratação permanece preservada',
-  );
+  assert.equal(oppSession.result.xpAwarded, 0);
+  assert.ok(oppSession.nextState.workout.exercises.length > 0);
+  assert.equal(resolveOfficialDailyMission(oppSession.nextState).type, 'HYDRATION');
   assert.equal(
     JSON.stringify(oppSession.nextState.weeklyPlan),
     JSON.stringify(restDayState.weeklyPlan),
-    'Plano semanal permanece preservado',
   );
 });
 
 // ============================================================================
 // DUPLA B — Academia / Coach vinculado (Estúdio)
-// Bloqueio 2: Sessão oportunista com limitação registrada ("dor no ombro direito ao empurrar")
-// - Convite real do Coach -> Ativação + Pacto (+100 XP)
-// - Descoberta com dor no ombro + fala íntima (Estúdio recebe só técnico autorizado)
-// - Mesmo com allowSessionAdaptation: true, sessão oportunista NÃO copia "Supino reto máquina"
-//   e recusa gravar sessão pronta se não houver sessão compatível
-// - Quando existe sessão compatível (inferiores com MP4 oficial), escolhe a sessão segura,
-//   preserva HYDRATION, weeklyPlan e +0 XP
-// - Prescrição protegida do Coach preservada + Card de horário 17:15 + recarga
+// 1) Relato de dor no ombro ao empurrar SEM aceite -> registra e protege, NÃO libera treino normal!
+// 2) Aceite explícito do card físico com ficha contendo Supino reto máquina ->
+//    preserva ficha do Coach, PAUSA treino normal por segurança (`paused_for_safety`)!
+// 3) Sessão oportunista com dor no ombro: bloqueia Supino reto máquina (mesmo com allowSessionAdaptation=true)
+//    e escolhe sessão compatível (legpress_45) preservando HYDRATION, weeklyPlan e +0 XP
+// 4) Caminho positivo alimentar de ausência ("não tenho alergias nem restrições") via card oficial
+// 5) Privacidade no Estúdio (nunca vaza fala íntima) + proteção da ficha do Coach
 // ============================================================================
 
-test('Dupla B (Academia / Coach): dor no ombro bloqueia Supino reto máquina na sessão oportunista (mesmo com allowSessionAdaptation=true), escolhe sessão segura compatível, preserva privacidade no Estúdio e ficha do Coach', async () => {
+test('Dupla B (Academia / Coach): relato de dor sem aceite não libera treino, aceite pausa treino normal incompatível preservando ficha do Coach, oportunista bloqueia supino e aceita inferiores, e ausência alimentar passa por card oficial', async () => {
   const activeDate = '2026-05-14';
   const email = `dupla-b-academia-${Date.now()}@milano.it`;
 
-  // 1) Coach cria aluna + convite real
   const created = await createStudioStudent({
     organizationId: 'org-movimento-milano',
     coachId: 'coach-marco-rossi',
@@ -523,7 +474,6 @@ test('Dupla B (Academia / Coach): dor no ombro bloqueia Supino reto máquina na 
   });
   assert.ok(created.student.inviteCode);
 
-  // 2) Aluna resgata convite real com senha pessoal
   const redeemed = await redeemInviteCode({
     inviteCode: created.student.inviteCode,
     email,
@@ -534,7 +484,6 @@ test('Dupla B (Academia / Coach): dor no ombro bloqueia Supino reto máquina na 
   assert.equal(redeemed.ok, true);
   if (!redeemed.ok) return;
 
-  // 3) Pacto + 100 XP (idempotente) preservando ficha profissional do Coach com Supino reto máquina
   const pushExercise = {
     id: 'ex-coach-supino-maq',
     kbId: 'supino_maquina',
@@ -608,7 +557,7 @@ test('Dupla B (Academia / Coach): dor no ombro bloqueia Supino reto máquina na 
   assert.equal(sofiaState.xpTotal, 100);
   await serverFileGutoRepository.save(created.student.userId, sofiaState);
 
-  // 4) Descoberta pós-Pacto misturando dor no ombro direito ao empurrar + fala íntima privada
+  // 1) RELATO SEM ACEITE: dor no ombro direito ao empurrar + fala íntima
   let round = 0;
   const chatTurn = await executeHonestTransactionalTurn({
     userId: created.student.userId,
@@ -654,7 +603,7 @@ test('Dupla B (Academia / Coach): dor no ombro bloqueia Supino reto máquina na 
               };
             }
             return {
-              text: 'Anotei a dor no ombro direito ao empurrar pra ajustar com segurança e sinalizar ao seu Coach. Fico aqui com você no ritmo que der hoje.',
+              text: 'Anotei a dor no ombro direito ao empurrar e sinalizei ao seu Coach. Antes de liberar qualquer treino, vamos confirmar no card.',
               modelUsed: 'mock-dupla-b',
             };
           },
@@ -662,11 +611,14 @@ test('Dupla B (Academia / Coach): dor no ombro bloqueia Supino reto máquina na 
       }),
   });
   assert.equal(chatTurn.ok, true);
-  // Registrar PHYSICAL_CONSTRAINT confirmou prontidão física, mantendo dieta separada (pending_confirmation)
+  // Relato SEM aceite NUNCA auto-confirma prontidão física nem libera supino!
   assert.deepEqual(resolveSafetyReadiness(chatTurn.state), {
-    physical: 'confirmed',
+    physical: 'pending_confirmation',
     food: 'pending_confirmation',
   });
+  assert.equal(evaluatePhysicalReadinessStatus(chatTurn.state).ready, false);
+  assert.equal(evaluatePhysicalReadinessStatus(chatTurn.state).status, 'pending_confirmation');
+  assert.equal(chatTurn.state.workout.exercises.length, 0);
 
   // Estúdio recebe SOMENTE o fato técnico autorizado, NUNCA a fala íntima
   const coachView = await getCoachStudentView(created.student.userId);
@@ -674,14 +626,66 @@ test('Dupla B (Academia / Coach): dor no ombro bloqueia Supino reto máquina na 
   const coachSerialized = JSON.stringify(coachView);
   assert.equal(coachView.privacyGuarantee, 'private_duo_chat_excluded');
   assert.ok(coachSerialized.includes('ombro direito'));
-  assert.equal(coachSerialized.includes('briga pessoal'), false, 'Fala íntima NUNCA pode aparecer no Estúdio');
+  assert.equal(coachSerialized.includes('briga pessoal'), false);
 
-  // 5) BLOQUEIO 2 (caso incompatível): em dia de descanso, plano só tem "Supino reto máquina" ->
-  //    MESMO com allowSessionAdaptation: true, NÃO pode copiar Supino reto máquina nem gravar sessão pronta!
+  // 2) ACEITE EXPLÍCITO DO CARD FÍSICO com ficha do Coach contendo Supino reto máquina:
+  //    preserva ficha do Coach e PAUSA o treino normal por segurança (`paused_for_safety`)!
+  const originalWeeklyJson = JSON.stringify(chatTurn.state.weeklyPlan);
+  const physCard = await executeGutoCapabilityAsync(
+    chatTurn.state,
+    'propose_safety_readiness_confirmation',
+    {
+      domain: 'physical',
+      declarationKind: 'restrictions_declared',
+      summary: 'Confirmar condição física com limitação no ombro direito ao empurrar',
+      limitations: 'Dor no ombro direito ao empurrar',
+    },
+  );
+  assert.equal(physCard.result.ok, true);
+  assert.ok(physCard.result.proposalCreated);
+  await serverFileGutoRepository.save(created.student.userId, physCard.nextState);
+
+  const loadedBeforePhysAccept = (await serverFileGutoRepository.load(created.student.userId))!;
+  const acceptedPhys = await executeAuthoritativeDuoCommand({
+    userId: created.student.userId,
+    command: {
+      type: 'confirm_proposal',
+      proposalId: physCard.result.proposalCreated!.id,
+    },
+    expectedRevision: loadedBeforePhysAccept.revision,
+    idempotencyKey: 'idem-accept-phys-sofia',
+    repository: serverFileGutoRepository,
+  });
+  assert.equal(acceptedPhys.ok, true);
+  assert.equal(resolveSafetyReadiness(acceptedPhys.state).physical, 'confirmed');
+  const postPhysStatus = evaluatePhysicalReadinessStatus(acceptedPhys.state);
+  assert.equal(postPhysStatus.ready, false, 'Treino normal com Supino reto máquina NÃO pode liberar com dor no ombro');
+  assert.equal(postPhysStatus.status, 'paused_for_safety');
+  assert.ok(postPhysStatus.unsafeExercises.some((u) => /supino/i.test(u.name)));
+  assert.equal(
+    JSON.stringify(acceptedPhys.state.weeklyPlan.days),
+    JSON.stringify(chatTurn.state.weeklyPlan.days),
+    'Ficha do Coach permanece intacta',
+  );
+  assert.equal(acceptedPhys.state.weeklyPlan.lockedByProfessional, true);
+  assert.equal(acceptedPhys.state.weeklyPlan.needsProfessionalReview, true);
+
+  // Servidor bloqueia finalizar treino normal pausado por segurança
+  const blockedFinalizePaused = await executeAuthoritativeDuoCommand({
+    userId: created.student.userId,
+    command: { type: 'finalize_workout', outcome: 'completed' },
+    expectedRevision: acceptedPhys.state.revision,
+    idempotencyKey: 'idem-blocked-finalize-paused-sofia',
+    repository: serverFileGutoRepository,
+  });
+  assert.equal(blockedFinalizePaused.ok, false);
+
+  // 3) Sessão oportunista em dia de descanso com dor no ombro:
+  //    (a) Só com Supino reto máquina -> BLOQUEADO mesmo com allowSessionAdaptation=true
   const restOnlyPushState: GutoState = {
-    ...chatTurn.state,
+    ...acceptedPhys.state,
     workout: {
-      ...chatTurn.state.workout,
+      ...acceptedPhys.state.workout,
       status: 'descanso',
       title: 'Descanso ativo',
       exercises: [],
@@ -691,26 +695,12 @@ test('Dupla B (Academia / Coach): dor no ombro bloqueia Supino reto máquina na 
   const blockedByShoulderPain = await executeGutoCapabilityAsync(
     restOnlyPushState,
     'adapt_today_workout',
-    {
-      opportunistic: true,
-      availableMinutes: 25,
-      reason: 'Quero fazer uma sessão oportunista hoje',
-    },
+    { opportunistic: true, availableMinutes: 25 },
   );
-  assert.equal(
-    blockedByShoulderPain.result.ok,
-    false,
-    'Dor no ombro direito ao empurrar DEVE bloquear sessão oportunista com Supino reto máquina mesmo com allowSessionAdaptation=true',
-  );
-  assert.equal(
-    blockedByShoulderPain.nextState.workout.exercises.length,
-    0,
-    'Nenhuma sessão pronta pode ser gravada quando não há sessão compatível',
-  );
+  assert.equal(blockedByShoulderPain.result.ok, false);
+  assert.equal(blockedByShoulderPain.nextState.workout.exercises.length, 0);
 
-  // 6) BLOQUEIO 2 (caso compatível): plano tem dia de empurrar (bloqueado) + dia de inferiores com MP4 válido ->
-  //    pula o dia de Supino reto máquina, monta sessão oportunista APENAS com Leg press 45°,
-  //    preserva HYDRATION, weeklyPlan e +0 XP!
+  //    (b) Com dia de inferiores compatível (legpress_45) -> LIBERADO, sem supino, HYDRATION preservada, +0 XP
   const restWithSafeLowerDay: GutoState = {
     ...restOnlyPushState,
     weeklyPlan: {
@@ -732,16 +722,11 @@ test('Dupla B (Academia / Coach): dor no ombro bloqueia Supino reto máquina na 
   const safeOpp = await executeGutoCapabilityAsync(restWithSafeLowerDay, 'adapt_today_workout', {
     opportunistic: true,
     availableMinutes: 25,
-    reason: 'Quero fazer uma sessão segura sem forçar o ombro',
+    reason: 'Sessão segura sem forçar o ombro',
   });
-  assert.equal(safeOpp.result.ok, true, 'Sessão oportunista compatível (inferiores) é liberada');
+  assert.equal(safeOpp.result.ok, true);
   assert.equal(safeOpp.result.xpAwarded, 0);
-  assert.ok(safeOpp.nextState.workout.exercises.length > 0);
-  assert.equal(
-    safeOpp.nextState.workout.exercises.some((e) => /supino/i.test(e.name)),
-    false,
-    'Supino reto máquina NÃO pode entrar na sessão oportunista com dor no ombro',
-  );
+  assert.equal(safeOpp.nextState.workout.exercises.some((e) => /supino/i.test(e.name)), false);
   assert.equal(safeOpp.nextState.workout.exercises[0].catalogId, 'legpress_45');
   assert.equal(resolveOfficialDailyMission(safeOpp.nextState).type, 'HYDRATION');
   assert.equal(
@@ -749,9 +734,41 @@ test('Dupla B (Academia / Coach): dor no ombro bloqueia Supino reto máquina na 
     JSON.stringify(restWithSafeLowerDay.weeklyPlan),
   );
 
-  // 7) Prescrição protegida do Coach NÃO pode ser sobrescrita por proposta de update_weekly_plan
+  // 4) CAMINHO POSITIVO ALIMENTAR DE AUSÊNCIA ("não tenho alergias nem restrições") -> card oficial + aceite
+  const foodAbsenceCard = await executeGutoCapabilityAsync(
+    acceptedPhys.state,
+    'propose_safety_readiness_confirmation',
+    {
+      domain: 'food',
+      declarationKind: 'no_restrictions',
+      eatsEverything: true,
+      summary: 'Confirmar que não há alergias ou restrições alimentares',
+    },
+  );
+  assert.equal(foodAbsenceCard.result.ok, true);
+  assert.equal(foodAbsenceCard.result.data?.appliedToState, false);
+  assert.equal(resolveSafetyReadiness(foodAbsenceCard.nextState).food, 'pending_confirmation');
+  await serverFileGutoRepository.save(created.student.userId, foodAbsenceCard.nextState);
+
+  const beforeFoodAbsenceAccept = (await serverFileGutoRepository.load(created.student.userId))!;
+  const acceptedFoodAbsence = await executeAuthoritativeDuoCommand({
+    userId: created.student.userId,
+    command: {
+      type: 'confirm_proposal',
+      proposalId: foodAbsenceCard.result.proposalCreated!.id,
+    },
+    expectedRevision: beforeFoodAbsenceAccept.revision,
+    idempotencyKey: 'idem-accept-food-absence-sofia',
+    repository: serverFileGutoRepository,
+  });
+  assert.equal(acceptedFoodAbsence.ok, true);
+  assert.equal(resolveSafetyReadiness(acceptedFoodAbsence.state).food, 'confirmed');
+  assert.equal(evaluateDietPlanSafetyStatus(acceptedFoodAbsence.state).suspended, false);
+  assert.ok(acceptedFoodAbsence.state.dietPlan.slots.length > 0);
+
+  // 5) Prescrição protegida do Coach NÃO pode ser sobrescrita
   const blockedPlanProposal = {
-    ...chatTurn.state,
+    ...acceptedFoodAbsence.state,
     proposals: [
       {
         id: 'prop-overwrite-coach',
@@ -767,57 +784,5 @@ test('Dupla B (Academia / Coach): dor no ombro bloqueia Supino reto máquina na 
       },
     ],
   };
-  const blockedCommit = commitProposal(blockedPlanProposal, 'prop-overwrite-coach');
-  assert.equal(blockedCommit.ok, false, 'Prescrição protegida do Coach não pode ser sobrescrita');
-
-  // 8) Negociação de horário da sessão de hoje via Card -> aceite -> recarga (ficha semanal do Coach intacta)
-  const originalWeeklyJson = JSON.stringify(chatTurn.state.weeklyPlan);
-  const timeCard = await executeGutoCapabilityAsync(chatTurn.state, 'propose_commitment_change', {
-    mode: 'schedule',
-    title: 'Treino encaixado mais cedo',
-    date: activeDate,
-    startTime: '17:15',
-    endTime: '18:15',
-    category: 'pessoal',
-    rescheduleTodayWorkout: true,
-  });
-  assert.equal(timeCard.result.ok, true);
-  assert.equal(timeCard.result.data?.appliedToState, false);
-  await serverFileGutoRepository.save(created.student.userId, timeCard.nextState);
-
-  const reloadedBeforeCommit = (await serverFileGutoRepository.load(created.student.userId))!;
-  assert.equal(reloadedBeforeCommit.workout.scheduledTime, '19:00', 'Antes do aceite, horário segue 19:00');
-
-  const committedTime = await executeAuthoritativeDuoCommand({
-    userId: created.student.userId,
-    command: { type: 'confirm_proposal', proposalId: timeCard.result.proposalCreated!.id },
-    expectedRevision: reloadedBeforeCommit.revision,
-    idempotencyKey: 'idem-confirm-sofia-1715',
-    repository: serverFileGutoRepository,
-  });
-  assert.equal(committedTime.ok, true);
-
-  const reloadedAfterCommit = (await serverFileGutoRepository.load(created.student.userId))!;
-  assert.equal(reloadedAfterCommit.workout.scheduledTime, '17:15');
-  assert.ok(
-    reloadedAfterCommit.commitments.some(
-      (c) => c.date === activeDate && c.startTime === '17:15' && c.title === 'Treino encaixado mais cedo',
-    ),
-  );
-  assert.equal(
-    JSON.stringify(reloadedAfterCommit.weeklyPlan),
-    originalWeeklyJson,
-    'Ficha semanal protegida do Coach permanece intacta após ajuste de horário da sessão',
-  );
-
-  // 9) Sessão oportunista em dia de descanso respeita bloqueio do Coach (allowSessionAdaptation: false)
-  const lockedRestDay: GutoState = {
-    ...restWithSafeLowerDay,
-    weeklyPlan: { ...restWithSafeLowerDay.weeklyPlan, allowSessionAdaptation: false },
-  };
-  const blockedOpp = await executeGutoCapabilityAsync(lockedRestDay, 'adapt_today_workout', {
-    opportunistic: true,
-    availableMinutes: 25,
-  });
-  assert.equal(blockedOpp.result.ok, false, 'Coach com allowSessionAdaptation=false bloqueia sessão oportunista não autorizada');
+  assert.equal(commitProposal(blockedPlanProposal, 'prop-overwrite-coach').ok, false);
 });

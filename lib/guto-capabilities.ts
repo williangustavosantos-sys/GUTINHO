@@ -53,7 +53,6 @@ import {
 import { interpretFoodDeclarationsSemantically } from './guto-food-safety';
 import {
   buildPersonalizedDietPlan,
-  buildWorkoutSessionForDate,
   getDayOfWeekIndex,
   getLocalizedWeekdayNameByIndex,
 } from './guto-plans';
@@ -332,28 +331,10 @@ function executeRecordOperationalFactSync(
   }
 
   // Somente PHYSICAL_CONSTRAINT aciona alerta profissional ao Coach e scan biomecânico da sessão!
+  // Relatar limitação física registra e aplica proteção imediatamente, mas NUNCA auto-confirma safetyReadiness.physical.
   // FOOD_EXCLUSION ("não gosta de tilápia") e BEHAVIORAL_PREFERENCE NUNCA vazam para o Coach de treino.
   let sessionRisks: ReturnType<typeof scanSessionBiomechanicalRisks> = [];
   if (rawType === 'PHYSICAL_CONSTRAINT' && !resolveOnly) {
-    const prevReadiness = resolveSafetyReadiness(nextState);
-    const unlockedWorkout =
-      prevReadiness.physical !== 'confirmed' &&
-      nextState.workout.exercises.length === 0 &&
-      nextState.workout.status !== 'descanso'
-        ? buildWorkoutSessionForDate(
-            nextState.weeklyPlan,
-            nextState.activeDate,
-            nextState.settings.objective,
-          )
-        : nextState.workout;
-    nextState = {
-      ...nextState,
-      safetyReadiness: {
-        ...prevReadiness,
-        physical: 'confirmed',
-      },
-      workout: unlockedWorkout,
-    };
     nextState = appendCoachAdaptationAlert(nextState, {
       date: state.activeDate,
       kind: 'limitation_flagged',
@@ -1605,15 +1586,31 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
     },
     execute: (state, args) => {
       const physicalReadiness = evaluatePhysicalReadinessStatus(state);
-      if (!physicalReadiness.ready) {
+      const isCorrectiveExerciseSwap =
+        Boolean(asString(args.replaceExerciseName)) && Boolean(asString(args.replacementKbIdOrName));
+      if (
+        physicalReadiness.status === 'pending_confirmation' ||
+        (physicalReadiness.status === 'paused_for_safety' && !isCorrectiveExerciseSwap)
+      ) {
         return {
           nextState: state,
           result: {
             ok: false,
-            humanLabel: 'Confirmação física pendente',
-            summary: physicalReadiness.reason ?? 'Confirme condições físicas no chat antes de adaptar ou iniciar o treino.',
+            humanLabel:
+              physicalReadiness.status === 'paused_for_safety'
+                ? 'Treino pausado por segurança'
+                : 'Confirmação física pendente',
+            summary:
+              physicalReadiness.reason ??
+              'Confirme condições físicas no chat antes de adaptar ou iniciar o treino.',
             error: physicalReadiness.reason ?? 'Confirmação física pendente.',
-            data: { appliedToState: false, requiresPhysicalReadinessConfirmation: true },
+            data: {
+              appliedToState: false,
+              requiresPhysicalReadinessConfirmation:
+                physicalReadiness.status === 'pending_confirmation',
+              pausedForSafety: physicalReadiness.status === 'paused_for_safety',
+              unsafeExercises: physicalReadiness.unsafeExercises,
+            },
           },
         };
       }
@@ -2152,7 +2149,7 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
     },
     execute: (state, args, runtime) => {
       const physicalReadiness = evaluatePhysicalReadinessStatus(state);
-      if (!physicalReadiness.ready) {
+      if (physicalReadiness.status === 'pending_confirmation') {
         return {
           nextState: state,
           result: {
@@ -4500,11 +4497,12 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
         };
       }
 
-      // Immediately synchronize dietPlan.safetyBlocked and food readiness with the resolved food restrictions (F11)
+      // Immediately synchronize dietPlan.safetyBlocked with the resolved food restrictions (F11)
+      // Resolver um item isolado NUNCA auto-confirma a prontidão alimentar inteira (`pending_confirmation` permanece até aceite explícito).
       const postExclusions = collectAllConfirmedFoodExclusions(nextState);
       const postPending = hasMaterialPendingFoodSafetyBlock(nextState);
       const prevReadiness = resolveSafetyReadiness(nextState);
-      const nextFoodReadiness = !postPending.blocked ? 'confirmed' : prevReadiness.food;
+      const nextFoodReadiness = prevReadiness.food;
       const isProDiet = isProfessionalProtectedDietPlan(nextState.dietPlan);
       const rebuiltDietPlan =
         nextFoodReadiness === 'confirmed' &&
@@ -4537,7 +4535,7 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
             : postPending.blocked
               ? `Restrição alimentar pendente de esclarecimento (${postPending.pendingItems.map((p) => p.rawText).join(', ')}).`
               : nextFoodReadiness !== 'confirmed'
-                ? 'Aguardando confirmação de restrições alimentares no chat antes de liberar a dieta.'
+                ? 'Aguardando confirmação alimentar explícita no card do chat antes de liberar a dieta.'
                 : undefined,
         },
       };
@@ -4572,6 +4570,129 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
     },
   },
   {
+    name: 'propose_safety_readiness_confirmation',
+    domain: 'core',
+    permission: 'requires_consent',
+    humanLabel: 'Card de confirmação de segurança',
+    declaration: {
+      name: 'propose_safety_readiness_confirmation',
+      description:
+        'Cria um CARD OFICIAL de aprovação explícita pelo usuário para confirmar prontidão física (ex: "não tenho dores nem limitações" ou limitações já declaradas) OU prontidão alimentar (ex: "não tenho alergias nem restrições" ou restrições já esclarecidas). Separe sempre físico e alimentação em cards distintos. NUNCA libera treino ou dieta antes de o usuário aprovar o card.',
+      parameters: {
+        type: Type.OBJECT,
+        properties: {
+          domain: {
+            type: Type.STRING,
+            description: '"physical" (prontidão física/treino) ou "food" (prontidão alimentar/dieta).',
+          },
+          declarationKind: {
+            type: Type.STRING,
+            description: '"no_restrictions" (ausência confirmada) ou "restrictions_declared" (restrições/limitações declaradas).',
+          },
+          summary: {
+            type: Type.STRING,
+            description: 'Resumo curto e objetivo do que o usuário declarou para confirmar no card.',
+          },
+          limitations: {
+            type: Type.STRING,
+            description: 'Opcional (domain=physical): limitações físicas declaradas ou vazio se nenhuma.',
+          },
+          naoComoText: {
+            type: Type.STRING,
+            description: 'Opcional (domain=food): restrições alimentares declaradas ou vazio se nenhuma.',
+          },
+          eatsEverything: {
+            type: Type.BOOLEAN,
+            description: 'Opcional (domain=food): true somente se o usuário confirmou não ter alergias nem restrições.',
+          },
+        },
+        required: ['domain', 'summary'],
+      },
+    },
+    execute: (state, args) => {
+      const rawDomain = asString(args.domain)?.toLowerCase();
+      const domain = rawDomain === 'physical' || rawDomain === 'food' ? rawDomain : null;
+      if (!domain) {
+        return {
+          nextState: state,
+          result: {
+            ok: false,
+            summary: 'Domínio inválido para confirmação de prontidão',
+            error: 'Informe domain="physical" ou domain="food".',
+          },
+        };
+      }
+      if (domain === 'food') {
+        const pendingBlock = hasMaterialPendingFoodSafetyBlock(state);
+        if (pendingBlock.blocked) {
+          return {
+            nextState: state,
+            result: {
+              ok: false,
+              humanLabel: 'Pendência alimentar em aberto',
+              summary: `Não é possível propor liberação alimentar enquanto há pendência não esclarecida (${pendingBlock.pendingItems.map((p) => p.rawText).join(', ')}).`,
+              error: 'Esclareça todas as pendências alimentares antes de propor a confirmação da dieta.',
+              data: {
+                appliedToState: false,
+                pendingClarifications: pendingBlock.pendingItems.map((p) => p.rawText),
+              },
+            },
+          };
+        }
+      }
+      const nowIso = new Date().toISOString();
+      const summary = asString(args.summary) ?? (domain === 'physical' ? 'Confirmar condições físicas para treino' : 'Confirmar condições alimentares para dieta');
+      const declarationKind = asString(args.declarationKind) ?? 'no_restrictions';
+      const limitations = typeof args.limitations === 'string' ? args.limitations.trim() : undefined;
+      const naoComoText = typeof args.naoComoText === 'string' ? args.naoComoText.trim() : undefined;
+      const eatsEverything = typeof args.eatsEverything === 'boolean' ? args.eatsEverything : undefined;
+
+      const proposal: PendingProposal = {
+        id: generateDeterministicId('prop-ready'),
+        type: 'confirm_safety_readiness',
+        title:
+          domain === 'physical'
+            ? 'Confirmar prontidão física'
+            : 'Confirmar prontidão alimentar',
+        summary,
+        impactDetail:
+          domain === 'physical'
+            ? 'Ao confirmar, o GUTO registra sua condição física e valida a sessão de treino contra eventuais limitações (a ficha do Coach permanece preservada).'
+            : 'Ao confirmar, o GUTO registra sua prontidão alimentar e libera a dieta respeitando todas as restrições ativas.',
+        payload: {
+          domain,
+          declarationKind,
+          ...(limitations !== undefined ? { limitations } : {}),
+          ...(naoComoText !== undefined ? { naoComoText } : {}),
+          ...(eatsEverything !== undefined ? { eatsEverything } : {}),
+        },
+        status: 'pending',
+        createdAt: nowIso,
+      };
+
+      const nextState: GutoState = {
+        ...state,
+        proposals: [proposal, ...state.proposals.filter((p) => !(p.type === 'confirm_safety_readiness' && p.status === 'pending' && p.payload.domain === domain))],
+      };
+
+      return {
+        nextState,
+        result: {
+          ok: true,
+          humanLabel: proposal.title,
+          summary: `Card de aprovação criado: ${proposal.title} (aguarda aceite explícito do usuário).`,
+          proposalCreated: proposal,
+          data: {
+            outcomeKind: 'pending_proposal',
+            appliedToState: false,
+            domain,
+            proposalId: proposal.id,
+          },
+        },
+      };
+    },
+  },
+  {
     name: 'update_calibration_profile',
     domain: 'meta',
     permission: 'safe_autonomous',
@@ -4579,32 +4700,107 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
     declaration: {
       name: 'update_calibration_profile',
       description:
-        'Atualiza dados reais da calibragem (idade, peso, altura, limitações físicas/patologias declaradas ou campo NÃO COMO) com reavaliação real de metas e sinalização de planos profissionais quando impactados.',
+        'Atualiza dados reais da calibragem (idade, peso, altura, limitações físicas/patologias declaradas ou campo NÃO COMO). Quando o usuário confirmar ausência de dores/limitações ou ausência de restrições alimentares (confirmPhysicalReadiness / confirmFoodReadiness), encaminha automaticamente para um CARD OFICIAL de aceite sem auto-confirmar sozinho.',
       parameters: {
         type: Type.OBJECT,
         properties: {
           age: { type: Type.NUMBER },
           weightKg: { type: Type.NUMBER },
           heightCm: { type: Type.NUMBER },
-          limitations: { type: Type.STRING, description: 'Limitações físicas ou patologias declaradas pelo usuário.' },
+          limitations: { type: Type.STRING, description: 'Limitações físicas ou patologias declaradas pelo usuário (vazio quando declarar ausência).' },
           naoComoText: { type: Type.STRING, description: 'Lista atualizada de alimentos/restrições no campo NÃO COMO.' },
           eatsEverything: { type: Type.BOOLEAN },
+          confirmPhysicalReadiness: { type: Type.BOOLEAN, description: 'true quando o usuário declarar que está pronto para confirmar condições físicas (gera card de aceite).' },
+          confirmFoodReadiness: { type: Type.BOOLEAN, description: 'true quando o usuário declarar que está pronto para confirmar condições alimentares (gera card de aceite).' },
         },
       },
     },
     execute: (state, args) => {
-      const nextState = updateCalibrationProfileAndReevaluate(
+      const rawLimitations = typeof args.limitations === 'string' ? args.limitations : undefined;
+      const rawNaoComo = typeof args.naoComoText === 'string' ? args.naoComoText : undefined;
+      const eatsEverything = typeof args.eatsEverything === 'boolean' ? args.eatsEverything : undefined;
+      const prevReadiness = resolveSafetyReadiness(state);
+      const wantsPhysicalConfirmCard =
+        args.confirmPhysicalReadiness === true ||
+        (rawLimitations !== undefined && rawLimitations.trim() === '' && prevReadiness.physical !== 'confirmed');
+      const wantsFoodConfirmCard =
+        args.confirmFoodReadiness === true ||
+        (eatsEverything === true && prevReadiness.food !== 'confirmed');
+
+      let nextState = updateCalibrationProfileAndReevaluate(
         state,
         {
           age: asNumber(args.age) ?? undefined,
           weightKg: asNumber(args.weightKg) ?? undefined,
           heightCm: asNumber(args.heightCm) ?? undefined,
-          limitations: asString(args.limitations) ?? undefined,
-          dietaryRestrictions: asString(args.naoComoText) ?? undefined,
-          eatsEverything: typeof args.eatsEverything === 'boolean' ? args.eatsEverything : undefined,
+          limitations: rawLimitations,
+          dietaryRestrictions: rawNaoComo,
+          eatsEverything: prevReadiness.food === 'confirmed' ? eatsEverything : undefined,
         },
         'chat',
       );
+
+      const createdProposals: PendingProposal[] = [];
+      const nowIso = new Date().toISOString();
+      if (wantsPhysicalConfirmCard && resolveSafetyReadiness(nextState).physical !== 'confirmed') {
+        const prop: PendingProposal = {
+          id: generateDeterministicId('prop-ready-phys'),
+          type: 'confirm_safety_readiness',
+          title: 'Confirmar prontidão física',
+          summary: rawLimitations && rawLimitations.trim()
+            ? `Confirmar limitação física registrada: ${rawLimitations.trim()}`
+            : 'Confirmar que não há dores ou limitações físicas para liberar o treino.',
+          impactDetail:
+            'Ao aprovar, sua prontidão física é confirmada e a sessão de treino é validada contra eventuais limitações.',
+          payload: {
+            domain: 'physical',
+            declarationKind: rawLimitations && rawLimitations.trim() ? 'restrictions_declared' : 'no_restrictions',
+            ...(rawLimitations !== undefined ? { limitations: rawLimitations.trim() } : {}),
+          },
+          status: 'pending',
+          createdAt: nowIso,
+        };
+        createdProposals.push(prop);
+        nextState = {
+          ...nextState,
+          proposals: [
+            prop,
+            ...nextState.proposals.filter((p) => !(p.type === 'confirm_safety_readiness' && p.status === 'pending' && p.payload.domain === 'physical')),
+          ],
+        };
+      }
+      if (wantsFoodConfirmCard && resolveSafetyReadiness(nextState).food !== 'confirmed') {
+        const pendingBlock = hasMaterialPendingFoodSafetyBlock(nextState);
+        if (!pendingBlock.blocked) {
+          const prop: PendingProposal = {
+            id: generateDeterministicId('prop-ready-food'),
+            type: 'confirm_safety_readiness',
+            title: 'Confirmar prontidão alimentar',
+            summary: eatsEverything === true
+              ? 'Confirmar ausência de alergias ou restrições alimentares para liberar a dieta.'
+              : 'Confirmar condições alimentares declaradas para liberar a dieta segura.',
+            impactDetail:
+              'Ao aprovar, sua prontidão alimentar é confirmada e a dieta é liberada respeitando restrições ativas.',
+            payload: {
+              domain: 'food',
+              declarationKind: eatsEverything === true ? 'no_restrictions' : 'restrictions_declared',
+              ...(eatsEverything !== undefined ? { eatsEverything } : {}),
+              ...(rawNaoComo !== undefined ? { naoComoText: rawNaoComo.trim() } : {}),
+            },
+            status: 'pending',
+            createdAt: nowIso,
+          };
+          createdProposals.push(prop);
+          nextState = {
+            ...nextState,
+            proposals: [
+              prop,
+              ...nextState.proposals.filter((p) => !(p.type === 'confirm_safety_readiness' && p.status === 'pending' && p.payload.domain === 'food')),
+            ],
+          };
+        }
+      }
+
       const pendingFoodClarifications = (nextState.foodRestrictions ?? [])
         .filter((r) => r.status === 'pending_clarification')
         .map((r) => r.rawText);
@@ -4616,19 +4812,33 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
         nextState,
         result: {
           ok: true,
-          humanLabel: 'Calibragem atualizada',
-          summary: 'Perfil de calibragem atualizado e reavaliado.',
+          humanLabel: createdProposals.length > 0 ? createdProposals[0].title : 'Calibragem atualizada',
+          summary:
+            createdProposals.length > 0
+              ? `Card de confirmação criado (${createdProposals.map((p) => p.title).join(', ')}); aguarda aprovação explícita do usuário.`
+              : 'Perfil de calibragem atualizado e reavaliado.',
+          ...(createdProposals.length > 0 ? { proposalCreated: createdProposals[0] } : {}),
           data: {
             flaggedProfessionalPlans,
             pendingFoodClarifications,
+            createdProposalIds: createdProposals.map((p) => p.id),
+            ...(createdProposals.length > 0 ? { outcomeKind: 'pending_proposal', appliedToState: false } : {}),
           },
         },
       };
     },
     executeAsync: async (state, args) => {
-      const naoComoText = asString(args.naoComoText) ?? undefined;
+      const rawLimitations = typeof args.limitations === 'string' ? args.limitations : undefined;
+      const naoComoText = typeof args.naoComoText === 'string' ? args.naoComoText : undefined;
       const eatsEverything =
         typeof args.eatsEverything === 'boolean' ? args.eatsEverything : undefined;
+      const prevReadiness = resolveSafetyReadiness(state);
+      const wantsPhysicalConfirmCard =
+        args.confirmPhysicalReadiness === true ||
+        (rawLimitations !== undefined && rawLimitations.trim() === '' && prevReadiness.physical !== 'confirmed');
+      const wantsFoodConfirmCard =
+        args.confirmFoodReadiness === true ||
+        (eatsEverything === true && prevReadiness.food !== 'confirmed');
       const semantic =
         naoComoText && naoComoText.trim().length > 0 && eatsEverything !== true
           ? await interpretFoodDeclarationsSemantically(naoComoText, {
@@ -4637,19 +4847,81 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
             })
           : null;
 
-      const nextState = updateCalibrationProfileAndReevaluate(
+      let nextState = updateCalibrationProfileAndReevaluate(
         state,
         {
           age: asNumber(args.age) ?? undefined,
           weightKg: asNumber(args.weightKg) ?? undefined,
           heightCm: asNumber(args.heightCm) ?? undefined,
-          limitations: asString(args.limitations) ?? undefined,
+          limitations: rawLimitations,
           dietaryRestrictions: naoComoText,
-          eatsEverything,
+          eatsEverything: prevReadiness.food === 'confirmed' ? eatsEverything : undefined,
           interpretedFoodRestrictions: semantic?.items,
         },
         'chat',
       );
+
+      const createdProposals: PendingProposal[] = [];
+      const nowIso = new Date().toISOString();
+      if (wantsPhysicalConfirmCard && resolveSafetyReadiness(nextState).physical !== 'confirmed') {
+        const prop: PendingProposal = {
+          id: generateDeterministicId('prop-ready-phys'),
+          type: 'confirm_safety_readiness',
+          title: 'Confirmar prontidão física',
+          summary: rawLimitations && rawLimitations.trim()
+            ? `Confirmar limitação física registrada: ${rawLimitations.trim()}`
+            : 'Confirmar que não há dores ou limitações físicas para liberar o treino.',
+          impactDetail:
+            'Ao aprovar, sua prontidão física é confirmada e a sessão de treino é validada contra eventuais limitações.',
+          payload: {
+            domain: 'physical',
+            declarationKind: rawLimitations && rawLimitations.trim() ? 'restrictions_declared' : 'no_restrictions',
+            ...(rawLimitations !== undefined ? { limitations: rawLimitations.trim() } : {}),
+          },
+          status: 'pending',
+          createdAt: nowIso,
+        };
+        createdProposals.push(prop);
+        nextState = {
+          ...nextState,
+          proposals: [
+            prop,
+            ...nextState.proposals.filter((p) => !(p.type === 'confirm_safety_readiness' && p.status === 'pending' && p.payload.domain === 'physical')),
+          ],
+        };
+      }
+      if (wantsFoodConfirmCard && resolveSafetyReadiness(nextState).food !== 'confirmed') {
+        const pendingBlock = hasMaterialPendingFoodSafetyBlock(nextState);
+        if (!pendingBlock.blocked) {
+          const prop: PendingProposal = {
+            id: generateDeterministicId('prop-ready-food'),
+            type: 'confirm_safety_readiness',
+            title: 'Confirmar prontidão alimentar',
+            summary: eatsEverything === true
+              ? 'Confirmar ausência de alergias ou restrições alimentares para liberar a dieta.'
+              : 'Confirmar condições alimentares declaradas para liberar a dieta segura.',
+            impactDetail:
+              'Ao aprovar, sua prontidão alimentar é confirmada e a dieta é liberada respeitando restrições ativas.',
+            payload: {
+              domain: 'food',
+              declarationKind: eatsEverything === true ? 'no_restrictions' : 'restrictions_declared',
+              ...(eatsEverything !== undefined ? { eatsEverything } : {}),
+              ...(naoComoText !== undefined ? { naoComoText: naoComoText.trim() } : {}),
+            },
+            status: 'pending',
+            createdAt: nowIso,
+          };
+          createdProposals.push(prop);
+          nextState = {
+            ...nextState,
+            proposals: [
+              prop,
+              ...nextState.proposals.filter((p) => !(p.type === 'confirm_safety_readiness' && p.status === 'pending' && p.payload.domain === 'food')),
+            ],
+          };
+        }
+      }
+
       const pendingFoodClarifications = (nextState.foodRestrictions ?? [])
         .filter((r) => r.status === 'pending_clarification')
         .map((r) => r.rawText);
@@ -4661,12 +4933,18 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
         nextState,
         result: {
           ok: true,
-          humanLabel: 'Calibragem atualizada',
-          summary: 'Perfil de calibragem atualizado e reavaliado com interpretação semântica.',
+          humanLabel: createdProposals.length > 0 ? createdProposals[0].title : 'Calibragem atualizada',
+          summary:
+            createdProposals.length > 0
+              ? `Card de confirmação criado (${createdProposals.map((p) => p.title).join(', ')}); aguarda aprovação explícita do usuário.`
+              : 'Perfil de calibragem atualizado e reavaliado com interpretação semântica.',
+          ...(createdProposals.length > 0 ? { proposalCreated: createdProposals[0] } : {}),
           data: {
             flaggedProfessionalPlans,
             pendingFoodClarifications,
+            createdProposalIds: createdProposals.map((p) => p.id),
             semanticInterpreterUsedLlm: semantic?.mode === 'gemini_semantic',
+            ...(createdProposals.length > 0 ? { outcomeKind: 'pending_proposal', appliedToState: false } : {}),
           },
         },
       };
