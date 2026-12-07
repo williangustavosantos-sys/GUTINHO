@@ -54,6 +54,7 @@ import {
   upsertOperationalFact,
 } from './guto-memory';
 import { interpretFoodDeclarationsSemantically } from './guto-food-safety';
+import { interpretFoodDeclaration, isDirectDeclaration } from './guto-declaration-semantics';
 import {
   buildPersonalizedDietPlan,
   getDayOfWeekIndex,
@@ -222,6 +223,31 @@ function executeRecordOperationalFactSync(
   const nowIso = new Date().toISOString();
   const newId = generateDeterministicId('fact');
 
+  // Distinção UNKNOWN vs restrição (recuperada de declaration-semantics.ts do GUTO original):
+  // hipótese ("talvez", "não sei") ou fala de terceiro ("meu irmão") não vira restrição da pessoa.
+  if (
+    (rawType === 'FOOD_CONSTRAINT' || rawType === 'FOOD_EXCLUSION') &&
+    !resolveOnly &&
+    runtime?.userMessage &&
+    !isDirectDeclaration(runtime.userMessage)
+  ) {
+    return {
+      nextState: state,
+      result: {
+        ok: true,
+        humanLabel: 'Declaração incerta ou de terceiro (UNKNOWN)',
+        summary:
+          'A fala atual é hipotética, incerta ou refere-se a outra pessoa — nenhuma restrição foi gravada no perfil oficial até declaração direta.',
+        data: {
+          outcomeKind: 'read_only',
+          appliedToState: false,
+          ignoredAsNonRestriction: true,
+          assertionState: 'UNKNOWN',
+          factType: rawType,
+        },
+      },
+    };
+  }
   // Se a interpretação semântica concluiu que a fala não contém nenhuma restrição alimentar
   // (ex.: pergunta comum sobre alimentação), não gravar fato nem inventar restrição.
   if (
@@ -346,6 +372,7 @@ function executeRecordOperationalFactSync(
   if (rawType === 'PHYSICAL_CONSTRAINT' && !resolveOnly) {
     nextState = {
       ...nextState,
+      physicalSafetyVersion: (nextState.physicalSafetyVersion ?? 0) + 1,
       proposals: invalidateContradictedSafetyProposals(
         nextState.proposals,
         'physical',
@@ -3022,6 +3049,9 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
           substituteFood: subRecord.name,
           substituteGrams: finalGrams,
         },
+        originSource: 'chat',
+        proposalVersion: 1,
+        basedOnFoodVersion: state.foodSafetyVersion ?? 0,
         status: 'pending',
         createdAt: nowIso,
       };
@@ -3584,6 +3614,12 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
       const nextLearnedLoads = {
         ...(state.learnedLoadsByExercise ?? {}),
       };
+      const activePrescriptionVersion = state.weeklyPlan.planVersion ?? 1;
+      const boundFeedback = {
+        ...feedback,
+        sourceSessionId: state.workout.id,
+        prescriptionVersion: activePrescriptionVersion,
+      };
       if (
         evaluation.decision === 'PROGRESS' ||
         evaluation.decision === 'REGRESS' ||
@@ -3599,6 +3635,8 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
           repTarget: evaluation.recommendedRepTarget,
           updatedOnDate: state.activeDate,
           updatedAt: new Date().toISOString(),
+          sourceSessionId: state.workout.id,
+          prescriptionVersion: activePrescriptionVersion,
         };
       }
 
@@ -3615,7 +3653,7 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
 
       let nextState: GutoState = {
         ...state,
-        exerciseFeedbackHistory: [...existingHistory, feedback].slice(-120),
+        exerciseFeedbackHistory: [...existingHistory, boundFeedback].slice(-120),
         learnedLoadsByExercise: nextLearnedLoads,
       };
 
@@ -4868,7 +4906,7 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
         required: ['domain', 'summary'],
       },
     },
-    execute: (state, args) => {
+    execute: (state, args, runtime) => {
       const rawDomain = asString(args.domain)?.toLowerCase();
       const domain = rawDomain === 'physical' || rawDomain === 'food' ? rawDomain : null;
       if (!domain) {
@@ -4888,6 +4926,25 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
       const claimsNoRestrictions = declarationKind === 'no_restrictions' || eatsEverything === true;
 
       if (domain === 'food') {
+        // Distinção UNKNOWN vs ABSENT (recuperado de declaration-semantics.ts do GUTO original):
+        // ausência de informação ("ainda não declarei alergias", dúvida ou hipótese) NUNCA autoriza card `no_restrictions`.
+        if (claimsNoRestrictions && runtime?.userMessage) {
+          const interpreted = interpretFoodDeclaration(runtime.userMessage);
+          if (interpreted.state === 'UNKNOWN' || !interpreted.explicitAbsenceDeclared) {
+            return {
+              nextState: state,
+              result: {
+                ok: false,
+                humanLabel: 'Ausência de informação não confirma ausência de alergia',
+                summary:
+                  'A mensagem atual não afirma explicitamente ausência de alergias/restrições (estado UNKNOWN) — card de "sem restrições" bloqueado.',
+                error:
+                  'Ausência de informação não equivale a ausência de alergia. Pergunte diretamente antes de propor confirmação.',
+                data: { appliedToState: false, assertionState: interpreted.state },
+              },
+            };
+          }
+        }
         const pendingBlock = hasMaterialPendingFoodSafetyBlock(state);
         if (pendingBlock.blocked) {
           return {
@@ -4967,7 +5024,11 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
           ...(naoComoText !== undefined ? { naoComoText } : {}),
           ...(eatsEverything !== undefined ? { eatsEverything } : {}),
         },
+        originSource: 'chat',
+        proposalVersion: 1,
         ...(activeRestrictionIds !== undefined ? { basedOnRestrictionIds: activeRestrictionIds } : {}),
+        ...(domain === 'food' ? { basedOnFoodVersion: state.foodSafetyVersion ?? 0 } : {}),
+        ...(domain === 'physical' ? { basedOnPhysicalVersion: state.physicalSafetyVersion ?? 0 } : {}),
         status: 'pending',
         createdAt: nowIso,
       };

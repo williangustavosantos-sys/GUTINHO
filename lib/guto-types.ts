@@ -126,6 +126,8 @@ export type PrescriptionModality = 'professional' | 'guto' | 'collaboration';
 
 export interface WeeklyTrainingPlan {
   updatedAt: string;
+  /** Versão monotônica da prescrição oficial (recuperada de session-learning.ts do GUTO original). */
+  planVersion?: number;
   prescribedBy: 'guto_initial' | 'coach' | 'guto' | 'collaboration';
   modality?: PrescriptionModality;
   coachId?: string;
@@ -198,6 +200,8 @@ export interface PrescribedMealSlot {
 
 export interface OfficialDietPlan {
   updatedAt: string;
+  /** Versão do estado de restrições alimentares contra a qual este plano foi validado. */
+  validatedAgainstFoodVersion?: number;
   prescribedBy?: 'guto' | 'nutritionist' | 'collaboration';
   modality?: PrescriptionModality;
   authorId?: string;
@@ -450,9 +454,14 @@ export interface PendingProposal {
   status: 'pending' | 'approved' | 'rejected';
   createdAt: string;
   resolvedAt?: string;
+  proposalVersion?: number;
+  originSource?: 'chat' | 'calibration' | 'studio' | 'system';
+  resolutionAction?: 'approved' | 'rejected' | 'cancelled' | 'superseded';
   invalidationReason?: string;
   supersededByProposalId?: string;
   basedOnRestrictionIds?: string[];
+  basedOnFoodVersion?: number;
+  basedOnPhysicalVersion?: number;
 }
 
 export type OfficialActionOutcomeKind =
@@ -636,6 +645,9 @@ export interface LearnedExerciseLoad {
   repTarget: string;
   updatedOnDate: string; // YYYY-MM-DD
   updatedAt: string; // ISO
+  /** Vinculação de feedback à sessão e à versão da prescrição (recuperado de session-learning.ts). */
+  sourceSessionId?: string;
+  prescriptionVersion?: number;
   reviewStatus?: 'pending_review' | 'approved' | 'rejected';
   approvedScope?: LoadAdjustmentScope;
   approvedTargetDate?: string;
@@ -771,8 +783,13 @@ export interface GutoState {
   weeklyPlan: WeeklyTrainingPlan;
   workoutHistory: WorkoutHistoryEntry[];
   learnedLoadsByExercise?: Record<string, LearnedExerciseLoad>;
+  /** Versões monotônicas de segurança alimentar e física (validação por origem e versão). */
+  foodSafetyVersion?: number;
+  physicalSafetyVersion?: number;
   exerciseFeedbackHistory?: Array<{
     date: string;
+    sourceSessionId?: string;
+    prescriptionVersion?: number;
     exerciseId: string;
     exerciseName: string;
     repRangeLow: number;

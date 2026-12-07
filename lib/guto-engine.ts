@@ -1500,6 +1500,7 @@ export interface LearnedLoadMatch {
 export function findApplicableLearnedLoadRecommendations(
   workout: WorkoutSession,
   learnedLoads?: GutoState['learnedLoadsByExercise'],
+  currentPlanVersion?: number,
 ): LearnedLoadMatch[] {
   if (!learnedLoads || Object.keys(learnedLoads).length === 0 || workout.status === 'descanso') {
     return [];
@@ -1547,6 +1548,15 @@ export function findApplicableLearnedLoadRecommendations(
     ) {
       continue;
     }
+    // Vinculação à versão da prescrição (recuperado de session-learning.ts do GUTO original):
+    // feedback de uma versão anterior da ficha nunca vaza nem revive após publicação de nova versão.
+    if (
+      typeof currentPlanVersion === 'number' &&
+      typeof match.prescriptionVersion === 'number' &&
+      match.prescriptionVersion !== currentPlanVersion
+    ) {
+      continue;
+    }
     // Autorização pontual (`single_session`) vale SOMENTE para a data autorizada; nunca vaza para outros dias!
     if (
       match.reviewStatus === 'approved' &&
@@ -1582,8 +1592,9 @@ export function findApplicableLearnedLoadRecommendations(
 export function applyLearnedLoadsToWorkoutSession(
   workout: WorkoutSession,
   learnedLoads?: GutoState['learnedLoadsByExercise'],
+  currentPlanVersion?: number,
 ): WorkoutSession {
-  const recommendations = findApplicableLearnedLoadRecommendations(workout, learnedLoads);
+  const recommendations = findApplicableLearnedLoadRecommendations(workout, learnedLoads, currentPlanVersion);
   if (recommendations.length === 0) return workout;
 
   const recByExerciseId = new Map(recommendations.map((r) => [r.exerciseId, r]));
@@ -1742,9 +1753,11 @@ export function advanceStateToDate(state: GutoState, targetDate: string): GutoSt
     changeKind: 'session_adaptation',
     actor: { role: 'student' },
   });
+  const activePlanVersion = workingAfterPenalty.weeklyPlan.planVersion ?? 1;
   const applicableRecommendations = findApplicableLearnedLoadRecommendations(
     rawNextWorkout,
     workingAfterPenalty.learnedLoadsByExercise,
+    activePlanVersion,
   );
 
   let nextWorkout = rawNextWorkout;
@@ -1754,6 +1767,7 @@ export function advanceStateToDate(state: GutoState, targetDate: string): GutoSt
     nextWorkout = applyLearnedLoadsToWorkoutSession(
       rawNextWorkout,
       workingAfterPenalty.learnedLoadsByExercise,
+      activePlanVersion,
     );
   } else if (applicableRecommendations.length > 0) {
     // Se o Coach já autorizou pontualmente uma carga especificamente para `targetDate`,
@@ -1769,7 +1783,7 @@ export function advanceStateToDate(state: GutoState, targetDate: string): GutoSt
       for (const rec of coachApprovedForTargetDate) {
         approvedMap[rec.entry.exerciseKey] = rec.entry;
       }
-      nextWorkout = applyLearnedLoadsToWorkoutSession(rawNextWorkout, approvedMap);
+      nextWorkout = applyLearnedLoadsToWorkoutSession(rawNextWorkout, approvedMap, activePlanVersion);
     }
 
     const pendingRecommendations = applicableRecommendations.filter(
@@ -3188,6 +3202,20 @@ export function commitProposal(
       };
     }
 
+    // Validação por versão de segurança alimentar (recuperado do GUTO original): proposta gerada
+    // antes de nova restrição/alergia não pode ser aplicada tardiamente.
+    if (
+      typeof proposal.basedOnFoodVersion === 'number' &&
+      proposal.basedOnFoodVersion !== (state.foodSafetyVersion ?? 0)
+    ) {
+      const staleReason =
+        'Alteração alimentar obsoleta: as restrições alimentares mudaram após a criação deste card. Reavalie antes de aplicar.';
+      return {
+        ok: false,
+        nextState: rejectProposal(state, proposalId, staleReason, undefined, 'rejected'),
+        message: staleReason,
+      };
+    }
     // P0 Food Safety Hard Gate on ALL diet proposal commits
     const pendingBlock = hasMaterialPendingFoodSafetyBlock(working);
     if (pendingBlock.blocked) {
@@ -3520,6 +3548,7 @@ export function commitProposal(
     const nextPlan: WeeklyTrainingPlan = {
       ...working.weeklyPlan,
       updatedAt: nowIso,
+      planVersion: (working.weeklyPlan.planVersion ?? 1) + 1,
       days: updatedDays,
     };
     const nextTodayWorkout =
@@ -3569,6 +3598,7 @@ export function commitProposal(
       .join(', ');
     const nextWithRestrictions: GutoState = {
       ...working,
+      foodSafetyVersion: (working.foodSafetyVersion ?? 0) + 1,
       foodRestrictions: detailed.items,
       activation: {
         ...working.activation,
@@ -3624,6 +3654,14 @@ export function commitProposal(
       message: reason,
     });
     if (domain === 'physical') {
+      if (
+        typeof proposal.basedOnPhysicalVersion === 'number' &&
+        proposal.basedOnPhysicalVersion !== (state.physicalSafetyVersion ?? 0)
+      ) {
+        return rejectObsoleteCard(
+          'Confirmação física desatualizada: novas informações físicas foram registradas após a criação deste card. Reavalie antes de confirmar.',
+        );
+      }
       const activePhysicalLimitations = collectActivePhysicalLimitations(state);
       if (payload.declarationKind === 'no_restrictions' && activePhysicalLimitations.length > 0) {
         return rejectObsoleteCard(
@@ -3661,6 +3699,14 @@ export function commitProposal(
     }
 
     // domain === 'food'
+    if (
+      typeof proposal.basedOnFoodVersion === 'number' &&
+      proposal.basedOnFoodVersion !== (state.foodSafetyVersion ?? 0)
+    ) {
+      return rejectObsoleteCard(
+        'Confirmação alimentar desatualizada: a versão das restrições alimentares mudou após a criação deste card. Reavalie antes de confirmar.',
+      );
+    }
     const pendingCheck = hasMaterialPendingFoodSafetyBlock(state);
     if (pendingCheck.blocked) {
       return rejectObsoleteCard(
@@ -3730,8 +3776,10 @@ export function rejectProposal(
   proposalId: string,
   invalidationReason?: string,
   supersededByProposalId?: string,
+  resolutionAction?: 'rejected' | 'cancelled' | 'superseded',
 ): GutoState {
   const nowIso = new Date().toISOString();
+  const effectiveAction = resolutionAction ?? (supersededByProposalId ? 'superseded' : 'rejected');
   return {
     ...state,
     proposals: state.proposals.map((p) =>
@@ -3740,6 +3788,7 @@ export function rejectProposal(
             ...p,
             status: 'rejected' as const,
             resolvedAt: nowIso,
+            resolutionAction: effectiveAction,
             ...(invalidationReason ? { invalidationReason } : {}),
             ...(supersededByProposalId ? { supersededByProposalId } : {}),
           }
@@ -4547,9 +4596,24 @@ export function updateCalibrationProfileAndReevaluate(
     );
   }
 
+  const nextFoodSafetyVersion =
+    foodFieldTouched && !confirmFoodReadiness
+      ? (state.foodSafetyVersion ?? 0) + 1
+      : (state.foodSafetyVersion ?? 0);
+  const nextPhysicalSafetyVersion =
+    patch.limitations !== undefined && patch.limitations.trim() !== (prevCal.limitations ?? '').trim()
+      ? (state.physicalSafetyVersion ?? 0) + 1
+      : (state.physicalSafetyVersion ?? 0);
+  const versionedDietPlan = {
+    ...nextDietPlan,
+    validatedAgainstFoodVersion: nextFoodSafetyVersion,
+  };
+
   let nextState: GutoState = {
     ...state,
     timezone: nextTz,
+    foodSafetyVersion: nextFoodSafetyVersion,
+    physicalSafetyVersion: nextPhysicalSafetyVersion,
     safetyReadiness: {
       physical: nextPhysicalReadiness,
       food: nextFoodReadiness,
@@ -4569,7 +4633,7 @@ export function updateCalibrationProfileAndReevaluate(
     proposals: nextProposals,
     weeklyPlan: nextWeeklyPlan,
     workout: nextWorkout,
-    dietPlan: nextDietPlan,
+    dietPlan: versionedDietPlan,
   };
 
   if (currentDietViolatesNewRestrictions && isProDiet) {

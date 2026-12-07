@@ -24,6 +24,7 @@ import {
   isOfficialExercisePrescribable,
 } from './guto-exercise-catalog';
 import { normalizeText } from './guto-training-kb';
+import { hasUnexecutedMutationClaim } from './guto-declaration-semantics';
 import { interpretFoodDeclarationsSemantically } from './guto-food-safety';
 import {
   getProposalConfirmationLine,
@@ -1903,16 +1904,19 @@ export function buildOfficialWorkoutContextReply(
   return `Sessão oficial de hoje — ${workout.title}${timePart}: ${exerciseSummaries.join(', ')}. Nenhuma nova troca foi aplicada neste turno.`;
 }
 
-const COMMITTED_CALENDAR_CLAIM_RE =
-  /\b(?:i'?ve\s+(?:put|added|scheduled|saved|placed|logged|booked)|i\s+(?:put|added|scheduled|saved|placed|booked)\b.{0,40}\b(?:calendar|schedule|agenda)|it'?s\s+(?:now\s+)?on\s+your\s+calendar|coloquei\b.{0,35}\b(?:agenda|calendario|percurso)|adicionei\b.{0,35}\b(?:agenda|calendario|percurso)|agendei\b|salvei\b.{0,35}\b(?:agenda|calendario|percurso)|ja\s+esta\s+na\s+(?:sua\s+)?agenda|ho\s+(?:aggiunto|messo|salvato|inserito|fissato)\b.{0,40}\b(?:calendario|agenda|percorso)|e\s+gia\s+in\s+calendario)\b/i;
-
 const PENDING_CONFIRMATION_CUE_RE =
   /\b(?:card|confirm|conferm|proposta|proposal|aprova|approva|accept|accett|aguard|attesa|await|pending|pendente|basta\s+confirmar|clic|toccar|tap)\b/i;
 
-function replyFalselyClaimsCommittedCalendarOrPlan(reply: string): boolean {
+/**
+ * Portão universal recuperado de `GUTOO/guto-backend/src/v3/flow.ts` (`hasUnexecutedMutationClaim`):
+ * detecta qualquer afirmação de mutação concluída (agenda, carga, repetições, dieta, hidratação,
+ * restrições, XP ou prescrição) quando nenhuma mutação oficial foi persistida.
+ */
+function replyFalselyClaimsUnexecutedMutation(reply: string, allowPendingCardCue: boolean): boolean {
   const norm = normalizeText(reply);
   if (!norm) return false;
-  return COMMITTED_CALENDAR_CLAIM_RE.test(norm) && !PENDING_CONFIRMATION_CUE_RE.test(norm);
+  if (allowPendingCardCue && PENDING_CONFIRMATION_CUE_RE.test(norm)) return false;
+  return hasUnexecutedMutationClaim(reply, false);
 }
 
 const WEEKDAY_MENTION_MAP: Array<{ dow: number; re: RegExp }> = [
@@ -2399,14 +2403,12 @@ export function verifyTurnOfficialOutcome(params: {
   let replyWasGoverned = false;
   let officialConfirmationLine: string | undefined;
 
-  const falseCommittedCalendarClaim = replyFalselyClaimsCommittedCalendarOrPlan(turnResult.reply);
+  const falsePendingClaim = replyFalselyClaimsUnexecutedMutation(turnResult.reply, true);
+  const falseReadOnlyMutationClaim = replyFalselyClaimsUnexecutedMutation(turnResult.reply, false);
   const contradictedDuration =
     verifiedWorkoutSwaps.length === 0
       ? detectContradictedWorkoutDuration(turnResult.reply, postState)
       : null;
-  const commitmentsAddedInTurn =
-    postState.commitments.filter((c) => c.status !== 'cancelado').length >
-    preState.commitments.filter((c) => c.status !== 'cancelado').length;
 
   if (kind === 'verified_mutation' && verifiedWorkoutSwaps.length > 0) {
     officialConfirmationLine = buildOfficialWorkoutSwapConfirmationLine(
@@ -2426,7 +2428,7 @@ export function verifyTurnOfficialOutcome(params: {
   } else if (
     kind === 'pending_proposal' &&
     verifiedWorkoutSwaps.length === 0 &&
-    (inWorkoutOperationContext || falseCommittedCalendarClaim)
+    (inWorkoutOperationContext || falsePendingClaim)
   ) {
     officialConfirmationLine = buildOfficialPendingProposalReply(
       lang,
@@ -2434,14 +2436,14 @@ export function verifyTurnOfficialOutcome(params: {
     );
     governedReply = officialConfirmationLine;
     replyWasGoverned = true;
-  } else if (verifiedMutationsCount === 0 && !commitmentsAddedInTurn && falseCommittedCalendarClaim) {
+  } else if (kind === 'read_only' && verifiedMutationsCount === 0 && falseReadOnlyMutationClaim) {
     officialConfirmationLine = buildOfficialMutationNotAppliedLine(
       lang,
       lang === 'en-US'
-        ? 'no commitment was added to your calendar'
+        ? 'no official change was persisted in this turn'
         : lang === 'it-IT'
-          ? 'nessun impegno è stato aggiunto al calendario'
-          : 'nenhum compromisso foi gravado na agenda',
+          ? 'nessuna modifica ufficiale è stata salvata in questo turno'
+          : 'nenhuma alteração oficial foi gravada neste turno',
     );
     governedReply = officialConfirmationLine;
     replyWasGoverned = true;

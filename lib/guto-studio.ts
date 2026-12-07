@@ -850,6 +850,7 @@ export async function updateStudentOfficialWeeklyPlanByCoach(params: {
       const modality = params.modality ?? 'professional';
       const nextWeeklyPlan: WeeklyTrainingPlan = {
         updatedAt: nowIso,
+        planVersion: (state.weeklyPlan.planVersion ?? 1) + 1,
         prescribedBy: 'coach',
         modality,
         coachId: actor.actorId ?? existingCoach?.id ?? 'coach-studio',
@@ -1014,6 +1015,7 @@ export async function generateGutoWeeklyPlanForStudent(params: {
       });
       const nextWeeklyPlan: WeeklyTrainingPlan = {
         ...built,
+        planVersion: (state.weeklyPlan.planVersion ?? 1) + 1,
         prescribedBy: 'guto',
         modality: 'guto',
         lockedByProfessional: false,
@@ -1907,6 +1909,7 @@ export async function publishCollaborationDraft(params: {
           nextWeeklyPlan = {
             ...latest.weeklyPlan,
             updatedAt: nowIso,
+            planVersion: (latest.weeklyPlan.planVersion ?? 1) + 1,
             needsProfessionalReview: false,
             reviewReason: undefined,
             days: nextDays,
