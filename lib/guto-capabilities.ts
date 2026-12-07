@@ -299,14 +299,18 @@ function executeRecordOperationalFactSync(
     );
 
     // Sanitiza `activation.calibration.dietaryRestrictions` para conter SOMENTE os alvos
-    // estruturados ativos (nunca frases livres ou conversa pessoal do usuário).
+    // estruturados CONFIRMADOS (pendências indefinidas ficam privadas em `state.foodRestrictions`
+    // até esclarecimento; nunca frases livres ou conversa pessoal do usuário).
     const cleanStructuredTargets = Array.from(
       new Set(
         (nextState.foodRestrictions ?? [])
-          .filter((r) => r.status !== 'retracted')
+          .filter((r) => r.status === 'confirmed')
           .map((r) => r.normalizedTarget.trim())
           .filter(Boolean),
       ),
+    );
+    const hasAnyActiveFoodSafety = (nextState.foodRestrictions ?? []).some(
+      (r) => r.status === 'confirmed' || r.status === 'pending_clarification',
     );
     nextState = {
       ...nextState,
@@ -315,7 +319,7 @@ function executeRecordOperationalFactSync(
         calibration: {
           ...nextState.activation.calibration,
           dietaryRestrictions: cleanStructuredTargets.join(', '),
-          eatsEverything: cleanStructuredTargets.length === 0,
+          eatsEverything: !hasAnyActiveFoodSafety,
         },
       },
     };

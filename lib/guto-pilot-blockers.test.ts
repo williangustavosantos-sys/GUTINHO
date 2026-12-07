@@ -7,6 +7,7 @@ import {
   completeActivationPacto,
   evaluateDietPlanSafetyStatus,
   generateDeterministicId,
+  validateGutoStateSnapshot,
 } from './guto-engine';
 import { guardGeminiFoodDeclarations, interpretFoodDeclarationsSemantically } from './guto-food-safety';
 import {
@@ -992,4 +993,174 @@ test('Nina Audit 3: Refuses adapting empty/rest session into 18-min workout, and
   assert.ok(reloaded);
   assert.equal(reloaded.workout.exercises[0]?.name, updatedFirst.name);
   assert.equal(reloaded.workout.exercises[0]?.catalogId, updatedFirst.catalogId);
+});
+
+test('Nina Audit 1b: Mixed allergy + personal topic creates ZERO non-food pending items, keeps undefined food private from Studio while holding protection, and heals legacy affected records without erasing valid allergies', async () => {
+  const prevKey = process.env.GEMINI_API_KEY;
+  delete process.env.GEMINI_API_KEY;
+
+  try {
+    const email = `nina-a1b-${Date.now()}@example.test`;
+    const created = await createStudioStudent({
+      organizationId: 'org-movimento-milano',
+      coachId: 'coach-marco-rossi',
+      name: 'Nina Privacidade',
+      email,
+      language: 'pt-BR',
+      activeDate: '2026-04-06',
+    });
+    const userId = created.student.userId;
+    const seeded = makeProfessionalEggDietState(userId);
+    await serverFileGutoRepository.save(userId, seeded);
+
+    // 1. Mixed message: real egg allergy + fictional personal disclosure
+    const personalTopic = 'Hoje briguei feio com meu chefe no escritório e estou pensando em pedir demissão.';
+    const mixedPersonalMsg = `Tenho alergia a ovo, inclusive a traços. ${personalTopic}`;
+    const res = await executeGutoCapabilityAsync(
+      seeded,
+      'record_operational_fact',
+      {
+        factType: 'FOOD_CONSTRAINT',
+        canonicalKey: 'alergia_ovo',
+        summary: 'Alergia a ovo, inclusive traços',
+        scope: 'profile',
+      },
+      { userMessage: mixedPersonalMsg, mode: 'chat' },
+    );
+    assert.equal(res.result.ok, true);
+    const active = (res.nextState.foodRestrictions ?? []).filter((r) => r.status !== 'retracted');
+    assert.equal(active.length, 1, 'Only egg allergy must exist; personal topic must NOT become pending');
+    assert.equal(active[0]?.normalizedTarget, 'ovo');
+    assert.equal(active[0]?.status, 'confirmed');
+    assert.equal(active[0]?.classification, 'allergy');
+    assert.equal(res.nextState.activation.calibration.dietaryRestrictions, 'ovo');
+
+    // Studio Nutritionist sees ONLY 'ovo' — NEVER personal text
+    await serverFileGutoRepository.save(userId, res.nextState);
+    const nutriView = await getCoachStudentView(userId, { includeNutritionSafety: true });
+    assert.ok(nutriView);
+    assert.equal(nutriView.profile.calibration.dietaryRestrictions, 'ovo');
+    assert.deepEqual(nutriView.profile.confirmedFoodRestrictions, ['ovo']);
+    assert.equal(nutriView.profile.hasPendingFoodSafetyClarification, false);
+    assert.equal(JSON.stringify(nutriView).includes('chefe'), false);
+    assert.equal(JSON.stringify(nutriView).includes('demissão'), false);
+
+    // Republishing a SAFE egg-free breakfast MUST succeed (not blocked by bogus non-food pending items!)
+    const safeEggFreeSlots: PrescribedMealSlot[] = [
+      {
+        category: 'cafe',
+        label: 'Café da Manhã Seguro',
+        targetTime: '07:30',
+        items: [
+          {
+            id: 'oats-safe-1',
+            foodKey: 'aveia_flocos',
+            name: 'Aveia em flocos',
+            grams: 50,
+            calories: 195,
+            proteinGrams: 7,
+            carbsGrams: 33,
+            fatGrams: 4,
+          },
+          {
+            id: 'banana-safe-1',
+            foodKey: 'banana_prata',
+            name: 'Banana prata',
+            grams: 100,
+            calories: 89,
+            proteinGrams: 1,
+            carbsGrams: 23,
+            fatGrams: 0,
+          },
+        ],
+      },
+    ];
+    const republishSafe = await updateStudentOfficialDietByProfessional({
+      userId,
+      authorId: 'nutri-enabled-1',
+      authorName: 'Dra. Elena Nutri',
+      sourceLabel: 'Café da Manhã Sem Ovo',
+      slots: safeEggFreeSlots,
+      actor: {
+        role: 'nutritionist',
+        actorId: 'nutri-enabled-1',
+        actorName: 'Dra. Elena Nutri',
+        canPrescribeDiet: true,
+      },
+    });
+    assert.equal(republishSafe.ok, true, 'Safe egg-free diet republication must succeed');
+
+    // 2. Genuine undefined food ('plango') stays PRIVATE from Studio while keeping safety protection active
+    const pendingRes = await executeGutoCapabilityAsync(
+      seeded,
+      'record_operational_fact',
+      {
+        factType: 'FOOD_CONSTRAINT',
+        canonicalKey: 'plango',
+        summary: 'plango',
+      },
+      { userMessage: 'plango', mode: 'chat' },
+    );
+    assert.equal(pendingRes.nextState.activation.calibration.dietaryRestrictions, '', 'Pending undefined food must NOT enter calibration.dietaryRestrictions');
+    await serverFileGutoRepository.save(userId, pendingRes.nextState);
+    const nutriPendingView = await getCoachStudentView(userId, { includeNutritionSafety: true });
+    assert.ok(nutriPendingView);
+    assert.equal(nutriPendingView.profile.calibration.dietaryRestrictions, '');
+    assert.equal(nutriPendingView.profile.hasPendingFoodSafetyClarification, true);
+    assert.equal(JSON.stringify(nutriPendingView).includes('plango'), false, 'Pending undefined food text must stay private from Studio');
+
+    const blockedPublish = await updateStudentOfficialDietByProfessional({
+      userId,
+      authorId: 'nutri-enabled-1',
+      authorName: 'Dra. Elena Nutri',
+      sourceLabel: 'Tentativa durante pendência',
+      slots: safeEggFreeSlots,
+      actor: {
+        role: 'nutritionist',
+        actorId: 'nutri-enabled-1',
+        actorName: 'Dra. Elena Nutri',
+        canPrescribeDiet: true,
+      },
+    });
+    assert.equal(blockedPublish.ok, false);
+    assert.equal(blockedPublish.status, 422);
+    assert.equal(blockedPublish.error.includes('plango'), false, 'Studio 422 error must NOT leak private pending text');
+
+    // 3. Legacy affected record remediation: heals non-food pending item on load WITHOUT erasing valid egg allergy
+    const legacyCorrupted: GutoState = {
+      ...seeded,
+      foodRestrictions: [
+        {
+          id: 'fr-ovo-valid',
+          rawText: 'Alergia a ovo',
+          normalizedTarget: 'ovo',
+          allergenCategory: 'egg',
+          classification: 'allergy',
+          status: 'confirmed',
+          protectiveSafetyHold: true,
+          source: 'chat',
+          recordedAt: '2026-04-06T10:00:00.000Z',
+        },
+        {
+          id: 'fr-personal-corrupt',
+          rawText: 'Hoje briguei feio com meu chefe no escritório',
+          normalizedTarget: 'hoje briguei feio com meu chefe no escritorio',
+          allergenCategory: 'unknown',
+          classification: 'unknown',
+          status: 'pending_clarification',
+          source: 'chat',
+          recordedAt: '2026-04-06T10:00:00.000Z',
+        },
+      ],
+    };
+    const healed = validateGutoStateSnapshot(legacyCorrupted);
+    assert.ok(healed);
+    const healedOvo = (healed.foodRestrictions ?? []).find((r) => r.id === 'fr-ovo-valid');
+    const healedPersonal = (healed.foodRestrictions ?? []).find((r) => r.id === 'fr-personal-corrupt');
+    assert.equal(healedOvo?.status, 'confirmed', 'Valid egg allergy MUST be preserved');
+    assert.equal(healedOvo?.classification, 'allergy');
+    assert.equal(healedPersonal?.status, 'retracted', 'Legacy non-food personal pending item must be cleanly retracted');
+  } finally {
+    if (prevKey !== undefined) process.env.GEMINI_API_KEY = prevKey;
+  }
 });

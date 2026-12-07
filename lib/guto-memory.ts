@@ -1304,6 +1304,26 @@ export function parseNaoComoRestrictions(
     // Symptom-only follow-up sentence (e.g. "Não como camarão. Minha garganta fecha e fui pro hospital."):
     // Escalate the immediately preceding food item(s) to protective allergy hold WITHOUT emitting a fake unknown food!
     const clauseContainsAnyKnownFood = matchKnownFoodTarget(clauseNorm) !== null;
+    const clauseHasExplicitFoodContext =
+      clauseHasAllergy ||
+      clauseHasIntolerance ||
+      clauseHasEthical ||
+      clauseHasUncertainNarrative ||
+      NEGATIVE_EATING_RE.test(clauseNorm);
+
+    // In free-form chat, ignore non-food personal/work/family clauses that contain NO known food
+    // and NO food/allergy/intolerance/symptom cue (preserve short 1-2 word standalone tokens like "plango").
+    const clauseWords = clauseNorm.split(/\s+/).filter(Boolean);
+    if (
+      source === 'chat' &&
+      !clauseContainsAnyKnownFood &&
+      !clauseHasExplicitFoodContext &&
+      !(clauses.length === 1 && clauseWords.length <= 2)
+    ) {
+      lastClauseDeclarationIndices = [];
+      continue;
+    }
+
     if (
       !clauseContainsAnyKnownFood &&
       lastClauseDeclarationIndices.length > 0 &&
@@ -1417,10 +1437,22 @@ export function parseNaoComoRestrictions(
       // If this sub-segment is ONLY a symptom/narrative continuation (e.g. "me da falta de ar",
       // "had to sit down", "felt dizzy") after a food was already matched in the same clause,
       // do not emit a fake unknown food item!
+      const segWords = segNorm.split(/\s+/).filter(Boolean);
+      const segLooksLikeChatPersonalTail =
+        source === 'chat' &&
+        matchedFoodsInClause > 0 &&
+        segWords.length >= 3 &&
+        !segHasAllergy &&
+        !segHasIntolerance &&
+        !segHasEthical &&
+        !NEGATIVE_EATING_RE.test(segNorm) &&
+        !UNCERTAIN_ADVERSE_NARRATIVE_RE.test(segNorm);
+
       if (
         !matched &&
         matchedFoodsInClause > 0 &&
         (TRACE_QUALIFIER_FRAGMENT_RE.test(segNorm) ||
+          segLooksLikeChatPersonalTail ||
           segHasSevereReaction ||
           segHasStrongDigestive ||
           ((clauseHasSevereReaction || clauseHasStrongDigestive || clauseHasUncertainNarrative) &&
@@ -1779,11 +1811,70 @@ export function collectAllConfirmedFoodExclusions(state: GutoState): string[] {
   return Array.from(new Set([...tokens, ...fromFacts, ...fromCalibration])).filter(Boolean);
 }
 
+/**
+ * Identifies legacy or mistakenly extracted non-food personal chatter stored as a
+ * `pending_clarification` item from chat. NEVER matches confirmed items, known allergens,
+ * health/protective holds, allergy/intolerance/symptom text, or short 1-2 word food typos (e.g. "plango").
+ */
+export function isNonFoodPersonalPendingItem(item: FoodRestrictionItem): boolean {
+  if (item.status !== 'pending_clarification') return false;
+  if (item.source !== 'chat') return false;
+  if (item.protectiveSafetyHold) return false;
+  if (item.classification === 'allergy' || item.classification === 'intolerance') return false;
+  if (item.allergenCategory && item.allergenCategory !== 'unknown') return false;
+  const normRaw = normalizeFoodTokenText(item.rawText || item.normalizedTarget || '');
+  if (!normRaw) return true;
+  if (matchKnownFoodTarget(normRaw) !== null) return false;
+  if (
+    ALLERGY_CUE_RE.test(normRaw) ||
+    INTOLERANCE_CUE_RE.test(normRaw) ||
+    ETHICAL_CUE_RE.test(normRaw) ||
+    hasSevereReactionCue(normRaw) ||
+    STRONG_DIGESTIVE_REACTION_CUE_RE.test(normRaw) ||
+    NEGATIVE_EATING_RE.test(normRaw) ||
+    UNCERTAIN_ADVERSE_NARRATIVE_RE.test(normRaw)
+  ) {
+    return false;
+  }
+  const words = normRaw.split(/\s+/).filter(Boolean);
+  return words.length >= 3;
+}
+
+/**
+ * Safely remediates already-affected records by retracting non-food personal chatter
+ * mistakenly stored as `pending_clarification` without touching any valid allergy or food restriction.
+ */
+export function sanitizeNonFoodPendingRestrictions(
+  items: readonly FoodRestrictionItem[] | undefined,
+  nowIso: string = new Date().toISOString(),
+): { items: FoodRestrictionItem[]; remediatedCount: number } {
+  if (!Array.isArray(items) || items.length === 0) {
+    return { items: [], remediatedCount: 0 };
+  }
+  let remediatedCount = 0;
+  const next = items.map((item) => {
+    if (isNonFoodPersonalPendingItem(item)) {
+      remediatedCount += 1;
+      return {
+        ...item,
+        status: 'retracted' as const,
+        retractedAt: item.retractedAt ?? nowIso,
+        retractionReason: 'Removido na sanitização: trecho pessoal não alimentar.',
+        updatedAt: nowIso,
+      };
+    }
+    return item;
+  });
+  return { items: next, remediatedCount };
+}
+
 export function hasMaterialPendingFoodSafetyBlock(state: GutoState): {
   blocked: boolean;
   pendingItems: FoodRestrictionItem[];
 } {
-  const pendingItems = getPendingFoodClarifications(state.foodRestrictions);
+  const pendingItems = getPendingFoodClarifications(state.foodRestrictions).filter(
+    (item) => !isNonFoodPersonalPendingItem(item),
+  );
   return {
     blocked: pendingItems.length > 0,
     pendingItems,

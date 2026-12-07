@@ -683,6 +683,7 @@ export interface CoachStudentSafeView {
     calibration: GutoState['activation']['calibration'];
     activePhysicalLimitations: string[];
     confirmedFoodRestrictions?: string[];
+    hasPendingFoodSafetyClarification?: boolean;
   };
   progress: {
     activeDate: string;
@@ -742,22 +743,22 @@ export async function getCoachStudentView(
     coach?.canPrescribeDiet || coachRole === 'nutritionist' || coachRole === 'coach_nutritionist',
   );
 
-  const safeConfirmedFoodExclusions = collectAllConfirmedFoodExclusions(state);
-  const structuredFoodTargets = Array.from(
+  // Hard privacy boundary for Studio: expose ONLY confirmed food restrictions.
+  // Undefined/pending clarifications remain strictly private inside the Duo until clarified!
+  const confirmedOnlyTargets = Array.from(
     new Set(
       (state.foodRestrictions ?? [])
-        .filter((r) => r.status !== 'retracted')
+        .filter((r) => r.status === 'confirmed')
         .map((r) => r.normalizedTarget.trim())
         .filter(Boolean),
     ),
   );
+  const pendingFoodBlock = hasMaterialPendingFoodSafetyBlock(state);
   const canSeeNutritionSafety = Boolean(options?.includeNutritionSafety || canPrescribeDiet);
   const sanitizedCalibration = {
     ...state.activation.calibration,
-    // Hard privacy wall: NEVER expose raw chat text via calibration.dietaryRestrictions or limitations
-    dietaryRestrictions: canSeeNutritionSafety
-      ? (structuredFoodTargets.length > 0 ? structuredFoodTargets : safeConfirmedFoodExclusions).join(', ')
-      : '',
+    // Hard privacy wall: NEVER expose raw chat text or unconfirmed pending items to Studio
+    dietaryRestrictions: canSeeNutritionSafety ? confirmedOnlyTargets.join(', ') : '',
     limitations: redactSensitivePii(state.activation.calibration.limitations || ''),
   };
 
@@ -776,7 +777,10 @@ export async function getCoachStudentView(
       calibration: sanitizedCalibration,
       activePhysicalLimitations: physicalLimitations,
       ...(canSeeNutritionSafety
-        ? { confirmedFoodRestrictions: safeConfirmedFoodExclusions }
+        ? {
+            confirmedFoodRestrictions: confirmedOnlyTargets,
+            hasPendingFoodSafetyClarification: pendingFoodBlock.blocked,
+          }
         : {}),
     },
     progress: {
@@ -1142,17 +1146,18 @@ export async function updateStudentOfficialDietByProfessional(params: {
   >({
     userId: params.userId,
     execute: async (state) => {
-      // Hard-guard fail-closed de segurança alimentar: pendência alimentar não esclarecida bloqueia publicação!
+      // Hard-guard fail-closed de segurança alimentar: pendência alimentar não esclarecida bloqueia publicação,
+      // mantendo o texto bruto da pendência estritamente privado dentro da Dupla até esclarecimento!
       const pendingBlock = hasMaterialPendingFoodSafetyBlock(state);
       if (pendingBlock.blocked) {
-        const terms = pendingBlock.pendingItems.map((i) => `"${i.rawText}"`).join(', ');
         return {
           nextState: state,
           shouldPersist: false,
           result: {
             ok: false,
             status: 422,
-            error: `Publicação bloqueada: existe restrição alimentar pendente de esclarecimento (${terms}).`,
+            error:
+              'Publicação bloqueada preventivamente: há esclarecimento alimentar pendente com o aluno (mantido privado na Dupla até confirmação).',
           },
         };
       }
@@ -1276,14 +1281,14 @@ export async function generateGutoDietForStudent(params: {
 
       const block = hasMaterialPendingFoodSafetyBlock(state);
       if (block.blocked) {
-        const terms = block.pendingItems.map((i) => `"${i.rawText}"`).join(', ');
         return {
           nextState: state,
           shouldPersist: false,
           result: {
             ok: false,
             status: 422,
-            error: `Restrição alimentar pendente de esclarecimento (${terms}) antes de gerar dieta segura.`,
+            error:
+              'Geração bloqueada preventivamente: há esclarecimento alimentar pendente com o aluno (mantido privado na Dupla até confirmação).',
           },
         };
       }
@@ -1386,14 +1391,14 @@ export async function proposeGutoDietCollaborationDraft(params: {
     execute: async (state) => {
       const block = hasMaterialPendingFoodSafetyBlock(state);
       if (block.blocked) {
-        const terms = block.pendingItems.map((i) => `"${i.rawText}"`).join(', ');
         return {
           nextState: state,
           shouldPersist: false,
           result: {
             ok: false,
             status: 422,
-            error: `Pendência alimentar (${terms}) impede rascunho de dieta.`,
+            error:
+              'Rascunho bloqueado preventivamente: há esclarecimento alimentar pendente com o aluno (mantido privado na Dupla até confirmação).',
           },
         };
       }

@@ -4,6 +4,7 @@ import {
   ALLERGY_CUE_RE,
   buildFoodRestrictionsFromSemanticDeclarations,
   hasSevereReactionCue,
+  isNonFoodPersonalPendingItem,
   KNOWN_FOOD_TARGETS,
   matchKnownFoodTarget,
   normalizeFoodTokenText,
@@ -252,6 +253,7 @@ const SEMANTIC_FOOD_SYSTEM_PROMPT = [
   '8. UNKNOWN / TYPOS / DOUBT ("plango", "não sei se tenho alergia a nozes", "acho que sou alérgico a camarão") MUST set needsClarification=true and polarity="ambiguous" — NEVER guess a typo!',
   '9. If the user says they eat everything or have no restrictions, return declarations=[].',
   '10. INFORMATIONAL QUESTIONS & MEAL NAMES: Ordinary questions ("Posso tomar café?", "O que comer no café da manhã?", "Posso trocar arroz por batata?") are NOT food restrictions — set polarity="informational_question" or omit them. NEVER confuse meal names like "café da manhã" (breakfast) with a caffeine/coffee restriction.',
+  '11. NON-FOOD / PERSONAL TOPICS: Ignore personal, work, family, emotional, or schedule statements mixed into the same message. NEVER extract non-food sentences or personal disclosures as food restrictions or pending clarifications.',
 ].join('\n');
 
 function escapeRegExp(s: string): string {
@@ -495,6 +497,7 @@ export function guardGeminiFoodDeclarations(
 
   for (const det of deterministicItems) {
     if (det.status === 'retracted') continue;
+    if (isNonFoodPersonalPendingItem(det)) continue;
     // If Gemini comprehended the whole message and classified this mention as an ordinary informational question,
     // do NOT override it into a restriction unless deterministic parser saw an explicit allergy/severe-reaction!
     if (

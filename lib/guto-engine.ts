@@ -20,6 +20,7 @@ import {
   mergeStructuredFoodRestrictions,
   parseNaoComoRestrictions,
   resolveFoodRestrictionClarificationDetailed,
+  sanitizeNonFoodPendingRestrictions,
   upsertOperationalFact,
 } from './guto-memory';
 import {
@@ -3838,7 +3839,9 @@ export function validateGutoStateSnapshot(raw: unknown): GutoState | null {
         ? rawDietPlan
         : defaults.dietPlan,
     foodRestrictions: Array.isArray(candidate.foodRestrictions)
-      ? (candidate.foodRestrictions as GutoState['foodRestrictions'])
+      ? sanitizeNonFoodPendingRestrictions(
+          candidate.foodRestrictions as FoodRestrictionItem[],
+        ).items
       : [],
     collaborationDrafts: Array.isArray(candidate.collaborationDrafts)
       ? (candidate.collaborationDrafts as GutoState['collaborationDrafts'])
