@@ -16,6 +16,10 @@ import {
   updateCalibrationProfileAndReevaluate,
 } from './guto-engine';
 import { buildWorkoutSessionForDate } from './guto-plans';
+import {
+  getCatalogById,
+  isOfficialExercisePrescribable,
+} from './guto-exercise-catalog';
 import { interpretFoodDeclarationsSemantically } from './guto-food-safety';
 import {
   getProposalConfirmationLine,
@@ -44,12 +48,17 @@ import type {
   DailyMissionOutcome,
   DailyMissionType,
   DuplaMessage,
+  ExecutedToolAudit,
   FitnessObjective,
   GoalSettings,
   GutoState,
   MealEntry,
   MemoryEntry,
+  OfficialActionOutcomeKind,
   OnboardingStep,
+  PendingProposal,
+  TurnOfficialOutcome,
+  VerifiedWorkoutSwapReceipt,
   WorkoutSession,
 } from './guto-types';
 
@@ -1537,30 +1546,447 @@ export interface TransactionalStreamEvent {
   data: Record<string, unknown>;
 }
 
-/**
- * Núcleo transacional honesto para SSE:
- * - Lê SEMPRE o estado oficial do servidor (PostgreSQL) via `runWithServerRevisionReevaluation`.
- * - Acumula ações de ferramenta (`action`) e fragmentos de resposta (`delta`) em buffer em memória.
- * - SOMENTE emite `action`, `delta` e `done` (`persisted: true`) DEPOIS que a persistência oficial
- *   com `saveWithRevisionCheck` for confirmada no PostgreSQL.
- * - Em caso de conflito de revisão, descarta o buffer da tentativa obsoleta, relê o estado oficial
- *   atualizado e reavalia o turno do zero.
- * - Em caso de falha de persistência, NENHUMA ação ou texto confirmando sucesso é emitido ao usuário:
- *   emite exclusivamente `event: error` com `persisted: false`.
- */
-export async function executeHonestTransactionalStreamTurn<
-  TTurnResult extends {
+export interface TurnActionExecutionInput {
+  toolName: string;
+  ok: boolean;
+  outcomeKind?: OfficialActionOutcomeKind;
+  summary?: string;
+  error?: string;
+  data?: Record<string, unknown>;
+}
+
+export interface TransactionalTurnPayload {
+  reply: string;
+  nextState: GutoState;
+  actions:
+    | ExecutedToolAudit[]
+    | Array<{
+        toolName?: string;
+        humanLabel?: string;
+        summary?: string;
+        ok?: boolean;
+        outcomeKind?: OfficialActionOutcomeKind;
+        error?: string;
+        timestamp?: string;
+        xpAwarded?: number;
+      }>;
+  actionExecutions?: TurnActionExecutionInput[];
+  claimedMutation?: { domain: string; summary?: string };
+  createdProposals: PendingProposal[] | unknown[];
+  modelsUsed: string[];
+  latencyMs: number;
+  officialOutcome?: TurnOfficialOutcome;
+}
+
+const TRANSACTIONAL_WRITE_TOOLS = new Set([
+  'adapt_today_workout',
+  'complete_today_workout',
+  'complete_official_mission',
+  'cancel_or_reschedule_commitment',
+  'resolve_food_restriction',
+  'update_calibration_profile',
+  'evaluate_exercise_progression',
+  'record_operational_fact',
+  'record_relational_memory',
+  'record_temporary_context',
+  'log_daily_intake',
+  'set_xp_protection',
+  'resolve_commitment_status',
+]);
+
+const TRANSACTIONAL_PROPOSAL_TOOLS = new Set([
+  'propose_weekly_plan_adjustment',
+  'propose_commitment_change',
+  'propose_official_diet_change',
+  'propose_permanent_memory_or_setting',
+]);
+
+export function buildOfficialWorkoutSwapConfirmationLine(
+  lang: AppLanguage,
+  receipt: VerifiedWorkoutSwapReceipt,
+): string {
+  const weightPart = receipt.appliedWeightKg > 0 ? ` (${receipt.appliedWeightKg} kg)` : '';
+  if (lang === 'it-IT') {
+    return `Cambio applicato alla sessione di oggi: ${receipt.originalExerciseName} → ${receipt.replacementExerciseName}${weightPart}. Piano settimanale preservato.`;
+  }
+  if (lang === 'en-US') {
+    return `Swap applied to today's session: ${receipt.originalExerciseName} → ${receipt.replacementExerciseName}${weightPart}. Weekly plan preserved.`;
+  }
+  return `Troca aplicada na sessão de hoje: ${receipt.originalExerciseName} → ${receipt.replacementExerciseName}${weightPart}. Plano semanal preservado.`;
+}
+
+export function buildOfficialMutationNotAppliedLine(
+  lang: AppLanguage,
+  reason?: string,
+): string {
+  const cleanReason = reason?.trim();
+  if (lang === 'it-IT') {
+    return cleanReason
+      ? `Non è stato possibile confermare questa modifica nello stato ufficiale (${cleanReason}). Nessuna modifica è stata applicata.`
+      : `Non è stato possibile confermare questa modifica nello stato ufficiale. Nessuna modifica è stata applicata.`;
+  }
+  if (lang === 'en-US') {
+    return cleanReason
+      ? `Couldn't confirm that change in the official state (${cleanReason}). Nothing was changed.`
+      : `Couldn't confirm that change in the official state. Nothing was changed.`;
+  }
+  return cleanReason
+    ? `Não foi possível confirmar essa alteração no estado oficial (${cleanReason}). Nada foi alterado.`
+    : `Não foi possível confirmar essa alteração no estado oficial. Nada foi alterado.`;
+}
+
+export function verifyCommittedWorkoutSwap(params: {
+  preState: GutoState;
+  postState: GutoState;
+  swapData?: Record<string, unknown>;
+  attempt: number;
+  committedRevision: number;
+}): VerifiedWorkoutSwapReceipt | null {
+  const { preState, postState, swapData, attempt, committedRevision } = params;
+
+  // Must target today's exact session without mutating weeklyPlan, falsely completing mission, or changing XP
+  if (
+    postState.workout.id !== preState.workout.id ||
+    postState.workout.date !== preState.workout.date ||
+    postState.workout.status === 'concluido' ||
+    postState.xpTotal !== preState.xpTotal ||
+    JSON.stringify(postState.weeklyPlan) !== JSON.stringify(preState.weeklyPlan)
+  ) {
+    return null;
+  }
+
+  const expectedOrigId =
+    typeof swapData?.originalExerciseId === 'string' ? swapData.originalExerciseId : undefined;
+  const expectedOrigName =
+    typeof swapData?.replacedExercise === 'string' ? swapData.replacedExercise : undefined;
+  const expectedRepName =
+    typeof swapData?.activeReplacementExercise === 'string'
+      ? swapData.activeReplacementExercise
+      : undefined;
+  const expectedCatalogId =
+    typeof swapData?.activeReplacementCatalogId === 'string'
+      ? swapData.activeReplacementCatalogId
+      : undefined;
+
+  const swappedEx = postState.workout.exercises.find((postEx) => {
+    const preEx = preState.workout.exercises.find((e) => e.id === postEx.id);
+    if (!preEx) return false;
+    if (expectedOrigId && postEx.id !== expectedOrigId) return false;
+    const nameChanged = postEx.name !== preEx.name;
+    const catalogChanged = postEx.catalogId !== preEx.catalogId;
+    return nameChanged || catalogChanged;
+  });
+
+  if (!swappedEx) return null;
+  const preEx = preState.workout.exercises.find((e) => e.id === swappedEx.id);
+  if (!preEx) return null;
+
+  const catalogId = swappedEx.catalogId ?? expectedCatalogId;
+  if (!catalogId) return null;
+  const catalogEntry = getCatalogById(catalogId);
+  if (!catalogEntry) return null;
+  if (!catalogEntry.videoUrl || !catalogEntry.videoUrl.endsWith('.mp4')) return null;
+  if (!isOfficialExercisePrescribable(catalogEntry)) return null;
+
+  if (expectedRepName && swappedEx.name !== expectedRepName) return null;
+  const originalName = swappedEx.adaptedFromName ?? expectedOrigName ?? preEx.name;
+  if (!originalName || swappedEx.name === originalName) return null;
+
+  const appliedWeightKg =
+    swappedEx.sets.find((s) => !s.completed)?.weightKg ?? swappedEx.sets[0]?.weightKg ?? 0;
+
+  return {
+    kind: 'workout_exercise_swap',
+    sessionId: postState.workout.id,
+    sessionDate: postState.workout.date,
+    originalExerciseId: swappedEx.id,
+    originalExerciseName: originalName,
+    replacementExerciseName: swappedEx.name,
+    replacementCatalogId: catalogEntry.id,
+    replacementVideoUrl: catalogEntry.videoUrl,
+    appliedWeightKg,
+    preservesWeeklyPlan: true,
+    missionCompleted: false,
+    xpDelta: 0,
+    attempt,
+    committedRevision,
+  };
+}
+
+export function verifyTurnOfficialOutcome(params: {
+  preState: GutoState;
+  postState: GutoState;
+  turnResult: TransactionalTurnPayload;
+  attempt: number;
+  committedRevision: number;
+  requireVerifiedMutation?: boolean;
+}): {
+  officialOutcome: TurnOfficialOutcome;
+  governedReply: string;
+  replyWasGoverned: boolean;
+  normalizedActions: ExecutedToolAudit[];
+} {
+  const { preState, postState, turnResult, attempt, committedRevision, requireVerifiedMutation } =
+    params;
+  const lang = postState.settings.language;
+  const nowIso = new Date().toISOString();
+
+  const rawActions = Array.isArray(turnResult.actions) ? turnResult.actions : [];
+  const executions = Array.isArray(turnResult.actionExecutions) ? turnResult.actionExecutions : [];
+
+  const verifiedWorkoutSwaps: VerifiedWorkoutSwapReceipt[] = [];
+  const normalizedActions: ExecutedToolAudit[] = [];
+  let verifiedMutationsCount = 0;
+  let pendingProposalsCount = Array.isArray(turnResult.createdProposals)
+    ? turnResult.createdProposals.length
+    : 0;
+  let failedActionsCount = 0;
+  let readOnlyActionsCount = 0;
+  let unknownActionsCount = 0;
+  let firstFailureReason: string | undefined;
+
+  const count = Math.max(rawActions.length, executions.length);
+  for (let i = 0; i < count; i += 1) {
+    const raw = rawActions[i];
+    const exec = executions[i];
+    const toolName = exec?.toolName ?? raw?.toolName ?? 'unknown_tool';
+    const ok = exec ? exec.ok : raw?.ok !== false;
+    const summary = exec?.summary ?? raw?.summary ?? '';
+    const error = exec?.error ?? raw?.error;
+    const data = exec?.data;
+
+    let outcomeKind: OfficialActionOutcomeKind;
+
+    if (
+      exec?.outcomeKind === 'pending_proposal' ||
+      raw?.outcomeKind === 'pending_proposal' ||
+      data?.requiresUserConfirmation === true ||
+      data?.executionStatus === 'pending_user_confirmation' ||
+      (TRANSACTIONAL_PROPOSAL_TOOLS.has(toolName) && ok)
+    ) {
+      outcomeKind = 'pending_proposal';
+      if (pendingProposalsCount === 0) pendingProposalsCount = 1;
+    } else if (!ok) {
+      outcomeKind = 'failed';
+      failedActionsCount += 1;
+      if (!firstFailureReason) firstFailureReason = error || summary || undefined;
+    } else if (
+      exec?.outcomeKind === 'read_only' ||
+      raw?.outcomeKind === 'read_only' ||
+      data?.outcomeKind === 'read_only' ||
+      data?.ignoredAsNonRestriction === true ||
+      !TRANSACTIONAL_WRITE_TOOLS.has(toolName)
+    ) {
+      outcomeKind = 'read_only';
+      readOnlyActionsCount += 1;
+    } else if (toolName === 'adapt_today_workout') {
+      const isSwapAttempt =
+        Boolean(data?.replacedExercise) ||
+        Boolean(data?.activeReplacementExercise) ||
+        Boolean(data?.originalExerciseId) ||
+        preState.workout.exercises.some((preEx) => {
+          const postEx = postState.workout.exercises.find((e) => e.id === preEx.id);
+          return Boolean(
+            postEx && (postEx.name !== preEx.name || postEx.catalogId !== preEx.catalogId),
+          );
+        });
+
+      if (isSwapAttempt) {
+        const receipt = verifyCommittedWorkoutSwap({
+          preState,
+          postState,
+          swapData: data,
+          attempt,
+          committedRevision,
+        });
+        if (receipt) {
+          outcomeKind = 'verified_mutation';
+          verifiedWorkoutSwaps.push(receipt);
+          verifiedMutationsCount += 1;
+        } else {
+          outcomeKind = 'unknown';
+          unknownActionsCount += 1;
+          if (!firstFailureReason) {
+            firstFailureReason = 'a troca não foi verificada na sessão oficial gravada';
+          }
+        }
+      } else {
+        const durationChanged =
+          postState.workout.durationMin !== preState.workout.durationMin ||
+          postState.workout.adaptedForMinutes !== preState.workout.adaptedForMinutes;
+        if (durationChanged && postState.workout.status !== 'concluido') {
+          outcomeKind = 'verified_mutation';
+          verifiedMutationsCount += 1;
+        } else {
+          outcomeKind = 'unknown';
+          unknownActionsCount += 1;
+          if (!firstFailureReason) {
+            firstFailureReason = 'a adaptação de duração não foi verificada no estado oficial';
+          }
+        }
+      }
+    } else if (toolName === 'log_daily_intake') {
+      const waterChanged =
+        (postState.waterByDate[postState.activeDate] ?? 0) !==
+        (preState.waterByDate[preState.activeDate] ?? 0);
+      const mealsChanged = postState.meals.length !== preState.meals.length;
+      if (waterChanged || mealsChanged) {
+        outcomeKind = 'verified_mutation';
+        verifiedMutationsCount += 1;
+      } else {
+        outcomeKind = 'unknown';
+        unknownActionsCount += 1;
+        if (!firstFailureReason) {
+          firstFailureReason = 'o registro de consumo não alterou o estado oficial';
+        }
+      }
+    } else {
+      outcomeKind = data?.appliedToState === false ? 'unknown' : 'verified_mutation';
+      if (outcomeKind === 'verified_mutation') {
+        verifiedMutationsCount += 1;
+      } else {
+        unknownActionsCount += 1;
+      }
+    }
+
+    normalizedActions.push({
+      toolName,
+      humanLabel: raw?.humanLabel ?? 'Operação',
+      summary,
+      ok:
+        outcomeKind === 'verified_mutation' ||
+        outcomeKind === 'pending_proposal' ||
+        outcomeKind === 'read_only',
+      outcomeKind,
+      error,
+      timestamp: raw?.timestamp ?? nowIso,
+      xpAwarded: raw?.xpAwarded,
+    });
+  }
+
+  const unverifiedClaim =
+    (Boolean(turnResult.claimedMutation) || Boolean(requireVerifiedMutation)) &&
+    verifiedMutationsCount === 0 &&
+    pendingProposalsCount === 0;
+
+  let kind: OfficialActionOutcomeKind;
+  if (unknownActionsCount > 0 || unverifiedClaim) {
+    kind = 'unknown';
+  } else if (verifiedMutationsCount > 0) {
+    kind = 'verified_mutation';
+  } else if (failedActionsCount > 0) {
+    kind = 'failed';
+  } else if (pendingProposalsCount > 0) {
+    kind = 'pending_proposal';
+  } else {
+    kind = 'read_only';
+  }
+
+  let governedReply = turnResult.reply;
+  let replyWasGoverned = false;
+  let officialConfirmationLine: string | undefined;
+
+  if (kind === 'verified_mutation' && verifiedWorkoutSwaps.length > 0) {
+    officialConfirmationLine = buildOfficialWorkoutSwapConfirmationLine(
+      lang,
+      verifiedWorkoutSwaps[0],
+    );
+    governedReply = officialConfirmationLine;
+    replyWasGoverned = true;
+  } else if (kind === 'failed' || kind === 'unknown') {
+    officialConfirmationLine = buildOfficialMutationNotAppliedLine(lang, firstFailureReason);
+    governedReply = officialConfirmationLine;
+    replyWasGoverned = true;
+  }
+
+  return {
+    officialOutcome: {
+      kind,
+      verifiedMutationsCount,
+      pendingProposalsCount,
+      failedActionsCount,
+      readOnlyActionsCount,
+      verifiedWorkoutSwaps,
+      officialConfirmationLine,
+      committedRevision,
+      winningAttempt: attempt,
+    },
+    governedReply,
+    replyWasGoverned,
+    normalizedActions,
+  };
+}
+
+function patchPersistedTurnMessage(
+  state: GutoState,
+  params: {
+    clientTurnId?: string;
     reply: string;
-    nextState: GutoState;
-    actions: unknown[];
-    createdProposals: unknown[];
-    modelsUsed: string[];
-    latencyMs: number;
+    actions: ExecutedToolAudit[];
+    officialOutcome: TurnOfficialOutcome;
   },
+): GutoState {
+  const existing = Array.isArray(state.messages) ? state.messages : [];
+  if (existing.length === 0) return state;
+  const targetId = params.clientTurnId?.trim() ? `msg-g-${params.clientTurnId.trim()}` : undefined;
+  let targetIdx = targetId ? existing.findIndex((m) => m.id === targetId) : -1;
+  if (targetIdx === -1) {
+    for (let i = existing.length - 1; i >= 0; i -= 1) {
+      if (existing[i].role === 'guto') {
+        targetIdx = i;
+        break;
+      }
+    }
+  }
+  if (targetIdx === -1) return state;
+
+  const nextMessages = existing.map((m, idx) =>
+    idx === targetIdx
+      ? {
+          ...m,
+          content: params.reply,
+          actions: params.actions.length > 0 ? params.actions : m.actions,
+          officialOutcome: params.officialOutcome,
+        }
+      : m,
+  );
+  return { ...state, messages: nextMessages };
+}
+
+export interface HonestTransactionalTurnOutcome<TTurnResult extends TransactionalTurnPayload> {
+  ok: boolean;
+  persisted: boolean;
+  idempotentReplay: boolean;
+  attempts: number;
+  state: GutoState;
+  reply: string;
+  actions: ExecutedToolAudit[];
+  createdProposals: unknown[];
+  officialOutcome: TurnOfficialOutcome;
+  modelsUsed: string[];
+  latencyMs: number;
+  replyWasGoverned: boolean;
+  bufferedDeltas: string[];
+  rawResult?: TTurnResult;
+}
+
+/**
+ * Núcleo transacional compartilhado (usado por `/api/guto` e `/api/guto/stream`):
+ * 1) Recupera idempotentemente `clientTurnId` já gravado antes de reexecutar qualquer ação.
+ * 2) Executa o turno sobre o estado oficial do repositório com controle otimista de `revision`.
+ * 3) Verifica mutações de domínio (começando pela troca de exercício da sessão atual) contra
+ *    o estado oficial gravado retornado pelo repositório.
+ * 4) Governa a confirmação de mudança pelo desfecho estruturado oficial — nunca por prosa livre
+ *    nem por `ok` genérico.
+ */
+export async function executeHonestTransactionalTurn<
+  TTurnResult extends TransactionalTurnPayload,
 >(params: {
   userId: string;
+  clientTurnId?: string;
   expectedRevision?: number;
   repository?: GutoRepository;
+  requireVerifiedMutation?: boolean;
   runTurn: (
     officialState: GutoState,
     callbacks: {
@@ -1568,92 +1994,271 @@ export async function executeHonestTransactionalStreamTurn<
         toolName: string;
         humanLabel: string;
         ok: boolean;
+        outcomeKind?: OfficialActionOutcomeKind;
+        summary: string;
+      }) => void;
+      onTextDelta: (delta: string) => void;
+    },
+  ) => Promise<TTurnResult>;
+}): Promise<HonestTransactionalTurnOutcome<TTurnResult>> {
+  const repository = params.repository ?? serverFileGutoRepository;
+  const cleanTurnId = params.clientTurnId?.trim().slice(0, 80) || undefined;
+
+  // 1) Recuperação idempotente de turno já gravado (ex: resposta HTTP perdida após commit)
+  if (cleanTurnId) {
+    const existingState = await repository.load(params.userId);
+    if (existingState) {
+      const committedMsg = (existingState.messages ?? []).find(
+        (m) => m.id === `msg-g-${cleanTurnId}` && m.role === 'guto',
+      );
+      if (committedMsg) {
+        const recoveredProposals = (existingState.proposals ?? []).filter((p) =>
+          (committedMsg.proposalIds ?? []).includes(p.id),
+        );
+        const recoveredOutcome: TurnOfficialOutcome = committedMsg.officialOutcome
+          ? {
+              ...committedMsg.officialOutcome,
+              idempotentReplay: true,
+              committedRevision: existingState.revision,
+            }
+          : {
+              kind: (committedMsg.actions ?? []).some((a) => a.outcomeKind === 'verified_mutation')
+                ? 'verified_mutation'
+                : (committedMsg.proposalIds?.length ?? 0) > 0
+                  ? 'pending_proposal'
+                  : 'read_only',
+              verifiedMutationsCount: (committedMsg.actions ?? []).filter(
+                (a) => a.outcomeKind === 'verified_mutation',
+              ).length,
+              pendingProposalsCount: committedMsg.proposalIds?.length ?? 0,
+              failedActionsCount: (committedMsg.actions ?? []).filter(
+                (a) => a.outcomeKind === 'failed',
+              ).length,
+              readOnlyActionsCount: (committedMsg.actions ?? []).filter(
+                (a) => a.outcomeKind === 'read_only',
+              ).length,
+              verifiedWorkoutSwaps: [],
+              idempotentReplay: true,
+              committedRevision: existingState.revision,
+            };
+        return {
+          ok: true,
+          persisted: false,
+          idempotentReplay: true,
+          attempts: 1,
+          state: existingState,
+          reply: committedMsg.content,
+          actions: committedMsg.actions ?? [],
+          createdProposals: recoveredProposals,
+          officialOutcome: recoveredOutcome,
+          modelsUsed: [],
+          latencyMs: 0,
+          replyWasGoverned: true,
+          bufferedDeltas: committedMsg.content ? [committedMsg.content] : [],
+        };
+      }
+    }
+  }
+
+  let winningPreState: GutoState | null = null;
+  let bufferedDeltas: string[] = [];
+  let preCommitReplyWasGoverned = false;
+
+  const outcome = await runWithServerRevisionReevaluation<TTurnResult>({
+    userId: params.userId,
+    repository,
+    expectedRevision: params.expectedRevision,
+    saveOptions: cleanTurnId
+      ? {
+          idempotencyKey: `turn:${cleanTurnId}`,
+          actorId: params.userId,
+          commandType: 'chat_turn',
+        }
+      : undefined,
+    execute: async (officialServerState, attempt) => {
+      // Descarta completamente estado/deltas da tentativa obsoleta em caso de retry de revisão
+      bufferedDeltas = [];
+      winningPreState = officialServerState;
+
+      const turnResult = await params.runTurn(officialServerState, {
+        onToolAction: () => {
+          // Ações são emitidas apenas a partir dos desfechos verificados após o commit oficial.
+        },
+        onTextDelta: (delta) => {
+          if (delta) bufferedDeltas.push(delta);
+        },
+      });
+
+      // Verifica e governa a fala antes do commit para que `state.messages` persistido
+      // concorde 100% com a resposta final e com o streaming.
+      const preVerified = verifyTurnOfficialOutcome({
+        preState: officialServerState,
+        postState: turnResult.nextState,
+        turnResult,
+        attempt,
+        committedRevision: officialServerState.revision + 1,
+        requireVerifiedMutation: params.requireVerifiedMutation,
+      });
+      preCommitReplyWasGoverned = preVerified.replyWasGoverned;
+
+      const governedState = patchPersistedTurnMessage(turnResult.nextState, {
+        clientTurnId: cleanTurnId,
+        reply: preVerified.governedReply,
+        actions: preVerified.normalizedActions,
+        officialOutcome: preVerified.officialOutcome,
+      });
+
+      return {
+        nextState: governedState,
+        shouldPersist: true,
+        result: turnResult,
+      };
+    },
+  });
+
+  // Re-verifica contra o estado oficial efetivamente GRAVADO retornado pelo repositório
+  const postVerified = verifyTurnOfficialOutcome({
+    preState: winningPreState ?? outcome.state,
+    postState: outcome.state,
+    turnResult: outcome.result,
+    attempt: outcome.attempts,
+    committedRevision: outcome.state.revision,
+    requireVerifiedMutation: params.requireVerifiedMutation,
+  });
+
+  const finalReply = postVerified.governedReply;
+  const finalOutcome = postVerified.officialOutcome;
+  const finalActions = postVerified.normalizedActions;
+  const finalState = patchPersistedTurnMessage(outcome.state, {
+    clientTurnId: cleanTurnId,
+    reply: finalReply,
+    actions: finalActions,
+    officialOutcome: finalOutcome,
+  });
+
+  return {
+    ok: true,
+    persisted: outcome.persisted,
+    idempotentReplay: Boolean(outcome.idempotentReplayFromTx),
+    attempts: outcome.attempts,
+    state: finalState,
+    reply: finalReply,
+    actions: finalActions,
+    createdProposals: outcome.result.createdProposals,
+    officialOutcome: finalOutcome,
+    modelsUsed: outcome.result.modelsUsed,
+    latencyMs: outcome.result.latencyMs,
+    replyWasGoverned: postVerified.replyWasGoverned || preCommitReplyWasGoverned,
+    bufferedDeltas,
+    rawResult: outcome.result,
+  };
+}
+
+/**
+ * Núcleo transacional honesto para SSE:
+ * - Delega ao mesmo núcleo `executeHonestTransactionalTurn` da rota JSON.
+ * - Acumula ações e deltas em memória e SOMENTE emite `action`, `delta` e `done`
+ *   DEPOIS que a persistência oficial e a verificação do estado gravado forem confirmadas.
+ * - Em caso de conflito de revisão, descarta o buffer da tentativa obsoleta e reavalia do zero.
+ * - Em caso de falha de persistência, emite exclusivamente `event: error` com `persisted: false`.
+ */
+export async function executeHonestTransactionalStreamTurn<
+  TTurnResult extends TransactionalTurnPayload,
+>(params: {
+  userId: string;
+  clientTurnId?: string;
+  expectedRevision?: number;
+  repository?: GutoRepository;
+  requireVerifiedMutation?: boolean;
+  runTurn: (
+    officialState: GutoState,
+    callbacks: {
+      onToolAction: (action: {
+        toolName: string;
+        humanLabel: string;
+        ok: boolean;
+        outcomeKind?: OfficialActionOutcomeKind;
         summary: string;
       }) => void;
       onTextDelta: (delta: string) => void;
     },
   ) => Promise<TTurnResult>;
   emit: (event: TransactionalStreamEvent['event'], data: Record<string, unknown>) => void;
-}): Promise<{ ok: boolean; persisted: boolean }> {
+}): Promise<{
+  ok: boolean;
+  persisted: boolean;
+  idempotentReplay?: boolean;
+  officialOutcome?: TurnOfficialOutcome;
+}> {
   const streamStartedAt = Date.now();
   params.emit('phase', { status: 'thinking', startedAt: streamStartedAt });
 
   try {
-    let bufferedActions: Array<{
-      toolName: string;
-      humanLabel: string;
-      ok: boolean;
-      summary: string;
-    }> = [];
-    let bufferedDeltas: string[] = [];
-
-    const outcome = await runWithServerRevisionReevaluation<TTurnResult>({
+    const outcome = await executeHonestTransactionalTurn<TTurnResult>({
       userId: params.userId,
-      repository: params.repository ?? serverFileGutoRepository,
+      clientTurnId: params.clientTurnId,
       expectedRevision: params.expectedRevision,
-      execute: async (officialServerState) => {
-        bufferedActions = [];
-        bufferedDeltas = [];
-
-        const turnResult = await params.runTurn(officialServerState, {
-          onToolAction: (action) => {
-            bufferedActions.push({
-              toolName: action.toolName,
-              humanLabel: action.humanLabel,
-              ok: action.ok,
-              summary: action.summary,
-            });
-          },
-          onTextDelta: (delta) => {
-            if (delta) bufferedDeltas.push(delta);
-          },
-        });
-
-        return {
-          nextState: turnResult.nextState,
-          shouldPersist: true,
-          result: turnResult,
-        };
-      },
+      repository: params.repository,
+      requireVerifiedMutation: params.requireVerifiedMutation,
+      runTurn: params.runTurn,
     });
 
-    // COMMIT NO POSTGRESQL CONFIRMADO! Agora é honesto emitir ações, resposta e estado final.
-    for (const action of bufferedActions) {
-      params.emit('action', { ...action, persisted: true });
+    // COMMIT OFICIAL E VERIFICAÇÃO CONCLUÍDOS! Emitir ações verificadas, resposta governada e estado final.
+    for (const action of outcome.actions) {
+      params.emit('action', {
+        toolName: action.toolName,
+        humanLabel: action.humanLabel,
+        ok: action.ok,
+        outcomeKind: action.outcomeKind,
+        summary: action.summary,
+        persisted: outcome.persisted || outcome.idempotentReplay,
+      });
     }
 
     const firstEmitAt = Date.now();
     params.emit('phase', {
       status: 'streaming',
       ttftMs: firstEmitAt - streamStartedAt,
-      persisted: true,
+      persisted: outcome.persisted,
+      idempotentReplay: outcome.idempotentReplay,
     });
 
     let streamedChunks = 0;
-    if (bufferedDeltas.length > 0) {
-      for (const delta of bufferedDeltas) {
+    if (
+      !outcome.replyWasGoverned &&
+      outcome.bufferedDeltas.length > 0 &&
+      outcome.bufferedDeltas.join('') === outcome.reply
+    ) {
+      for (const delta of outcome.bufferedDeltas) {
         streamedChunks += 1;
         params.emit('delta', { text: delta, chunkIndex: streamedChunks, ts: Date.now() });
       }
-    } else if (outcome.result.reply) {
+    } else if (outcome.reply) {
       streamedChunks = 1;
-      params.emit('delta', { text: outcome.result.reply, chunkIndex: 1, ts: Date.now() });
+      params.emit('delta', { text: outcome.reply, chunkIndex: 1, ts: Date.now() });
     }
 
     params.emit('done', {
-      reply: outcome.result.reply,
+      reply: outcome.reply,
       nextState: outcome.state,
-      actions: outcome.result.actions,
-      createdProposals: outcome.result.createdProposals,
-      modelsUsed: outcome.result.modelsUsed,
-      latencyMs: outcome.result.latencyMs,
+      actions: outcome.actions,
+      createdProposals: outcome.createdProposals,
+      officialOutcome: outcome.officialOutcome,
+      idempotentReplay: outcome.idempotentReplay,
+      modelsUsed: outcome.modelsUsed,
+      latencyMs: outcome.latencyMs,
       ttftMs: firstEmitAt - streamStartedAt,
       streamedChunks,
       attempts: outcome.attempts,
-      persisted: outcome.persisted,
+      persisted: outcome.persisted || outcome.idempotentReplay,
     });
 
-    return { ok: true, persisted: outcome.persisted };
+    return {
+      ok: true,
+      persisted: outcome.persisted,
+      idempotentReplay: outcome.idempotentReplay,
+      officialOutcome: outcome.officialOutcome,
+    };
   } catch (err) {
     if (err instanceof RevisionConflictError) {
       params.emit('error', {

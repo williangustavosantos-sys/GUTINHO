@@ -49,7 +49,9 @@ import type {
   DuplaMessage,
   ExecutedToolAudit,
   GutoState,
+  OfficialActionOutcomeKind,
   PendingProposal,
+  TurnOfficialOutcome,
 } from './guto-types';
 
 export interface TokenUsageStats {
@@ -73,6 +75,8 @@ export interface AgentTurnModelResponse {
   usage?: TokenUsageStats;
   modelUsed?: string;
   providerAttempts?: ProviderAttemptRecord[];
+  /** Optional structured signal when a runner/caller explicitly claims a domain mutation. */
+  claimedMutation?: { domain: string; summary?: string };
 }
 
 export interface AgentModelRunner {
@@ -552,10 +556,22 @@ export interface ToolCallTrace {
   error?: string;
 }
 
+export interface ActionExecutionDetail {
+  toolName: string;
+  ok: boolean;
+  outcomeKind: OfficialActionOutcomeKind;
+  summary: string;
+  error?: string;
+  data?: Record<string, unknown>;
+}
+
 export interface RunGutoTurnResult {
   reply: string;
   nextState: GutoState;
   actions: ExecutedToolAudit[];
+  actionExecutions?: ActionExecutionDetail[];
+  officialOutcome?: TurnOfficialOutcome;
+  claimedMutation?: { domain: string; summary?: string };
   toolTraces: ToolCallTrace[];
   createdProposals: PendingProposal[];
   stateChanged: boolean;
@@ -572,7 +588,7 @@ export interface RunGutoTurnResult {
   latencyMs: number;
 }
 
-const WRITE_TOOLS = new Set([
+export const WRITE_TOOLS = new Set([
   'adapt_today_workout',
   'complete_today_workout',
   'complete_official_mission',
@@ -591,6 +607,45 @@ const WRITE_TOOLS = new Set([
   'propose_official_diet_change',
   'propose_permanent_memory_or_setting',
 ]);
+
+const PROPOSAL_TOOLS = new Set([
+  'propose_weekly_plan_adjustment',
+  'propose_commitment_change',
+  'propose_official_diet_change',
+  'propose_permanent_memory_or_setting',
+]);
+
+export function classifyToolActionOutcome(
+  toolName: string,
+  result: {
+    ok: boolean;
+    proposalCreated?: PendingProposal;
+    data?: Record<string, unknown>;
+  },
+): OfficialActionOutcomeKind {
+  const data = result.data ?? {};
+  if (
+    result.proposalCreated ||
+    data.requiresUserConfirmation === true ||
+    data.executionStatus === 'pending_user_confirmation' ||
+    (PROPOSAL_TOOLS.has(toolName) && result.ok)
+  ) {
+    return 'pending_proposal';
+  }
+  if (!result.ok) {
+    return 'failed';
+  }
+  if (data.outcomeKind === 'read_only' || data.ignoredAsNonRestriction === true) {
+    return 'read_only';
+  }
+  if (!WRITE_TOOLS.has(toolName)) {
+    return 'read_only';
+  }
+  if (data.appliedToState === false) {
+    return 'unknown';
+  }
+  return 'verified_mutation';
+}
 
 export async function runGutoTurn(params: {
   state: GutoState;
@@ -630,8 +685,11 @@ export async function runGutoTurn(params: {
     workingState = epCapture.nextState;
   }
   const executedActions: ExecutedToolAudit[] = [];
+  const actionExecutions: ActionExecutionDetail[] = [];
   const toolTraces: ToolCallTrace[] = [];
   const createdProposals: PendingProposal[] = [];
+  let claimedMutation: { domain: string; summary?: string } | undefined;
+  let finalRoundDeltas: string[] = [];
   const modelsUsedSet = new Set<string>();
   const modelAttemptsLog: ProviderAttemptRecord[] = [];
   let aiCallsCount = 0;
@@ -702,6 +760,9 @@ export async function runGutoTurn(params: {
       userMessage: params.userMessage,
     });
 
+    // Coleta deltas por rodada em buffer isolado: rodadas intermediárias com tool-calling
+    // NUNCA vazam texto especulativo para o stream antes do desfecho oficial final.
+    const roundDeltas: string[] = [];
     const turn =
       params.onTextDelta && params.modelRunner.generateTurnStream
         ? await params.modelRunner.generateTurnStream({
@@ -709,7 +770,9 @@ export async function runGutoTurn(params: {
             contents,
             declarations,
             allowWebSearch: params.allowWebSearch,
-            onTextDelta: params.onTextDelta,
+            onTextDelta: (delta) => {
+              if (delta) roundDeltas.push(delta);
+            },
           })
         : await params.modelRunner.generateTurn({
             systemInstruction,
@@ -720,6 +783,7 @@ export async function runGutoTurn(params: {
 
     usage = addTokenUsage(usage, turn.usage);
     if (turn.modelUsed) modelsUsedSet.add(turn.modelUsed);
+    if (turn.claimedMutation) claimedMutation = turn.claimedMutation;
     if (turn.providerAttempts && turn.providerAttempts.length > 0) {
       modelAttemptsLog.push(...turn.providerAttempts);
     } else {
@@ -732,6 +796,8 @@ export async function runGutoTurn(params: {
 
     const calls = turn.functionCalls;
     if (calls && calls.length > 0 && turn.modelContent) {
+      // Descarta qualquer texto especulativo emitido antes das chamadas de ferramenta nesta rodada.
+      roundDeltas.length = 0;
       contents.push(turn.modelContent);
 
       const responseParts: Part[] = [];
@@ -769,6 +835,16 @@ export async function runGutoTurn(params: {
           createdProposals.push(execution.result.proposalCreated);
         }
 
+        const outcomeKind = classifyToolActionOutcome(toolName, execution.result);
+        actionExecutions.push({
+          toolName,
+          ok: execution.result.ok,
+          outcomeKind,
+          summary: execution.result.summary,
+          error: execution.result.error,
+          data: execution.result.data,
+        });
+
         toolTraces.push({
           round: round + 1,
           toolName,
@@ -783,6 +859,7 @@ export async function runGutoTurn(params: {
           humanLabel: execution.result.humanLabel ?? 'Operação',
           summary: execution.result.summary,
           ok: execution.result.ok,
+          outcomeKind,
           error: execution.result.error,
           xpAwarded: execution.result.xpAwarded,
           timestamp: new Date().toISOString(),
@@ -796,6 +873,7 @@ export async function runGutoTurn(params: {
             name: toolName,
             response: {
               ok: execution.result.ok,
+              outcomeKind,
               summary: execution.result.summary,
               error: execution.result.error,
               xpAwarded: execution.result.xpAwarded ?? 0,
@@ -832,8 +910,15 @@ export async function runGutoTurn(params: {
       continue;
     }
 
+    finalRoundDeltas = roundDeltas;
     finalReply = (turn.text ?? '').trim();
     break;
+  }
+
+  if (!stayedSilent && params.onTextDelta && finalRoundDeltas.length > 0) {
+    for (const delta of finalRoundDeltas) {
+      params.onTextDelta(delta);
+    }
   }
 
   if (!stayedSilent && !finalReply) {
@@ -898,6 +983,8 @@ export async function runGutoTurn(params: {
     reply: finalReply,
     nextState: workingState,
     actions: executedActions,
+    actionExecutions,
+    claimedMutation,
     toolTraces,
     createdProposals,
     stateChanged,

@@ -6,7 +6,7 @@ import {
   isTrustedOrigin,
   resolveRequestSession,
 } from '@/lib/guto-auth';
-import { runWithServerRevisionReevaluation } from '@/lib/guto-commands';
+import { executeHonestTransactionalTurn } from '@/lib/guto-commands';
 import { RevisionConflictError, serverFileGutoRepository } from '@/lib/guto-storage';
 import type { AppTab, GutoState } from '@/lib/guto-types';
 import { fetchLocalWeatherForCity } from '@/lib/guto-weather';
@@ -86,12 +86,13 @@ export async function POST(req: NextRequest) {
         ? body.clientTurnId.trim().slice(0, 80)
         : undefined;
 
-    const outcome = await runWithServerRevisionReevaluation<Awaited<ReturnType<typeof runGutoTurn>>>({
+    const outcome = await executeHonestTransactionalTurn<Awaited<ReturnType<typeof runGutoTurn>>>({
       userId,
+      clientTurnId,
       expectedRevision,
-      execute: async (officialServerState: GutoState) => {
+      runTurn: async (officialServerState: GutoState) => {
         const city = officialServerState.activation.calibration.city?.trim() ?? '';
-        const turnResult = await runGutoTurn({
+        return runGutoTurn({
           state: officialServerState,
           userMessage,
           clientTurnId,
@@ -104,19 +105,19 @@ export async function POST(req: NextRequest) {
             ? () => fetchLocalWeatherForCity(city, officialServerState.activation.calibration.country)
             : undefined,
         });
-        return {
-          nextState: turnResult.nextState,
-          shouldPersist: true,
-          result: turnResult,
-        };
       },
     });
 
-    // Honestidade operacional: só retorna sucesso e resposta ao cliente DEPOIS do commit no PostgreSQL!
+    // Honestidade operacional: só retorna sucesso e resposta ao cliente DEPOIS do commit e verificação oficial!
     return NextResponse.json({
-      ...outcome.result,
+      ...(outcome.rawResult ?? {}),
+      reply: outcome.reply,
+      actions: outcome.actions,
+      createdProposals: outcome.createdProposals,
+      officialOutcome: outcome.officialOutcome,
+      idempotentReplay: outcome.idempotentReplay,
       nextState: outcome.state,
-      persisted: outcome.persisted,
+      persisted: outcome.persisted || outcome.idempotentReplay,
       attempts: outcome.attempts,
     });
   } catch (err: unknown) {

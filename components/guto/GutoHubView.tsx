@@ -262,9 +262,11 @@ export default function GutoHubView({
       >
         {state.messages.map((msg) => {
           const isUser = msg.role === 'user';
-          const visibleActions = (msg.actions ?? []).filter(
-            (a) => a.ok && WRITE_ACTION_TOOLS.has(a.toolName),
-          );
+          const visibleActions = (msg.actions ?? []).filter((a) => {
+            if (!a.ok) return false;
+            if (a.outcomeKind) return a.outcomeKind === 'verified_mutation';
+            return WRITE_ACTION_TOOLS.has(a.toolName) && !a.toolName.startsWith('propose_');
+          });
 
           return (
             <div

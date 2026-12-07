@@ -1483,6 +1483,11 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
               ? 'Nenhuma alternativa segura disponível na base para essas restrições.'
               : undefined,
           data: {
+            outcomeKind: 'read_only',
+            appliedToState: false,
+            sessionId: state.workout.id,
+            sessionDate: state.workout.date,
+            sourceExerciseId: matchedInSession?.id ?? activeEx?.id ?? null,
             language: lang,
             sourceExercise: localizedSourceName,
             activeLimitationFlags: lookup.activeLimitationFlags,
@@ -1552,9 +1557,12 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
 
       let nextWorkout = state.workout;
       const changes: string[] = [];
+      let replacedExerciseId: string | undefined;
       let replacedExerciseName: string | undefined;
       let activeReplacementName: string | undefined;
       let activeReplacementCatalogId: string | undefined;
+      let activeReplacementVideoUrl: string | undefined;
+      let appliedSwapWeightKg: number | undefined;
 
       if (availableMinutes !== null) {
         if (availableMinutes < 15 || availableMinutes > 120) {
@@ -1564,6 +1572,7 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
               ok: false,
               summary: 'Tempo inválido',
               error: 'Informe entre 15 e 120 minutos disponíveis para adaptar o treino de hoje.',
+              data: { outcomeKind: 'failed', appliedToState: false },
             },
           };
         }
@@ -1586,17 +1595,25 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
               ok: false,
               summary: 'Substituição de exercício recusada',
               error: swap.error,
-              data: { appliedToState: false },
+              data: { outcomeKind: 'failed', appliedToState: false },
             },
           };
         }
         nextWorkout = swap.nextWorkout;
+        replacedExerciseId = swap.originalExerciseId;
         replacedExerciseName = swap.replacedName;
         activeReplacementName = swap.replacementName;
-        const swappedEx = nextWorkout.exercises.find((e) => e.name === swap.replacementName);
-        activeReplacementCatalogId = swappedEx?.catalogId;
+        const swappedEx = nextWorkout.exercises.find(
+          (e) => (replacedExerciseId && e.id === replacedExerciseId) || e.name === swap.replacementName,
+        );
+        activeReplacementCatalogId = swap.replacementCatalogId ?? swappedEx?.catalogId;
+        const catalogEntry = activeReplacementCatalogId
+          ? getCatalogById(activeReplacementCatalogId)
+          : null;
+        activeReplacementVideoUrl = swap.replacementVideoUrl ?? catalogEntry?.videoUrl;
+        appliedSwapWeightKg = swap.appliedWeightKg ?? swappedEx?.sets[0]?.weightKg ?? 0;
         changes.push(
-          `"${swap.replacedName}" trocado por "${swap.replacementName}" (${swap.appliedWeightKg ?? 0} kg)`,
+          `"${swap.replacedName}" trocado por "${swap.replacementName}" (${appliedSwapWeightKg} kg)`,
         );
       }
 
@@ -1607,15 +1624,17 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
             ok: false,
             summary: 'Nenhuma adaptação informada',
             error: 'Informe minutos disponíveis e/ou exercício substituto compatível.',
+            data: { outcomeKind: 'failed', appliedToState: false },
           },
         };
       }
 
       // Adaptação operacional NÃO concede XP (evita XP farming ao repetir adaptações!)
+      // Privacidade: o motivo livre do chat NUNCA vaza para o alerta técnico do Coach/Estúdio.
       const reason = asString(args.reason);
       const finalWorkout = {
         ...nextWorkout,
-        adaptationReason: reason ?? changes.join(' e '),
+        adaptationReason: changes.join(' e '),
       };
       const summary = `Sessão de hoje adaptada: ${changes.join(' e ')}.`;
       let nextState = appendDecisionAudit(
@@ -1625,6 +1644,7 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
           humanLabel: 'Treino adaptado hoje',
           summary,
           ok: true,
+          outcomeKind: 'verified_mutation',
           timestamp: new Date().toISOString(),
           xpAwarded: 0,
         },
@@ -1633,7 +1653,7 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
         date: state.activeDate,
         kind: 'workout_adapted',
         originalTitle: state.workout.title,
-        summary: reason ? `${summary} Motivo: ${reason}` : summary,
+        summary,
         appliedChanges: changes,
         preservesOriginalPrescription: true,
       });
@@ -1652,19 +1672,32 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
           summary,
           xpAwarded: 0,
           data: {
+            outcomeKind: 'verified_mutation',
             appliedToState: true,
+            sessionId: finalWorkout.id,
+            sessionDate: finalWorkout.date,
             durationMin: finalWorkout.durationMin,
             baseDurationMin: finalWorkout.baseDurationMin,
             scheduledTime: finalWorkout.scheduledTime ?? null,
             status: finalWorkout.status,
+            missionCompleted: finalWorkout.status === 'concluido',
+            xpDelta: 0,
             prescribedByCoach: finalWorkout.prescribedBy === 'coach',
             preservesOriginalWeeklyPlan: true,
             coachAlertLogged: true,
+            originalExerciseId: replacedExerciseId ?? null,
             replacedExercise: replacedExerciseName ?? null,
             activeReplacementExercise: activeReplacementName ?? null,
             activeReplacementCatalogId: activeReplacementCatalogId ?? null,
+            activeReplacementVideoUrl: activeReplacementVideoUrl ?? null,
+            hasValidOfficialVideo: Boolean(
+              activeReplacementVideoUrl && activeReplacementVideoUrl.endsWith('.mp4'),
+            ),
+            appliedWeightKg: appliedSwapWeightKg ?? null,
+            hasChatReason: Boolean(reason),
             otherRiskyExercisesInSession: remainingRisks,
             exercises: finalWorkout.exercises.map((e) => ({
+              id: e.id,
               name: e.name,
               kbId: e.kbId ?? null,
               catalogId: e.catalogId ?? null,

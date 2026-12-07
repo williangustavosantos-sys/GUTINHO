@@ -427,11 +427,49 @@ export interface PendingProposal {
   resolvedAt?: string;
 }
 
+export type OfficialActionOutcomeKind =
+  | 'read_only'
+  | 'pending_proposal'
+  | 'verified_mutation'
+  | 'failed'
+  | 'unknown';
+
+export interface VerifiedWorkoutSwapReceipt {
+  kind: 'workout_exercise_swap';
+  sessionId: string;
+  sessionDate: string;
+  originalExerciseId: string;
+  originalExerciseName: string;
+  replacementExerciseName: string;
+  replacementCatalogId: string;
+  replacementVideoUrl: string;
+  appliedWeightKg: number;
+  preservesWeeklyPlan: boolean;
+  missionCompleted: boolean;
+  xpDelta: number;
+  attempt: number;
+  committedRevision: number;
+}
+
+export interface TurnOfficialOutcome {
+  kind: OfficialActionOutcomeKind;
+  verifiedMutationsCount: number;
+  pendingProposalsCount: number;
+  failedActionsCount: number;
+  readOnlyActionsCount: number;
+  verifiedWorkoutSwaps: VerifiedWorkoutSwapReceipt[];
+  officialConfirmationLine?: string;
+  idempotentReplay?: boolean;
+  committedRevision?: number;
+  winningAttempt?: number;
+}
+
 export interface ExecutedToolAudit {
   toolName: string;
   humanLabel: string;
   summary: string;
   ok: boolean;
+  outcomeKind?: OfficialActionOutcomeKind;
   error?: string;
   timestamp: string;
   xpAwarded?: number;
@@ -445,6 +483,7 @@ export interface DuplaMessage {
   isProactive?: boolean;
   actions?: ExecutedToolAudit[];
   proposalIds?: string[];
+  officialOutcome?: TurnOfficialOutcome;
   error?: string;
 }
 

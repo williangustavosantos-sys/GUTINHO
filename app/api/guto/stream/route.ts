@@ -96,6 +96,7 @@ export async function POST(req: NextRequest) {
 
         await executeHonestTransactionalStreamTurn({
           userId,
+          clientTurnId,
           expectedRevision,
           emit,
           runTurn: async (officialServerState, callbacks) => {

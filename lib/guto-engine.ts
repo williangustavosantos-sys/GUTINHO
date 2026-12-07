@@ -1533,9 +1533,11 @@ export function swapWorkoutExercise(
 ): {
   ok: boolean;
   nextWorkout: WorkoutSession;
+  originalExerciseId?: string;
   replacedName?: string;
   replacementName?: string;
   replacementCatalogId?: string;
+  replacementVideoUrl?: string;
   appliedWeightKg?: number;
   error?: string;
 } {
@@ -1552,7 +1554,11 @@ export function swapWorkoutExercise(
   const canonicalizeExerciseTokens = (text: string): string[] =>
     normalizeText(text)
       .split(/[^a-z0-9]+/)
-      .filter((t) => t.length >= 3 && !['com', 'sem', 'para', 'the', 'with', 'con'].includes(t))
+      .filter(
+        (t) =>
+          t.length >= 3 &&
+          !['com', 'sem', 'para', 'the', 'with', 'con', 'exercise', 'exercicio', 'esercizio'].includes(t),
+      )
       .map((t) =>
         t
           .replace(/^halteres$/, 'halter')
@@ -1584,7 +1590,9 @@ export function swapWorkoutExercise(
       } else {
         const candidateTokens = new Set(names.flatMap(canonicalizeExerciseTokens));
         const matchedTokens = needleTokens.filter((t) => candidateTokens.has(t)).length;
-        if (matchedTokens > 0) {
+        const requiredMatches =
+          needleTokens.length >= 2 ? Math.ceil(needleTokens.length * 0.5) : 1;
+        if (matchedTokens >= requiredMatches && matchedTokens > 0) {
           score = matchedTokens * 25 + (matchedTokens === needleTokens.length ? 40 : 0);
         }
         if (names.some((n) => n.includes(needleNorm))) {
@@ -1703,9 +1711,11 @@ export function swapWorkoutExercise(
 
   return {
     ok: true,
+    originalExerciseId: original.id,
     replacedName: original.name,
     replacementName: resolvedName,
     replacementCatalogId: catalogMatch?.id,
+    replacementVideoUrl: catalogMatch?.videoUrl,
     appliedWeightKg,
     nextWorkout: {
       ...workout,
