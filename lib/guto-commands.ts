@@ -61,6 +61,7 @@ import type {
   MealEntry,
   MemoryEntry,
   OfficialActionOutcomeKind,
+  OfficialTurnActionReceipt,
   OnboardingStep,
   PendingProposal,
   TurnOfficialOutcome,
@@ -732,8 +733,13 @@ export async function executeAuthoritativeDuoCommand(params: {
               timestamp: nowIso,
             };
             const result = { ok: false, xpAwarded: 0, error: res.message, message: res.message };
+            // Preserva sempre `res.nextState` (ex.: invalidação/rejeição de card obsoleto retornada por commitProposal)
+            // para que PostgreSQL, resposta transacional e UI reflitam exatamente a mesma realidade.
             return {
-              nextState: stampKey({ ...serverState, messages: [...serverState.messages, errMsg] }),
+              nextState: stampKey({
+                ...res.nextState,
+                messages: [...res.nextState.messages, errMsg],
+              }),
               shouldPersist: true,
               result,
               idempotencyResult: makeIdemResult(result),
@@ -2161,6 +2167,175 @@ export function verifyCommittedWorkoutSwap(params: {
   };
 }
 
+function verifyWriteToolStateDiff(
+  toolName: string,
+  preState: GutoState,
+  postState: GutoState,
+  data?: Record<string, unknown>,
+): { verified: boolean; reason?: string; entityId?: string } {
+  if (data?.appliedToState === false) {
+    return { verified: false, reason: 'a operação informou appliedToState=false' };
+  }
+  switch (toolName) {
+    case 'cancel_or_reschedule_commitment':
+    case 'resolve_commitment_status':
+    case 'resolve_pending_proposal': {
+      const commitmentsChanged =
+        JSON.stringify(postState.commitments) !== JSON.stringify(preState.commitments);
+      const proposalsChanged =
+        JSON.stringify(postState.proposals) !== JSON.stringify(preState.proposals);
+      return commitmentsChanged || proposalsChanged
+        ? {
+            verified: true,
+            entityId:
+              typeof data?.commitmentId === 'string'
+                ? data.commitmentId
+                : typeof data?.resolvedPendingProposalId === 'string'
+                  ? data.resolvedPendingProposalId
+                  : undefined,
+          }
+        : {
+            verified: false,
+            reason: 'nenhum compromisso ou proposta pendente foi alterado no estado oficial',
+          };
+    }
+    case 'log_daily_intake': {
+      const waterChanged =
+        (postState.waterByDate[postState.activeDate] ?? 0) !==
+        (preState.waterByDate[preState.activeDate] ?? 0);
+      const mealsChanged = postState.meals.length !== preState.meals.length;
+      return waterChanged || mealsChanged
+        ? { verified: true }
+        : { verified: false, reason: 'o registro de consumo não alterou o estado oficial' };
+    }
+    case 'record_operational_fact': {
+      const factsChanged =
+        JSON.stringify(postState.operationalFacts ?? []) !==
+        JSON.stringify(preState.operationalFacts ?? []);
+      const foodChanged =
+        JSON.stringify(postState.foodRestrictions ?? []) !==
+        JSON.stringify(preState.foodRestrictions ?? []);
+      const versionChanged =
+        (postState.foodSafetyVersion ?? 0) !== (preState.foodSafetyVersion ?? 0) ||
+        (postState.physicalSafetyVersion ?? 0) !== (preState.physicalSafetyVersion ?? 0);
+      return factsChanged || foodChanged || versionChanged
+        ? {
+            verified: true,
+            entityId: typeof data?.factId === 'string' ? data.factId : undefined,
+          }
+        : { verified: false, reason: 'nenhum fato operacional foi gravado no estado oficial' };
+    }
+    case 'resolve_food_restriction': {
+      const foodChanged =
+        JSON.stringify(postState.foodRestrictions ?? []) !==
+        JSON.stringify(preState.foodRestrictions ?? []);
+      const dietChanged =
+        postState.dietPlan.safetyBlocked !== preState.dietPlan.safetyBlocked;
+      return foodChanged || dietChanged
+        ? { verified: true }
+        : { verified: false, reason: 'nenhuma restrição alimentar foi alterada no estado oficial' };
+    }
+    case 'evaluate_exercise_progression': {
+      const feedbackChanged =
+        (postState.exerciseFeedbackHistory?.length ?? 0) !==
+        (preState.exerciseFeedbackHistory?.length ?? 0);
+      const loadsChanged =
+        JSON.stringify(postState.learnedLoadsByExercise ?? {}) !==
+        JSON.stringify(preState.learnedLoadsByExercise ?? {});
+      return feedbackChanged || loadsChanged
+        ? { verified: true }
+        : { verified: false, reason: 'nenhum feedback ou recomendação de carga foi persistido' };
+    }
+    case 'complete_today_workout':
+    case 'complete_official_mission': {
+      const missionsChanged =
+        JSON.stringify(postState.dailyMissions ?? []) !==
+        JSON.stringify(preState.dailyMissions ?? []);
+      const workoutChanged = postState.workout.status !== preState.workout.status;
+      const xpChanged = postState.xpTotal !== preState.xpTotal;
+      const alreadyVal = data?.alreadyValidated === true;
+      return missionsChanged || workoutChanged || xpChanged || alreadyVal
+        ? { verified: true }
+        : { verified: false, reason: 'nenhum desfecho de missão ou treino foi persistido' };
+    }
+    case 'set_xp_protection': {
+      const protChanged =
+        JSON.stringify(postState.xpProtection) !== JSON.stringify(preState.xpProtection);
+      return protChanged
+        ? { verified: true }
+        : { verified: false, reason: 'a proteção de XP não foi alterada no estado oficial' };
+    }
+    case 'record_relational_memory':
+    case 'record_temporary_context': {
+      const memChanged =
+        JSON.stringify(postState.memories) !== JSON.stringify(preState.memories);
+      return memChanged
+        ? {
+            verified: true,
+            entityId: typeof data?.memoryId === 'string' ? data.memoryId : undefined,
+          }
+        : { verified: false, reason: 'nenhuma memória foi gravada no estado oficial' };
+    }
+    case 'update_calibration_profile': {
+      const calChanged =
+        JSON.stringify(postState.activation.calibration) !==
+          JSON.stringify(preState.activation.calibration) ||
+        JSON.stringify(postState.foodRestrictions ?? []) !==
+          JSON.stringify(preState.foodRestrictions ?? []) ||
+        JSON.stringify(postState.proposals) !== JSON.stringify(preState.proposals);
+      return calChanged
+        ? { verified: true }
+        : { verified: false, reason: 'nenhuma alteração de calibragem foi persistida' };
+    }
+    default:
+      return { verified: true };
+  }
+}
+
+function buildOfficialPartialExecutionLine(
+  lang: AppLanguage,
+  params: {
+    appliedReceipts: OfficialTurnActionReceipt[];
+    pendingProposalReceipts: NonNullable<TurnOfficialOutcome['pendingProposalReceipts']>;
+    failedActionReceipts: NonNullable<TurnOfficialOutcome['failedActionReceipts']>;
+  },
+): string {
+  const parts: string[] = [];
+  if (params.appliedReceipts.length > 0) {
+    const appliedText = params.appliedReceipts.map((r) => r.summary || r.toolName).join('; ');
+    parts.push(
+      lang === 'it-IT'
+        ? `Applicato nello stato ufficiale: ${appliedText}.`
+        : lang === 'en-US'
+          ? `Applied to official state: ${appliedText}.`
+          : `Aplicado no estado oficial: ${appliedText}.`,
+    );
+  }
+  if (params.pendingProposalReceipts.length > 0) {
+    const pendingText = params.pendingProposalReceipts
+      .map((p) => p.summary || p.title)
+      .join('; ');
+    parts.push(
+      lang === 'it-IT'
+        ? `In attesa di conferma nel card (non ancora applicato): ${pendingText}.`
+        : lang === 'en-US'
+          ? `Awaiting confirmation on card (not yet applied): ${pendingText}.`
+          : `Aguardando confirmação no card (ainda não aplicado): ${pendingText}.`,
+    );
+  }
+  if (params.failedActionReceipts.length > 0) {
+    const failedText = params.failedActionReceipts.map((f) => f.reason).join('; ');
+    parts.push(
+      lang === 'it-IT'
+        ? `Non applicato: ${failedText}.`
+        : lang === 'en-US'
+          ? `Not applied: ${failedText}.`
+          : `Não aplicado: ${failedText}.`,
+    );
+  }
+  return parts.join(' ');
+}
+
 export function verifyTurnOfficialOutcome(params: {
   preState: GutoState;
   postState: GutoState;
@@ -2184,14 +2359,33 @@ export function verifyTurnOfficialOutcome(params: {
 
   const verifiedWorkoutSwaps: VerifiedWorkoutSwapReceipt[] = [];
   const normalizedActions: ExecutedToolAudit[] = [];
+  const actionReceipts: OfficialTurnActionReceipt[] = [];
+  const failedActionReceipts: Array<{ toolName: string; reason: string }> = [];
   let verifiedMutationsCount = 0;
-  let pendingProposalsCount = Array.isArray(turnResult.createdProposals)
-    ? turnResult.createdProposals.length
-    : 0;
   let failedActionsCount = 0;
   let readOnlyActionsCount = 0;
   let unknownActionsCount = 0;
   let firstFailureReason: string | undefined;
+
+  const createdProposalsTyped = (Array.isArray(turnResult.createdProposals)
+    ? turnResult.createdProposals
+    : []
+  ).filter((p): p is PendingProposal => Boolean(p && typeof p === 'object' && 'id' in p));
+
+  const verifiedPendingProposals = createdProposalsTyped.filter((cp) =>
+    postState.proposals.some((sp) => sp.id === cp.id && sp.status === 'pending'),
+  );
+  const pendingProposalReceipts = verifiedPendingProposals.map((p) => ({
+    id: p.id,
+    type: p.type,
+    title: p.title,
+    summary: p.summary,
+    ...(typeof p.basedOnFoodVersion === 'number' ? { basedOnFoodVersion: p.basedOnFoodVersion } : {}),
+    ...(typeof p.basedOnPhysicalVersion === 'number'
+      ? { basedOnPhysicalVersion: p.basedOnPhysicalVersion }
+      : {}),
+  }));
+  let pendingProposalsCount = pendingProposalReceipts.length;
 
   const count = Math.max(rawActions.length, executions.length);
   for (let i = 0; i < count; i += 1) {
@@ -2204,6 +2398,7 @@ export function verifyTurnOfficialOutcome(params: {
     const data = exec?.data;
 
     let outcomeKind: OfficialActionOutcomeKind;
+    let entityId: string | undefined;
 
     if (
       exec?.outcomeKind === 'pending_proposal' ||
@@ -2213,11 +2408,14 @@ export function verifyTurnOfficialOutcome(params: {
       (TRANSACTIONAL_PROPOSAL_TOOLS.has(toolName) && ok)
     ) {
       outcomeKind = 'pending_proposal';
+      entityId = typeof data?.proposalId === 'string' ? data.proposalId : undefined;
       if (pendingProposalsCount === 0) pendingProposalsCount = 1;
     } else if (!ok) {
       outcomeKind = 'failed';
       failedActionsCount += 1;
-      if (!firstFailureReason) firstFailureReason = error || summary || undefined;
+      const reason = error || summary || 'operação recusada pelo estado oficial';
+      failedActionReceipts.push({ toolName, reason });
+      if (!firstFailureReason) firstFailureReason = reason;
     } else if (
       exec?.outcomeKind === 'read_only' ||
       raw?.outcomeKind === 'read_only' ||
@@ -2249,14 +2447,15 @@ export function verifyTurnOfficialOutcome(params: {
         });
         if (receipt) {
           outcomeKind = 'verified_mutation';
+          entityId = receipt.sessionId;
           verifiedWorkoutSwaps.push(receipt);
           verifiedMutationsCount += 1;
         } else {
           outcomeKind = 'unknown';
           unknownActionsCount += 1;
-          if (!firstFailureReason) {
-            firstFailureReason = 'a troca não foi verificada na sessão oficial gravada';
-          }
+          const reason = 'a troca não foi verificada na sessão oficial gravada';
+          failedActionReceipts.push({ toolName, reason });
+          if (!firstFailureReason) firstFailureReason = reason;
         }
       } else {
         const durationChanged =
@@ -2266,57 +2465,43 @@ export function verifyTurnOfficialOutcome(params: {
           preState.workout.exercises.length === 0 && postState.workout.exercises.length > 0;
         if ((durationChanged || opportunisticCreated) && postState.workout.status !== 'concluido') {
           outcomeKind = 'verified_mutation';
+          entityId = postState.workout.id;
           verifiedMutationsCount += 1;
         } else {
           outcomeKind = 'unknown';
           unknownActionsCount += 1;
-          if (!firstFailureReason) {
-            firstFailureReason = 'a adaptação de duração não foi verificada no estado oficial';
-          }
-        }
-      }
-    } else if (
-      toolName === 'cancel_or_reschedule_commitment' ||
-      toolName === 'resolve_commitment_status' ||
-      toolName === 'resolve_pending_proposal'
-    ) {
-      const commitmentsChanged =
-        JSON.stringify(postState.commitments) !== JSON.stringify(preState.commitments);
-      const proposalsChanged =
-        JSON.stringify(postState.proposals) !== JSON.stringify(preState.proposals);
-      if (commitmentsChanged || proposalsChanged) {
-        outcomeKind = 'verified_mutation';
-        verifiedMutationsCount += 1;
-      } else {
-        outcomeKind = 'unknown';
-        unknownActionsCount += 1;
-        if (!firstFailureReason) {
-          firstFailureReason = 'nenhum compromisso ou proposta pendente foi alterado no estado oficial';
-        }
-      }
-    } else if (toolName === 'log_daily_intake') {
-      const waterChanged =
-        (postState.waterByDate[postState.activeDate] ?? 0) !==
-        (preState.waterByDate[preState.activeDate] ?? 0);
-      const mealsChanged = postState.meals.length !== preState.meals.length;
-      if (waterChanged || mealsChanged) {
-        outcomeKind = 'verified_mutation';
-        verifiedMutationsCount += 1;
-      } else {
-        outcomeKind = 'unknown';
-        unknownActionsCount += 1;
-        if (!firstFailureReason) {
-          firstFailureReason = 'o registro de consumo não alterou o estado oficial';
+          const reason = 'a adaptação de duração não foi verificada no estado oficial';
+          failedActionReceipts.push({ toolName, reason });
+          if (!firstFailureReason) firstFailureReason = reason;
         }
       }
     } else {
-      outcomeKind = data?.appliedToState === false ? 'unknown' : 'verified_mutation';
-      if (outcomeKind === 'verified_mutation') {
+      const diffCheck = verifyWriteToolStateDiff(toolName, preState, postState, data);
+      if (diffCheck.verified) {
+        outcomeKind = 'verified_mutation';
+        entityId = diffCheck.entityId;
         verifiedMutationsCount += 1;
       } else {
+        outcomeKind = 'unknown';
         unknownActionsCount += 1;
+        const reason = diffCheck.reason ?? 'a mutação não foi verificada no estado oficial';
+        failedActionReceipts.push({ toolName, reason });
+        if (!firstFailureReason) firstFailureReason = reason;
       }
     }
+
+    actionReceipts.push({
+      toolName,
+      outcomeKind,
+      ok:
+        outcomeKind === 'verified_mutation' ||
+        outcomeKind === 'pending_proposal' ||
+        outcomeKind === 'read_only',
+      appliedToState: outcomeKind === 'verified_mutation',
+      summary,
+      ...(entityId ? { entityId } : {}),
+      ...(error ? { error } : {}),
+    });
 
     normalizedActions.push({
       toolName,
@@ -2362,6 +2547,10 @@ export function verifyTurnOfficialOutcome(params: {
     firstFailureReason = 'nenhuma operação oficial de treino foi executada na sessão de hoje';
   }
 
+  const partialExecution =
+    (verifiedMutationsCount > 0 && (failedActionsCount > 0 || pendingProposalsCount > 0)) ||
+    (pendingProposalsCount > 0 && failedActionsCount > 0);
+
   let kind: OfficialActionOutcomeKind;
   if (unknownActionsCount > 0 || unverifiedWorkoutOperation || unverifiedRequiredMutation) {
     kind = 'unknown';
@@ -2403,6 +2592,7 @@ export function verifyTurnOfficialOutcome(params: {
   let replyWasGoverned = false;
   let officialConfirmationLine: string | undefined;
 
+  const appliedReceipts = actionReceipts.filter((r) => r.outcomeKind === 'verified_mutation');
   const falsePendingClaim = replyFalselyClaimsUnexecutedMutation(turnResult.reply, true);
   const falseReadOnlyMutationClaim = replyFalselyClaimsUnexecutedMutation(turnResult.reply, false);
   const contradictedDuration =
@@ -2410,7 +2600,17 @@ export function verifyTurnOfficialOutcome(params: {
       ? detectContradictedWorkoutDuration(turnResult.reply, postState)
       : null;
 
-  if (kind === 'verified_mutation' && verifiedWorkoutSwaps.length > 0) {
+  if (partialExecution && kind !== 'unknown') {
+    // Turno multi-ação / execução parcial: governa a fala diretamente pelos recibos estruturados
+    // (o que foi gravado + o que aguarda card + o que foi recusado/bloqueado), sem esconder falhas.
+    officialConfirmationLine = buildOfficialPartialExecutionLine(lang, {
+      appliedReceipts,
+      pendingProposalReceipts,
+      failedActionReceipts,
+    });
+    governedReply = officialConfirmationLine;
+    replyWasGoverned = true;
+  } else if (kind === 'verified_mutation' && verifiedWorkoutSwaps.length > 0) {
     officialConfirmationLine = buildOfficialWorkoutSwapConfirmationLine(
       lang,
       verifiedWorkoutSwaps[0],
@@ -2428,11 +2628,17 @@ export function verifyTurnOfficialOutcome(params: {
   } else if (
     kind === 'pending_proposal' &&
     verifiedWorkoutSwaps.length === 0 &&
-    (inWorkoutOperationContext || falsePendingClaim)
+    (inWorkoutOperationContext ||
+      falsePendingClaim ||
+      !PENDING_CONFIRMATION_CUE_RE.test(normalizeText(turnResult.reply)))
   ) {
     officialConfirmationLine = buildOfficialPendingProposalReply(
       lang,
-      Array.isArray(turnResult.createdProposals) ? turnResult.createdProposals : [],
+      verifiedPendingProposals.length > 0
+        ? verifiedPendingProposals
+        : Array.isArray(turnResult.createdProposals)
+          ? turnResult.createdProposals
+          : [],
     );
     governedReply = officialConfirmationLine;
     replyWasGoverned = true;
@@ -2464,14 +2670,25 @@ export function verifyTurnOfficialOutcome(params: {
     replyWasGoverned = true;
   }
 
+  const stateVersions = {
+    planVersion: postState.weeklyPlan.planVersion ?? 1,
+    foodSafetyVersion: postState.foodSafetyVersion ?? 0,
+    physicalSafetyVersion: postState.physicalSafetyVersion ?? 0,
+  };
+
   return {
     officialOutcome: {
       kind,
+      ...(partialExecution ? { partialExecution: true } : {}),
       verifiedMutationsCount,
       pendingProposalsCount,
       failedActionsCount,
       readOnlyActionsCount,
       verifiedWorkoutSwaps,
+      actionReceipts,
+      ...(pendingProposalReceipts.length > 0 ? { pendingProposalReceipts } : {}),
+      ...(failedActionReceipts.length > 0 ? { failedActionReceipts } : {}),
+      stateVersions,
       officialConfirmationLine,
       committedRevision,
       winningAttempt: attempt,

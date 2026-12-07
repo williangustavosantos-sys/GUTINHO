@@ -423,7 +423,10 @@ export async function retrieveRelevantMemories(params: {
   const lexicalScores = eligible.map((m) => lexicalScore(query, `${m.category} ${m.content}`));
   let semanticScores: number[] = eligible.map(() => 0);
 
-  if (params.ai && query.length >= 3) {
+  // Eficiência de IA: não acionar embeddings remotos para coleções pequenas (<= 6 memórias)
+  // onde fatos estruturados já vêm por endereço no dossiê e busca lexical é imediata ($0).
+  const shouldUseRemoteEmbeddings = Boolean(params.ai && query.length >= 3 && eligible.length > 6);
+  if (shouldUseRemoteEmbeddings && params.ai) {
     const vectors = await embedTextsWithGemini(params.ai, [
       query,
       ...eligible.map((m) => `[${m.category}] ${m.content}`),

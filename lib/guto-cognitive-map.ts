@@ -853,13 +853,19 @@ export async function buildSemanticCognitiveContext(params: {
     return buildCompactCognitiveContext(params.state, params.userMessage);
   }
 
+  // Eficiência de IA: para mapas cognitivos pequenos (< 4 aprendizados + relações),
+  // busca lexical + grafo 1-hop resolve com 0 chamadas de embeddings remotos.
+  const shouldUseRemoteEmbeddings =
+    Boolean(params.ai) && validLearnings.length + validRelations.length >= 4;
+  const effectiveAi = shouldUseRemoteEmbeddings ? params.ai : null;
+
   const userId = params.state.access?.userId;
 
   // Production path: selective SQL-side PostgreSQL pgvector HNSW + GIN FTS + pg_trgm
   if (params.hybridSearch && userId) {
     let queryVec: number[] | null = null;
-    if (params.ai) {
-      const [embeddedQuery] = await embedTextsWithGemini(params.ai, [params.userMessage.trim()]);
+    if (effectiveAi) {
+      const [embeddedQuery] = await embedTextsWithGemini(effectiveAi, [params.userMessage.trim()]);
       queryVec = embeddedQuery ?? null;
     }
 
@@ -887,7 +893,7 @@ export async function buildSemanticCognitiveContext(params: {
 
     // Incremental backfill ONLY for active items that don't yet have a stored pgvector embedding
     if (
-      params.ai &&
+      effectiveAi &&
       queryVec &&
       (hybrid.missingLearningEmbeddingIds.length > 0 ||
         hybrid.missingRelationEmbeddingIds.length > 0)
@@ -904,7 +910,7 @@ export async function buildSemanticCognitiveContext(params: {
           ),
           ...missingRelations.map((r) => `${r.subject} ${r.relation} ${r.object}`),
         ];
-        const vectors = await embedTextsWithGemini(params.ai, missingTexts);
+        const vectors = await embedTextsWithGemini(effectiveAi, missingTexts);
         const learningEmbeddingsToPersist = new Map<string, number[]>();
         const relationEmbeddingsToPersist = new Map<string, number[]>();
 
@@ -959,7 +965,7 @@ export async function buildSemanticCognitiveContext(params: {
           .catch(() => [] as SqliteFtsMatch[])
       : Promise.resolve([] as SqliteFtsMatch[]);
 
-  if (!params.ai) {
+  if (!effectiveAi) {
     const ftsMatches = await ftsPromise;
     return buildCompactCognitiveContext(params.state, params.userMessage, { ftsMatches });
   }
@@ -971,7 +977,7 @@ export async function buildSemanticCognitiveContext(params: {
   ];
 
   const [vectors, ftsMatches] = await Promise.all([
-    embedTextsWithGemini(params.ai, textsToEmbed),
+    embedTextsWithGemini(effectiveAi, textsToEmbed),
     ftsPromise,
   ]);
   const queryVec = vectors[0];

@@ -43,13 +43,18 @@ import {
   validateNutritionalPortionBounds,
 } from './guto-nutrition-kb';
 import {
+  ALLERGY_CUE_RE,
   collectAllConfirmedFoodExclusions,
   getActiveOperationalFacts,
   getFactImpactDomains,
   hasMaterialPendingFoodSafetyBlock,
+  hasSevereReactionCue,
   isProtectedHealthRestriction,
+  matchKnownFoodTarget,
   mergeStructuredFoodRestrictions,
+  NEGATED_RESTRICTION_RE,
   OPERATIONAL_FACT_TYPES,
+  parseNaoComoRestrictions,
   resolveFoodRestrictionClarificationDetailed,
   upsertOperationalFact,
 } from './guto-memory';
@@ -608,25 +613,116 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
     executeAsync: async (state, args, runtime) => {
       const rawType = (asString(args.factType) ?? '').toUpperCase() as OperationalFactType;
       const summary = asString(args.summary);
+      const canonicalKey = asString(args.canonicalKey);
       const resolveOnly = Boolean(args.resolveOnly);
       let interpreted: FoodRestrictionItem[] | undefined;
+
       if ((rawType === 'FOOD_CONSTRAINT' || rawType === 'FOOD_EXCLUSION') && !resolveOnly && summary) {
-        const rawDeclaration =
-          runtime?.userMessage?.trim() ||
-          (rawType === 'FOOD_CONSTRAINT' &&
+        // 1) Hipótese/terceiros (UNKNOWN) ou pergunta/negação sem restrição não disparam interpretador alimentar.
+        const userMsg = runtime?.userMessage?.trim() ?? '';
+        if (userMsg && !isDirectDeclaration(userMsg)) {
+          return executeRecordOperationalFactSync(state, args, runtime, undefined);
+        }
+        const normUserMsg = normalizeText(userMsg);
+        const isCardRequestOnly =
+          Boolean(normUserMsg) &&
+          /\b(?:card|cards|mostrar|mostra|enviar|envia|abrir|abre|reapresent|confirmar\s+os\s+dois|two\s+cards|due\s+card)\b/i.test(
+            normUserMsg,
+          ) &&
+          !ALLERGY_CUE_RE.test(normUserMsg) &&
+          !hasSevereReactionCue(normUserMsg) &&
+          !/\b(?:nao\s+como|nao\s+gosto|evito|non\s+mangio|don'?t\s+eat|avoid|intoler)\b/i.test(normUserMsg);
+        if (isCardRequestOnly) {
+          return {
+            nextState: state,
+            result: {
+              ok: true,
+              humanLabel: 'Conhecimento alimentar já consultado',
+              summary:
+                'Solicitação de apresentação de cards não cria nova declaração alimentar; o conhecimento oficial já registrado foi preservado.',
+              data: {
+                outcomeKind: 'read_only',
+                appliedToState: false,
+                ignoredAsNonRestriction: true,
+                structuredFoodRestrictions: (state.foodRestrictions ?? []).filter(
+                  (r) => r.status !== 'retracted',
+                ),
+              },
+            },
+          };
+        }
+        const isPureNonFoodQuestion =
+          userMsg.endsWith('?') &&
+          !ALLERGY_CUE_RE.test(normUserMsg) &&
+          !hasSevereReactionCue(normUserMsg) &&
+          !/\b(?:nao\s+como|nao\s+posso\s+comer|evito|intoler|non\s+mangio|don'?t\s+eat|avoid)\b/i.test(normUserMsg);
+        if (isPureNonFoodQuestion) {
+          return executeRecordOperationalFactSync(state, args, runtime, []);
+        }
+
+        // 2) Se o alvo alimentar já está confirmado no estado oficial com mesma ou maior severidade,
+        // consulta diretamente sem reinterpretar via LLM.
+        const targetHint = matchKnownFoodTarget(normalizeText(canonicalKey || summary));
+        if (targetHint) {
+          const existingConfirmed = (state.foodRestrictions ?? []).find(
+            (r) =>
+              r.status === 'confirmed' &&
+              r.normalizedTarget === targetHint.canonical &&
+              (rawType === 'FOOD_EXCLUSION' ||
+                r.classification === 'allergy' ||
+                r.classification === 'intolerance'),
+          );
+          if (existingConfirmed) {
+            return {
+              nextState: state,
+              result: {
+                ok: true,
+                humanLabel: 'Restrição já confirmada no perfil',
+                summary: `Restrição alimentar "${existingConfirmed.normalizedTarget}" (${existingConfirmed.classification}) já está oficialmente registrada e ativa.`,
+                data: {
+                  outcomeKind: 'read_only',
+                  appliedToState: false,
+                  alreadyConfirmed: true,
+                  factType: rawType,
+                  structuredFoodRestrictions: (state.foodRestrictions ?? []).filter(
+                    (r) => r.status !== 'retracted',
+                  ),
+                },
+              },
+            };
+          }
+        }
+
+        // 3) Escopo estrito: interpreta APENAS o fato alimentar (`summary`), NUNCA a mensagem inteira
+        // multi-assunto (evita transformar fala sobre ombro ou cards em suposta alergia).
+        const scopedDeclaration =
+          rawType === 'FOOD_CONSTRAINT' &&
           !/alerg|intoler|reac|reaç|anafil|respir|incha|gl[uú]ten|lactos|cel[ií]ac|traco|traço|allerg|breath|swell/i.test(
             summary,
           )
             ? `Alergia/intolerância alimentar: ${summary}`
-            : summary);
-        try {
-          const semantic = await interpretFoodDeclarationsSemantically(rawDeclaration, {
-            language: state.settings.language,
-            source: 'chat',
-          });
-          interpreted = semantic.items;
-        } catch {
-          // Fail-closed fallback inside updateCalibrationProfileAndReevaluate
+            : summary;
+
+        if (NEGATED_RESTRICTION_RE.test(normalizeText(scopedDeclaration)) && !hasSevereReactionCue(scopedDeclaration)) {
+          return executeRecordOperationalFactSync(state, args, runtime, []);
+        }
+
+        // 4) Determinístico primeiro: se o parser determinístico resolve 100% como confirmado sem ambiguidade,
+        // evita chamada LLM redundante; aciona Gemini apenas para termos desconhecidos ou ambíguos.
+        const deterministicItems = parseNaoComoRestrictions(scopedDeclaration, 'chat');
+        const hasPendingOrAmbiguous = deterministicItems.some((it) => it.status === 'pending_clarification');
+        if (deterministicItems.length > 0 && !hasPendingOrAmbiguous) {
+          interpreted = deterministicItems;
+        } else {
+          try {
+            const semantic = await interpretFoodDeclarationsSemantically(scopedDeclaration, {
+              language: state.settings.language,
+              source: 'chat',
+            });
+            interpreted = semantic.items;
+          } catch {
+            // Fail-closed fallback inside updateCalibrationProfileAndReevaluate
+          }
         }
       }
       return executeRecordOperationalFactSync(state, args, runtime, interpreted);
@@ -2179,6 +2275,29 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
               : p,
           )
         : state.proposals;
+      const explicitDepCommitmentId = asString(args.dependsOnCommitmentId) ?? undefined;
+      const explicitDepProposalId = asString(args.dependsOnProposalId) ?? undefined;
+      const normReason = normalizeText(reason);
+      const inferredDepCommitment =
+        explicitDepCommitmentId
+          ? undefined
+          : state.commitments.find((c) => {
+              if (c.status === 'cancelado') return false;
+              const normTitle = normalizeText(c.title);
+              return normTitle.length >= 5 && normReason.includes(normTitle);
+            });
+      const inferredDepProposal =
+        explicitDepProposalId
+          ? undefined
+          : baseProposals.find((p) => {
+              if (p.status !== 'pending') return false;
+              if (p.type !== 'schedule_commitment' && p.type !== 'reschedule_commitment') return false;
+              const normTitle = normalizeText(String(p.payload.title ?? p.title));
+              return normTitle.length >= 5 && normReason.includes(normTitle);
+            });
+      const resolvedDepCommitmentId = explicitDepCommitmentId ?? inferredDepCommitment?.id;
+      const resolvedDepProposalId = explicitDepProposalId ?? inferredDepProposal?.id;
+
       const proposal: PendingProposal = {
         id: newProposalId,
         type: 'update_weekly_plan',
@@ -2198,7 +2317,13 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
           targetDayOfWeek: dow,
           sessionTitle: resolvedTitle,
           reason,
+          ...(resolvedDepCommitmentId ? { commitmentId: resolvedDepCommitmentId } : {}),
+          ...(resolvedDepProposalId ? { dependsOnProposalId: resolvedDepProposalId } : {}),
         },
+        ...(resolvedDepCommitmentId ? { dependsOnCommitmentId: resolvedDepCommitmentId } : {}),
+        ...(resolvedDepProposalId ? { dependsOnProposalId: resolvedDepProposalId } : {}),
+        originSource: 'chat',
+        proposalVersion: 1,
         status: 'pending',
         createdAt: nowIso,
       };
@@ -4508,6 +4633,7 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
             commitmentId: matched.id,
             title: matched.title,
             invalidatedProactiveCount: res.invalidatedActionsCount,
+            invalidatedProposalsCount: res.invalidatedProposalsCount,
           },
         },
       };
@@ -4583,7 +4709,7 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
       }
       const target = matches[0];
       const nowIso = new Date().toISOString();
-      const nextState = appendDecisionAudit(rejectProposal(state, target.id, reason), {
+      const nextState = appendDecisionAudit(rejectProposal(state, target.id, reason, undefined, 'cancelled'), {
         toolName: 'resolve_pending_proposal',
         humanLabel: 'Proposta pendente recusada',
         summary: `Proposta pendente "${target.title}" (${target.id}) encerrada: ${reason}`,
@@ -5245,13 +5371,25 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
       const wantsFoodConfirmCard =
         args.confirmFoodReadiness === true ||
         (eatsEverything === true && prevReadiness.food !== 'confirmed');
-      const semantic =
-        naoComoText && naoComoText.trim().length > 0 && eatsEverything !== true
-          ? await interpretFoodDeclarationsSemantically(naoComoText, {
-              language: state.settings.language,
-              source: 'chat',
-            })
-          : null;
+      let semantic: Awaited<ReturnType<typeof interpretFoodDeclarationsSemantically>> | null = null;
+      if (naoComoText && naoComoText.trim().length > 0 && eatsEverything !== true) {
+        const detItems = parseNaoComoRestrictions(naoComoText, 'chat');
+        const needsLlm = detItems.length === 0 || detItems.some((it) => it.status === 'pending_clarification');
+        if (needsLlm) {
+          semantic = await interpretFoodDeclarationsSemantically(naoComoText, {
+            language: state.settings.language,
+            source: 'chat',
+          });
+        } else {
+          semantic = {
+            items: detItems,
+            declarations: [],
+            rejectedHallucinations: [],
+            completenessRecoveredCount: 0,
+            mode: 'deterministic_fallback',
+          };
+        }
+      }
 
       let nextState = updateCalibrationProfileAndReevaluate(
         state,

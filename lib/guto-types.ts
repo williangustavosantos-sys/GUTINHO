@@ -459,6 +459,8 @@ export interface PendingProposal {
   resolutionAction?: 'approved' | 'rejected' | 'cancelled' | 'superseded';
   invalidationReason?: string;
   supersededByProposalId?: string;
+  dependsOnCommitmentId?: string;
+  dependsOnProposalId?: string;
   basedOnRestrictionIds?: string[];
   basedOnFoodVersion?: number;
   basedOnPhysicalVersion?: number;
@@ -491,13 +493,42 @@ export interface VerifiedWorkoutSwapReceipt {
   committedRevision: number;
 }
 
+export interface OfficialTurnActionReceipt {
+  toolName: string;
+  outcomeKind: OfficialActionOutcomeKind;
+  ok: boolean;
+  appliedToState: boolean;
+  summary: string;
+  entityId?: string;
+  error?: string;
+}
+
 export interface TurnOfficialOutcome {
   kind: OfficialActionOutcomeKind;
+  partialExecution?: boolean;
   verifiedMutationsCount: number;
   pendingProposalsCount: number;
   failedActionsCount: number;
   readOnlyActionsCount: number;
   verifiedWorkoutSwaps: VerifiedWorkoutSwapReceipt[];
+  actionReceipts?: OfficialTurnActionReceipt[];
+  pendingProposalReceipts?: Array<{
+    id: string;
+    type: ProposalType;
+    title: string;
+    summary: string;
+    basedOnFoodVersion?: number;
+    basedOnPhysicalVersion?: number;
+  }>;
+  failedActionReceipts?: Array<{
+    toolName: string;
+    reason: string;
+  }>;
+  stateVersions?: {
+    planVersion: number;
+    foodSafetyVersion: number;
+    physicalSafetyVersion: number;
+  };
   officialConfirmationLine?: string;
   idempotentReplay?: boolean;
   committedRevision?: number;

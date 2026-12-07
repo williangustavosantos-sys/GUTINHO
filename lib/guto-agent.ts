@@ -14,13 +14,17 @@ import {
 } from './guto-capabilities';
 import {
   calculateEvolutionStage,
+  calculateNutritionSummary,
   calculateStreakDays,
+  collectActivePhysicalLimitations,
   evaluateDietPlanSafetyStatus,
   generateDeterministicId,
   resolveOfficialDailyMission,
+  resolveSafetyReadiness,
 } from './guto-engine';
 import {
   buildReadyContextDossier,
+  collectAllConfirmedFoodExclusions,
   getPendingFoodClarifications,
   type ReadyContextDossier,
 } from './guto-memory';
@@ -424,6 +428,23 @@ export function buildPromptLayers(
     options?.cognitiveSlice ?? buildCompactCognitiveContext(state, options?.userMessage ?? '');
 
   const cal = state.activation.calibration;
+  const readiness = resolveSafetyReadiness(state);
+  const nutritionSummary = calculateNutritionSummary(state);
+  const dietSafety = evaluateDietPlanSafetyStatus(state);
+  const pendingFoods = getPendingFoodClarifications(state.foodRestrictions);
+  const confirmedFoodExclusions = collectAllConfirmedFoodExclusions(state);
+  const activePhysicalLimitations = collectActivePhysicalLimitations(state);
+  const upcomingCommitments = (state.commitments ?? [])
+    .filter((c) => c.status !== 'cancelado' && c.date >= state.activeDate)
+    .slice(0, 5)
+    .map((c) => ({
+      id: c.id,
+      date: c.date,
+      time: `${c.startTime}-${c.endTime}`,
+      title: c.title,
+      status: c.status,
+    }));
+
   const compactPulse: Record<string, unknown> = {
     today: `${state.activeDate} (${weekday})`,
     timezone: state.timezone ?? 'America/Sao_Paulo',
@@ -431,63 +452,93 @@ export function buildPromptLayers(
     daysTogether,
     completedWorkoutsTotal: completedHistory.length,
     bondState: state.relationshipLifecycle?.state ?? 'ACTIVE',
-    returnedFromDormant: Boolean(state.relationshipLifecycle?.returnedFromDormant),
+    ...(state.relationshipLifecycle?.returnedFromDormant ? { returnedFromDormant: true } : {}),
     dupla: `GUTO & ${state.settings.userName}`,
+    safetyReadiness: { physical: readiness.physical, food: readiness.food },
+    stateVersions: {
+      plan: state.weeklyPlan.planVersion ?? 1,
+      food: state.foodSafetyVersion ?? 0,
+      physical: state.physicalSafetyVersion ?? 0,
+    },
     streakDays: streak,
     xpReserve: state.xpTotal,
     stage: stage.label,
     city: cal.city || null,
-    profile: `${cal.sex}, ${cal.age}a, ${cal.weightKg}kg, ${cal.heightCm}cm, nível: ${cal.fitnessLevel}, obj: ${state.settings.objective}, local: ${state.settings.gymEnvironment}`,
-    coach: coach ? coach.name : null,
-    xpProtection: state.xpProtection.active ? state.xpProtection.reason ?? true : false,
+    profile: `${cal.sex},${cal.age}a,${cal.weightKg}kg,${cal.heightCm}cm,${cal.fitnessLevel},${state.settings.objective},${state.settings.gymEnvironment}`,
+    ...(coach ? { coach: coach.name } : {}),
+    workoutAuth: {
+      prescribedBy: state.weeklyPlan.prescribedBy,
+      allowSessionAdaptation: state.weeklyPlan.allowSessionAdaptation !== false,
+    },
+    ...(state.xpProtection.active ? { xpProtection: state.xpProtection.reason ?? true } : {}),
     officialMissionToday: (() => {
       const m = resolveOfficialDailyMission(state);
-      return `${m.type} (${m.status}${m.outcome ? `, ${m.outcome}` : ''}${(m.opportunisticActivities?.length ?? 0) > 0 ? ', +treino oportunista' : ''})`;
+      return `${m.type} (${m.status}${m.outcome ? `, ${m.outcome}` : ''}${(m.opportunisticActivities?.length ?? 0) > 0 ? ', +oportunista' : ''})`;
     })(),
     todayWorkout:
       state.workout.status === 'descanso' || state.workout.exercises.length === 0
-        ? `Descanso / sem sessão executável (${state.workout.title})`
-        : `${state.workout.title} às ${state.workout.scheduledTime} (${state.workout.status}, ${state.workout.durationMin}m${state.workout.prescribedBy === 'coach' ? `, prescrito pelo Coach ${state.workout.coachName ?? ''}` : ''}, ativo: ${activeEx?.name ?? 'fim'})`,
-    todayWorkoutExercises: state.workout.exercises.map((e) =>
-      e.adaptedFromName ? `${e.name} (substituindo ${e.adaptedFromName})` : e.name,
-    ),
+        ? `Descanso (${state.workout.title})`
+        : `${state.workout.title} ${state.workout.scheduledTime} (${state.workout.status}, ${state.workout.durationMin}m, ativo: ${activeEx?.name ?? 'fim'})`,
+    ...(state.workout.exercises.length > 0
+      ? {
+          todayWorkoutExercises: state.workout.exercises.map((e) => {
+            const load = e.sets[0]?.weightKg ?? 0;
+            const reps = e.sets[0]?.reps ?? 0;
+            const spec = `${e.sets.length}x${reps}${load > 0 ? `@${load}kg` : ''}`;
+            return e.adaptedFromName ? `${e.name} (${spec}<-${e.adaptedFromName})` : `${e.name} (${spec})`;
+          }),
+        }
+      : {}),
+    nutritionToday: {
+      waterMl: `${nutritionSummary.waterMl}/${state.settings.waterMl}`,
+      kcal: `${nutritionSummary.calories}/${state.settings.dailyCalories}`,
+      proteinG: `${nutritionSummary.proteinGrams}/${state.settings.proteinGrams}`,
+      dietStatus: dietSafety.suspended ? 'suspended' : 'active',
+      dietModality: dietSafety.modality,
+    },
     weeklyPlanSummary,
     activeCommitmentsCount,
-    recentWorkouts,
-    ...(() => {
-      const pendingFoods = getPendingFoodClarifications(state.foodRestrictions);
-      const dietSafety = evaluateDietPlanSafetyStatus(state);
-      return {
-        ...(pendingFoods.length > 0
-          ? {
-              pendingFoodClarifications: pendingFoods.map((p) => ({
-                id: p.id,
-                rawText: p.rawText,
-                contradictionNote: p.contradictionNote,
-              })),
-            }
-          : {}),
-        ...(dietSafety.suspended
-          ? {
-              dietSafety: {
-                status: 'suspended',
-                reason: dietSafety.reason,
-                requiresProfessionalReview: dietSafety.requiresProfessionalReview,
-                canOfferSafeAlternatives: dietSafety.canOfferSafeAlternatives,
-                violatedFoods: dietSafety.violations.map((v) => `${v.foodName} (${v.slotLabel})`),
-              },
-            }
-          : {}),
-      };
-    })(),
+    ...(upcomingCommitments.length > 0 ? { upcomingCommitments } : {}),
+    ...(activePhysicalLimitations.length > 0 ? { activePhysicalLimitations } : {}),
+    ...(confirmedFoodExclusions.length > 0 ? { confirmedFoodRestrictions: confirmedFoodExclusions } : {}),
+    ...(recentWorkouts.length > 0 ? { recentWorkouts } : {}),
+    ...(pendingFoods.length > 0
+      ? {
+          pendingFoodClarifications: pendingFoods.map((p) => ({
+            id: p.id,
+            rawText: p.rawText,
+            contradictionNote: p.contradictionNote,
+          })),
+        }
+      : {}),
+    ...(dietSafety.suspended
+      ? {
+          dietSafety: {
+            status: 'suspended',
+            reason: dietSafety.reason,
+            requiresProfessionalReview: dietSafety.requiresProfessionalReview,
+            canOfferSafeAlternatives: dietSafety.canOfferSafeAlternatives,
+            violatedFoods: dietSafety.violations.map((v) => `${v.foodName} (${v.slotLabel})`),
+          },
+        }
+      : {}),
     ...(options?.dossier
       ? {
-          operationalFacts: options.dossier.operationalFacts,
-          relevantMemories: options.dossier.relevantMemories.map((m) => ({
-            category: m.category,
-            scope: m.scope,
-            content: m.content,
-          })),
+          operationalFacts: {
+            workoutConstraints: options.dossier.operationalFacts.workoutConstraints,
+            nutritionConstraintsAndExclusions:
+              options.dossier.operationalFacts.nutritionConstraintsAndExclusions,
+            preferencesAndRoutine: options.dossier.operationalFacts.preferencesAndRoutine,
+          },
+          ...(options.dossier.relevantMemories.length > 0
+            ? {
+                relevantMemories: options.dossier.relevantMemories.map((m) => ({
+                  category: m.category,
+                  scope: m.scope,
+                  content: m.content,
+                })),
+              }
+            : {}),
           ...(options.dossier.unresolvedSituations.length > 0
             ? { unresolvedSituations: options.dossier.unresolvedSituations }
             : {}),
@@ -523,11 +574,11 @@ export function buildPromptLayers(
         ].join('\n')
       : [
           'REGRAS OPERACIONAIS:',
-          '- HONESTIDADE: só afirme que salvou, agendou, trocou ou cancelou com `ok: true` e `appliedToState: true`. Com `requiresUserConfirmation: true` ou `outcomeKind: "pending_proposal"`, diga que aguarda aceite no Card (não está na agenda/plano). Nunca afirme duração de treino diferente de `todayWorkout` / `weeklyPlanSummary`.',
-          '- SEGURANÇA ALIMENTAR: ausência de informação não é ausência de alergia — nunca crie card `no_restrictions`/`eatsEverything=true` sem afirmação explícita. Perguntas comuns não são restrições. `pendingFoodClarifications` ou `dietSafety.status="suspended"` bloqueiam recomendações conflitantes; não remova alergia sem confirmação.',
-          '- MISSÃO E XP: 1 missão oficial/dia (+30 XP via complete_official_mission/complete_today_workout) só com declaração explícita (`userDeclarationQuote`). Oportunista = `opportunistic=true` (0 XP). Água, refeições e agenda = 0 XP.',
-          '- PROPOSTAS E AGENDA (F05/F06): diferencie `pendingProposals` de compromissos confirmados (`activeCommitmentsCount`). Ao cancelar/recusar proposta pendente, chame `resolve_pending_proposal` ou `cancel_or_reschedule_commitment`; ao corrigir proposta anterior, use `supersedesProposalId` ou `mode="revise_proposal"`.',
-          '- PRESCRIÇÃO: adapte só a sessão executável de hoje preservando o plano do profissional; respeite recusa; use as ferramentas do app sem inventar dados.',
+          '- HONESTIDADE: só afirme mutação aplicada com `ok:true` e `appliedToState:true`. Com `requiresUserConfirmation:true` ou `pending_proposal`, diga que aguarda aceite no Card. Nunca contradiga `todayWorkout`/`weeklyPlanSummary`.',
+          '- SEGURANÇA ALIMENTAR: ausência de info não é ausência de alergia — nunca crie `no_restrictions`/`eatsEverything=true` sem declaração explícita. Perguntas não são restrições; respeite `pendingFoodClarifications` e `dietSafety.status="suspended"`.',
+          '- MISSÃO E XP: 1 missão oficial/dia (+30 XP) só com `userDeclarationQuote` explícito. Oportunista = 0 XP; água/refeições/agenda = 0 XP.',
+          '- PROPOSTAS E AGENDA: diferencie `pendingProposals` de `upcomingCommitments`. Cancelar/recusar card pendente -> `resolve_pending_proposal`/`cancel_or_reschedule_commitment`; corrigir -> `supersedesProposalId`/`revise_proposal`.',
+          '- PRESCRIÇÃO: respeite `workoutAuth` (adapte só a sessão de hoje se permitido, preservando a ficha do profissional) e use ferramentas sem inventar dados.',
         ].join('\n');
 
   const fullSystemInstruction = [
@@ -756,7 +807,7 @@ export async function runGutoTurn(params: {
   )
     ? workingState.messages
         .filter((m) => m && typeof m.content === 'string' && m.content.trim().length > 0)
-        .slice(-10)
+        .slice(-8)
         .map((m) => ({
           role: m.role === 'user' ? ('user' as const) : ('guto' as const),
           content: m.content.trim(),
@@ -767,7 +818,7 @@ export async function runGutoTurn(params: {
   )
     ? params.history
         .filter((item) => item && typeof item.content === 'string' && item.content.trim().length > 0)
-        .slice(-10)
+        .slice(-8)
         .map((item) => ({
           role: item.role === 'user' ? ('user' as const) : ('guto' as const),
           content: item.content.trim(),
@@ -952,7 +1003,7 @@ export async function runGutoTurn(params: {
         currentDossier = await buildReadyContextDossier({
           state: workingState,
           userMessage: params.userMessage,
-          ai: params.embeddingClient,
+          ai: null,
         });
         dossierRefreshMs += Date.now() - refreshStart;
       }

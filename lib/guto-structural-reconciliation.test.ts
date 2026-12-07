@@ -1,0 +1,715 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import type { GoogleGenAI } from '@google/genai';
+import {
+  cancelOrRescheduleCommitmentWithCascade,
+  completeActivationPacto,
+  rejectProposal,
+} from './guto-engine';
+import {
+  executeGutoCapability,
+  executeGutoCapabilityAsync,
+} from './guto-capabilities';
+import {
+  executeAuthoritativeDuoCommand,
+  verifyTurnOfficialOutcome,
+} from './guto-commands';
+import { buildPromptLayers } from './guto-agent';
+import { retrieveRelevantMemories } from './guto-memory';
+import { buildSemanticCognitiveContext } from './guto-cognitive-map';
+import { buildWorkoutSessionForDate } from './guto-plans';
+import { createCleanOnboardingState } from './guto-seed';
+import type { GutoRepository } from './guto-storage';
+import type { GutoState, WeeklyTrainingPlan } from './guto-types';
+
+function buildReconciliationDuo(params?: {
+  userId?: string;
+  userName?: string;
+  dateIso?: string;
+  language?: 'pt-BR' | 'it-IT' | 'en-US';
+  physical?: 'pending_confirmation' | 'confirmed';
+  food?: 'pending_confirmation' | 'confirmed';
+  allowSessionAdaptation?: boolean;
+}): GutoState {
+  const dateIso = params?.dateIso ?? '2026-12-07'; // Segunda-feira (dayOfWeek = 1)
+  const userId = params?.userId ?? 'reconcil-duo-test';
+  const clean = createCleanOnboardingState({
+    dateIso,
+    userId,
+    language: params?.language ?? 'pt-BR',
+  });
+  const weeklyPlan: WeeklyTrainingPlan = {
+    updatedAt: `${dateIso}T08:00:00.000Z`,
+    planVersion: 2,
+    prescribedBy: 'coach',
+    coachName: 'Coach Marina',
+    lockedByProfessional: true,
+    allowSessionAdaptation: params?.allowSessionAdaptation ?? true,
+    sourceLabel: 'Plano Coach Marina',
+    days: [
+      { dayOfWeek: 0, title: 'Descanso', focus: 'Recuperação', durationMin: 0, isRestDay: true, scheduledTime: '08:00', exercises: [] },
+      {
+        dayOfWeek: 1,
+        title: 'Peito e Tríceps',
+        focus: 'Peito',
+        durationMin: 45,
+        isRestDay: false,
+        scheduledTime: '18:00',
+        exercises: [
+          {
+            id: 'ex-supino',
+            catalogId: 'ex_supino_reto_barra',
+            kbId: 'supino_reto_barra',
+            name: 'Supino reto com barra',
+            muscleGroup: 'peito',
+            equipment: 'barra',
+            restSeconds: 90,
+            sets: [
+              { id: 's1', reps: 10, weightKg: 40, completed: false },
+              { id: 's2', reps: 10, weightKg: 40, completed: false },
+              { id: 's3', reps: 10, weightKg: 40, completed: false },
+            ],
+          },
+        ],
+      },
+      { dayOfWeek: 2, title: 'Descanso', focus: 'Recuperação', durationMin: 0, isRestDay: true, scheduledTime: '08:00', exercises: [] },
+      {
+        dayOfWeek: 3,
+        title: 'Costas e Bíceps',
+        focus: 'Costas',
+        durationMin: 45,
+        isRestDay: false,
+        scheduledTime: '18:00',
+        exercises: [
+          {
+            id: 'ex-remada',
+            catalogId: 'ex_remada_curvada',
+            kbId: 'remada_curvada',
+            name: 'Remada curvada',
+            muscleGroup: 'costas',
+            equipment: 'barra',
+            restSeconds: 90,
+            sets: [
+              { id: 'r1', reps: 10, weightKg: 36, completed: false },
+              { id: 'r2', reps: 10, weightKg: 36, completed: false },
+            ],
+          },
+        ],
+      },
+      { dayOfWeek: 4, title: 'Descanso', focus: 'Recuperação', durationMin: 0, isRestDay: true, scheduledTime: '08:00', exercises: [] },
+      { dayOfWeek: 5, title: 'Descanso', focus: 'Recuperação', durationMin: 0, isRestDay: true, scheduledTime: '08:00', exercises: [] },
+      { dayOfWeek: 6, title: 'Descanso', focus: 'Recuperação', durationMin: 0, isRestDay: true, scheduledTime: '08:00', exercises: [] },
+    ],
+  };
+
+  let state: GutoState = {
+    ...clean,
+    revision: 1,
+    activeDate: dateIso,
+    settings: {
+      ...clean.settings,
+      userName: params?.userName ?? 'Bianca',
+      language: params?.language ?? 'pt-BR',
+    },
+    weeklyPlan,
+    workout: buildWorkoutSessionForDate(weeklyPlan, dateIso, clean.settings.objective),
+    safetyReadiness: {
+      physical: params?.physical ?? 'confirmed',
+      food: params?.food ?? 'confirmed',
+    },
+    foodSafetyVersion: 1,
+    physicalSafetyVersion: 1,
+  };
+  state = completeActivationPacto(state, state.settings.userName);
+  return {
+    ...state,
+    revision: 1,
+    safetyReadiness: {
+      physical: params?.physical ?? 'confirmed',
+      food: params?.food ?? 'confirmed',
+    },
+  };
+}
+
+function createInMemoryRepository(initial: GutoState): GutoRepository {
+  const store = new Map<string, GutoState>([[initial.access.userId, structuredClone(initial)]]);
+  return {
+    async load(userId) {
+      const found = store.get(userId);
+      return found ? structuredClone(found) : null;
+    },
+    async save(userId, state) {
+      const next = structuredClone({ ...state, revision: (state.revision ?? 0) + 1 });
+      store.set(userId, next);
+      return structuredClone(next);
+    },
+    async saveWithRevisionCheck(userId, state) {
+      const next = structuredClone({ ...state, revision: (state.revision ?? 0) + 1 });
+      store.set(userId, next);
+      return structuredClone(next);
+    },
+    async listAllUserIds() {
+      return Array.from(store.keys());
+    },
+    async migrateLegacySingleFileIfPresent() {
+      return {
+        legacyFileFound: false,
+        legacyFilePreserved: true,
+        migratedUserIds: [],
+        skippedUserIds: [],
+        invalidUserIds: [],
+      };
+    },
+    async migrateLocalSqliteToPostgres() {
+      return {
+        postgresConfigured: false,
+        sqlitePreserved: true,
+        migratedUserIds: [],
+        skippedUserIds: [],
+        failedUserIds: [],
+      };
+    },
+  };
+}
+
+// =========================================================================
+// 1. VERACIDADE OPERACIONAL: recibos estruturados, state diff, execução parcial
+// =========================================================================
+
+test('1A. Multi-action partial execution emits structured receipts, versions, and governs reply without hiding failures or pending cards', () => {
+  const preState = buildReconciliationDuo({ allowSessionAdaptation: false });
+
+  // Action 1: real mutation (log water)
+  const step1 = executeGutoCapability(preState, 'log_daily_intake', { waterMl: 500 });
+  assert.equal(step1.result.ok, true);
+
+  // Action 2: failed mutation (blocked by Coach authority)
+  const step2 = executeGutoCapability(step1.nextState, 'adapt_today_workout', {
+    availableMinutes: 20,
+    reason: 'Pouco tempo hoje',
+  });
+  assert.equal(step2.result.ok, false);
+
+  // Action 3: pending proposal (weekly plan adjustment)
+  const step3 = executeGutoCapability(step2.nextState, 'propose_weekly_plan_adjustment', {
+    sourceDayOfWeek: 3,
+    dayOfWeek: 4,
+    label: 'Costas e Bíceps',
+    reason: 'Mover quarta para quinta',
+  });
+  assert.equal(step3.result.ok, true);
+  const createdPropId = step3.result.proposalCreated?.id;
+  assert.ok(createdPropId);
+
+  const nowIso = new Date().toISOString();
+  const verification = verifyTurnOfficialOutcome({
+    preState,
+    postState: step3.nextState,
+    attempt: 1,
+    committedRevision: 2,
+    turnResult: {
+      reply: 'Tudo certo! Registrei sua água, já encurtei o treino de hoje e movi o plano semanal.',
+      nextState: step3.nextState,
+      modelsUsed: ['gemini-test'],
+      latencyMs: 12,
+      actions: [
+        {
+          toolName: 'log_daily_intake',
+          humanLabel: step1.result.humanLabel ?? 'Consumo registrado',
+          summary: step1.result.summary,
+          ok: true,
+          timestamp: nowIso,
+        },
+        {
+          toolName: 'adapt_today_workout',
+          humanLabel: step2.result.humanLabel ?? 'Bloqueado',
+          summary: step2.result.summary,
+          ok: false,
+          timestamp: nowIso,
+        },
+        {
+          toolName: 'propose_weekly_plan_adjustment',
+          humanLabel: step3.result.humanLabel ?? 'Proposta',
+          summary: step3.result.summary,
+          ok: true,
+          timestamp: nowIso,
+        },
+      ],
+      actionExecutions: [
+        {
+          toolName: 'log_daily_intake',
+          ok: step1.result.ok,
+          summary: step1.result.summary,
+          data: step1.result.data,
+        },
+        {
+          toolName: 'adapt_today_workout',
+          ok: step2.result.ok,
+          summary: step2.result.summary,
+          error: step2.result.error,
+          data: step2.result.data,
+        },
+        {
+          toolName: 'propose_weekly_plan_adjustment',
+          ok: step3.result.ok,
+          summary: step3.result.summary,
+          data: step3.result.data,
+        },
+      ],
+      createdProposals: step3.result.proposalCreated ? [step3.result.proposalCreated] : [],
+    },
+  });
+
+  assert.equal(verification.officialOutcome.partialExecution, true);
+  assert.equal(verification.officialOutcome.verifiedMutationsCount, 1);
+  assert.equal(verification.officialOutcome.failedActionsCount, 1);
+  assert.equal(verification.officialOutcome.pendingProposalsCount, 1);
+  assert.equal(verification.officialOutcome.actionReceipts?.length, 3);
+  assert.equal(verification.officialOutcome.actionReceipts?.[0].toolName, 'log_daily_intake');
+  assert.equal(verification.officialOutcome.actionReceipts?.[0].outcomeKind, 'verified_mutation');
+  assert.equal(verification.officialOutcome.actionReceipts?.[0].appliedToState, true);
+  assert.equal(verification.officialOutcome.actionReceipts?.[1].outcomeKind, 'failed');
+  assert.equal(verification.officialOutcome.actionReceipts?.[2].outcomeKind, 'pending_proposal');
+  assert.equal(verification.officialOutcome.failedActionReceipts?.length, 1);
+  assert.equal(verification.officialOutcome.failedActionReceipts?.[0].toolName, 'adapt_today_workout');
+  assert.equal(verification.officialOutcome.pendingProposalReceipts?.length, 1);
+  assert.equal(verification.officialOutcome.pendingProposalReceipts?.[0].id, createdPropId);
+  assert.deepEqual(verification.officialOutcome.stateVersions, {
+    planVersion: 2,
+    foodSafetyVersion: 1,
+    physicalSafetyVersion: 1,
+  });
+  assert.equal(verification.replyWasGoverned, true);
+  assert.match(verification.governedReply, /Aplicado no estado oficial/i);
+  assert.match(verification.governedReply, /Aguardando confirmação no card/i);
+  assert.match(verification.governedReply, /Não aplicado/i);
+});
+
+test('1B. State-diff verifier rejects phantom write claim when postState did not actually change', () => {
+  const preState = buildReconciliationDuo();
+  const nowIso = new Date().toISOString();
+  const verification = verifyTurnOfficialOutcome({
+    preState,
+    postState: preState, // identical state: no actual mutation persisted!
+    attempt: 1,
+    committedRevision: 1,
+    turnResult: {
+      reply: 'Pronto, registrei 500 ml de água agora.',
+      nextState: preState,
+      modelsUsed: ['gemini-test'],
+      latencyMs: 12,
+      actions: [
+        {
+          toolName: 'log_daily_intake',
+          humanLabel: 'Consumo registrado',
+          summary: 'Suposto registro de água',
+          ok: true,
+          timestamp: nowIso,
+        },
+      ],
+      actionExecutions: [
+        {
+          toolName: 'log_daily_intake',
+          ok: true,
+          summary: 'Suposto registro de água',
+        },
+      ],
+      createdProposals: [],
+    },
+  });
+
+  assert.equal(verification.officialOutcome.verifiedMutationsCount, 0);
+  assert.equal(verification.officialOutcome.kind, 'unknown');
+  assert.equal(verification.replyWasGoverned, true);
+});
+
+// =========================================================================
+// 2. AQUISIÇÃO E CIRCULAÇÃO DO CONHECIMENTO (sem contaminação multi-assunto)
+// =========================================================================
+
+test('2A. Multi-topic message mentioning cards and shoulder pain does NOT contaminate food restrictions', async () => {
+  const state = buildReconciliationDuo({ physical: 'pending_confirmation', food: 'pending_confirmation' });
+
+  const res = await executeGutoCapabilityAsync(
+    state,
+    'record_operational_fact',
+    {
+      factType: 'FOOD_CONSTRAINT',
+      canonicalKey: 'amendoim',
+      summary: 'Alergia a amendoim',
+    },
+    {
+      userMessage:
+        'Me mostra os dois cards de confirmação; tenho dor no ombro direito ao empurrar e tenho alergia a amendoim.',
+    },
+  );
+
+  assert.equal(res.result.ok, true);
+  const activeFood = (res.nextState.foodRestrictions ?? []).filter((r) => r.status !== 'retracted');
+  assert.equal(activeFood.length, 1);
+  assert.equal(activeFood[0].normalizedTarget, 'amendoim');
+  assert.equal(activeFood[0].classification, 'allergy');
+  assert.equal(
+    activeFood.some((r) => /ombro|card|empurrar/i.test(`${r.rawText} ${r.normalizedTarget}`)),
+    false,
+    'Fala sobre ombro ou cards jamais pode virar restrição alimentar',
+  );
+
+  // Now test querying/re-declaring an already-confirmed food restriction -> read_only, 0 LLM calls
+  const repeated = await executeGutoCapabilityAsync(
+    res.nextState,
+    'record_operational_fact',
+    {
+      factType: 'FOOD_CONSTRAINT',
+      canonicalKey: 'amendoim',
+      summary: 'amendoim',
+    },
+    { userMessage: 'Lembrando que tenho alergia a amendoim.' },
+  );
+  assert.equal(repeated.result.ok, true);
+  assert.equal(repeated.result.data?.alreadyConfirmed, true);
+  assert.equal(repeated.result.data?.appliedToState, false);
+  assert.equal(repeated.nextState, res.nextState);
+});
+
+test('2B. Card-presentation-only request does NOT create a new food restriction', async () => {
+  const state = buildReconciliationDuo({ physical: 'pending_confirmation', food: 'pending_confirmation' });
+
+  const res = await executeGutoCapabilityAsync(
+    state,
+    'record_operational_fact',
+    {
+      factType: 'FOOD_CONSTRAINT',
+      summary: 'mostrar os dois cards',
+    },
+    {
+      userMessage: 'Pode me mostrar os dois cards de confirmação agora?',
+    },
+  );
+
+  assert.equal(res.result.ok, true);
+  assert.equal(res.result.data?.outcomeKind, 'read_only');
+  assert.equal(res.result.data?.appliedToState, false);
+  assert.equal((res.nextState.foodRestrictions ?? []).length, 0);
+});
+
+// =========================================================================
+// 3. PERSISTÊNCIA DAS INVALIDAÇÕES EM confirm_proposal (!res.ok)
+// =========================================================================
+
+test('3. Obsolete safety confirmation card invalidated during confirm_proposal persists as rejected after repository reload', async () => {
+  const base = buildReconciliationDuo({ physical: 'pending_confirmation', food: 'pending_confirmation' });
+
+  // Step 1: Create a "no_restrictions" food readiness card while foodSafetyVersion = 1
+  const propRes = executeGutoCapability(
+    base,
+    'propose_safety_readiness_confirmation',
+    {
+      domain: 'food',
+      declarationKind: 'no_restrictions',
+      eatsEverything: true,
+      summary: 'Confirmar ausência de restrições alimentares',
+    },
+    { userMessage: 'Não tenho nenhuma alergia nem restrição alimentar.' },
+  );
+  assert.equal(propRes.result.ok, true);
+  const obsoleteProposalId = propRes.result.proposalCreated!.id;
+
+  // Step 2: Simulate state moving forward with a new confirmed allergy (contradicting the old card)
+  // while the old card still sits in state.proposals as 'pending' (e.g., stale client/snapshot race)
+  const stalePendingState: GutoState = {
+    ...propRes.nextState,
+    foodSafetyVersion: (propRes.nextState.foodSafetyVersion ?? 0) + 1,
+    foodRestrictions: [
+      {
+        id: 'fr-camarao',
+        rawText: 'alergia a camarão',
+        normalizedTarget: 'camarao',
+        classification: 'allergy',
+        status: 'confirmed',
+        source: 'chat',
+        recordedAt: '2026-12-07T09:00:00.000Z',
+        updatedAt: '2026-12-07T09:00:00.000Z',
+      },
+    ],
+  };
+
+  const repo = createInMemoryRepository(stalePendingState);
+
+  // Step 3: User clicks Confirm on the obsolete card via authoritative command
+  const cmdRes = await executeAuthoritativeDuoCommand({
+    userId: stalePendingState.access.userId,
+    command: { type: 'confirm_proposal', proposalId: obsoleteProposalId },
+    expectedRevision: stalePendingState.revision,
+    idempotencyKey: 'idem-obsolete-card-01',
+    operationalDate: stalePendingState.activeDate,
+    repository: repo,
+  });
+
+  // Must fail cleanly AND persist the rejection to repository!
+  assert.equal(cmdRes.ok, false);
+
+  // Step 4: Reload from repository and verify card is NO LONGER pending!
+  const reloaded = await repo.load(stalePendingState.access.userId);
+  assert.ok(reloaded);
+  const reloadedCard = reloaded.proposals.find((p) => p.id === obsoleteProposalId);
+  assert.ok(reloadedCard);
+  assert.equal(reloadedCard.status, 'rejected', 'Card obsoleto precisa persistir como rejected após reload');
+  assert.ok(reloadedCard.invalidationReason);
+  assert.equal(reloaded.safetyReadiness?.food, 'pending_confirmation');
+});
+
+// =========================================================================
+// 4. DEPENDÊNCIAS CAUSAIS ENTRE COMPROMISSOS E PROPOSTAS
+// =========================================================================
+
+test('4A. Cancelling a confirmed commitment invalidates dependent pending weekly-plan proposal while preserving independent items', () => {
+  const base = buildReconciliationDuo();
+  const stateWithCommitments: GutoState = {
+    ...base,
+    commitments: [
+      {
+        id: 'comm-viagem-roma',
+        date: '2026-12-09',
+        startTime: '08:00',
+        endTime: '20:00',
+        title: 'Viagem para Roma',
+        category: 'viagem',
+        priority: 'alta',
+        status: 'pendente',
+        source: 'manual',
+      },
+      {
+        id: 'comm-dentista',
+        date: '2026-12-10',
+        startTime: '14:00',
+        endTime: '15:00',
+        title: 'Consulta Dentista',
+        category: 'saude',
+        priority: 'media',
+        status: 'pendente',
+        source: 'manual',
+      },
+    ],
+  };
+
+  // Dependent weekly-plan proposal (auto-linked by reason referencing "Viagem para Roma")
+  const depRes = executeGutoCapability(stateWithCommitments, 'propose_weekly_plan_adjustment', {
+    sourceDayOfWeek: 3,
+    dayOfWeek: 4,
+    label: 'Costas e Bíceps',
+    reason: 'Mover treino por causa da Viagem para Roma na quarta',
+  });
+  assert.equal(depRes.result.ok, true);
+  const depProposal = depRes.result.proposalCreated!;
+  assert.equal(depProposal.dependsOnCommitmentId, 'comm-viagem-roma');
+
+  // Independent proposal (unrelated to Roma trip)
+  const indepRes = executeGutoCapability(depRes.nextState, 'propose_commitment_change', {
+    mode: 'schedule',
+    title: 'Jantar com amigos',
+    date: '2026-12-11',
+    startTime: '20:00',
+    endTime: '22:00',
+    category: 'pessoal',
+  });
+  assert.equal(indepRes.result.ok, true);
+  const indepProposal = indepRes.result.proposalCreated!;
+
+  // Cancel "Viagem para Roma" -> must invalidate depProposal, preserve comm-dentista & indepProposal
+  const cancelled = cancelOrRescheduleCommitmentWithCascade(indepRes.nextState, {
+    commitmentId: 'comm-viagem-roma',
+    action: 'cancel',
+    reason: 'Viagem cancelada',
+  });
+  assert.equal(cancelled.ok, true);
+  assert.equal(cancelled.invalidatedProposalsCount, 1);
+
+  const afterDep = cancelled.nextState.proposals.find((p) => p.id === depProposal.id);
+  const afterIndep = cancelled.nextState.proposals.find((p) => p.id === indepProposal.id);
+  const afterDentist = cancelled.nextState.commitments.find((c) => c.id === 'comm-dentista');
+
+  assert.equal(afterDep?.status, 'rejected');
+  assert.equal(afterDep?.resolutionAction, 'cancelled');
+  assert.equal(afterIndep?.status, 'pending', 'Proposta independente deve ser preservada');
+  assert.equal(afterDentist?.status, 'pendente', 'Compromisso independente deve ser preservado');
+});
+
+test('4B. Rejecting/cancelling a pending commitment proposal cascades to dependent weekly-plan proposal while preserving independent proposals', () => {
+  const base = buildReconciliationDuo();
+
+  // Pending commitment proposal
+  const commPropRes = executeGutoCapability(base, 'propose_commitment_change', {
+    mode: 'schedule',
+    title: 'Congresso em Milão',
+    date: '2026-12-09',
+    startTime: '09:00',
+    endTime: '18:00',
+    category: 'trabalho',
+  });
+  const commProp = commPropRes.result.proposalCreated!;
+
+  // Dependent weekly-plan proposal referencing "Congresso em Milão"
+  const depPlanRes = executeGutoCapability(commPropRes.nextState, 'propose_weekly_plan_adjustment', {
+    sourceDayOfWeek: 3,
+    dayOfWeek: 4,
+    label: 'Costas e Bíceps',
+    reason: 'Ajustar treino de quarta devido ao Congresso em Milão',
+  });
+  const depPlanProp = depPlanRes.result.proposalCreated!;
+  assert.equal(depPlanProp.dependsOnProposalId, commProp.id);
+
+  // Independent proposal
+  const indepPropRes = executeGutoCapability(depPlanRes.nextState, 'propose_permanent_memory_or_setting', {
+    kind: 'settings',
+    title: 'Ajustar meta de água',
+    summary: 'Subir meta de água para 3000 ml',
+    waterMl: 3000,
+  });
+  const indepProp = indepPropRes.result.proposalCreated!;
+
+  // Reject the pending commitment proposal
+  const afterReject = rejectProposal(
+    indepPropRes.nextState,
+    commProp.id,
+    'Usuário decidiu não ir ao congresso',
+    undefined,
+    'cancelled',
+  );
+
+  assert.equal(afterReject.proposals.find((p) => p.id === commProp.id)?.status, 'rejected');
+  assert.equal(afterReject.proposals.find((p) => p.id === depPlanProp.id)?.status, 'rejected');
+  assert.equal(afterReject.proposals.find((p) => p.id === depPlanProp.id)?.resolutionAction, 'cancelled');
+  assert.equal(
+    afterReject.proposals.find((p) => p.id === indepProp.id)?.status,
+    'pending',
+    'Proposta independente deve permanecer pendente',
+  );
+});
+
+// =========================================================================
+// 5. EFICIÊNCIA DA IA: conhecimento estruturado no dossiê + 0 embeddings redundantes
+// =========================================================================
+
+test('5A. buildPromptLayers injects app-owned structured knowledge directly into compactPulse', () => {
+  const base = buildReconciliationDuo();
+  const state: GutoState = {
+    ...base,
+    foodRestrictions: [
+      {
+        id: 'fr-1',
+        rawText: 'alergia a nozes',
+        normalizedTarget: 'nozes',
+        classification: 'allergy',
+        status: 'confirmed',
+        source: 'chat',
+        recordedAt: '2026-12-07T08:00:00.000Z',
+        updatedAt: '2026-12-07T08:00:00.000Z',
+      },
+    ],
+    commitments: [
+      {
+        id: 'c-1',
+        date: '2026-12-08',
+        startTime: '10:00',
+        endTime: '11:00',
+        title: 'Reunião Trimestral',
+        category: 'trabalho',
+        priority: 'alta',
+        status: 'pendente',
+        source: 'manual',
+      },
+    ],
+  };
+
+  const layers = buildPromptLayers(state, { userMessage: 'Como está meu treino e minha dieta hoje?' });
+  const pulse = layers.contextDossierJson as Record<string, unknown>;
+
+  assert.deepEqual(pulse.safetyReadiness, { physical: 'confirmed', food: 'confirmed' });
+  assert.deepEqual(pulse.stateVersions, { plan: 2, food: 1, physical: 1 });
+  assert.ok(pulse.workoutAuth);
+  assert.ok(Array.isArray(pulse.todayWorkoutExercises));
+  assert.equal((pulse.todayWorkoutExercises as string[]).length, 1);
+  assert.match((pulse.todayWorkoutExercises as string[])[0], /40kg/);
+  assert.ok(pulse.nutritionToday);
+  assert.ok(Array.isArray(pulse.upcomingCommitments));
+  assert.equal((pulse.upcomingCommitments as Array<{ id: string }>)[0].id, 'c-1');
+  assert.ok(Array.isArray(pulse.confirmedFoodRestrictions));
+  assert.equal((pulse.confirmedFoodRestrictions as string[])[0], 'nozes');
+});
+
+test('5B. Small memory sets and small cognitive maps make ZERO remote embedContent calls', async () => {
+  let embedCalls = 0;
+  const mockAi = {
+    models: {
+      embedContent: async () => {
+        embedCalls += 1;
+        return { embeddings: [{ values: new Array(768).fill(0.1) }] };
+      },
+    },
+  } as unknown as GoogleGenAI;
+
+  const base = buildReconciliationDuo();
+  const state: GutoState = {
+    ...base,
+    memories: [
+      {
+        id: 'm1',
+        category: 'rotina',
+        scope: 'permanent',
+        status: 'active',
+        content: 'Treina às 18h depois do trabalho',
+        createdAt: '2026-12-01T10:00:00.000Z',
+        pinned: true,
+        source: 'guto',
+      },
+      {
+        id: 'm2',
+        category: 'preferencia',
+        scope: 'permanent',
+        status: 'active',
+        content: 'Prefere treinos curtos na quarta',
+        createdAt: '2026-12-02T10:00:00.000Z',
+        pinned: true,
+        source: 'guto',
+      },
+    ],
+    cognitiveMap: {
+      episodes: [],
+      learnings: [
+        {
+          id: 'lrn-1',
+          domain: 'routine',
+          statement: 'Prefere treinar às 18h após expediente',
+          status: 'consolidated',
+          supportingEpisodeIds: ['ep-1', 'ep-2'],
+          contradictingEpisodeIds: [],
+          validFrom: '2026-12-01',
+          createdAt: '2026-12-01T10:00:00.000Z',
+          updatedAt: '2026-12-02T10:00:00.000Z',
+          revisionHistory: [],
+        },
+      ],
+      relations: [],
+      pendingConsolidationCount: 0,
+    },
+  };
+
+  const memResult = await retrieveRelevantMemories({
+    memories: state.memories,
+    queryText: 'Qual horário prefiro treinar?',
+    activeDate: state.activeDate,
+    ai: mockAi,
+  });
+  assert.equal(memResult.mode, 'lexical_fallback');
+  assert.equal(embedCalls, 0, 'Conjunto pequeno de memórias (<= 6) não deve chamar embedContent');
+
+  const cogResult = await buildSemanticCognitiveContext({
+    state,
+    userMessage: 'Qual horário prefiro treinar?',
+    ai: mockAi,
+  });
+  assert.equal(cogResult.retrievalMode, 'lexical_fallback');
+  assert.equal(cogResult.activeLearnings.length, 1);
+  assert.equal(embedCalls, 0, 'Mapa cognitivo pequeno (< 4 itens) não deve chamar embedContent');
+});
