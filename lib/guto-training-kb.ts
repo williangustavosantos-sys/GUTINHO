@@ -597,12 +597,28 @@ export function computeSafeConvertedLoad(params: {
     return { ok: true, weightKg: 0, loadRequiresManualAdjustment: true };
   }
 
-  // Mesmo equipamento: preserva a carga original (ou reduz 15% se houver dor), sem inflar acima da prescrição.
+  // Mesmo equipamento com dor ativa: a redução de carga (ex.: -15%) NÃO autoriza por si só treinar com dor.
+  // Exige esclarecimento, adaptação segura sem carga prescrita automática, pausa ou encaminhamento profissional.
+  if (params.hasPain && !params.explicitUserConfirmedLoad) {
+    if (typeof params.requestedWeightKg === 'number' && params.requestedWeightKg > 0) {
+      return {
+        ok: false,
+        weightKg: 0,
+        loadRequiresManualAdjustment: true,
+        error:
+          'Há dor ativa relatada: reduzir carga automaticamente não autoriza treinar com dor. Esclareça o relato, adapte sem carga numérica automática, pause ou encaminhe ao profissional.',
+      };
+    }
+    return {
+      ok: true,
+      weightKg: 0,
+      loadRequiresManualAdjustment: true,
+    };
+  }
+
+  // Mesmo equipamento sem dor ativa: preserva a carga original sem inflar acima da prescrição.
   const baseOriginal = Math.max(0, Math.round(params.currentWeightKg));
-  const baselineKg =
-    baseOriginal > 0 && params.hasPain
-      ? Math.max(2, Math.round((baseOriginal * 0.85) / 2) * 2)
-      : baseOriginal;
+  const baselineKg = baseOriginal;
 
   if (typeof params.requestedWeightKg === 'number') {
     if (!Number.isFinite(params.requestedWeightKg) || params.requestedWeightKg < 0 || params.requestedWeightKg > MAX_SAFE_KG) {

@@ -1519,3 +1519,64 @@ test('Entrega 1 Fix 4 (Confirmation Truth on Read/Consultation/Proposal Tools): 
     );
   }
 });
+
+// ============================================================================
+// 6. Targeted Safety Checks (Item 4):
+//    - weightKg: 0 with manual adjustment NEVER becomes a future load reference
+//    - Active pain NEVER auto-authorizes training via silent -15% numeric load cut
+// ============================================================================
+
+test('Safety Check 4a: weightKg=0 (manual adjustment pending) NEVER becomes a future progression reference', async () => {
+  const { evaluateDoubleProgression } = await import('./guto-progression');
+  const res = evaluateDoubleProgression({
+    latest: {
+      date: '2026-04-20',
+      exerciseId: 'supino_maquina',
+      exerciseName: 'Supino convergente na máquina',
+      repRangeLow: 8,
+      repRangeHigh: 12,
+      sets: [
+        { setNumber: 1, loadKg: 0, reps: 12, techniqueType: 'STRAIGHT_SET', completed: true },
+        { setNumber: 2, loadKg: 0, reps: 12, techniqueType: 'STRAIGHT_SET', completed: true },
+      ],
+      difficulty: 'FACIL',
+      cause: null,
+      pain: false,
+    },
+    prescribedWorkingSetsCount: 2,
+  });
+
+  assert.equal(res.decision, 'MAINTAIN');
+  assert.equal(res.reasonCode, 'UNDEFINED_NUMERIC_LOAD');
+  assert.equal(res.recommendedNextLoadKg, 0);
+});
+
+test('Safety Check 4b: active pain NEVER auto-authorizes same-equipment swap via silent -15% numeric load cut', async () => {
+  const { computeSafeConvertedLoad, lookupExerciseInKb } = await import('./guto-training-kb');
+  const dbPress = lookupExerciseInKb('supino-halteres-neutro');
+  assert.ok(dbPress);
+
+  // Without explicit user confirmation, active pain MUST NOT auto-prescribe 0.85x numeric load
+  const autoWithPain = computeSafeConvertedLoad({
+    sourceKb: dbPress,
+    replacementKb: dbPress,
+    sourceEquipment: 'halteres',
+    currentWeightKg: 32,
+    hasPain: true,
+  });
+  assert.equal(autoWithPain.ok, true);
+  assert.equal(autoWithPain.weightKg, 0);
+  assert.equal(autoWithPain.loadRequiresManualAdjustment, true);
+
+  // Model attempting to inject a -15% numeric load (~28 kg) under active pain is rejected
+  const modelInjectedWithPain = computeSafeConvertedLoad({
+    sourceKb: dbPress,
+    replacementKb: dbPress,
+    sourceEquipment: 'halteres',
+    currentWeightKg: 32,
+    hasPain: true,
+    requestedWeightKg: 28,
+  });
+  assert.equal(modelInjectedWithPain.ok, false);
+  assert.equal(modelInjectedWithPain.weightKg, 0);
+});

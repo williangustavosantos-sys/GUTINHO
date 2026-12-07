@@ -987,22 +987,50 @@ export default function MissionView({
                       {p2.missionRepsSuffix}
                     </label>
                     <label className="inline-flex items-center gap-1 text-[11px] text-slate-500">
-                      <input
-                        type="number"
-                        min={0}
-                        value={setItem.weightKg}
-                        onChange={(e) =>
-                          handleUpdateSetField(
-                            focusedExercise.id,
-                            setItem.id,
-                            'weightKg',
-                            e.target.value,
-                          )
-                        }
-                        aria-label={`${p2.missionSetPrefix} ${idx + 1} kg`}
-                        className="w-14 rounded-lg bg-white dark:bg-slate-800 border border-cyan-200/80 dark:border-slate-700 px-1.5 py-1 text-center font-mono text-xs font-bold text-[#0D2235] dark:text-white tabular-nums"
-                      />
-                      kg
+                      {(() => {
+                        const isManualLoadPending =
+                          setItem.weightKg === 0 &&
+                          focusedExercise.equipment !== 'peso_corporal' &&
+                          Boolean(
+                            focusedExercise.adaptedFromName ||
+                              (focusedExercise.notes ?? '').includes('Carga não prescrita'),
+                          );
+                        return (
+                          <>
+                            <input
+                              type="number"
+                              min={0}
+                              value={isManualLoadPending ? '' : setItem.weightKg}
+                              placeholder={
+                                isManualLoadPending
+                                  ? lang === 'it-IT'
+                                    ? 'Regola'
+                                    : lang === 'en-US'
+                                      ? 'Adjust'
+                                      : 'Ajustar'
+                                  : undefined
+                              }
+                              onChange={(e) =>
+                                handleUpdateSetField(
+                                  focusedExercise.id,
+                                  setItem.id,
+                                  'weightKg',
+                                  e.target.value,
+                                )
+                              }
+                              aria-label={`${p2.missionSetPrefix} ${idx + 1} kg`}
+                              className="w-16 rounded-lg bg-white dark:bg-slate-800 border border-cyan-200/80 dark:border-slate-700 px-1.5 py-1 text-center font-mono text-xs font-bold text-[#0D2235] dark:text-white placeholder:text-[10px] placeholder:font-sans placeholder:text-amber-600 dark:placeholder:text-amber-400 tabular-nums"
+                            />
+                            {isManualLoadPending
+                              ? lang === 'it-IT'
+                                ? 'kg (manuale)'
+                                : lang === 'en-US'
+                                  ? 'kg (adjust)'
+                                  : 'kg (ajustar)'
+                              : 'kg'}
+                          </>
+                        );
+                      })()}
                     </label>
                   </div>
 

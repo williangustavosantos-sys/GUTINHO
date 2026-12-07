@@ -163,6 +163,22 @@ export function evaluateDoubleProgression(params: {
     };
   }
 
+  // Guard: weightKg === 0 (ajuste manual pendente / sem carga numérica definida) NUNCA vira referência de carga futura!
+  if (workingLoad <= 0) {
+    return {
+      decision: 'MAINTAIN',
+      reasonCode: 'UNDEFINED_NUMERIC_LOAD',
+      currentWorkingLoadKg: 0,
+      recommendedNextLoadKg: 0,
+      recommendedRepTarget: `${latest.repRangeLow}-${latest.repRangeHigh}`,
+      prescribedWorkingSetCount,
+      evidenceSetCount: eligibleSets.length,
+      excludedExtensionSets,
+      explanation:
+        'Sessão sem carga numérica definida (ajuste manual pendente ou peso corporal): nenhuma carga automática foi promovida a referência futura.',
+    };
+  }
+
   // Count consecutive PESADA sessions caused by training (including latest)
   let consecutiveTrainingHard = 0;
   const timeline = [latest, ...priorHistoryForExercise];
