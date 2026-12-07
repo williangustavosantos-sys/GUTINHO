@@ -253,9 +253,11 @@ export function scanDeterministicProactiveTriggers(
           const key = `workout-commitment-impact:${cmt.id}:${cmt.date}:${cmt.startTime}-${cmt.endTime}:${state.workout.scheduledTime}`;
           if (!handled.has(key)) {
             const coachLimitNote =
-              state.weeklyPlan.prescribedBy === 'coach'
-                ? ` Prescrição do Coach ${state.weeklyPlan.coachName ?? ''} deve ser preservada (adapte apenas a sessão de hoje ou proponha ajuste em Card de Confirmação).`
-                : '';
+              state.weeklyPlan.allowSessionAdaptation === false
+                ? ` ATENÇÃO: o Coach ${state.weeklyPlan.coachName ?? ''} desabilitou adaptação automática da sessão — se criar Card de sugestão na Agenda, deixe claro que é apenas sugestão de horário e NÃO remarca o treino oficial das ${state.workout.scheduledTime}.`
+                : state.weeklyPlan.prescribedBy === 'coach'
+                  ? ` Prescrição semanal do Coach ${state.weeklyPlan.coachName ?? ''} deve ser preservada; para antecipar/remarcar a sessão de hoje em Card, use propose_commitment_change com rescheduleTodayWorkout=true.`
+                  : ` Para antecipar/remarcar a sessão de hoje em Card, use propose_commitment_change com rescheduleTodayWorkout=true.`;
             triggers.push({
               key,
               kind: 'commitment_impacts_workout',

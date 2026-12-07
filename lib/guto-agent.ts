@@ -75,8 +75,6 @@ export interface AgentTurnModelResponse {
   usage?: TokenUsageStats;
   modelUsed?: string;
   providerAttempts?: ProviderAttemptRecord[];
-  /** Optional structured signal when a runner/caller explicitly claims a domain mutation. */
-  claimedMutation?: { domain: string; summary?: string };
 }
 
 export interface AgentModelRunner {
@@ -567,11 +565,11 @@ export interface ActionExecutionDetail {
 
 export interface RunGutoTurnResult {
   reply: string;
+  userMessage?: string;
   nextState: GutoState;
   actions: ExecutedToolAudit[];
   actionExecutions?: ActionExecutionDetail[];
   officialOutcome?: TurnOfficialOutcome;
-  claimedMutation?: { domain: string; summary?: string };
   toolTraces: ToolCallTrace[];
   createdProposals: PendingProposal[];
   stateChanged: boolean;
@@ -688,7 +686,6 @@ export async function runGutoTurn(params: {
   const actionExecutions: ActionExecutionDetail[] = [];
   const toolTraces: ToolCallTrace[] = [];
   const createdProposals: PendingProposal[] = [];
-  let claimedMutation: { domain: string; summary?: string } | undefined;
   let finalRoundDeltas: string[] = [];
   const modelsUsedSet = new Set<string>();
   const modelAttemptsLog: ProviderAttemptRecord[] = [];
@@ -783,7 +780,6 @@ export async function runGutoTurn(params: {
 
     usage = addTokenUsage(usage, turn.usage);
     if (turn.modelUsed) modelsUsedSet.add(turn.modelUsed);
-    if (turn.claimedMutation) claimedMutation = turn.claimedMutation;
     if (turn.providerAttempts && turn.providerAttempts.length > 0) {
       modelAttemptsLog.push(...turn.providerAttempts);
     } else {
@@ -981,10 +977,10 @@ export async function runGutoTurn(params: {
 
   return {
     reply: finalReply,
+    userMessage: params.userMessage,
     nextState: workingState,
     actions: executedActions,
     actionExecutions,
-    claimedMutation,
     toolTraces,
     createdProposals,
     stateChanged,

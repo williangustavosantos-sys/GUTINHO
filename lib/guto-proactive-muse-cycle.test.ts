@@ -4,6 +4,7 @@ import { createCleanOnboardingState } from './guto-seed';
 import {
   cancelOrRescheduleCommitmentWithCascade,
   completeActivationPacto,
+  resolveOfficialDailyMission,
 } from './guto-engine';
 import { executeAuthoritativeDuoCommand } from './guto-commands';
 import { runServerProactiveSweep } from './guto-scheduler';
@@ -200,6 +201,7 @@ test('Proactive Cycle (Full End-to-End With App Closed): rescheduled commitment 
                 endTime: '18:05',
                 category: 'saude',
                 priority: 'alta',
+                rescheduleTodayWorkout: true,
               },
             },
           ],
@@ -218,6 +220,7 @@ test('Proactive Cycle (Full End-to-End With App Closed): rescheduled commitment 
                     endTime: '18:05',
                     category: 'saude',
                     priority: 'alta',
+                    rescheduleTodayWorkout: true,
                   },
                 },
               },
@@ -267,10 +270,13 @@ test('Proactive Cycle (Full End-to-End With App Closed): rescheduled commitment 
     originalWeeklyPlan,
     'Coach weeklyPlan MUST remain untouched before user agreement',
   );
+  assert.equal(afterSweep1.workout.scheduledTime, '19:00', 'Official workout time MUST stay 19:00 before user accepts card');
   assert.equal(afterSweep1.workout.status, 'pendente', 'Workout MUST NOT be completed or altered without agreement');
+  assert.equal(afterSweep1.commitments.some((c) => c.startTime === '17:15'), false, 'Agenda MUST NOT have 17:15 before user accepts card');
   assert.equal(afterSweep1.xpTotal, initial.xpTotal, 'Proactive alert MUST NOT change XP');
   const pendingProposal = afterSweep1.proposals.find((p) => p.status === 'pending');
   assert.ok(pendingProposal, 'Approval card must exist in pending state');
+  assert.equal(pendingProposal.payload.rescheduleTodayWorkout, true);
 
   // 3) Nova tentativa de varredura NÃO gera alerta duplicado!
   const sweep2 = await runServerProactiveSweep({
@@ -304,6 +310,28 @@ test('Proactive Cycle (Full End-to-End With App Closed): rescheduled commitment 
   assert.equal(
     deviceBConfirm.state.proposals.find((p) => p.id === pendingProposal.id)?.status,
     'approved',
+  );
+
+  // 4b) Recarregar a mesma Dupla do repositório oficial: 17:15 na Agenda E na sessão oficial!
+  const reloadedAfterAccept = await mem.repo.load(initial.access.userId);
+  assert.ok(reloadedAfterAccept);
+  assert.equal(
+    reloadedAfterAccept.commitments.some((c) => c.date === '2026-04-20' && c.startTime === '17:15' && c.status === 'pendente'),
+    true,
+    '17:15 MUST appear in Agenda after reloading Duo',
+  );
+  assert.equal(
+    reloadedAfterAccept.workout.scheduledTime,
+    '17:15',
+    'Official workout session MUST be rescheduled to 17:15 after reloading Duo',
+  );
+  assert.notEqual(reloadedAfterAccept.workout.status, 'concluido', 'Rescheduling MUST NOT complete workout');
+  assert.equal(resolveOfficialDailyMission(reloadedAfterAccept).status, 'OPEN', 'Mission MUST stay OPEN');
+  assert.equal(reloadedAfterAccept.xpTotal, initial.xpTotal, 'Rescheduling MUST NOT award XP');
+  assert.equal(
+    JSON.stringify(reloadedAfterAccept.weeklyPlan),
+    originalWeeklyPlan,
+    'Coach weeklyPlan MUST remain untouched after session reschedule',
   );
 
   // 5) Dispositivo A (com revisão antiga) tenta confirmar o mesmo Card -> recebe 409 com estado atualizado (reconhece resposta do Dispositivo B!)
@@ -422,4 +450,119 @@ test('Proactive Cycle (Silence & Quiet Hours): stay_silent and quiet hours NEVER
   assert.equal(afterSilent.workout.status, 'pendente', 'Silence MUST NOT alter or conclude workout');
   assert.equal(afterSilent.xpTotal, initial.xpTotal, 'Silence MUST NOT change XP');
   assert.equal(afterSilent.validatedWorkoutDates.length, 0);
+});
+
+test('Proactive Cycle (Session Adaptation Blocked by Coach Permission): card explicitly states suggestion is NOT a rescheduled workout and official session stays at 19:00 after reload', async () => {
+  const base = makeCoachDuoForProactiveCycle('2026-04-20');
+  const lockedDuo: GutoState = {
+    ...base,
+    weeklyPlan: {
+      ...base.weeklyPlan,
+      allowSessionAdaptation: false,
+    },
+    commitments: [
+      {
+        ...base.commitments[0],
+        startTime: '18:30',
+        endTime: '19:45',
+      },
+    ],
+  };
+  const originalWeeklyPlan = JSON.stringify(lockedDuo.weeklyPlan);
+  const mem = makeMemoryRepo(lockedDuo);
+
+  let round = 0;
+  const runner: AgentModelRunner = {
+    async generateTurn() {
+      round += 1;
+      if (round === 1) {
+        return {
+          functionCalls: [
+            {
+              id: 'fc-prop-locked',
+              name: 'propose_commitment_change',
+              args: {
+                mode: 'schedule',
+                title: 'Sugestão 17:15 para Treino A',
+                date: '2026-04-20',
+                startTime: '17:15',
+                endTime: '18:05',
+                category: 'saude',
+                priority: 'alta',
+                rescheduleTodayWorkout: true,
+              },
+            },
+          ],
+          modelContent: {
+            role: 'model',
+            parts: [
+              {
+                functionCall: {
+                  id: 'fc-prop-locked',
+                  name: 'propose_commitment_change',
+                  args: {
+                    mode: 'schedule',
+                    title: 'Sugestão 17:15 para Treino A',
+                    date: '2026-04-20',
+                    startTime: '17:15',
+                    endTime: '18:05',
+                    category: 'saude',
+                    priority: 'alta',
+                    rescheduleTodayWorkout: true,
+                  },
+                },
+              },
+            ],
+          },
+          modelUsed: 'mock-locked',
+        };
+      }
+      return {
+        text: 'Sua reunião bateu com o treino das 19:00, mas o Coach bloqueou remarcação automática da sessão. Deixei um card de sugestão de horário na Agenda (não altera o treino oficial).',
+        modelUsed: 'mock-locked',
+      };
+    },
+  };
+
+  const sweep = await runServerProactiveSweep({
+    now: new Date('2026-04-20T16:00:00.000Z'),
+    enforceQuietHours: true,
+    triggerSource: 'cloud_scheduler',
+    fetchWeather: false,
+    runCognitiveConsolidation: false,
+    repository: mem.repo,
+    userIds: [lockedDuo.access.userId],
+    modelRunner: runner,
+    pushDispatcher: async () => ({ attempted: 1, delivered: 1, expiredRemoved: 0, errors: [] }),
+  });
+  assert.equal(sweep.contacted, 1);
+
+  const beforeAccept = mem.getState();
+  const card = beforeAccept.proposals.find((p) => p.status === 'pending');
+  assert.ok(card, 'Suggestion card must exist');
+  assert.equal(card.payload.rescheduleTodayWorkout, false);
+  assert.equal(card.payload.sessionAdaptationBlockedByPermission, true);
+  assert.ok(
+    card.title.includes('Sugestão de horário') && card.impactDetail.includes('não remarca o treino oficial'),
+    `Card MUST clearly state it is only a time suggestion and does not reschedule official workout: ${card.title} | ${card.impactDetail}`,
+  );
+  assert.equal(beforeAccept.workout.scheduledTime, '19:00');
+
+  const confirm = await executeAuthoritativeDuoCommand({
+    userId: lockedDuo.access.userId,
+    repository: mem.repo,
+    expectedRevision: beforeAccept.revision,
+    idempotencyKey: 'locked-suggestion-accept-1',
+    command: { type: 'confirm_proposal', proposalId: card.id },
+  });
+  assert.equal(confirm.ok, true);
+
+  const reloaded = await mem.repo.load(lockedDuo.access.userId);
+  assert.ok(reloaded);
+  assert.equal(reloaded.commitments.some((c) => c.startTime === '17:15'), true, 'Agenda receives the suggestion entry');
+  assert.equal(reloaded.workout.scheduledTime, '19:00', 'Official session MUST remain at 19:00 when Coach disabled session adaptation');
+  assert.equal(reloaded.workout.status, 'pendente');
+  assert.equal(resolveOfficialDailyMission(reloaded).status, 'OPEN');
+  assert.equal(reloaded.xpTotal, lockedDuo.xpTotal);
+  assert.equal(JSON.stringify(reloaded.weeklyPlan), originalWeeklyPlan);
 });

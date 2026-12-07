@@ -2260,11 +2260,59 @@ export function commitProposal(
       commitments: sortCommitmentsChronologically([...working.commitments, newItem]),
       proactivePlannedActions: [...linkedPlanned, ...(working.proactivePlannedActions ?? [])].slice(0, 80),
     };
-    // Agendar compromisso na agenda NÃO gera XP artificial
+
+    const wantsWorkoutReschedule = payload.rescheduleTodayWorkout === true;
+    let rescheduledWorkoutTime = false;
+    let blockedWorkoutRescheduleReason: string | null = null;
+
+    if (
+      wantsWorkoutReschedule &&
+      working.workout.date === date &&
+      working.workout.status !== 'descanso' &&
+      working.workout.status !== 'concluido' &&
+      working.workout.exercises.length > 0
+    ) {
+      const sessionAuth = authorizePrescriptionChange({
+        state: working,
+        domain: 'workout',
+        changeKind: 'session_adaptation',
+        actor: { role: 'student' },
+      });
+      if (sessionAuth.allowed) {
+        const previousTime = working.workout.scheduledTime;
+        const adaptationSummary = `Horário da sessão de hoje ajustado de ${previousTime} para ${startTime} (ficha semanal preservada).`;
+        working = {
+          ...working,
+          workout: {
+            ...working.workout,
+            scheduledTime: startTime,
+            status: working.workout.status === 'pendente' ? 'adaptado' : working.workout.status,
+            adaptationReason: adaptationSummary,
+          },
+        };
+        working = appendCoachAdaptationAlert(working, {
+          date,
+          kind: 'workout_adapted',
+          originalTitle: working.workout.title,
+          summary: adaptationSummary,
+          appliedChanges: [`Horário ajustado: ${previousTime} → ${startTime}`],
+          preservesOriginalPrescription: true,
+        });
+        rescheduledWorkoutTime = true;
+      } else {
+        blockedWorkoutRescheduleReason = sessionAuth.reason;
+      }
+    }
+
+    // Agendar compromisso ou remarcar horário da sessão NÃO gera XP nem conclui a Missão
     working = appendDecisionAudit(working, {
       toolName: 'commit_proposal',
-      humanLabel: 'Compromisso confirmado',
-      summary: `${newItem.title} confirmado no Percurso (${newItem.date} · ${newItem.startTime}–${newItem.endTime}).`,
+      humanLabel: rescheduledWorkoutTime ? 'Treino e Agenda atualizados' : 'Compromisso confirmado',
+      summary: rescheduledWorkoutTime
+        ? `${newItem.title} confirmado na Agenda e sessão oficial de hoje remarcada para ${startTime} (${newItem.date}; ficha semanal preservada).`
+        : blockedWorkoutRescheduleReason
+          ? `${newItem.title} salvo como sugestão na Agenda (${newItem.date} · ${startTime}–${endTime}); sessão oficial mantida às ${working.workout.scheduledTime} (${blockedWorkoutRescheduleReason}).`
+          : `${newItem.title} confirmado no Percurso (${newItem.date} · ${newItem.startTime}–${newItem.endTime}).`,
       ok: true,
       timestamp: nowIso,
       xpAwarded: 0,
@@ -2272,7 +2320,11 @@ export function commitProposal(
     return {
       ok: true,
       nextState: working,
-      message: `Confirmado: "${newItem.title}" salvo no Percurso (${newItem.date}).`,
+      message: rescheduledWorkoutTime
+        ? `Confirmado: "${newItem.title}" salvo na Agenda e sessão oficial de hoje remarcada para ${startTime}.`
+        : blockedWorkoutRescheduleReason
+          ? `Confirmado apenas como sugestão na Agenda (${startTime}–${endTime}): o treino oficial segue às ${working.workout.scheduledTime} (${blockedWorkoutRescheduleReason}).`
+          : `Confirmado: "${newItem.title}" salvo no Percurso (${newItem.date}).`,
     };
   }
 

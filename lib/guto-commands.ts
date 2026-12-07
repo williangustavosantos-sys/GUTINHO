@@ -20,6 +20,7 @@ import {
   getCatalogById,
   isOfficialExercisePrescribable,
 } from './guto-exercise-catalog';
+import { normalizeText } from './guto-training-kb';
 import { interpretFoodDeclarationsSemantically } from './guto-food-safety';
 import {
   getProposalConfirmationLine,
@@ -1557,6 +1558,7 @@ export interface TurnActionExecutionInput {
 
 export interface TransactionalTurnPayload {
   reply: string;
+  userMessage?: string;
   nextState: GutoState;
   actions:
     | ExecutedToolAudit[]
@@ -1571,7 +1573,6 @@ export interface TransactionalTurnPayload {
         xpAwarded?: number;
       }>;
   actionExecutions?: TurnActionExecutionInput[];
-  claimedMutation?: { domain: string; summary?: string };
   createdProposals: PendingProposal[] | unknown[];
   modelsUsed: string[];
   latencyMs: number;
@@ -1600,6 +1601,63 @@ const TRANSACTIONAL_PROPOSAL_TOOLS = new Set([
   'propose_official_diet_change',
   'propose_permanent_memory_or_setting',
 ]);
+
+const WORKOUT_DOMAIN_OPERATION_TOOLS = new Set([
+  'adapt_today_workout',
+  'find_exercise_alternatives',
+  'get_workout_context',
+  'lookup_exercise_catalog',
+  'evaluate_exercise_progression',
+  'complete_today_workout',
+]);
+
+const EXERCISE_TOKEN_STOPWORDS = new Set([
+  'com', 'sem', 'para', 'por', 'na', 'no', 'nas', 'nos', 'de', 'do', 'da', 'dos', 'das',
+  'con', 'per', 'nel', 'nella', 'su', 'di', 'del', 'della',
+  'with', 'for', 'on', 'in', 'of', 'the', 'and', 'to',
+  'barra', 'halter', 'halteres', 'maquina', 'cabo', 'banco', 'bilanciere', 'manubri', 'barbell', 'dumbbell', 'machine', 'cable', 'flat', 'reto', 'piana',
+]);
+
+function referencesTodaySessionExercise(state: GutoState, userMessage?: string): boolean {
+  const raw = userMessage?.trim() ?? '';
+  if (!raw || raw.endsWith('?')) return false;
+  if (state.workout.status === 'descanso' || state.workout.exercises.length === 0) return false;
+
+  const normMsg = normalizeText(raw);
+  if (!normMsg) return false;
+  const msgWords = new Set(normMsg.split(' ').filter(Boolean));
+
+  for (const ex of state.workout.exercises) {
+    const candidateNames = new Set<string>();
+    if (ex.name) candidateNames.add(ex.name);
+    if (ex.adaptedFromName) candidateNames.add(ex.adaptedFromName);
+    const cat =
+      (ex.catalogId ? getCatalogById(ex.catalogId) : null) ??
+      (ex.kbId ? getCatalogById(ex.kbId) : null);
+    if (cat) {
+      candidateNames.add(cat.canonicalNamePt);
+      candidateNames.add(cat.namesByLanguage['pt-BR']);
+      candidateNames.add(cat.namesByLanguage['it-IT']);
+      candidateNames.add(cat.namesByLanguage['en-US']);
+      for (const a of cat.aliasesByLanguage['pt-BR'] ?? []) candidateNames.add(a);
+      for (const a of cat.aliasesByLanguage['it-IT'] ?? []) candidateNames.add(a);
+      for (const a of cat.aliasesByLanguage['en-US'] ?? []) candidateNames.add(a);
+    }
+
+    for (const name of candidateNames) {
+      const normName = normalizeText(name);
+      if (!normName) continue;
+      if (normMsg.includes(normName)) return true;
+      const headWords = normName
+        .split(' ')
+        .filter((w) => w.length >= 4 && !EXERCISE_TOKEN_STOPWORDS.has(w));
+      if (headWords.length > 0 && msgWords.has(headWords[0])) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
 
 export function buildOfficialWorkoutSwapConfirmationLine(
   lang: AppLanguage,
@@ -1864,13 +1922,33 @@ export function verifyTurnOfficialOutcome(params: {
     });
   }
 
-  const unverifiedClaim =
-    (Boolean(turnResult.claimedMutation) || Boolean(requireVerifiedMutation)) &&
+  const targetsSessionExercise = referencesTodaySessionExercise(preState, turnResult.userMessage);
+  const executedWorkoutDomainTool = normalizedActions.some((a, idx) => {
+    if (WORKOUT_DOMAIN_OPERATION_TOOLS.has(a.toolName)) return true;
+    const execData = executions[idx]?.data;
+    if (a.toolName === 'record_operational_fact' && execData?.factType === 'PHYSICAL_CONSTRAINT') {
+      return true;
+    }
+    return false;
+  });
+
+  const unverifiedWorkoutOperation =
+    targetsSessionExercise &&
+    !executedWorkoutDomainTool &&
+    verifiedWorkoutSwaps.length === 0 &&
+    pendingProposalsCount === 0;
+
+  const unverifiedRequiredMutation =
+    Boolean(requireVerifiedMutation) &&
     verifiedMutationsCount === 0 &&
     pendingProposalsCount === 0;
 
+  if (unverifiedWorkoutOperation && !firstFailureReason) {
+    firstFailureReason = 'nenhuma operação oficial de treino foi executada na sessão de hoje';
+  }
+
   let kind: OfficialActionOutcomeKind;
-  if (unknownActionsCount > 0 || unverifiedClaim) {
+  if (unknownActionsCount > 0 || unverifiedWorkoutOperation || unverifiedRequiredMutation) {
     kind = 'unknown';
   } else if (verifiedMutationsCount > 0) {
     kind = 'verified_mutation';

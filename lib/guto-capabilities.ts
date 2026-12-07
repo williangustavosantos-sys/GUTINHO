@@ -915,6 +915,11 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
           priority: { type: Type.STRING, description: 'alta, media ou baixa.' },
           targetProposalId: { type: Type.STRING, description: 'ID exato da proposta pendente (obrigatório em revise_proposal).' },
           commitmentId: { type: Type.STRING, description: 'ID do compromisso confirmado (para reschedule).' },
+          rescheduleTodayWorkout: {
+            type: Type.BOOLEAN,
+            description:
+              'true quando o card também propõe remarcar o horário da sessão executável de hoje (preservando a ficha semanal do Coach se allowSessionAdaptation permitir; caso contrário o card avisa que é apenas sugestão de horário).',
+          },
         },
         required: ['mode', 'title', 'date'],
       },
@@ -927,6 +932,7 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
       const date = asString(args.date);
       const startTime = asString(args.startTime) ?? '08:00';
       const endTime = asString(args.endTime) ?? '18:00';
+      const wantsWorkoutReschedule = Boolean(args.rescheduleTodayWorkout);
 
       if (!title || !date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
         return {
@@ -1015,26 +1021,73 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
 
       const category: CommitmentCategory =
         rawCategory ?? inferredFromTitle ?? inheritedCategory ?? 'pessoal';
+      const formattedStart = formatMinutesToTime(startMin);
+      const formattedEnd = formatMinutesToTime(endMin);
+
+      const hasExecutableTodayWorkout =
+        date === state.activeDate &&
+        state.workout.status !== 'descanso' &&
+        state.workout.status !== 'concluido' &&
+        state.workout.exercises.length > 0;
+      const sessionAuth = wantsWorkoutReschedule
+        ? authorizePrescriptionChange({
+            state,
+            domain: 'workout',
+            changeKind: 'session_adaptation',
+            actor: { role: 'student' },
+          })
+        : null;
+      const canRescheduleWorkoutSession = Boolean(
+        wantsWorkoutReschedule && hasExecutableTodayWorkout && sessionAuth?.allowed,
+      );
+      const blockedBySessionPermission = Boolean(
+        wantsWorkoutReschedule && hasExecutableTodayWorkout && sessionAuth && !sessionAuth.allowed,
+      );
+
+      const proposalTitle = canRescheduleWorkoutSession
+        ? `Remarcar treino de hoje para ${formattedStart}: ${title}`
+        : blockedBySessionPermission
+          ? `Sugestão de horário na Agenda (${formattedStart}) — treino oficial segue às ${state.workout.scheduledTime}`
+          : mode === 'reschedule'
+            ? `Reagendar: ${title}`
+            : mode === 'revise_proposal'
+              ? `Confirmar (atualizado): ${title}`
+              : `Confirmar no Percurso: ${title}`;
+
+      const proposalImpactDetail = canRescheduleWorkoutSession
+        ? `Só entra na Agenda e altera o horário da sessão de hoje (${state.workout.scheduledTime} → ${formattedStart}) depois que você confirmar. A ficha semanal do profissional permanece intacta.`
+        : blockedBySessionPermission
+          ? `Permissão de adaptação bloqueada (${sessionAuth?.reason ?? 'Coach não autorizou alterar a sessão'}). Este card salva apenas uma sugestão de horário na Agenda — não remarca o treino oficial das ${state.workout.scheduledTime}.`
+          : 'Só entra oficialmente no Percurso depois que você confirmar.';
 
       const proposal: PendingProposal = {
         id: generateDeterministicId('prop'),
         type: mode === 'reschedule' ? 'reschedule_commitment' : 'schedule_commitment',
-        title:
-          mode === 'reschedule'
-            ? `Reagendar: ${title}`
-            : mode === 'revise_proposal'
-              ? `Confirmar (atualizado): ${title}`
-              : `Confirmar no Percurso: ${title}`,
-        summary: `${title} em ${date} (${formatMinutesToTime(startMin)}–${formatMinutesToTime(endMin)})`,
-        impactDetail: 'Só entra oficialmente no Percurso depois que você confirmar.',
+        title: proposalTitle,
+        summary: `${title} em ${date} (${formattedStart}–${formattedEnd})`,
+        impactDetail: proposalImpactDetail,
         payload: {
           commitmentId: commitmentId ?? undefined,
           title,
           date,
-          startTime: formatMinutesToTime(startMin),
-          endTime: formatMinutesToTime(endMin),
+          startTime: formattedStart,
+          endTime: formattedEnd,
           category,
           priority,
+          ...(canRescheduleWorkoutSession
+            ? {
+                rescheduleTodayWorkout: true,
+                workoutSessionId: state.workout.id,
+                previousWorkoutTime: state.workout.scheduledTime,
+              }
+            : {}),
+          ...(blockedBySessionPermission
+            ? {
+                rescheduleTodayWorkout: false,
+                sessionAdaptationBlockedByPermission: true,
+                sessionAdaptationBlockedReason: sessionAuth?.reason,
+              }
+            : {}),
         },
         status: 'pending',
         createdAt: nowIso,
@@ -1045,7 +1098,11 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
         result: {
           ok: true,
           humanLabel: 'Aguardando confirmação',
-          summary: `PROPOSTA PENDENTE (ainda NÃO salva no Percurso; aguarda confirmação do usuário no card): "${title}" em ${date} (${formatMinutesToTime(startMin)}–${formatMinutesToTime(endMin)}, id: ${proposal.id}).`,
+          summary: canRescheduleWorkoutSession
+            ? `PROPOSTA PENDENTE (aguarda confirmação no card): salvar "${title}" na Agenda e remarcar a sessão oficial de hoje para ${formattedStart} (${date}, id: ${proposal.id}).`
+            : blockedBySessionPermission
+              ? `PROPOSTA PENDENTE DE SUGESTÃO (aguarda confirmação no card; sessão oficial bloqueada pelo Coach e mantida às ${state.workout.scheduledTime}): "${title}" em ${date} (${formattedStart}–${formattedEnd}, id: ${proposal.id}).`
+              : `PROPOSTA PENDENTE (ainda NÃO salva no Percurso; aguarda confirmação do usuário no card): "${title}" em ${date} (${formattedStart}–${formattedEnd}, id: ${proposal.id}).`,
           proposalCreated: proposal,
           data: {
             proposalId: proposal.id,
@@ -1053,6 +1110,8 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
             appliedToState: false,
             executionStatus: 'pending_user_confirmation',
             mode,
+            willRescheduleTodayWorkout: canRescheduleWorkoutSession,
+            sessionAdaptationBlockedByPermission: blockedBySessionPermission,
           },
         },
       };

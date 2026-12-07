@@ -403,43 +403,152 @@ for (const lang of ['pt-BR', 'it-IT', 'en-US'] as const) {
 }
 
 // ============================================================================
-// 3. False confirmations blocked: no-tool claim, failed tool, AND unverified committed state
+// 3. False confirmations blocked WITHOUT claimedMutation / requireVerifiedMutation:
+//    - Text-only no-tool reply across PT-BR, IT-IT, EN-US on BOTH JSON and SSE
+//    - Unrelated tool success (log_daily_intake) does NOT prove workout swap
+//    - Failed tool AND unverified committed state
 // ============================================================================
 
-test('Action Confirmation: blocks false confirmation when model claims mutation without calling any tool (no-tool claim)', async () => {
+for (const lang of ['pt-BR', 'it-IT', 'en-US'] as const) {
+  test(`Action Confirmation (${lang}): blocks text-only false confirmation on BOTH JSON and SSE without claimedMutation or requireVerifiedMutation`, async () => {
+    const initial = makeCoachWorkoutDuo(lang);
+    const fakeConfirmation =
+      lang === 'it-IT'
+        ? 'Fatto! Ho cambiato la panca piana con manubri nella sessione di oggi.'
+        : lang === 'en-US'
+          ? 'Done! I swapped the flat barbell bench press for dumbbell bench press today.'
+          : 'Troquei o supino reto por supino com halteres no treino de hoje!';
+    const userPrompt =
+      lang === 'it-IT'
+        ? 'Cambia la panca piana con i manubri per oggi.'
+        : lang === 'en-US'
+          ? 'Swap the flat barbell bench press for dumbbell bench press today.'
+          : 'Troca o supino reto por supino com halteres hoje.';
+
+    const textOnlyRunner: AgentModelRunner = {
+      async generateTurnStream({ onTextDelta }) {
+        onTextDelta?.(fakeConfirmation);
+        return { text: fakeConfirmation, modelUsed: 'mock-text-only' };
+      },
+      async generateTurn() {
+        return { text: fakeConfirmation, modelUsed: 'mock-text-only' };
+      },
+    };
+
+    // Route 1: SSE
+    const memSse = makeInMemoryRepo(initial);
+    const emitted: TransactionalStreamEvent[] = [];
+    const sseRes = await executeHonestTransactionalStreamTurn({
+      userId: initial.access.userId,
+      clientTurnId: `turn-text-only-sse-${lang}`,
+      repository: memSse.repo,
+      emit: (event, data) => emitted.push({ event, data }),
+      runTurn: (officialState, callbacks) =>
+        runGutoTurn({
+          state: officialState,
+          userMessage: userPrompt,
+          clientTurnId: `turn-text-only-sse-${lang}`,
+          modelRunner: textOnlyRunner,
+          onToolAction: callbacks.onToolAction,
+          onTextDelta: callbacks.onTextDelta,
+        }),
+    });
+
+    assert.equal(sseRes.officialOutcome?.kind, 'unknown');
+    assert.equal(sseRes.officialOutcome?.verifiedWorkoutSwaps.length, 0);
+    const streamedText = emitted
+      .filter((e) => e.event === 'delta')
+      .map((e) => String(e.data.text ?? ''))
+      .join('');
+    const doneReply = String(emitted.find((e) => e.event === 'done')?.data.reply ?? '');
+    assert.equal(streamedText, doneReply);
+    assert.notEqual(streamedText, fakeConfirmation, 'Text-only false confirmation MUST NOT reach SSE');
+    assert.ok(!streamedText.includes('Troquei o supino') && !streamedText.includes('Ho cambiato') && !streamedText.includes('I swapped'));
+
+    const reloadedSse = await memSse.repo.load(initial.access.userId);
+    assert.ok(reloadedSse);
+    assert.equal(reloadedSse.workout.exercises[0].name, initial.workout.exercises[0].name);
+    const persistedSseMsg = reloadedSse.messages.find((m) => m.id === `msg-g-turn-text-only-sse-${lang}`);
+    assert.equal(persistedSseMsg?.content, doneReply);
+
+    // Route 2: JSON
+    const memJson = makeInMemoryRepo(initial);
+    const jsonRes = await executeHonestTransactionalTurn({
+      userId: initial.access.userId,
+      clientTurnId: `turn-text-only-json-${lang}`,
+      repository: memJson.repo,
+      runTurn: (officialState) =>
+        runGutoTurn({
+          state: officialState,
+          userMessage: userPrompt,
+          clientTurnId: `turn-text-only-json-${lang}`,
+          modelRunner: textOnlyRunner,
+        }),
+    });
+
+    assert.equal(jsonRes.officialOutcome.kind, 'unknown');
+    assert.equal(jsonRes.officialOutcome.verifiedWorkoutSwaps.length, 0);
+    assert.notEqual(jsonRes.reply, fakeConfirmation, 'Text-only false confirmation MUST NOT reach JSON');
+    const reloadedJson = await memJson.repo.load(initial.access.userId);
+    assert.ok(reloadedJson);
+    assert.equal(reloadedJson.workout.exercises[0].name, initial.workout.exercises[0].name);
+    const persistedJsonMsg = reloadedJson.messages.find((m) => m.id === `msg-g-turn-text-only-json-${lang}`);
+    assert.equal(persistedJsonMsg?.content, jsonRes.reply);
+  });
+}
+
+test('Action Confirmation: success of an unrelated tool (log_daily_intake) does NOT prove a workout exercise swap', async () => {
   const initial = makeCoachWorkoutDuo('pt-BR');
   const mem = makeInMemoryRepo(initial);
 
+  let round = 0;
   const runner: AgentModelRunner = {
     async generateTurnStream({ onTextDelta }) {
-      const fake = 'Pronto, troquei o Supino reto pelo Supino com halteres no treino de hoje!';
+      round += 1;
+      if (round === 1) {
+        return {
+          functionCalls: [
+            {
+              id: 'fc-unrelated-water',
+              name: 'log_daily_intake',
+              args: { waterMl: 300 },
+            },
+          ],
+          modelContent: {
+            role: 'model',
+            parts: [
+              {
+                functionCall: {
+                  id: 'fc-unrelated-water',
+                  name: 'log_daily_intake',
+                  args: { waterMl: 300 },
+                },
+              },
+            ],
+          },
+          modelUsed: 'mock-wrong-tool',
+        };
+      }
+      const fake = 'Pronto! Troquei o supino reto por supino com halteres e registrei sua água.';
       onTextDelta?.(fake);
-      return {
-        text: fake,
-        claimedMutation: { domain: 'workout_exercise_swap' },
-        modelUsed: 'mock-hallucinator',
-      };
+      return { text: fake, modelUsed: 'mock-wrong-tool' };
     },
     async generateTurn() {
-      return {
-        text: 'Registrei teu copo de água!',
-        claimedMutation: { domain: 'hydration' },
-        modelUsed: 'mock-hallucinator',
-      };
+      throw new Error('Should use generateTurnStream');
     },
   };
 
   const emitted: TransactionalStreamEvent[] = [];
   const res = await executeHonestTransactionalStreamTurn({
     userId: initial.access.userId,
-    clientTurnId: 'turn-no-tool-claim',
+    clientTurnId: 'turn-unrelated-tool-swap',
     repository: mem.repo,
     emit: (event, data) => emitted.push({ event, data }),
     runTurn: (officialState, callbacks) =>
       runGutoTurn({
         state: officialState,
         userMessage: 'Troca o supino reto por supino com halteres hoje.',
-        clientTurnId: 'turn-no-tool-claim',
+        clientTurnId: 'turn-unrelated-tool-swap',
         modelRunner: runner,
         onToolAction: callbacks.onToolAction,
         onTextDelta: callbacks.onTextDelta,
@@ -447,23 +556,14 @@ test('Action Confirmation: blocks false confirmation when model claims mutation 
   });
 
   assert.equal(res.officialOutcome?.kind, 'unknown');
-  assert.equal(res.officialOutcome?.verifiedMutationsCount, 0);
-
-  const streamedText = emitted
-    .filter((e) => e.event === 'delta')
-    .map((e) => String(e.data.text ?? ''))
-    .join('');
+  assert.equal(res.officialOutcome?.verifiedWorkoutSwaps.length, 0);
   const doneReply = String(emitted.find((e) => e.event === 'done')?.data.reply ?? '');
-  assert.equal(streamedText, doneReply);
-  assert.ok(!streamedText.includes('Pronto, troquei'), 'False confirmation must NEVER reach streaming or done');
+  assert.ok(!doneReply.includes('Troquei o supino'), 'Unrelated tool success must NEVER allow swap confirmation');
 
   const reloaded = await mem.repo.load(initial.access.userId);
   assert.ok(reloaded);
   assert.equal(reloaded.workout.exercises[0].name, initial.workout.exercises[0].name);
-  const persistedMsg = reloaded.messages.find((m) => m.id === 'msg-g-turn-no-tool-claim');
-  assert.ok(persistedMsg);
-  assert.equal(persistedMsg.content, doneReply);
-  assert.ok(!persistedMsg.content.includes('Pronto, troquei'));
+  assert.equal(reloaded.messages.find((m) => m.id === 'msg-g-turn-unrelated-tool-swap')?.content, doneReply);
 });
 
 test('Action Confirmation: blocks false confirmation when adapt_today_workout fails (e.g. unknown exercise or rest day)', async () => {

@@ -1098,16 +1098,26 @@ export function buildFoodRestrictionsFromSemanticDeclarations(
       (!matched && allergenCategory === 'unknown');
 
     if (isAmbiguous) {
-      // A pure trace qualifier (e.g. "inclusive a traços") qualifies the linked allergen in the same
-      // message instead of creating a duplicate pending food item; if no food is linked, keep protection
-      // active and ask only which food it refers to.
+      // A pure trace qualifier (e.g. "inclusive a traços") ONLY consolidates automatically when there
+      // is an UNEQUIVOCAL single allergen candidate in the same declaration batch (never by list order
+      // when 2+ allergens exist!). Without a single unequivocal link, keep protection active and ask
+      // only which food it refers to.
       if (!matched && isPureTraceQualifierText(rawSpan)) {
-        const linkedTarget =
-          [...items].reverse().find((it) => it.status !== 'retracted' && (it.classification === 'allergy' || it.protectiveSafetyHold)) ??
-          [...items].reverse().find((it) => it.status === 'confirmed');
-        if (linkedTarget) {
-          linkedTarget.protectiveSafetyHold = true;
-          linkedTarget.reportedSymptomNote = appendTraceQualifierNote(linkedTarget.reportedSymptomNote, rawSpan);
+        const activeAllergyCandidates = items.filter(
+          (it) => it.status !== 'retracted' && (it.classification === 'allergy' || it.protectiveSafetyHold),
+        );
+        const singleTarget =
+          activeAllergyCandidates.length === 1
+            ? activeAllergyCandidates[0]
+            : activeAllergyCandidates.length === 0
+              ? (() => {
+                  const confirmedOnly = items.filter((it) => it.status === 'confirmed');
+                  return confirmedOnly.length === 1 ? confirmedOnly[0] : undefined;
+                })()
+              : undefined;
+        if (singleTarget) {
+          singleTarget.protectiveSafetyHold = true;
+          singleTarget.reportedSymptomNote = appendTraceQualifierNote(singleTarget.reportedSymptomNote, rawSpan);
           continue;
         }
       }
@@ -1346,16 +1356,21 @@ export function parseNaoComoRestrictions(
     // Escalate the immediately preceding food item(s) to protective allergy hold WITHOUT emitting a fake unknown food!
     const clauseContainsAnyKnownFood = matchKnownFoodTarget(clauseNorm) !== null;
     const clauseIsPureTrace = !clauseContainsAnyKnownFood && isPureTraceQualifierText(clauseNorm);
-    if (clauseIsPureTrace && lastClauseDeclarationIndices.length > 0) {
-      for (const idx of lastClauseDeclarationIndices) {
+    if (clauseIsPureTrace) {
+      const linkedEligibleIndices = lastClauseDeclarationIndices.filter((idx) => {
         const prevDecl = declarations[idx];
-        if (!prevDecl || prevDecl.polarity === 'eats_normally' || prevDecl.polarity === 'negated_restriction') {
-          continue;
-        }
+        return Boolean(
+          prevDecl &&
+            prevDecl.polarity !== 'eats_normally' &&
+            prevDecl.polarity !== 'negated_restriction',
+        );
+      });
+      if (linkedEligibleIndices.length === 1) {
+        const prevDecl = declarations[linkedEligibleIndices[0]];
         prevDecl.protectiveSafetyHold = true;
         prevDecl.reportedSymptomNote = appendTraceQualifierNote(prevDecl.reportedSymptomNote, clause);
+        continue;
       }
-      continue;
     }
 
     const clauseHasExplicitFoodContext =
@@ -1503,23 +1518,24 @@ export function parseNaoComoRestrictions(
         !NEGATIVE_EATING_RE.test(segNorm) &&
         !UNCERTAIN_ADVERSE_NARRATIVE_RE.test(segNorm);
 
+      const segIsPureTrace = !matched && isPureTraceQualifierText(segNorm);
       if (
         !matched &&
         matchedFoodsInClause > 0 &&
-        (TRACE_QUALIFIER_FRAGMENT_RE.test(segNorm) ||
-          segLooksLikeChatPersonalTail ||
-          segHasSevereReaction ||
-          segHasStrongDigestive ||
-          ((clauseHasSevereReaction || clauseHasStrongDigestive || clauseHasUncertainNarrative) &&
-            SYMPTOM_CONTINUATION_FRAGMENT_RE.test(segNorm)))
+        ((segIsPureTrace && thisClauseDeclarationIndices.length === 1) ||
+          (!segIsPureTrace &&
+            (TRACE_QUALIFIER_FRAGMENT_RE.test(segNorm) ||
+              segLooksLikeChatPersonalTail ||
+              segHasSevereReaction ||
+              segHasStrongDigestive ||
+              ((clauseHasSevereReaction || clauseHasStrongDigestive || clauseHasUncertainNarrative) &&
+                SYMPTOM_CONTINUATION_FRAGMENT_RE.test(segNorm)))))
       ) {
-        if (TRACE_QUALIFIER_FRAGMENT_RE.test(segNorm)) {
-          for (const idx of thisClauseDeclarationIndices) {
-            const prevDecl = declarations[idx];
-            if (prevDecl) {
-              prevDecl.protectiveSafetyHold = true;
-              prevDecl.reportedSymptomNote = appendTraceQualifierNote(prevDecl.reportedSymptomNote, seg);
-            }
+        if (TRACE_QUALIFIER_FRAGMENT_RE.test(segNorm) && thisClauseDeclarationIndices.length === 1) {
+          const prevDecl = declarations[thisClauseDeclarationIndices[0]];
+          if (prevDecl) {
+            prevDecl.protectiveSafetyHold = true;
+            prevDecl.reportedSymptomNote = appendTraceQualifierNote(prevDecl.reportedSymptomNote, seg);
           }
         }
         continue;
@@ -1918,22 +1934,20 @@ export function sanitizeNonFoodPendingRestrictions(
   let remediatedCount = 0;
   const next: FoodRestrictionItem[] = items.map((item) => ({ ...item }));
 
-  // Find confirmed allergy / protected food restriction that a legacy duplicate trace qualifier belongs to
-  const findLinkedActiveAllergen = (traceItem: FoodRestrictionItem): FoodRestrictionItem | undefined => {
-    const confirmedAllergies = next.filter(
+  // Consolidate a legacy trace qualifier ONLY when there is an UNEQUIVOCAL 1-to-1 link
+  // to the exact source declaration (same exact recordedAt + same source, and strictly ONE
+  // matching allergen). Generic same source ('chat'), proximity, or list order NEVER suffice.
+  const findUnequivocalLinkedAllergen = (traceItem: FoodRestrictionItem): FoodRestrictionItem | undefined => {
+    if (!traceItem.recordedAt) return undefined;
+    const exactOriginAllergies = next.filter(
       (it) =>
         it.id !== traceItem.id &&
         it.status === 'confirmed' &&
-        (it.classification === 'allergy' || it.protectiveSafetyHold),
+        (it.classification === 'allergy' || it.protectiveSafetyHold) &&
+        it.recordedAt === traceItem.recordedAt &&
+        it.source === traceItem.source,
     );
-    if (confirmedAllergies.length === 0) return undefined;
-    return (
-      confirmedAllergies.find(
-        (it) => it.recordedAt === traceItem.recordedAt && it.source === traceItem.source,
-      ) ??
-      confirmedAllergies.find((it) => it.source === traceItem.source) ??
-      confirmedAllergies[0]
-    );
+    return exactOriginAllergies.length === 1 ? exactOriginAllergies[0] : undefined;
   };
 
   for (let i = 0; i < next.length; i += 1) {
@@ -1949,14 +1963,15 @@ export function sanitizeNonFoodPendingRestrictions(
       };
       continue;
     }
-    // Consolidate legacy duplicate trace-only pending item (e.g. "inclusive a traços") onto its linked
-    // confirmed allergy WITHOUT dropping trace protection; if no allergen is linked, keep pending protection!
+    // Consolidate legacy duplicate trace-only pending item ONLY when unequivocally linked;
+    // without a clear link, preserve all confirmed allergies, keep preventive protection active,
+    // and ask only which food it refers to.
     if (
       item.status === 'pending_clarification' &&
       (!item.allergenCategory || item.allergenCategory === 'unknown') &&
       isPureTraceQualifierText(item.rawText || item.normalizedTarget)
     ) {
-      const linked = findLinkedActiveAllergen(item);
+      const linked = findUnequivocalLinkedAllergen(item);
       if (linked) {
         linked.protectiveSafetyHold = true;
         linked.reportedSymptomNote = appendTraceQualifierNote(
@@ -1971,6 +1986,13 @@ export function sanitizeNonFoodPendingRestrictions(
           retractedAt: item.retractedAt ?? nowIso,
           retractionReason: 'Qualificador de traços consolidado na restrição alimentar principal.',
           updatedAt: nowIso,
+        };
+      } else {
+        const traceLabel = (item.rawText || item.normalizedTarget).trim();
+        next[i] = {
+          ...item,
+          protectiveSafetyHold: true,
+          contradictionNote: `Proteção preventiva ativa para "${traceLabel}" — confirme a qual alimento essa restrição se refere.`,
         };
       }
     }

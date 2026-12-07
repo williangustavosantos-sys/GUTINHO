@@ -1289,6 +1289,107 @@ test('Nina Audit 1c: Trace qualifiers ("inclusive a traços") qualify linked egg
     assert.equal(standalone.items.length, 1);
     assert.equal(standalone.items[0]?.status, 'pending_clarification');
     assert.equal(standalone.items[0]?.protectiveSafetyHold, true);
+    assert.match(standalone.items[0]?.contradictionNote ?? '', /a qual alimento/i);
+
+    // 5. Two confirmed allergens (ovo + milk_protein) WITHOUT unequivocal link to "inclusive a traços":
+    //    Inverting list order MUST produce identical safe behavior — neither allergen receives the note,
+    //    both allergies remain confirmed, trace stays pending_clarification with protection asking which food,
+    //    and private speech is NEVER sent to Studio.
+    const eggItem = {
+      id: 'fr-ovo-confirmed',
+      rawText: 'Alergia a ovo',
+      normalizedTarget: 'ovo',
+      allergenCategory: 'egg' as const,
+      classification: 'allergy' as const,
+      status: 'confirmed' as const,
+      protectiveSafetyHold: true,
+      source: 'chat' as const,
+      recordedAt: '2026-04-06T09:00:00.000Z',
+    };
+    const milkItem = {
+      id: 'fr-milk-confirmed',
+      rawText: 'Alergia à proteína do leite',
+      normalizedTarget: 'milk_protein',
+      allergenCategory: 'milk_protein' as const,
+      classification: 'allergy' as const,
+      status: 'confirmed' as const,
+      protectiveSafetyHold: true,
+      source: 'chat' as const,
+      recordedAt: '2026-04-06T09:30:00.000Z',
+    };
+    const unlinkedTraceItem = {
+      id: 'fr-tracos-unlinked',
+      rawText: 'inclusive a traços',
+      normalizedTarget: 'inclusive a tracos',
+      allergenCategory: 'unknown' as const,
+      classification: 'allergy' as const,
+      status: 'pending_clarification' as const,
+      protectiveSafetyHold: true,
+      source: 'chat' as const,
+      recordedAt: '2026-04-06T10:15:00.000Z',
+    };
+
+    for (const [label, orderedList] of [
+      ['ovo_then_milk', [eggItem, milkItem, unlinkedTraceItem]],
+      ['milk_then_ovo', [milkItem, eggItem, unlinkedTraceItem]],
+    ] as const) {
+      const sanitizedState = validateGutoStateSnapshot({
+        ...seeded,
+        foodRestrictions: orderedList.map((x) => ({ ...x })),
+      });
+      assert.ok(sanitizedState, `Sanitized state must be valid (${label})`);
+      const eggAfter = (sanitizedState.foodRestrictions ?? []).find((r) => r.id === 'fr-ovo-confirmed');
+      const milkAfter = (sanitizedState.foodRestrictions ?? []).find((r) => r.id === 'fr-milk-confirmed');
+      const traceAfter = (sanitizedState.foodRestrictions ?? []).find((r) => r.id === 'fr-tracos-unlinked');
+
+      assert.equal(eggAfter?.status, 'confirmed', `Egg allergy preserved (${label})`);
+      assert.equal(milkAfter?.status, 'confirmed', `Milk protein allergy preserved (${label})`);
+      assert.equal(eggAfter?.reportedSymptomNote, undefined, `Egg MUST NOT absorb unlinked trace note (${label})`);
+      assert.equal(milkAfter?.reportedSymptomNote, undefined, `Milk protein MUST NOT absorb unlinked trace note (${label})`);
+      assert.equal(traceAfter?.status, 'pending_clarification', `Unlinked trace MUST stay pending_clarification (${label})`);
+      assert.equal(traceAfter?.protectiveSafetyHold, true, `Protection MUST remain active (${label})`);
+      assert.match(
+        traceAfter?.contradictionNote ?? '',
+        /a qual alimento/i,
+        `Must ask only which food it refers to (${label})`,
+      );
+
+      const safety = evaluateDietPlanSafetyStatus(sanitizedState);
+      assert.equal(safety.suspended, true, `Diet remains protected (${label})`);
+      assert.equal(safety.pendingClarifications.length, 1, `Pending clarification preserved (${label})`);
+
+      await serverFileGutoRepository.save(userId, sanitizedState);
+      const studioNutri = await getCoachStudentView(userId, { includeNutritionSafety: true });
+      assert.ok(studioNutri);
+      assert.equal(studioNutri.profile.hasPendingFoodSafetyClarification, true);
+      assert.equal(
+        JSON.stringify(studioNutri).includes('inclusive a traços'),
+        false,
+        `Private/pending speech must NOT leak to Studio (${label})`,
+      );
+    }
+
+    // 6. Origin input with TWO allergens + unlinked follow-up "Inclusive a traços." in BOTH orders
+    for (const msg of [
+      'Tenho alergia a ovo e proteína do leite. Inclusive a traços.',
+      'Tenho alergia a proteína do leite e ovo. Inclusive a traços.',
+    ]) {
+      const parsed = await interpretFoodDeclarationsSemantically(msg, {
+        language: 'pt-BR',
+        source: 'chat',
+      });
+      const confirmed = parsed.items.filter((i) => i.status === 'confirmed');
+      const pending = parsed.items.filter((i) => i.status === 'pending_clarification');
+      assert.equal(confirmed.length, 2, `Both allergens must be confirmed for "${msg}"`);
+      assert.equal(
+        confirmed.every((c) => !/tra[cç]os/i.test(c.reportedSymptomNote ?? '')),
+        true,
+        `Neither allergen may absorb ambiguous trace note on input for "${msg}"`,
+      );
+      assert.equal(pending.length, 1, `Ambiguous trace must remain pending on input for "${msg}"`);
+      assert.equal(pending[0]?.protectiveSafetyHold, true);
+      assert.match(pending[0]?.contradictionNote ?? '', /a qual alimento/i);
+    }
   } finally {
     if (prevKey !== undefined) process.env.GEMINI_API_KEY = prevKey;
   }
