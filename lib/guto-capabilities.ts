@@ -2197,7 +2197,7 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
     declaration: {
       name: 'get_weekly_plan',
       description:
-        'Lê o plano semanal oficial de 7 dias (Dom–Sáb), se foi prescrito por Coach, qual é o dia da semana hoje, os próximos dias da semana e o histórico recente de treinos executados/perdidos.',
+        'Lê a ficha semanal planejada e sua autoria (Dom–Sáb). Para saber o que foi realizado e registrado em um dia passado, peça a leitura journey do Percurso, não a ficha.',
       parameters: { type: Type.OBJECT, properties: {} },
     },
     execute: (state) => {

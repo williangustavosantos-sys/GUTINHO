@@ -70,9 +70,9 @@ export const turnCoverageDeclaration: FunctionDeclaration = {
   parameters: {
     type: Type.OBJECT,
     properties: {
-      reads: { type: Type.ARRAY, description: 'diet inclui restrições e pendências alimentares já registradas.', items: { type: Type.STRING, enum: [...OFFICIAL_READ_VIEWS] } },
-      date: { type: Type.STRING, description: 'Data ISO pedida para treino ou Percurso; use também na consulta de treino passada. O servidor resolve hoje vs. histórico.' },
-      workoutDetails: { type: Type.BOOLEAN, description: 'true para detalhes históricos de exercícios/séries.' },
+      reads: { type: Type.ARRAY, description: 'week: ficha planejada; workout: sessão oficial de hoje; journey: treino realizado ou outra atividade registrada no Percurso. diet inclui restrições e pendências registradas.', items: { type: Type.STRING, enum: [...OFFICIAL_READ_VIEWS] } },
+      date: { type: Type.STRING, description: 'Data ISO solicitada. Para treino realizado em data identificável, envie journey com a data.' },
+      workoutDetails: { type: Type.BOOLEAN, description: 'true para detalhes registrados de exercícios, séries ou cargas; não use a ficha para preencher ausências.' },
       dialogue: { type: Type.STRING, description: 'Acolhimento, orientação ou negociação natural em frases separadas. Também em turno misto; nunca inclua números/status do app ou alegue ação concluída.' },
       workoutChangeRequested: { type: Type.BOOLEAN, description: 'true somente se a pessoa pediu executar uma mudança na sessão; menção, dúvida, negociação e pedido de opções não são execução.' },
       readyToRender: { type: Type.BOOLEAN, description: 'true apenas quando não precisa de mais ferramentas nem de interpretação após os resultados.' },
