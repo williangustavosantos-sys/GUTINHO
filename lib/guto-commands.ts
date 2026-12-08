@@ -2799,7 +2799,9 @@ export function verifyTurnOfficialOutcome(params: {
   }
   // Contextual negotiation is a separate, explicitly typed channel; never
   // restore the draft's operational assertions after the official readback.
-  const dialogue = turnResult.groundedTurnProtocol && kind !== 'failed' && kind !== 'unknown' && turnResult.contextualDialogue?.trim();
+  const dialogue = turnResult.groundedTurnProtocol && kind !== 'failed' && kind !== 'unknown' && failedActionsCount === 0 &&
+    !executions.some((e) => e.toolName === 'record_operational_fact' && e.ok && e.changes?.some((c) => c.field === 'foodRestriction')) &&
+    turnResult.contextualDialogue?.trim();
   if (parts.length) {
     const prefix = kind === 'read_only' ? ''
       : kind === 'pending_proposal' && !partialExecution

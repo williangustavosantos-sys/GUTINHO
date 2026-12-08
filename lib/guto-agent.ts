@@ -919,6 +919,7 @@ export async function runGutoTurn(params: {
       let completeFromReadback = params.mode !== 'proactive';
       let coverageReady = false;
       let dossierChanged = false;
+      let groundedFoodQuote: string | undefined;
       for (const call of calls) {
         const toolName = call.name ?? 'unknown_tool';
         const args = (call.args ?? {}) as Record<string, unknown>;
@@ -950,6 +951,11 @@ export async function runGutoTurn(params: {
           change.field === 'operationalFact' || change.field === 'foodRestriction' || change.field === 'memory' ||
           change.field === 'profile');
         workingState = execution.nextState;
+        if (groundedTurnProtocol && toolName === 'record_operational_fact' && execution.result.ok &&
+          args.factType === 'FOOD_CONSTRAINT' && args.assertion === 'self_asserted' &&
+          typeof args.evidenceQuote === 'string' && changes.some((c) => c.field === 'foodRestriction')) {
+          groundedFoodQuote = args.evidenceQuote;
+        }
 
         if (toolName === 'unlock_capabilities' && execution.result.ok) {
           const unlocked = execution.result.data?.unlockedDomains;
@@ -1024,12 +1030,37 @@ export async function runGutoTurn(params: {
         });
       }
 
+      // Use the existing versioned card after a verified new allergy rather than
+      // relying on a second model round to ask for the required acceptance.
+      if (groundedFoodQuote && !workingState.proposals.some((p) =>
+        p.status === 'pending' && p.type === 'confirm_safety_readiness' && p.payload.domain === 'food' &&
+        p.basedOnFoodVersion === workingState.foodSafetyVersion)) {
+        const args = { domain: 'food', declarationKind: 'restrictions_declared', evidenceQuote: groundedFoodQuote };
+        const card = await executeGutoCapabilityAsync(workingState, 'propose_safety_readiness_confirmation', args, {
+          userMessage: params.userMessage, requireFactEvidence: true, sourceTurnId,
+        });
+        if (card.result.proposalCreated) {
+          const cardTool = 'propose_safety_readiness_confirmation';
+          const outcomeKind = 'pending_proposal' as const;
+          const changes = captureOfficialActionChanges(cardTool, workingState, card.nextState);
+          workingState = card.nextState;
+          createdProposals.push(card.result.proposalCreated);
+          actionExecutions.push({ toolName: cardTool, ok: true, outcomeKind,
+            summary: card.result.summary, data: card.result.data, changes });
+          toolTraces.push({ round: round + 1, toolName: cardTool, args, ok: true, summary: card.result.summary });
+          const action = { toolName: cardTool, ok: true, outcomeKind,
+            humanLabel: card.result.proposalCreated.title, summary: card.result.summary, timestamp: new Date().toISOString() };
+          executedActions.push(action);
+          params.onToolAction?.(action);
+        }
+      }
+
       if (stayedSilent) {
         finalReply = '';
         break;
       }
 
-      if (coverageReady && requestedOfficialReads.size > 0 && actionExecutions.every((e) => e.ok)) {
+      if (coverageReady && requestedOfficialReads.size > 0 && (groundedFoodQuote || actionExecutions.every((e) => e.ok))) {
         finalReply = '';
         break;
       }

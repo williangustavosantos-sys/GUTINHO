@@ -153,3 +153,29 @@ test('an apparent correction cannot target nonexistent official food or a name s
   assert.equal(r.nextState,s);
   assert.equal(r.result.ok,false);
 });
+
+test('a verified food admission gets a versioned card and a rejected side action cannot reappear in dialogue', async () => {
+  const s = setup();
+  const quote = 'Tenho alergia a ovo';
+  const userMessage = quote + '; o leite incomoda meu irmão. O treino é hoje?';
+  const actions = [
+    { id: 'record', name:'record_operational_fact', args:{factType:'FOOD_CONSTRAINT', assertion:'self_asserted', evidenceQuote:quote} },
+    { id: 'wrong', name:'resolve_food_restriction', args:{rawOrId:'lactose', resolution:'remove'} },
+    { id: 'read', name:'declare_turn_coverage', args:{reads:['workout'], readyToRender:true, dialogue:'Apaguei lactose da sua dieta.'} },
+  ];
+  let rounds = 0;
+  const t = await runGutoTurn({state:s, userMessage, clientTurnId:'test-automatic-card',
+    modelRunner:{groundedTurnProtocol:true, async generateTurn(){
+      rounds++;
+      return { functionCalls:actions, modelContent:{role:'model', parts:actions.map((functionCall)=>({functionCall}))} };
+    }},
+  });
+  const result = verifyTurnOfficialOutcome({preState:s,postState:t.nextState,turnResult:t,attempt:1,committedRevision:2});
+  assert.equal(rounds,1);
+  const card = t.createdProposals.find((p) => p.payload.domain === 'food');
+  assert.ok(card);
+  assert.equal(card.basedOnFoodVersion,t.nextState.foodSafetyVersion);
+  assert.equal(result.officialOutcome.pendingProposalReceipts?.[0]?.id,card.id);
+  assert.doesNotMatch(result.governedReply,/Apaguei lactose/);
+  assert.equal(evaluateDietPlanSafetyStatus(t.nextState).suspended,true);
+});
