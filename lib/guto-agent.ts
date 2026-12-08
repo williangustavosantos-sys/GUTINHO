@@ -1,3 +1,4 @@
+import { officialReadViews, turnCoverageDeclaration, type OfficialReadView } from './guto-turn-intents';
 import {
   type Content,
   type FunctionCall,
@@ -85,6 +86,8 @@ export interface AgentTurnModelResponse {
 }
 
 export interface AgentModelRunner {
+  /** Real chat protocol; scripted legacy callers can exercise their original contract. */
+  groundedTurnProtocol?: boolean;
   generateTurn(params: {
     systemInstruction: string;
     contents: Content[];
@@ -249,6 +252,7 @@ async function runWithModelFallback<T>(
  */
 export function createGeminiModelRunner(ai: GoogleGenAI): AgentModelRunner {
   return {
+    groundedTurnProtocol: true,
     async generateTurn({ systemInstruction, contents, declarations, allowWebSearch }) {
       const tools = allowWebSearch
         ? [{ googleSearch: {} }, { functionDeclarations: declarations }]
@@ -631,6 +635,9 @@ export interface RunGutoTurnResult {
   nextState: GutoState;
   actions: ExecutedToolAudit[];
   actionExecutions?: ActionExecutionDetail[];
+  requestedOfficialReads?: OfficialReadView[];
+  contextualDialogue?: string;
+  groundedTurnProtocol?: boolean;
   officialOutcome?: TurnOfficialOutcome;
   toolTraces: ToolCallTrace[];
   createdProposals: PendingProposal[];
@@ -833,6 +840,9 @@ export async function runGutoTurn(params: {
     parts: [{ text: params.userMessage.trim() || 'Olá' }],
   });
 
+  const groundedTurnProtocol = (params.mode ?? 'chat') === 'chat' && params.modelRunner.groundedTurnProtocol === true;
+  const requestedOfficialReads = new Set<OfficialReadView>();
+  let contextualDialogue: string | undefined;
   let finalReply = '';
   const maxRounds = params.maxRounds ?? 5;
   let lastDeclCount = 0;
@@ -841,9 +851,10 @@ export async function runGutoTurn(params: {
     aiCallsCount += 1;
     const declarations =
       params.mode === 'first_contact' ? [] : getFunctionDeclarationsForDomains(mountedDomains);
+    if (groundedTurnProtocol) declarations.push(turnCoverageDeclaration);
     lastDeclCount = declarations.length;
 
-    const systemInstruction = buildCompactOrientationPrompt(workingState, {
+    let systemInstruction = buildCompactOrientationPrompt(workingState, {
       mountedDomains,
       mode: params.mode ?? 'chat',
       dossier: currentDossier,
@@ -851,6 +862,7 @@ export async function runGutoTurn(params: {
       userMessage: params.userMessage,
     });
 
+    if (groundedTurnProtocol) systemInstruction += '\nUse declare_turn_coverage para reunir as consultas, mesmo com escritas. Use record_operational_fact com citação literal e classificação por oração; só afirme fatos próprios. Responda em todas as frentes, sem misturar proposta e execução.';
     // Coleta deltas por rodada em buffer isolado: rodadas intermediárias com tool-calling
     // NUNCA vazam texto especulativo para o stream antes do desfecho oficial final.
     const roundDeltas: string[] = [];
@@ -894,9 +906,20 @@ export async function runGutoTurn(params: {
 
       const responseParts: Part[] = [];
       let completeFromReadback = params.mode !== 'proactive';
+      let coverageReady = false;
+      let dossierChanged = false;
       for (const call of calls) {
         const toolName = call.name ?? 'unknown_tool';
         const args = (call.args ?? {}) as Record<string, unknown>;
+        if (groundedTurnProtocol && toolName === 'declare_turn_coverage') {
+          for (const view of officialReadViews(args.reads)) requestedOfficialReads.add(view);
+          if (typeof args.dialogue === 'string' && args.dialogue.trim()) contextualDialogue = args.dialogue.trim().slice(0, 500);
+          coverageReady ||= args.readyToRender === true;
+          completeFromReadback = false;
+          responseParts.push({ functionResponse: { id: call.id, name: toolName,
+            response: { ok: true, views: [...requestedOfficialReads], appliedToState: false } } });
+          continue;
+        }
         if (toolName === 'get_local_weather' && resolvedWeather === undefined && params.resolveLiveWeather) {
           resolvedWeather = await params.resolveLiveWeather();
         }
@@ -906,10 +929,15 @@ export async function runGutoTurn(params: {
           liveWeather: resolvedWeather,
           userMessage: params.userMessage,
           mode: params.mode === 'proactive' ? 'proactive' : 'chat',
+          requireFactEvidence: groundedTurnProtocol,
+          sourceTurnId: params.clientTurnId,
         });
         toolExecutionsMs += Date.now() - toolStart;
         completeFromReadback &&= canCompleteOfficialRead(toolName, args, execution.result.ok);
         const changes = captureOfficialActionChanges(toolName, workingState, execution.nextState);
+        dossierChanged ||= execution.result.ok && changes.some((change) =>
+          change.field === 'operationalFact' || change.field === 'foodRestriction' || change.field === 'memory' ||
+          change.field === 'profile');
         workingState = execution.nextState;
 
         if (toolName === 'unlock_capabilities' && execution.result.ok) {
@@ -990,6 +1018,10 @@ export async function runGutoTurn(params: {
         break;
       }
 
+      if (coverageReady && requestedOfficialReads.size > 0 && actionExecutions.every((e) => e.ok)) {
+        finalReply = '';
+        break;
+      }
       if (completeFromReadback && actionExecutions.every((e) => e.outcomeKind === 'read_only')) {
         // The transactional chat renderer will attach official values after readback.
         finalReply = '';
@@ -999,15 +1031,9 @@ export async function runGutoTurn(params: {
         role: 'user',
         parts: responseParts,
       });
-      // Reatualiza dossiê se fatos/memórias mudaram nesta rodada (sem refazer chamadas desnecessárias de embedding)
-      if (
-        calls.some(
-          (c) =>
-            c.name === 'record_operational_fact' ||
-            c.name === 'record_relational_memory' ||
-            c.name === 'record_temporary_context',
-        )
-      ) {
+      // Refresh only if a domain snapshot actually changed, not for every
+      // attempted or duplicate fact. Existing lexical/semantic memory remains.
+      if (dossierChanged) {
         const refreshStart = Date.now();
         currentDossier = await buildReadyContextDossier({
           state: workingState,
@@ -1037,14 +1063,15 @@ export async function runGutoTurn(params: {
         .map((a) => a.summary)
         .join(' ');
     }
-    if (!finalReply) {
+    if (!finalReply && requestedOfficialReads.size > 0) finalReply = contextualDialogue ?? '';
+    if (!finalReply && requestedOfficialReads.size === 0) {
       throw new Error('O modelo não retornou uma resposta válida nesta interação.');
     }
   }
 
   // Persistir atomicamente ambos os turnos (mensagem do usuário + resposta do GUTO) no estado oficial
   // quando mode === 'chat', com deduplicação por clientTurnId para que retries de revisão nunca dupliquem!
-  if ((params.mode ?? 'chat') === 'chat' && !stayedSilent && finalReply) {
+  if ((params.mode ?? 'chat') === 'chat' && !stayedSilent && (finalReply || requestedOfficialReads.size > 0)) {
     const trimmedUserMsg = params.userMessage.trim();
     const turnKey = params.clientTurnId?.trim();
     const userMsgId = turnKey ? `msg-u-${turnKey}` : generateDeterministicId('msg-u');
@@ -1090,6 +1117,7 @@ export async function runGutoTurn(params: {
 
   return {
     reply: finalReply,
+    ...(groundedTurnProtocol ? { groundedTurnProtocol, requestedOfficialReads: [...requestedOfficialReads], contextualDialogue } : {}),
     userMessage: params.userMessage,
     history: recentHistory,
     nextState: workingState,

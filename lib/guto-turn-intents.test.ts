@@ -1,0 +1,90 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createInitialGutoState } from './guto-seed';
+import { resolveTurnSourceSpan } from './guto-turn-intents';
+import { evaluateDietPlanSafetyStatus } from './guto-engine';
+import { executeGutoCapabilityAsync } from './guto-capabilities';
+import { runGutoTurn } from './guto-agent';
+import { verifyTurnOfficialOutcome } from './guto-commands';
+
+const date = '2026-12-08';
+const setup = () => {
+  const s = createInitialGutoState(date);
+  return { ...s, xpTotal: 140, waterByDate: { [date]: 430 }, meals: [], memories: [], proposals: [],
+    safetyReadiness: { physical: 'confirmed', food: 'confirmed' } as const,
+    foodSafetyVersion: 4, foodRestrictions: [], operationalFacts: [] };
+};
+
+test('SourceSpan: code-point offsets, exact quote, invalid and ambiguous ranges', () => {
+  const s = '🧭 Tenho alergia a ovo. Diga se o treino está pausado.';
+  const q = 'Tenho alergia a ovo.';
+  assert.deepEqual(resolveTurnSourceSpan(s, { quote: q, start: 2, end: 2 + Array.from(q).length }),
+    { quote: q, start: 2, end: 2 + Array.from(q).length });
+  assert.equal(resolveTurnSourceSpan(s, { quote: q, start: 3, end: 3 + q.length }), null);
+  assert.equal(resolveTurnSourceSpan(s, { quote: q.toUpperCase() }), null);
+  assert.equal(resolveTurnSourceSpan(`${q} ${q}`, { quote: q }), null);
+});
+
+test('Anchored allergy protects an existing menu even before acceptance, independently of a training question', async () => {
+  const s = setup();
+  const message = 'Tenho alergia a ovo. Diga se o treino está pausado.';
+  const res = await executeGutoCapabilityAsync(s, 'record_operational_fact', {
+    factType: 'FOOD_CONSTRAINT', canonicalKey: 'leite', summary: 'Alergia a leite.',
+    assertion: 'self_asserted', sourceSpan: { quote: 'Tenho alergia a ovo.' },
+  }, { userMessage: message, sourceTurnId: 'case-egg', requireFactEvidence: true });
+  assert.equal(res.result.ok, true, res.result.error);
+  assert.ok(res.nextState.foodRestrictions?.some((x) => x.normalizedTarget === 'ovo'));
+  assert.ok(!res.nextState.foodRestrictions?.some((x) => x.normalizedTarget === 'leite'));
+  assert.equal(res.nextState.safetyReadiness?.food, 'pending_confirmation');
+  assert.equal(res.nextState.foodSafetyVersion, 5);
+  assert.equal(evaluateDietPlanSafetyStatus(res.nextState).suspended, true);
+  assert.ok(res.nextState.operationalFacts?.some((f) => (f.value.sourceSpan as { turnId?: string } | undefined)?.turnId === 'case-egg'));
+});
+
+test('Third party, unsupported quote, and cross-domain correction do not alter operational facts', async () => {
+  const s = setup();
+  const message = 'Tenho alergia a ovo; a minha irmã tem alergia a leite.';
+  const runtime = { userMessage: message, requireFactEvidence: true };
+  const common = { factType: 'FOOD_CONSTRAINT', summary: 'leite' };
+  const thirdParty = await executeGutoCapabilityAsync(s, 'record_operational_fact',
+    { ...common, assertion: 'other', sourceSpan: { quote: 'a minha irmã tem alergia a leite.' } }, runtime);
+  assert.equal(thirdParty.nextState, s);
+  const invented = await executeGutoCapabilityAsync(s, 'record_operational_fact',
+    { ...common, assertion: 'self_asserted', sourceSpan: { quote: 'Tenho alergia a leite.' } }, runtime);
+  assert.equal(invented.result.ok, false);
+  assert.equal(invented.nextState, s);
+  const unsupported = await executeGutoCapabilityAsync(s, 'record_operational_fact',
+    { ...common, assertion: 'self_corrected', resolveOnly: true, supersedesFactId: 'wrong',
+      sourceSpan: { quote: 'Tenho alergia a ovo' } }, runtime);
+  assert.equal(unsupported.result.ok, false);
+  assert.equal(unsupported.nextState, s);
+});
+
+test('Coverage and cancellation in a single round render confirmed water/agenda from final state', async () => {
+  const prior = setup();
+  const s = { ...prior, commitments: [
+    { id: 'b', title: 'Independente', date: '2026-12-10', startTime: '19:00', endTime: '20:00', status: 'pendente', source: 'manual', category: 'pessoal', priority: 'media' },
+    { id: 'a', title: 'Ateliê', date: '2026-12-09', startTime: '16:00', endTime: '17:00', status: 'pendente', source: 'manual', category: 'pessoal', priority: 'media' },
+  ] as typeof prior.commitments, proposals: [{ id: 'planned', type: 'schedule_commitment', title: 'Oficina', summary: 'Oficina', impactDetail: '', status: 'pending', createdAt: date + 'T00:00:00Z', payload: { title: 'Oficina' } }] as typeof prior.proposals };
+  const calls = [
+    { id: 'c1', name: 'declare_turn_coverage', args: { reads: ['water', 'next_commitment'], dialogue: 'Quer comparar horários depois?', readyToRender: true } },
+    { id: 'c2', name: 'resolve_pending_proposal', args: { proposalId: 'planned', resolution: 'cancel' } },
+  ];
+  let rounds = 0;
+  const t = await runGutoTurn({ state: s, clientTurnId: 'mixed-coverage', userMessage: 'Descarte a Oficina e diga a água e o próximo compromisso.',
+    modelRunner: { groundedTurnProtocol: true, async generateTurn({ declarations }) {
+      rounds++;
+      assert.ok(declarations.some((x) => x.name === 'declare_turn_coverage'));
+      return { functionCalls: calls, modelContent: { role: 'model', parts: calls.map((functionCall) => ({ functionCall })) } };
+    } },
+  });
+  const v = verifyTurnOfficialOutcome({ preState: s, postState: t.nextState, turnResult: t, attempt: 1, committedRevision: 2 });
+  assert.equal(rounds, 1);
+  assert.equal(t.nextState.proposals[0].status, 'rejected');
+  assert.match(v.governedReply, /Oficina/);
+  assert.match(v.governedReply, /430 ml/);
+  assert.match(v.governedReply, /Ateliê.*16:00/);
+  assert.doesNotMatch(v.governedReply, /Independente/);
+  assert.match(v.governedReply, /Quer comparar horários/);
+  assert.equal(v.officialOutcome.verifiedMutationsCount, 1);
+});

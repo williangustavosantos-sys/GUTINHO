@@ -1,3 +1,4 @@
+import type { OfficialReadView } from './guto-turn-intents';
 import { createHash } from 'node:crypto';
 import { actionFieldKey, captureOfficialActionChanges, officialActionRows, sameActionValue } from './guto-action-readback';
 import {
@@ -1667,6 +1668,9 @@ export interface TransactionalTurnPayload {
   createdProposals: PendingProposal[] | unknown[];
   modelsUsed: string[];
   latencyMs: number;
+  groundedTurnProtocol?: boolean;
+  requestedOfficialReads?: OfficialReadView[];
+  contextualDialogue?: string;
   stageTimingsMs?: Record<string, number>;
   officialOutcome?: TurnOfficialOutcome;
 }
@@ -2749,46 +2753,52 @@ export function verifyTurnOfficialOutcome(params: {
 
   // Render official reads from the same confirmed state as the corresponding UI.
   const officialReads = new Set(normalizedActions.filter((a) => a.ok && a.outcomeKind === 'read_only').map((a) => a.toolName));
+  const views = new Set(turnResult.requestedOfficialReads ?? []);
   const parts: string[] = [];
-  if (workoutContextRan) parts.push(buildOfficialWorkoutContextReply(lang, postState));
+  if (workoutContextRan || views.has('workout')) parts.push(buildOfficialWorkoutContextReply(lang, postState));
   const nutritionReads = executions.filter((e) => e.ok && e.toolName === 'get_nutrition_plan');
-  if (officialReads.has('get_nutrition_plan')) {
+  if (officialReads.has('get_nutrition_plan') || views.has('water') || views.has('diet')) {
     const water = postState.waterByDate[postState.activeDate] ?? 0;
     const safety = evaluateDietPlanSafetyStatus(postState);
     const status = safety.suspended ? (safety.reason ?? '') : '';
     parts.push(lang === 'it-IT' ? `Oggi hai registrato ${water} ml d’acqua. ${status}`.trim()
       : lang === 'en-US' ? `You logged ${water} ml of water today. ${status}`.trim()
       : `Hoje você registrou ${water} ml de água. ${status}`.trim());
-    if (nutritionReads.some((e) => e.data?.view !== 'hydration')) {
+    if (views.has('diet') || nutritionReads.some((e) => e.data?.view !== 'hydration')) {
       const active = collectAllConfirmedFoodExclusions(postState);
       if (active.length) parts.push((lang === 'it-IT' ? 'Esclusioni: ' : lang === 'en-US' ? 'Exclusions: ' : 'Exclusões: ') + active.join(', ') + '.');
       if (!safety.suspended) {
         const requested = nutritionReads.flatMap((e) => Array.isArray(e.data?.officialPlanSlots) ? e.data.officialPlanSlots.map((x: { category?: string }) => x.category) : []);
-        const slots = postState.dietPlan.slots.filter((slot) => requested.includes(slot.category));
+        const slots = postState.dietPlan.slots.filter((slot) => (!requested.length && views.has('diet')) || requested.includes(slot.category));
         if (slots.length) parts.push(slots.map((slot) => `${slot.label}: ${slot.items.map((item) => `${item.name} (${item.grams} g)`).join(', ')}`).join('; ') + '.');
       }
     }
   }
-  if (officialReads.has('get_dupla_trajectory')) parts.push(`${postState.xpTotal} XP.`);
-  if (executions.some((e) => e.ok && e.toolName === 'query_memory_and_journey' && e.data?.view === 'agenda')) {
-    const upcoming = postState.commitments.filter((c) => c.date >= postState.activeDate && c.status !== 'cancelado');
+  if (officialReads.has('get_dupla_trajectory') || views.has('xp')) parts.push(`${postState.xpTotal} XP.`);
+  if (views.has('agenda') || views.has('next_commitment') || executions.some((e) => e.ok && e.toolName === 'query_memory_and_journey' && e.data?.view === 'agenda')) {
+    const ordered = postState.commitments.filter((c) => c.date >= postState.activeDate && c.status === 'pendente')
+      .sort((a, b) => `${a.date}T${a.startTime}`.localeCompare(`${b.date}T${b.startTime}`));
+    const upcoming = views.has('next_commitment') && !views.has('agenda') ? ordered.slice(0, 1) : ordered;
     parts.push(upcoming.length ? upcoming.map((c) => `${c.title} (${c.date} ${c.startTime})`).join('; ') + '.'
       : lang === 'it-IT' ? 'Nessun impegno futuro confermato.' : lang === 'en-US' ? 'No confirmed upcoming commitments.' : 'Nenhum compromisso futuro confirmado.');
     const pending = postState.proposals.filter((p) => p.status === 'pending' && (p.type === 'schedule_commitment' || p.type === 'reschedule_commitment'));
-    if (pending.length) parts.push((lang === 'it-IT' ? 'Proposte aperte: ' : lang === 'en-US' ? 'Open proposals: ' : 'Propostas pendentes: ') + pending.map((p) => p.title).join('; ') + '.');
+    if (pending.length && (!views.has('next_commitment') || views.has('agenda'))) parts.push((lang === 'it-IT' ? 'Proposte aperte: ' : lang === 'en-US' ? 'Open proposals: ' : 'Propostas pendentes: ') + pending.map((p) => p.title).join('; ') + '.');
   }
-  if (officialReads.has('get_weekly_plan')) {
+  if (officialReads.has('get_weekly_plan') || views.has('week')) {
     const days = postState.weeklyPlan.days.filter((d) => !d.isRestDay && d.exercises.length);
     const locale = lang;
     const dayLabel = (index: number) => new Intl.DateTimeFormat(locale, { weekday: 'long', timeZone: 'UTC' }).format(Date.UTC(2026, 0, 4 + index));
     if (days.length) parts.push(days.map((day) => `${dayLabel(day.dayOfWeek)}: ${day.title}, ${day.scheduledTime ?? '—'}, ${day.durationMin} min`).join('; ') + '.');
   }
+  // Contextual negotiation is a separate, explicitly typed channel; never
+  // restore the draft's operational assertions after the official readback.
+  const dialogue = turnResult.groundedTurnProtocol && kind !== 'failed' && kind !== 'unknown' && turnResult.contextualDialogue?.trim();
   if (parts.length) {
-    governedReply = [kind !== 'read_only' ? officialConfirmationLine ?? buildOfficialPartialExecutionLine(lang, { appliedReceipts, pendingProposalReceipts, failedActionReceipts }) : '', ...parts].filter(Boolean).join(' ');
+    governedReply = [kind !== 'read_only' ? officialConfirmationLine ?? buildOfficialPartialExecutionLine(lang, { appliedReceipts, pendingProposalReceipts, failedActionReceipts }) : '', ...parts, dialogue].filter(Boolean).join(' ');
     officialConfirmationLine = governedReply;
     replyWasGoverned = true;
   } else if (!replyWasGoverned && kind === 'verified_mutation' && appliedReceipts.length) {
-    governedReply = buildOfficialPartialExecutionLine(lang, { appliedReceipts, pendingProposalReceipts, failedActionReceipts });
+    governedReply = [buildOfficialPartialExecutionLine(lang, { appliedReceipts, pendingProposalReceipts, failedActionReceipts }), dialogue].filter(Boolean).join(' ');
     officialConfirmationLine = governedReply;
     replyWasGoverned = true;
   }
@@ -2812,6 +2822,7 @@ export function verifyTurnOfficialOutcome(params: {
       ...(pendingProposalReceipts.length > 0 ? { pendingProposalReceipts } : {}),
       ...(failedActionReceipts.length > 0 ? { failedActionReceipts } : {}),
       stateVersions,
+      ...(turnResult.groundedTurnProtocol ? { requestedOfficialReads: [...views] } : {}),
       officialConfirmationLine,
       committedRevision,
       winningAttempt: attempt,

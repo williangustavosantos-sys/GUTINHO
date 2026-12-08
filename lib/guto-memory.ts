@@ -83,6 +83,7 @@ export function upsertOperationalFact(params: {
   canonicalKey: string;
   summary: string;
   value?: Record<string, unknown>;
+  supersedesFactId?: string;
   scope?: 'profile' | 'session';
   activeDate: string;
   validTo?: string | null;
@@ -119,7 +120,8 @@ export function upsertOperationalFact(params: {
       normQuery.length > 0 &&
       (normalizeText(f.summary).includes(normQuery) || normalizeText(f.canonicalKey).includes(normQuery));
 
-    if (sameSingleType || sameKey || queryMatch) {
+    const explicitMatch = f.factType === params.factType && f.id === params.supersedesFactId;
+    if (sameSingleType || sameKey || queryMatch || explicitMatch) {
       supersededCount += 1;
       return {
         ...f,
