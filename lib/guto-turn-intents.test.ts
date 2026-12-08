@@ -5,7 +5,7 @@ import { resolveTurnSourceSpan } from './guto-turn-intents';
 import { evaluateDietPlanSafetyStatus } from './guto-engine';
 import { executeGutoCapabilityAsync } from './guto-capabilities';
 import { runGutoTurn } from './guto-agent';
-import { verifyTurnOfficialOutcome } from './guto-commands';
+import { buildOfficialFoodPendingClarificationReply, verifyTurnOfficialOutcome } from './guto-commands';
 
 const date = '2026-12-08';
 const setup = () => {
@@ -421,4 +421,116 @@ test('a fully composed read-and-dialogue turn needs no extra generation just bec
   assert.equal(generationCalls,1);
   assert.match(v.governedReply,/430 ml/);
   assert.match(v.governedReply,/Como você está/);
+});
+
+test('saved food evidence recalled during agenda negotiation is not a fresh safety write or a failed user action', async () => {
+  const quote = 'Depois do ovo meu lábio inchou. Não sei se é uma reação alérgica.';
+  const s = setup();
+  const args = {factType: 'FOOD_CONSTRAINT', assertion: 'self_possible', evidenceQuote: quote};
+  const initial = await executeGutoCapabilityAsync(s, 'record_operational_fact', args,
+    {userMessage: quote, requireFactEvidence: true, sourceTurnId: 'original-reaction'});
+  assert.equal(initial.result.ok, true, initial.result.error);
+  const prior = {...initial.nextState, messages: [{id: 'original-reaction', role: 'user' as const,
+    content: quote, timestamp: date + 'T09:15:00Z'}]};
+  const calls = [
+    {id:'old', name:'record_operational_fact', args},
+    {id:'read', name:'declare_turn_coverage', args:{reads:['agenda'], readyToRender:true, dialogue:'Podemos comparar outro horário com calma.'}},
+  ];
+  const t = await runGutoTurn({state: prior, userMessage:'Quinta ficou apertada. Podemos pensar em outro horário sem mudar a agenda?', clientTurnId:'agenda-only',
+    modelRunner:{groundedTurnProtocol:true, async generateTurn() {
+      return {functionCalls:calls, modelContent:{role:'model', parts:calls.map((functionCall)=>({functionCall}))}};
+    }, async reviewContextualDialogue() {return {text:'{"keep":[0],"reads":["agenda"]}'};} }});
+  const v = verifyTurnOfficialOutcome({preState:prior,postState:t.nextState,turnResult:t,attempt:1,committedRevision:2});
+  assert.deepEqual(t.nextState.foodRestrictions, prior.foodRestrictions);
+  assert.equal(t.nextState.foodSafetyVersion, prior.foodSafetyVersion);
+  assert.deepEqual(t.nextState.proposals, prior.proposals);
+  assert.equal(v.officialOutcome.failedActionsCount, 0);
+  assert.equal(v.officialOutcome.verifiedMutationsCount, 0);
+  assert.match(v.governedReply, /comparar outro horário/);
+  assert.doesNotMatch(v.governedReply, /Citação não verificável|ovo/i);
+
+  // Text in the assistant's own history is not evidence of a user report.
+  const falseMemory = {...initial.nextState, messages: [{...prior.messages[0], role:'guto' as const}]};
+  const rejected = await executeGutoCapabilityAsync(falseMemory, 'record_operational_fact', args,
+    {userMessage:'Quinta ficou apertada.',requireFactEvidence:true});
+  assert.equal(rejected.result.ok,false);
+  const missingHistory = await executeGutoCapabilityAsync({...prior, foodRestrictions: []}, 'record_operational_fact', args,
+    {userMessage:'Quinta ficou apertada.',requireFactEvidence:true});
+  assert.equal(missingHistory.result.ok,false);
+});
+
+test('a reaction and its uncertainty give one pending food, not a second food named after the uncertainty', async () => {
+  const s = setup();
+  const evidenceQuote = 'I broke out in hives after eating eggs. It might be an allergy.';
+  const r = await executeGutoCapabilityAsync(s, 'record_operational_fact', {
+    evidenceQuote, summary:'Possível alergia a ovos (urticária após consumo).', canonicalKey:'allergy_eggs',
+    factType:'FOOD_CONSTRAINT', assertion:'self_possible',
+  }, {userMessage:evidenceQuote + ' Is my workout still paused?', requireFactEvidence:true});
+  assert.equal(r.result.ok,true,r.result.error);
+  assert.deepEqual(r.nextState.foodRestrictions?.map((f)=>f.normalizedTarget), ['ovo']);
+  const food = r.nextState.foodRestrictions?.[0];
+  assert.equal(food?.status,'pending_clarification');
+  assert.equal(food?.protectiveSafetyHold,true);
+  assert.match(food?.reportedSymptomNote ?? '',/might be an allergy/);
+  assert.equal(evaluateDietPlanSafetyStatus(r.nextState).suspended,true);
+  assert.equal(r.nextState.physicalSafetyVersion ?? 0,s.physicalSafetyVersion ?? 0);
+});
+
+test('a separately named unknown is never collapsed into an earlier known reaction', async () => {
+  const evidenceQuote = 'I broke out in hives after eating eggs. I might be allergic to plango.';
+  const r = await executeGutoCapabilityAsync(setup(), 'record_operational_fact', {
+    evidenceQuote, factType:'FOOD_CONSTRAINT', assertion:'self_possible',
+  }, {userMessage:evidenceQuote, requireFactEvidence:true});
+  assert.equal(r.result.ok,true,r.result.error);
+  assert.equal(r.nextState.foodRestrictions?.length,2);
+  assert.ok(r.nextState.foodRestrictions?.some(f=>f.normalizedTarget.includes('plango') && f.protectiveSafetyHold));
+});
+
+test('a prior active risk does not hide a genuinely new food report in the same turn', async () => {
+  const evidenceQuote = 'Depois do ovo meu lábio inchou.';
+  const baseArgs = {evidenceQuote,factType:'FOOD_CONSTRAINT',assertion:'self_possible'};
+  const risk = await executeGutoCapabilityAsync(setup(),'record_operational_fact',baseArgs,
+    {userMessage:evidenceQuote,requireFactEvidence:true});
+  assert.equal(risk.result.ok,true,risk.result.error);
+  const report = 'Tenho alergia a amendoim.';
+  const fresh = await executeGutoCapabilityAsync(risk.nextState,'record_operational_fact',
+    {evidenceQuote:report,factType:'FOOD_CONSTRAINT',assertion:'self_asserted'},
+    {userMessage:report,requireFactEvidence:true});
+  assert.equal(fresh.result.ok,true,fresh.result.error);
+  assert.deepEqual(fresh.nextState.foodRestrictions?.map((f)=>f.normalizedTarget).sort(),['amendoim','ovo']);
+  assert.deepEqual(fresh.nextState.foodRestrictions?.find(f=>f.normalizedTarget==='ovo'),risk.nextState.foodRestrictions?.[0]);
+  assert.equal(evaluateDietPlanSafetyStatus(fresh.nextState).suspended,true);
+});
+
+test('reading a named food pending with reported symptoms neither claims a new write nor re-asks the symptom', async () => {
+  const evidenceQuote = 'I broke out in hives after eating eggs. It might be an allergy.';
+  const {nextState:s} = await executeGutoCapabilityAsync(setup(),'record_operational_fact',
+    {evidenceQuote,factType:'FOOD_CONSTRAINT',assertion:'self_possible'},{userMessage:evidenceQuote,requireFactEvidence:true});
+  const pendingMutationLine = buildOfficialFoodPendingClarificationReply('en-US',s);
+  assert.match(pendingMutationLine,/egg.*clarification/i);
+  assert.doesNotMatch(pendingMutationLine,/what happened/i);
+  const state = {...s, settings:{...s.settings,language:'en-US' as const}};
+  const v = verifyTurnOfficialOutcome({preState:state,postState:state,attempt:1,committedRevision:2,
+    turnResult:{reply:'',groundedTurnProtocol:true,requestedOfficialReads:['diet'],nextState:state,
+      actions:[],createdProposals:[],modelsUsed:['controlled'],latencyMs:0}});
+  assert.match(v.governedReply,/egg.*clarification/i);
+  assert.doesNotMatch(v.governedReply,/I recorded|what happened/i);
+  assert.equal(v.officialOutcome.verifiedMutationsCount,0);
+});
+
+test('a named active health protection cannot change targets through ordinary confirmation', async () => {
+  const reported = 'Tenho alergia a ovo.';
+  const first = await executeGutoCapabilityAsync(setup(),'record_operational_fact',
+    {evidenceQuote:reported,factType:'FOOD_CONSTRAINT',assertion:'self_asserted'},
+    {userMessage:reported,requireFactEvidence:true});
+  const s = first.nextState;
+  const egg = s.foodRestrictions?.find(f=>f.normalizedTarget==='ovo');
+  assert.ok(egg);
+  const quote = 'Preciso corrigir o relato: foi amendoim, não ovo.';
+  const corrected = await executeGutoCapabilityAsync(s,'resolve_food_restriction',
+    {evidenceQuote:quote,assertion:'self_corrected',rawOrId:egg.id,resolution:'confirm',canonicalName:'amendoim'},
+    {userMessage:quote,requireFactEvidence:true});
+  assert.equal(corrected.result.ok,false);
+  assert.equal(corrected.nextState,s);
+  assert.equal(evaluateDietPlanSafetyStatus(corrected.nextState).suspended,true);
 });

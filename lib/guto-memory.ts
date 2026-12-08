@@ -1591,6 +1591,20 @@ export function parseNaoComoRestrictions(
             .replace(/\s+/g, ' ')
             .trim() || segNorm;
 
+        // Reuse the existing ambiguity analysis and target extraction. An
+        // unbound qualifier of a single preceding grounded reaction contributes
+        // to its evidence, not a new target. A separately extracted unknown
+        // target (and an unbound report with no grounded reaction) stays pending.
+        const preceding = lastClauseDeclarationIndices.length === 1
+          ? declarations[lastClauseDeclarationIndices[0]]
+          : undefined;
+        if (source === 'chat' && clauseIsAmbiguous && segNorm === clauseNorm && unknownTarget === segNorm &&
+          preceding?.protectiveSafetyHold && preceding.reportedSymptomNote &&
+          matchKnownFoodTarget(preceding.canonicalTarget)) {
+          preceding.reportedSymptomNote = `${preceding.reportedSymptomNote}. ${seg}`;
+          continue;
+        }
+
         const unknownClassification: FoodRestrictionClassification =
           segHasAllergy || rollingClassification === 'allergy'
             ? 'allergy'
@@ -1670,6 +1684,11 @@ export function parseNaoComoRestrictions(
   return buildFoodRestrictionsFromSemanticDeclarations(declarations, source, nowIso);
 }
 
+export function sameFoodRestrictionSnapshot(a: FoodRestrictionItem, b: FoodRestrictionItem): boolean {
+  const keys = new Set([...Object.keys(a), ...Object.keys(b)] as (keyof FoodRestrictionItem)[]);
+  return [...keys].every((key) => Object.is(a[key], b[key]));
+}
+
 export function mergeStructuredFoodRestrictions(
   existing: readonly FoodRestrictionItem[] | undefined,
   incoming: readonly FoodRestrictionItem[],
@@ -1682,6 +1701,7 @@ export function mergeStructuredFoodRestrictions(
     );
     if (idx >= 0) {
       const prev = base[idx];
+      if (sameFoodRestrictionSnapshot(prev, next)) continue;
       // Never silently downgrade a confirmed allergy / severe-reaction hold to a casual preference
       // or overwrite the original severe report with an ambiguous reformulation.
       const preserveHighSeverity =
@@ -1787,6 +1807,15 @@ export function resolveFoodRestrictionClarificationDetailed(params: {
     ? (matchKnownFoodTarget(normalizeText(params.resolvedTarget.trim()))?.canonical ??
       normalizeText(params.resolvedTarget.trim()))
     : target.normalizedTarget;
+  const hadIdentifiedTarget = target.status === 'confirmed' ||
+    (target.allergenCategory !== undefined && target.allergenCategory !== 'unknown');
+  if (nextTarget !== target.normalizedTarget && hadIdentifiedTarget && isProtectedHealthRestriction(target)) {
+    // Replacing an identified safety target is also removing its protection.
+    // Ordinary clarification may identify an unknown; it cannot replace a
+    // known target outside the existing, explicitly approved retraction.
+    return { ok: false, items: base,
+      blockedReason: 'Para corrigir o alimento, proteja o novo relato e use o card oficial antes de retirar a proteção anterior.' };
+  }
   target.normalizedTarget = nextTarget;
   const targetMatch = matchKnownFoodTarget(nextTarget);
   if (targetMatch) {

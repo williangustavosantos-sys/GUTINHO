@@ -1859,6 +1859,16 @@ function formatLocalizedFoodTarget(target: string, lang: AppLanguage): string {
   return labels[key]?.[lang] ?? target;
 }
 
+function officialNamedFoodPendingLine(lang: AppLanguage, pending: ReturnType<typeof getPendingFoodClarifications>): string {
+  const names = [...new Set(pending.filter((item) => item.allergenCategory && item.allergenCategory !== 'unknown')
+    .map((item) => formatLocalizedFoodTarget(item.normalizedTarget, lang)))];
+  if (!names.length) return '';
+  const labels = names.join(', ');
+  return lang === 'it-IT' ? `${labels}: chiarimento ancora in sospeso.`
+    : lang === 'en-US' ? `${labels}: still awaiting clarification.`
+    : `${labels}: ainda falta esclarecer.`;
+}
+
 export function buildOfficialFoodPendingClarificationReply(
   lang: AppLanguage,
   postState: GutoState,
@@ -1872,6 +1882,14 @@ export function buildOfficialFoodPendingClarificationReply(
   const dietSafety = evaluateDietPlanSafetyStatus(postState);
   const identified = pending.length === 1 && pending[0].allergenCategory && pending[0].allergenCategory !== 'unknown'
     ? formatLocalizedFoodTarget(pending[0].normalizedTarget, lang) : '';
+
+  if (identified && pending[0].reportedSymptomNote?.trim()) {
+    // The user already reported what happened. State what's still open without
+    // asking them to repeat it or promising to lift the preventive protection.
+    const hold = !dietSafety.suspended ? '' : lang === 'it-IT' ? 'Il piano alimentare resta in blocco preventivo.'
+      : lang === 'en-US' ? 'Your meal plan remains on preventive hold.' : 'A dieta segue em bloqueio preventivo.';
+    return [officialNamedFoodPendingLine(lang, pending), hold].filter(Boolean).join(' ');
+  }
 
   if (lang === 'it-IT') {
     const confPart = uniqueConfirmed.length > 0 ? `Ho registrato: ${uniqueConfirmed.join(', ')}. ` : '';
@@ -2780,6 +2798,8 @@ export function verifyTurnOfficialOutcome(params: {
     if (views.has('diet') || (implicitReadAllowed && nutritionReads.some((e) => e.data?.view !== 'hydration'))) {
       const active = collectAllConfirmedFoodExclusions(postState);
       if (active.length) parts.push((lang === 'it-IT' ? 'Esclusioni: ' : lang === 'en-US' ? 'Exclusions: ' : 'Exclusões: ') + active.join(', ') + '.');
+      const pending = officialNamedFoodPendingLine(lang, safety.pendingClarifications);
+      if (pending) parts.push(pending);
       if (!safety.suspended) {
         const requested = nutritionReads.flatMap((e) => Array.isArray(e.data?.officialPlanSlots) ? e.data.officialPlanSlots.map((x: { category?: string }) => x.category) : []);
         const slots = postState.dietPlan.slots.filter((slot) => (!requested.length && views.has('diet')) || requested.includes(slot.category));

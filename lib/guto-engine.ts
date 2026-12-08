@@ -20,6 +20,7 @@ import {
   getActiveOperationalFacts,
   hasMaterialPendingFoodSafetyBlock,
   mergeStructuredFoodRestrictions,
+  sameFoodRestrictionSnapshot,
   parseNaoComoRestrictions,
   resolveFoodRestrictionClarificationDetailed,
   sanitizeNonFoodPendingRestrictions,
@@ -4383,8 +4384,17 @@ export function updateCalibrationProfileAndReevaluate(
     state.settings.language,
   );
 
+  const unchangedFoodKeys = new Set(nextFoodRestrictions.filter((next) => next.status === 'confirmed' &&
+    (state.foodRestrictions ?? []).some((old) => sameFoodRestrictionSnapshot(old, next)))
+    .map((item) => `food:${item.normalizedTarget}`));
+  const preservedFoodFacts = new Set<string>();
   let nextFacts = Array.isArray(state.operationalFacts)
     ? state.operationalFacts.map((f) => {
+        if (!f.supersededAt && unchangedFoodKeys.has(f.canonicalKey) &&
+          (f.factType === 'FOOD_CONSTRAINT' || f.factType === 'FOOD_EXCLUSION')) {
+          preservedFoodFacts.add(f.canonicalKey);
+          return f;
+        }
         if (
           foodFieldTouched &&
           (f.factType === 'FOOD_CONSTRAINT' || f.factType === 'FOOD_EXCLUSION') &&
@@ -4445,7 +4455,7 @@ export function updateCalibrationProfileAndReevaluate(
   for (const fr of nextFoodRestrictions) {
     // Pending protections are read from foodRestrictions; only confirmed user
     // reports are mirrored into operational facts.
-    if (fr.status === 'confirmed') {
+    if (fr.status === 'confirmed' && !preservedFoodFacts.has(`food:${fr.normalizedTarget}`)) {
       syncFact(
         fr.classification === 'allergy' || fr.classification === 'intolerance' || fr.protectiveSafetyHold
           ? 'FOOD_CONSTRAINT'

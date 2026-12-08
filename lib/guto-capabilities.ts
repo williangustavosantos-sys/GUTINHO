@@ -164,6 +164,21 @@ function getCapabilityEvidence(args: Record<string, unknown>, message: string): 
   return resolveTurnSourceSpan(message, args.sourceSpan);
 }
 
+// A recall is neither new evidence nor a failed operation. Only exact source
+// already present in a saved user turn *and* linked to a still-active item
+// qualifies. Never accept an assistant message or a model-provided key as proof.
+function isSavedFoodEvidence(state: GutoState, args: Record<string, unknown>, message: string, factType: OperationalFactType): boolean {
+  const quote = typeof args.evidenceQuote === 'string' ? args.evidenceQuote : null;
+  if (!quote || message.includes(quote) || (args.assertion !== 'self_asserted' && args.assertion !== 'self_possible') ||
+      args.resolveOnly || args.supersedesFactId) return false;
+  if (factType !== 'FOOD_CONSTRAINT' && factType !== 'FOOD_EXCLUSION') return false;
+  const food = (state.foodRestrictions ?? []).filter((item) => item.status !== 'retracted' &&
+    isProtectedHealthRestriction(item) === (factType === 'FOOD_CONSTRAINT') &&
+    item.rawText && quote.includes(item.rawText));
+  return food.length > 0 && (state.messages ?? []).some((entry) => entry.role === 'user' &&
+    resolveTurnSourceSpan(entry.content, { quote }) !== null);
+}
+
 function asNumber(value: unknown): number | null {
   if (typeof value === 'number' && Number.isFinite(value)) return value;
   if (typeof value === 'string' && value.trim() !== '') {
@@ -624,7 +639,7 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
     declaration: {
       name: 'record_operational_fact',
       description:
-        'Registra fato próprio com citação literal. FOOD_CONSTRAINT: alergia ou risco; FOOD_EXCLUSION: escolha. PHYSICAL_CONSTRAINT: condição física declarada, não consulta do treino.',
+        'Registra fato próprio novo ou corrigido, citado na mensagem atual. Conhecimento já registrado é consulta, não gravação. FOOD_CONSTRAINT: alergia ou risco; FOOD_EXCLUSION: escolha. PHYSICAL_CONSTRAINT: condição física declarada, não consulta do treino.',
       parameters: {
         type: Type.OBJECT,
         properties: {
@@ -678,6 +693,10 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
             ...(!nonAssertion ? { error: 'Indique a afirmação e sua origem antes de registrar.' } : {}),
             data: { appliedToState: false, ...(nonAssertion ? { outcomeKind: 'read_only' } : {}) } } };
         }
+        if (!evidence && runtime?.requireFactEvidence && isSavedFoodEvidence(state, args, message, rawType)) {
+          return { nextState: state, result: { ok: true, summary: 'Referência a conhecimento alimentar já registrado; nenhuma alteração solicitada neste trecho.',
+            data: { appliedToState: false, outcomeKind: 'read_only', alreadyKnown: true, factType: rawType } } };
+        }
         if (!evidence || (possible ? hasExplicitThirdPartySubject(evidence.quote) : !isDirectDeclaration(evidence.quote)) || (resolveOnly && args.assertion !== 'self_corrected')) {
           return { nextState: state, result: { ok: false, summary: 'Origem da declaração não verificada',
             error: 'Citação não verificável. Copie o trecho próprio literal, sem offsets, ou peça esclarecimento; não declare que gravou.' } };
@@ -725,15 +744,18 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
           const restrictions = found.map<FoodRestrictionItem>((item) => ({ ...item,
             ...(possible ? { status: 'pending_clarification', protectiveSafetyHold: true } :
               rawType === 'FOOD_CONSTRAINT' && item.status === 'pending_clarification' ? { protectiveSafetyHold: true } : {}) }))
-            .filter((item) => !possible || !(state.foodRestrictions ?? []).some((saved) =>
-              saved.normalizedTarget === item.normalizedTarget && saved.status === 'confirmed' && isProtectedHealthRestriction(saved)));
+            .filter((item) => !(state.foodRestrictions ?? []).some((saved) =>
+              saved.normalizedTarget === item.normalizedTarget && (
+                (possible && saved.status === 'confirmed' && isProtectedHealthRestriction(saved)) ||
+                (saved.status === item.status && saved.classification === item.classification &&
+                  saved.temporality === item.temporality &&
+                  Boolean(saved.protectiveSafetyHold) === Boolean(item.protectiveSafetyHold) &&
+                  (!item.reportedSymptomNote || saved.reportedSymptomNote === item.reportedSymptomNote))
+              )));
           if (restrictions.length === 0) return { nextState: state, result: { ok: true,
-            summary: 'Proteção oficial já ativa.', data: { appliedToState: false, outcomeKind: 'read_only' } } };
+            summary: 'A restrição já consta no estado oficial.',
+            data: { appliedToState: false, outcomeKind: 'read_only', alreadyKnown: true, factType: rawType } } };
           const sourceKey = restrictions.map((item) => item.normalizedTarget).join('|');
-          const isAlreadyActive = restrictions.every((item) => (state.foodRestrictions ?? []).some((old) =>
-            old.status === item.status && old.normalizedTarget === item.normalizedTarget && old.classification === item.classification &&
-            Boolean(old.protectiveSafetyHold) === Boolean(item.protectiveSafetyHold)));
-          if (isAlreadyActive) return { nextState: state, result: { ok: true, summary: 'A restrição já consta no estado oficial.', data: { appliedToState: false, outcomeKind: 'read_only' } } };
           if (possible) {
             // Existing nutrition authority accepts a structured *pending* safety
             // item without projecting an unconfirmed OperationalFact or target.
@@ -4977,7 +4999,7 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
             summary: detailed.blockedReason ?? 'Retratação bloqueada por segurança alimentar.',
             error: detailed.blockedReason ?? 'Retratação exige confirmação explícita.',
             data: {
-              requiresUserConfirmation: true,
+              ...(resolution === 'remove' ? { requiresUserConfirmation: true } : {}),
               protectedRestriction: matchedItem,
             },
           },

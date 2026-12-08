@@ -70,7 +70,7 @@ export const turnCoverageDeclaration: FunctionDeclaration = {
   parameters: {
     type: Type.OBJECT,
     properties: {
-      reads: { type: Type.ARRAY, items: { type: Type.STRING, enum: [...OFFICIAL_READ_VIEWS] } },
+      reads: { type: Type.ARRAY, description: 'diet inclui restrições e pendências alimentares já registradas.', items: { type: Type.STRING, enum: [...OFFICIAL_READ_VIEWS] } },
       date: { type: Type.STRING, description: 'Data ISO pedida para treino ou Percurso; use também na consulta de treino passada. O servidor resolve hoje vs. histórico.' },
       workoutDetails: { type: Type.BOOLEAN, description: 'true para detalhes históricos de exercícios/séries.' },
       dialogue: { type: Type.STRING, description: 'Acolhimento, orientação ou negociação natural em frases separadas. Também em turno misto; nunca inclua números/status do app ou alegue ação concluída.' },
