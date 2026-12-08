@@ -534,3 +534,25 @@ test('a named active health protection cannot change targets through ordinary co
   assert.equal(corrected.nextState,s);
   assert.equal(evaluateDietPlanSafetyStatus(corrected.nextState).suspended,true);
 });
+
+test('A partial safety quote can be retried with the whole first-person sentence without lifting an existing hold', async () => {
+  const base = setup();
+  const old = await executeGutoCapabilityAsync(base, 'record_operational_fact', {
+    factType: 'FOOD_CONSTRAINT', assertion: 'self_possible', evidenceQuote: 'Meu lábio inchou depois de comer ovo.',
+  }, { userMessage: 'Meu lábio inchou depois de comer ovo.', requireFactEvidence: true });
+  assert.equal(old.result.ok, true, old.result.error);
+  const s = old.nextState;
+  const full = 'Revisei o rótulo com calma: comi amendoim antes do inchaço, não ovo.';
+  const params = { userMessage: full + ' Não retire a proteção anterior sem meu aceite.', requireFactEvidence: true };
+  const args = { factType: 'FOOD_CONSTRAINT', assertion: 'self_possible' };
+  const truncated = await executeGutoCapabilityAsync(s, 'record_operational_fact',
+    { ...args, evidenceQuote: 'comi amendoim antes do inchaço, não ovo' }, params);
+  assert.equal(truncated.nextState, s);
+  assert.match(truncated.result.error ?? '', /frase inteira/);
+  const retry = await executeGutoCapabilityAsync(s, 'record_operational_fact',
+    { ...args, evidenceQuote: full }, params);
+  assert.equal(retry.result.ok, true, retry.result.error);
+  assert.deepEqual(retry.nextState.foodRestrictions?.map((x) => [x.normalizedTarget, x.status, x.protectiveSafetyHold]).sort(),
+    [['amendoim', 'pending_clarification', true], ['ovo', 'pending_clarification', true]]);
+  assert.equal(evaluateDietPlanSafetyStatus(retry.nextState).suspended, true);
+});

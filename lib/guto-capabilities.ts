@@ -155,7 +155,7 @@ function asString(value: unknown): string | null {
 
 // Only the server calculates canonical offsets in live model calls. Legacy
 // integrations can still submit a complete, strictly verified SourceSpan.
-const evidenceQuoteField = { type: Type.STRING, description: 'Trecho próprio literal, completo e único; preserve sujeito e negação.' };
+const evidenceQuoteField = { type: Type.STRING, description: 'Frase inteira e literal do relato próprio, incluindo o texto antes de dois-pontos, sujeito e negação. Não junte frases de outros assuntos.' };
 
 function getCapabilityEvidence(args: Record<string, unknown>, message: string): TurnSourceSpan | null {
   if (typeof args.evidenceQuote === 'string') {
@@ -711,7 +711,7 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
         if ((foodFact || rawType === 'PHYSICAL_CONSTRAINT') &&
           !hasIntactReportScope(message, evidence, state.settings.language)) {
           return { nextState: state, result: { ok: false, summary: 'A citação omite o contexto de quem relatou ou do que foi declarado.',
-            error: 'Confirme com o aluno a quem se refere antes de mudar a proteção.' } };
+            error: 'O trecho não preserva o contexto do relato. Se for do próprio aluno, tente novamente com a frase inteira e literal, desde o começo, incluindo o texto antes de dois-pontos e a negação. Se a autoria continuar duvidosa, pergunte sem gravar.' } };
         }
         if (rawType === 'PHYSICAL_CONSTRAINT' && !resolveOnly && !targetId) {
           const durable = isDurablePhysicalConstraintDeclaration(evidence.quote);
