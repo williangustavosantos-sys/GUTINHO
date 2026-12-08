@@ -161,7 +161,8 @@ test('a verified food admission gets a versioned card and a rejected side action
   const actions = [
     { id: 'record', name:'record_operational_fact', args:{factType:'FOOD_CONSTRAINT', assertion:'self_asserted', evidenceQuote:quote} },
     { id: 'wrong', name:'resolve_food_restriction', args:{rawOrId:'lactose', resolution:'remove'} },
-    { id: 'read', name:'declare_turn_coverage', args:{reads:['workout'], readyToRender:true, dialogue:'Apaguei lactose da sua dieta.'} },
+    { id: 'workout', name: 'get_workout_context', args: {} },
+    { id: 'read', name:'declare_turn_coverage', args:{reads:[], readyToRender:true, dialogue:'Apaguei lactose da sua dieta.'} },
   ];
   let rounds = 0;
   const t = await runGutoTurn({state:s, userMessage, clientTurnId:'test-automatic-card',
@@ -200,7 +201,8 @@ test('a workout status read cannot deny an independently verified provisional fo
   const userMessage = quote + ' Como ficou o treino de hoje?';
   const calls = [
     { id:'possible', name:'record_operational_fact', args:{factType:'FOOD_CONSTRAINT', assertion:'self_possible', evidenceQuote:quote} },
-    { id:'read', name:'declare_turn_coverage', args:{reads:['workout'], readyToRender:true} },
+    { id: 'workout', name: 'get_workout_context', args: {} },
+    { id:'read', name:'declare_turn_coverage', args:{reads:[], readyToRender:true} },
   ];
   const t = await runGutoTurn({state:s, userMessage, clientTurnId:'test-provisional-with-workout',
     modelRunner:{groundedTurnProtocol:true, async generateTurn() {
@@ -288,8 +290,7 @@ test('Percurso separates a validated day from the exercises explicitly logged fo
       { ...feedback, date, exerciseId: 'current-ex', exerciseName: 'Exercício de hoje', sets: [oneSet] },
     ] };
   const run = async (userMessage: string, wantedDate: string, workoutDetails: boolean) => {
-    const calls = [{ name: 'declare_turn_coverage',
-      args: { reads: ['journey'], date: wantedDate, workoutDetails, readyToRender: true } }];
+    const calls = [{ name: 'get_workout_history', args: { on: wantedDate, includeDetails: workoutDetails } }];
     const t = await runGutoTurn({ state, userMessage, modelRunner: {
       groundedTurnProtocol: true, async generateTurn() {
         return { functionCalls: calls, modelContent: { role: 'model', parts: calls.map((functionCall) => ({ functionCall })) } };
@@ -300,7 +301,7 @@ test('Percurso separates a validated day from the exercises explicitly logged fo
 
   const validated = await run('Eu treinei no dia 6?', queriedDate, false);
   assert.match(validated.governedReply, /2026-12-06 · treino validado/);
-  assert.doesNotMatch(validated.governedReply, /Remada|Sessão de sábado/);
+  assert.doesNotMatch(validated.governedReply, /Remada|Séries registradas/);
   const details = await run('O que fiz no treino do dia 6?', queriedDate, true);
   assert.match(details.governedReply, /Sessão de sábado.*Séries registradas: Remada no cabo \(12 × 24 kg\)/u);
   assert.doesNotMatch(details.governedReply, /19 kg|26 kg|Exercício de hoje/);
@@ -343,12 +344,15 @@ test('grounded conversation can be purely relational after a workout, without cr
 
 test('dated workout read routes to Percurso and an actual request without execution is not a receipt', async () => {
   const state={...setup(),validatedWorkoutDates:['2026-12-06']};
-  const calls=[{name:'declare_turn_coverage',args:{reads:['workout','water'],date:'2026-12-06',workoutDetails:true,workoutChangeRequested:true,readyToRender:true}}];
+  const calls=[
+    {name:'get_workout_history',args:{on:'2026-12-06', includeDetails:true}},
+    {name:'declare_turn_coverage',args:{reads:['water'],workoutChangeRequested:true,readyToRender:true}},
+  ];
   const t=await runGutoTurn({state,userMessage:'Treinei dia seis? E queria que mudasse minha sessão de hoje.',
     modelRunner:{groundedTurnProtocol:true,async generateTurn(){return {functionCalls:calls,
       modelContent:{role:'model',parts:calls.map((functionCall)=>({functionCall}))}};}}});
   const v=verifyTurnOfficialOutcome({preState:state,postState:t.nextState,turnResult:t,attempt:1,committedRevision:2});
-  assert.deepEqual(v.officialOutcome.requestedOfficialReads,['water','journey']);
+  assert.deepEqual(new Set(v.officialOutcome.requestedOfficialReads), new Set(['water','workout_history']));
   assert.match(v.governedReply,/2026-12-06 · treino validado/);
   assert.doesNotMatch(v.governedReply,/Sessão oficial de hoje/);
   assert.equal(v.officialOutcome.kind,'unknown');
@@ -370,7 +374,7 @@ test('bad or unavailable dialogue review never suppresses verified readback or r
   }
 });
 
-test('reply coverage restores an omitted water read and drops an unrequested weekly plan in the same dialogue review', async () => {
+test('reply coverage restores an omitted water read but ignores removed training enum values', async () => {
   const state=setup();
   for (const mixed of [false,true]) {
     const calls=[{name:'declare_turn_coverage',args:{reads:['week'],dialogue:'Quer conversar sobre o que te cansou?',readyToRender:true}}];
@@ -378,7 +382,7 @@ test('reply coverage restores an omitted water read and drops an unrequested wee
       modelRunner:{groundedTurnProtocol:true,async generateTurn(){return {functionCalls:calls,
         modelContent:{role:'model',parts:calls.map((functionCall)=>({functionCall}))}};},
         async reviewContextualDialogue(input) {
-          assert.deepEqual(input.proposedReads,['week']);
+          assert.deepEqual(input.proposedReads,[]);
           return {text:JSON.stringify({keep:[0],reads:mixed?['water']:[]})};
         }}});
     const v=verifyTurnOfficialOutcome({preState:state,postState:t.nextState,turnResult:t,attempt:1,committedRevision:2});
@@ -395,7 +399,8 @@ test('review cannot erase the acknowledged workout question during a provisional
   const quote='Talvez eu seja alérgica ao ovo.';
   const calls=[
     {name:'record_operational_fact',args:{factType:'FOOD_CONSTRAINT',assertion:'self_possible',evidenceQuote:quote}},
-    {name:'declare_turn_coverage',args:{reads:['workout'],readyToRender:true,dialogue:'Vamos cuidar disso com calma.'}},
+    {name:'get_workout_context',args:{}},
+    {name:'declare_turn_coverage',args:{reads:[],readyToRender:true,dialogue:'Vamos cuidar disso com calma.'}},
   ];
   const t=await runGutoTurn({state,userMessage:quote+' Meu treino está disponível?',
     modelRunner:{groundedTurnProtocol:true,async generateTurn(){return {functionCalls:calls,
@@ -555,4 +560,51 @@ test('A partial safety quote can be retried with the whole first-person sentence
   assert.deepEqual(retry.nextState.foodRestrictions?.map((x) => [x.normalizedTarget, x.status, x.protectiveSafetyHold]).sort(),
     [['amendoim', 'pending_clarification', true], ['ovo', 'pending_clarification', true]]);
   assert.equal(evaluateDietPlanSafetyStatus(retry.nextState).suspended, true);
+});
+
+test('explicit training reads keep their official sources in one mixed turn', async () => {
+  const day = '2026-12-06';
+  const s = { ...setup(), validatedWorkoutDates: [day] };
+  const calls = [
+    { name: 'get_workout_history', args: { on: day, includeDetails: true } },
+    { name: 'get_weekly_plan', args: {} },
+    { name: 'get_workout_context', args: {} },
+    { name: 'declare_turn_coverage', args: { reads: [], dialogue: 'Podemos retomar sem mexer em nada.' } },
+  ];
+  let rounds = 0;
+  let review = 0;
+  const t = await runGutoTurn({
+    state: s, maxRounds: 2, userMessage: 'O que registrei no dia 6, o que vale agora e o que está na ficha? Ando sem ritmo.',
+    modelRunner: { groundedTurnProtocol: true, async generateTurn({ declarations }) {
+      rounds++;
+      assert.ok(declarations.some((tool) => tool.name === 'get_workout_history'));
+      return { functionCalls: calls, modelContent: { role: 'model', parts: calls.map((functionCall) => ({ functionCall })) } };
+    }, async reviewContextualDialogue() {
+      review++;
+      return { text: '{"keep":[0],"reads":[],"date":"2026-12-04"}' };
+    } },
+  });
+  const v = verifyTurnOfficialOutcome({ preState: s, postState: t.nextState, turnResult: t, attempt: 1, committedRevision: 2 });
+  assert.equal(rounds, 1);
+  assert.equal(review, 1);
+  assert.deepEqual(new Set(v.officialOutcome.requestedOfficialReads), new Set(['workout_history', 'week', 'workout']));
+  assert.match(v.governedReply, /2026-12-06.*treino validado.*Detalhes dos exercícios não registrados/);
+  assert.doesNotMatch(v.governedReply, /2026-12-04/);
+  assert.match(v.governedReply, /Podemos retomar/);
+  assert.deepEqual(t.nextState.weeklyPlan, s.weeklyPlan);
+  assert.deepEqual(t.nextState.workoutHistory, s.workoutHistory);
+  assert.equal(t.nextState.xpTotal, s.xpTotal);
+});
+
+test('explicit history uses the corrected date and never substitutes the nearest or planned session', async () => {
+  const s = { ...setup(), validatedWorkoutDates: ['2026-12-06'] };
+  const call = { name: 'get_workout_history', args: { on: '2026-12-07', includeDetails: true } };
+  const t = await runGutoTurn({ state: s, userMessage: 'Me enganei: o dia sete, não o dia seis. Tem registro?',
+    modelRunner: { groundedTurnProtocol: true, async generateTurn() {
+      return { functionCalls: [call], modelContent: { role: 'model', parts: [{ functionCall: call }] } };
+    } } });
+  const v = verifyTurnOfficialOutcome({ preState: s, postState: t.nextState, turnResult: t, attempt: 1, committedRevision: 2 });
+  assert.match(v.governedReply, /2026-12-07 · Nenhum treino registrado/);
+  assert.doesNotMatch(v.governedReply, /2026-12-06|segunda-feira|Sessão oficial/);
+  assert.equal(v.officialOutcome.verifiedMutationsCount, 0);
 });

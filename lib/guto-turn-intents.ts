@@ -57,11 +57,28 @@ export function officialJourneyDate(value: unknown): string | undefined {
   return isRealIsoCalendarDate(value) ? value : undefined;
 }
 
-export const OFFICIAL_READ_VIEWS = ['water', 'diet', 'workout', 'week', 'agenda', 'next_commitment', 'xp', 'xp_today', 'journey', 'calibration', 'dupla'] as const;
-export type OfficialReadView = typeof OFFICIAL_READ_VIEWS[number];
+export const COVERAGE_READ_VIEWS = ['water', 'diet', 'agenda', 'next_commitment', 'xp', 'xp_today', 'journey', 'calibration', 'dupla'] as const;
+export const WORKOUT_READS = {
+  get_weekly_plan: 'week', get_workout_context: 'workout', get_workout_history: 'workout_history',
+} as const;
+export type OfficialReadView = typeof COVERAGE_READ_VIEWS[number] | typeof WORKOUT_READS[keyof typeof WORKOUT_READS];
+export type WorkoutHistoryRead = { on: string; includeDetails: boolean };
+
+export const workoutHistoryDeclaration: FunctionDeclaration = {
+  name: 'get_workout_history',
+  description: 'Consulta treino realmente registrado no Percurso, não a ficha nem a sessão disponível.',
+  parameters: {
+    type: Type.OBJECT,
+    properties: {
+      on: { type: Type.STRING, description: 'Data ISO solicitada; latest apenas para o último treino registrado.' },
+      includeDetails: { type: Type.BOOLEAN, description: 'Inclui exercícios, séries e cargas registrados.' },
+    },
+    required: ['on'],
+  },
+};
 export function officialReadViews(input: unknown): OfficialReadView[] {
   if (!Array.isArray(input)) return [];
-  return OFFICIAL_READ_VIEWS.filter((view) => input.includes(view));
+  return COVERAGE_READ_VIEWS.filter((view) => input.includes(view));
 }
 
 export const turnCoverageDeclaration: FunctionDeclaration = {
@@ -70,9 +87,8 @@ export const turnCoverageDeclaration: FunctionDeclaration = {
   parameters: {
     type: Type.OBJECT,
     properties: {
-      reads: { type: Type.ARRAY, description: 'week: ficha planejada; workout: sessão oficial de hoje; journey: treino realizado ou outra atividade registrada no Percurso. diet inclui restrições e pendências registradas.', items: { type: Type.STRING, enum: [...OFFICIAL_READ_VIEWS] } },
-      date: { type: Type.STRING, description: 'Data ISO solicitada. Para treino realizado em data identificável, envie journey com a data.' },
-      workoutDetails: { type: Type.BOOLEAN, description: 'true para detalhes registrados de exercícios, séries ou cargas; não use a ficha para preencher ausências.' },
+      reads: { type: Type.ARRAY, description: 'diet inclui restrições; journey é o resumo do Percurso.', items: { type: Type.STRING, enum: [...COVERAGE_READ_VIEWS] } },
+      date: { type: Type.STRING, description: 'Data ISO para o resumo do Percurso.' },
       dialogue: { type: Type.STRING, description: 'Acolhimento, orientação ou negociação natural em frases separadas. Também em turno misto; nunca inclua números/status do app ou alegue ação concluída.' },
       workoutChangeRequested: { type: Type.BOOLEAN, description: 'true somente se a pessoa pediu executar uma mudança na sessão; menção, dúvida, negociação e pedido de opções não são execução.' },
       readyToRender: { type: Type.BOOLEAN, description: 'true apenas quando não precisa de mais ferramentas nem de interpretação após os resultados.' },

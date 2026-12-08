@@ -2197,10 +2197,10 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
     declaration: {
       name: 'get_weekly_plan',
       description:
-        'Lê a ficha semanal planejada e sua autoria (Dom–Sáb). Para saber o que foi realizado e registrado em um dia passado, peça a leitura journey do Percurso, não a ficha.',
+        'Consulta a ficha planejada da semana e sua autoria.',
       parameters: { type: Type.OBJECT, properties: {} },
     },
-    execute: (state) => {
+    execute: (state, _args, runtime) => {
       const todayDow = getDayOfWeekIndex(state.activeDate);
       const todayName = getLocalizedWeekdayNameByIndex(todayDow, state.settings.language);
       const remainingDaysThisWeek = state.weeklyPlan.days.filter(
@@ -2217,21 +2217,24 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
             86_400_000,
         ) + 1,
       );
-      const completedHistory = state.workoutHistory.filter((h) => h.status === 'concluido');
+      const legacyHistory = runtime?.requireFactEvidence ? null : state.workoutHistory.filter((h) => h.status === 'concluido');
 
       return {
         nextState: state,
         result: {
           ok: true,
           humanLabel: 'Plano semanal consultado',
-          summary: `${state.weeklyPlan.sourceLabel} (${isCoachPlan ? `Coach ${state.weeklyPlan.coachName ?? ''}` : 'base calibrada'}). Hoje é ${todayName} (dia ${daysTogether} da Dupla; ${completedHistory.length} treino(s) concluído(s) no histórico real).`,
+          summary: `${state.weeklyPlan.sourceLabel} (${isCoachPlan ? `Coach ${state.weeklyPlan.coachName ?? ''}` : 'base calibrada'}). Hoje é ${todayName} (dia ${daysTogether} da Dupla).`,
           data: {
             activeDate: state.activeDate,
             duoCreatedAt,
             daysTogether,
-            hasAnyCompletedWorkouts: completedHistory.length > 0,
-            completedWorkoutsCount: completedHistory.length,
-            completedDatesInHistory: completedHistory.map((h) => h.date),
+            ...(legacyHistory && {
+              hasAnyCompletedWorkouts: legacyHistory.length > 0,
+              completedWorkoutsCount: legacyHistory.length,
+              completedDatesInHistory: legacyHistory.map((h) => h.date),
+              recentHistory: state.workoutHistory.slice(0, 7),
+            }),
             todayDayOfWeek: todayDow,
             todayWeekdayName: todayName,
             planName: state.weeklyPlan.sourceLabel,
@@ -2252,7 +2255,6 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
               exercises: d.exercises.map((ex) => ex.name),
             })),
             remainingTrainingDaysCount: remainingDaysThisWeek.length,
-            recentHistory: state.workoutHistory.slice(0, 7),
           },
         },
       };

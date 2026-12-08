@@ -1,4 +1,4 @@
-import { officialJourneyDate, type OfficialReadView } from './guto-turn-intents';
+import { officialJourneyDate, type OfficialReadView, type WorkoutHistoryRead } from './guto-turn-intents';
 import { createHash } from 'node:crypto';
 import { actionFieldKey, captureOfficialActionChanges, officialActionRows, sameActionValue } from './guto-action-readback';
 import {
@@ -1676,7 +1676,7 @@ export interface TransactionalTurnPayload {
   reviewedReadCoverage?: boolean;
   workoutChangeRequested?: boolean;
   requestedJourneyDate?: string;
-  requestedJourneyWorkoutDetails?: boolean;
+  requestedWorkoutHistory?: WorkoutHistoryRead;
   stageTimingsMs?: Record<string, number>;
   officialOutcome?: TurnOfficialOutcome;
 }
@@ -1907,6 +1907,41 @@ export function buildOfficialFoodPendingClarificationReply(
   const blockPart = dietSafety.suspended ? 'A dieta atual segue em bloqueio preventivo. ' : '';
   return identified ? `${confPart}${blockPart}O que você percebeu quando comeu ${identified}?`
     : `${confPart}${blockPart}Para não atribuir errado, ${pendingLabels} se refere a qual desses alimentos (ou a ambos)?`;
+}
+
+function buildOfficialWorkoutHistoryReply(lang: AppLanguage, state: GutoState, { on, includeDetails }: WorkoutHistoryRead): string {
+  const archived = (state.workoutHistory ?? []).filter((record) => record.status === 'concluido');
+  const feedback = state.exerciseFeedbackHistory ?? [];
+  const recordedSets = (item: typeof feedback[number]) => item.sets.filter((set) =>
+    set.completed && Number.isFinite(set.reps) && set.reps > 0 && Number.isFinite(set.loadKg) && set.loadKg >= 0);
+  const target = on === 'latest' ? [
+    ...state.validatedWorkoutDates, ...archived.map((record) => record.date),
+    ...feedback.filter((item) => recordedSets(item).length).map((item) => item.date),
+  ].filter((date) => date <= state.activeDate).sort().at(-1) : officialJourneyDate(on);
+  const noRecord = lang === 'it-IT' ? 'Nessun allenamento registrato' :
+    lang === 'en-US' ? 'No recorded workout' : 'Nenhum treino registrado';
+  if (!target || target > state.activeDate) return noRecord + '.';
+  const session = archived.find((record) => record.date === target);
+  const completed = Boolean(session) || state.validatedWorkoutDates.includes(target);
+  const byExercise = new Map(feedback.filter((item) => item.date === target)
+    .map((item) => [JSON.stringify([item.sourceSessionId ?? null, item.exerciseId]), item]));
+  const performed = [...byExercise.values()].filter((item) => recordedSets(item).length);
+  if (!completed && !performed.length) return `${target} · ${noRecord}.`;
+
+  const status = completed
+    ? (lang === 'it-IT' ? 'allenamento convalidato' : lang === 'en-US' ? 'validated workout' : 'treino validado')
+    : (lang === 'it-IT' ? 'allenamento non convalidato' : lang === 'en-US' ? 'workout not validated' : 'treino não validado');
+  const parts = [target, status, session?.title].filter(Boolean);
+  if (includeDetails && performed.length) {
+    const heading = lang === 'it-IT' ? 'Serie registrate' : lang === 'en-US' ? 'Logged sets' : 'Séries registradas';
+    const number = new Intl.NumberFormat(lang, { maximumFractionDigits: 2 });
+    parts.push(`${heading}: ${performed.map((item) => `${item.exerciseName} (${recordedSets(item).map((set) =>
+      `${number.format(set.reps)} × ${number.format(set.loadKg)} kg`).join(', ')})`).join('; ')}`);
+  } else if (includeDetails) {
+    parts.push(lang === 'it-IT' ? 'Dettaglio degli esercizi non registrato'
+      : lang === 'en-US' ? 'No exercise details recorded' : 'Detalhes dos exercícios não registrados');
+  }
+  return parts.join(' · ') + '.';
 }
 
 export function buildOfficialWorkoutContextReply(
@@ -2783,10 +2818,9 @@ export function verifyTurnOfficialOutcome(params: {
   // Render official reads from the same confirmed state as the corresponding UI.
   const officialReads = new Set(normalizedActions.filter((a) => a.ok && a.outcomeKind === 'read_only').map((a) => a.toolName));
   const views = new Set(turnResult.requestedOfficialReads ?? []);
-  const datedHistory = views.has('journey') && officialJourneyDate(turnResult.requestedJourneyDate) !== undefined;
   const implicitReadAllowed = !turnResult.groundedTurnProtocol || !turnResult.reviewedReadCoverage;
   const parts: string[] = [];
-  if (views.has('workout') || (workoutContextRan && implicitReadAllowed && !datedHistory)) parts.push(buildOfficialWorkoutContextReply(lang, postState));
+  if (views.has('workout') || (workoutContextRan && !turnResult.groundedTurnProtocol)) parts.push(buildOfficialWorkoutContextReply(lang, postState));
   const nutritionReads = executions.filter((e) => e.ok && e.toolName === 'get_nutrition_plan');
   if (views.has('water') || views.has('diet') || (implicitReadAllowed && officialReads.has('get_nutrition_plan'))) {
     const water = postState.waterByDate[postState.activeDate] ?? 0;
@@ -2831,7 +2865,7 @@ export function verifyTurnOfficialOutcome(params: {
     const pending = postState.proposals.filter((p) => p.status === 'pending' && (p.type === 'schedule_commitment' || p.type === 'reschedule_commitment'));
     if (pending.length && (!views.has('next_commitment') || views.has('agenda'))) parts.push((lang === 'it-IT' ? 'Proposte aperte: ' : lang === 'en-US' ? 'Open proposals: ' : 'Propostas pendentes: ') + pending.map((p) => p.title).join('; ') + '.');
   }
-  if (views.has('week') || (implicitReadAllowed && officialReads.has('get_weekly_plan') && !datedHistory)) {
+  if (views.has('week') || (!turnResult.groundedTurnProtocol && officialReads.has('get_weekly_plan'))) {
     const days = postState.weeklyPlan.days.filter((d) => !d.isRestDay && d.exercises.length);
     const locale = lang;
     const dayLabel = (index: number) => new Intl.DateTimeFormat(locale, { weekday: 'long', timeZone: 'UTC' }).format(Date.UTC(2026, 0, 4 + index));
@@ -2853,15 +2887,6 @@ export function verifyTurnOfficialOutcome(params: {
       return counts.get(date)!;
     };
     for (const date of postState.validatedWorkoutDates) entry(date).workout = true;
-    const workoutHistory = postState.workoutHistory ?? [];
-    const exerciseHistory = postState.exerciseFeedbackHistory ?? [];
-    const wantWorkoutDetails = turnResult.requestedJourneyWorkoutDetails === true;
-    if (wantWorkoutDetails) {
-      for (const record of workoutHistory) entry(record.date);
-      for (const feedback of exerciseHistory) {
-        if (feedback.sets.some((set) => set.completed && set.reps > 0)) entry(feedback.date);
-      }
-    }
     for (const meal of postState.meals) entry(meal.date).meals++;
     for (const [date, ml] of Object.entries(postState.waterByDate)) if (ml) entry(date).water = ml;
     for (const [date, xp] of Object.entries(postState.xpByDate)) if (xp) entry(date).xp = xp;
@@ -2875,45 +2900,18 @@ export function verifyTurnOfficialOutcome(params: {
       }
     }
     const dates = [...counts.keys()].filter((date) =>
-      date <= postState.activeDate
-      && (explicitDate
-        ? date === explicitDate
-        : !wantWorkoutDetails || counts.get(date)!.workout || workoutHistory.some((session) => session.date === date)
-          || exerciseHistory.some((item) => item.date === date && item.sets.some((set) => set.completed && set.reps > 0))),
-    ).sort().slice(wantWorkoutDetails && !explicitDate ? -1 : -7);
+      date <= postState.activeDate && (!explicitDate || date === explicitDate)).sort().slice(-7);
     const heading = lang === 'it-IT' ? 'Percorso' : lang === 'en-US' ? 'Journey' : 'Percurso';
     const noHistory = lang === 'it-IT' ? 'Nessun dato registrato' : lang === 'en-US' ? 'No recorded activity' : 'Nenhuma atividade registrada';
     const workout = lang === 'it-IT' ? 'allenamento convalidato' : lang === 'en-US' ? 'validated workout' : 'treino validado';
     const meals = lang === 'it-IT' ? 'pasti' : lang === 'en-US' ? 'meals' : 'refeições';
     parts.push(heading + ': ' + (dates.length ? dates.map((date) => {
       const day = counts.get(date)!;
-      const workoutDetail = [];
-      if (wantWorkoutDetails) {
-        const archived = workoutHistory.find((session) => session.date === date);
-        if (archived) workoutDetail.push(archived.title);
-        // The weekly plan and today's session are not historical execution evidence.
-        // Use dated feedback only, keeping the latest record for each session/exercise.
-        const feedbackByExercise = new Map(exerciseHistory.filter((record) => record.date === date)
-          .map((record) => [JSON.stringify([record.sourceSessionId ?? null, record.exerciseId]), record]));
-        const number = new Intl.NumberFormat(lang, { maximumFractionDigits: 2 });
-        const loggedSets = [];
-        for (const feedback of feedbackByExercise.values()) {
-          const performed = feedback.sets.filter((set) => set.completed && set.reps > 0
-            && Number.isFinite(set.reps) && Number.isFinite(set.loadKg) && set.loadKg >= 0);
-          if (performed.length) {
-            loggedSets.push(`${feedback.exerciseName} (${performed.map((set) => `${number.format(set.reps)} × ${number.format(set.loadKg)} kg`).join(', ')})`);
-          }
-        }
-        if (loggedSets.length) {
-          const logged = lang === 'it-IT' ? 'Serie registrate' : lang === 'en-US' ? 'Logged sets' : 'Séries registradas';
-          workoutDetail.push(`${logged}: ${loggedSets.join('; ')}`);
-        } else if (day.workout || archived) {
-          workoutDetail.push(lang === 'it-IT' ? 'Dettaglio degli esercizi non registrato'
-            : lang === 'en-US' ? 'No exercise details recorded' : 'Detalhes dos exercícios não registrados');
-        }
-      }
-      return [date, ...(day.workout ? [workout] : []), ...workoutDetail, `${day.meals} ${meals}`, `${day.water} ml`, `${day.xp} XP`, ...day.commitments].join(' · ');
+      return [date, ...(day.workout ? [workout] : []), `${day.meals} ${meals}`, `${day.water} ml`, `${day.xp} XP`, ...day.commitments].join(' · ');
     }).join('; ') : noHistory + (explicitDate ? ` (${explicitDate})` : '')) + '.');
+  }
+  if (turnResult.requestedWorkoutHistory) {
+    parts.push(buildOfficialWorkoutHistoryReply(lang, postState, turnResult.requestedWorkoutHistory));
   }
   if (parts.length) {
     const prefix = kind === 'read_only' ? ''
