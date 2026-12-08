@@ -526,6 +526,7 @@ export async function buildReadyContextDossier(params: {
   state: GutoState;
   userMessage: string;
   ai?: GoogleGenAI | null;
+  relationalOnly?: boolean;
 }): Promise<ReadyContextDossier> {
   const activeFacts = getActiveOperationalFacts(params.state.operationalFacts, params.state.activeDate);
 
@@ -551,15 +552,20 @@ export async function buildReadyContextDossier(params: {
     )
     .map((f) => `${f.factType}: ${f.summary}`);
 
+  // Restrição, limitação e objetivo têm fontes oficiais estruturadas.
+  // Incertezas, preferências e acontecimentos continuam sendo memória relacional.
+  const memory = params.relationalOnly
+    ? params.state.memories.filter((m) => m.category !== 'restricao' && m.category !== 'limitacao' && m.category !== 'objetivo')
+    : params.state.memories;
   const retrieved = await retrieveRelevantMemories({
-    memories: params.state.memories,
+    memories: memory,
     activeDate: params.state.activeDate,
     queryText: params.userMessage,
     ai: params.ai,
     limit: 8,
   });
 
-  const unresolvedSituations = params.state.memories
+  const unresolvedSituations = memory
     .filter(
       (m) =>
         m.status === 'needs_followup' ||

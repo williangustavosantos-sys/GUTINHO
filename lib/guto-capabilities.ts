@@ -1,4 +1,4 @@
-import { resolveTurnSourceSpan, sourceSpanSchema, type TurnSourceSpan } from './guto-turn-intents';
+import { resolveTurnSourceSpan, type TurnSourceSpan } from './guto-turn-intents';
 import { OFFICIAL_READBACK_TOOLS } from './guto-action-readback';
 import { Type, type FunctionDeclaration } from '@google/genai';
 import {
@@ -150,6 +150,17 @@ function asString(value: unknown): string | null {
   if (typeof value !== 'string') return null;
   const t = value.trim();
   return t.length > 0 ? t : null;
+}
+
+// Only the server calculates canonical offsets in live model calls. Legacy
+// integrations can still submit a complete, strictly verified SourceSpan.
+const evidenceQuoteField = { type: Type.STRING, description: 'Trecho próprio literal, completo e único; preserve sujeito e negação.' };
+
+function getCapabilityEvidence(args: Record<string, unknown>, message: string): TurnSourceSpan | null {
+  if (typeof args.evidenceQuote === 'string') {
+    return resolveTurnSourceSpan(message, { quote: args.evidenceQuote });
+  }
+  return resolveTurnSourceSpan(message, args.sourceSpan);
 }
 
 function asNumber(value: unknown): number | null {
@@ -348,6 +359,17 @@ function executeRecordOperationalFactSync(
       },
       'chat',
     );
+
+    if (runtime?.factEvidence && interpretedFoodRestrictions?.length) {
+      const evidence = runtime.factEvidence;
+      const targets = new Set(interpretedFoodRestrictions.filter((f) => f.status === 'confirmed').map((f) => `food:${f.normalizedTarget}`));
+      // The calibration engine consolidates the initially captured fact.
+      // Transfer provenance to the canonical projection, not just its history.
+      nextState = { ...nextState, operationalFacts: (nextState.operationalFacts ?? []).map((f) =>
+        !f.supersededAt && targets.has(f.canonicalKey) ? { ...f, value: { ...f.value, sourceSpan: {
+          ...(runtime.sourceTurnId ? { turnId: runtime.sourceTurnId } : {}), ...evidence,
+        } } } : f) };
+    }
 
     // Sanitiza `activation.calibration.dietaryRestrictions` para conter SOMENTE os alvos
     // estruturados CONFIRMADOS (pendências indefinidas ficam privadas em `state.foodRestrictions`
@@ -601,41 +623,36 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
     declaration: {
       name: 'record_operational_fact',
       description:
-        'Salva, atualiza ou encerra um FATO OPERACIONAL estruturado da pessoa com impacto automático por domínio (FactImpactMap). Use FOOD_EXCLUSION para alimentos que a pessoa não gosta (ex: tilápia — nunca use PHYSICAL_CONSTRAINT!), FOOD_CONSTRAINT para alergia/intolerância, PHYSICAL_CONSTRAINT apenas para dor/lesão física, BEHAVIORAL_PREFERENCE para preferências permanentes (ex: prefere treinar de manhã), LOCATION para local de treino, GOAL/BODY_WEIGHT/TRAINING_FREQUENCY/EXPERIENCE_LEVEL para mudanças de perfil.',
+        'Registra fato próprio com citação literal. FOOD_CONSTRAINT: alergia ou risco; FOOD_EXCLUSION: escolha. PHYSICAL_CONSTRAINT: condição física declarada, não consulta do treino.',
       parameters: {
         type: Type.OBJECT,
         properties: {
-          sourceSpan: sourceSpanSchema,
-          supersedesFactId: { type: Type.STRING, description: 'ID do fato oficial do mesmo domínio que está sendo corrigido.' },
-          assertion: { type: Type.STRING, enum: ['self_asserted', 'self_corrected', 'other', 'uncertain', 'question'], description: 'Classifique esta oração individual, nunca a mensagem toda.' },
+          evidenceQuote: evidenceQuoteField,
+          supersedesFactId: { type: Type.STRING, description: 'ID ativo do mesmo domínio.' },
+          assertion: { type: Type.STRING, enum: ['self_asserted', 'self_corrected', 'self_possible', 'other', 'uncertain', 'question'], description: 'self_possible: risco alimentar próprio sem certeza. Não envie perguntas ou fatos de terceiros.' },
 
           factType: {
             type: Type.STRING,
-            description:
-              'Um de: GOAL, BODY_WEIGHT, TRAINING_FREQUENCY, EXPERIENCE_LEVEL, FOOD_CONSTRAINT, FOOD_EXCLUSION, PHYSICAL_CONSTRAINT, LOCATION, BEHAVIORAL_PREFERENCE.',
+            enum: [...OPERATIONAL_FACT_TYPES],
           },
           canonicalKey: {
             type: Type.STRING,
-            description: 'Chave curta normalizada (ex: tilapia, ombro_direito, horario_treino, peso_corporal).',
+            description: 'Chave estável do conceito, se aplicável.',
           },
           summary: {
             type: Type.STRING,
-            description: 'Descrição objetiva do fato (ex: "Não gosta de tilápia", "Prefere treinar à noite", "Dor no ombro direito ao empurrar").',
+            description: 'Descrição curta.',
           },
           scope: {
             type: Type.STRING,
             description: '"profile" (duradouro, padrão) ou "session" (válido apenas hoje).',
-          },
-          supersedesQuery: {
-            type: Type.STRING,
-            description: 'Trecho de fato anterior contradito/substituído (ex: "manhã" ao mudar para "noite").',
           },
           resolveOnly: {
             type: Type.BOOLEAN,
             description: 'true para encerrar um fato/limitação que já foi resolvido.',
           },
         },
-        required: ['factType', 'summary'],
+        required: ['factType', 'assertion', 'evidenceQuote'],
       },
     },
     execute: (state, args, runtime) => executeRecordOperationalFactSync(state, args, runtime),
@@ -648,10 +665,11 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
 
       // Chat provider chooses each semantic assertion. Only the exact anchored
       // clause is interpreted; the surrounding questions are not evidence.
-      if (runtime?.requireFactEvidence || args.sourceSpan !== undefined) {
+      if (runtime?.requireFactEvidence || args.sourceSpan !== undefined || args.evidenceQuote !== undefined) {
         const message = runtime?.userMessage ?? '';
-        const evidence = resolveTurnSourceSpan(message, args.sourceSpan);
-        const asserted = args.assertion === 'self_asserted' || args.assertion === 'self_corrected';
+        const evidence = getCapabilityEvidence(args, message);
+        const possible = args.assertion === 'self_possible' && rawType === 'FOOD_CONSTRAINT';
+        const asserted = args.assertion === 'self_asserted' || args.assertion === 'self_corrected' || possible;
         if (!asserted) {
           const nonAssertion = ['other', 'uncertain', 'question'].includes(String(args.assertion));
           return { nextState: state, result: { ok: nonAssertion,
@@ -659,9 +677,9 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
             ...(!nonAssertion ? { error: 'Indique a afirmação e sua origem antes de registrar.' } : {}),
             data: { appliedToState: false, ...(nonAssertion ? { outcomeKind: 'read_only' } : {}) } } };
         }
-        if (!evidence || (resolveOnly && args.assertion !== 'self_corrected')) {
+        if (!evidence || (!possible && !isDirectDeclaration(evidence.quote)) || (resolveOnly && args.assertion !== 'self_corrected')) {
           return { nextState: state, result: { ok: false, summary: 'Origem da declaração não verificada',
-            error: 'Use a citação exata da declaração/correção própria, com negação, sujeito e condição. Não grave nem libere o domínio por inferência.' } };
+            error: 'Citação não verificável. Copie o trecho próprio literal, sem offsets, ou peça esclarecimento; não declare que gravou.' } };
         }
         const targetId = asString(args.supersedesFactId);
         const foodFact = rawType === 'FOOD_CONSTRAINT' || rawType === 'FOOD_EXCLUSION';
@@ -672,7 +690,8 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
         }
         const scoped = { ...runtime, userMessage: evidence.quote, factEvidence: evidence };
         if ((rawType === 'FOOD_CONSTRAINT' || rawType === 'FOOD_EXCLUSION') && !resolveOnly) {
-          const found = parseNaoComoRestrictions(evidence.quote, 'chat');
+          const parsed = parseNaoComoRestrictions(evidence.quote, 'chat');
+          const found = possible ? parsed.filter((item) => isProtectedHealthRestriction(item)) : parsed;
           if (found.length === 0) {
             return { nextState: state, result: { ok: false, summary: 'O alvo alimentar não pôde ser verificado no trecho',
               error: 'Não invente um alimento. Peça esclarecimento antes de recomendar.' } };
@@ -680,13 +699,30 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
           // Explicit serious restrictions with an identified target are user reports,
           // not clinical diagnoses. Known facts protect immediately; the existing
           // readiness card remains separate. Unknowns retain the preventive hold.
-          const restrictions = found.map((item) => ({ ...item,
-            ...(rawType === 'FOOD_CONSTRAINT' && item.status === 'pending_clarification' ? { protectiveSafetyHold: true } : {}) }));
+          const restrictions = found.map<FoodRestrictionItem>((item) => ({ ...item,
+            ...(possible ? { status: 'pending_clarification', protectiveSafetyHold: true } :
+              rawType === 'FOOD_CONSTRAINT' && item.status === 'pending_clarification' ? { protectiveSafetyHold: true } : {}) }))
+            .filter((item) => !possible || !(state.foodRestrictions ?? []).some((saved) =>
+              saved.normalizedTarget === item.normalizedTarget && saved.status === 'confirmed' && isProtectedHealthRestriction(saved)));
+          if (restrictions.length === 0) return { nextState: state, result: { ok: true,
+            summary: 'Proteção oficial já ativa.', data: { appliedToState: false, outcomeKind: 'read_only' } } };
           const sourceKey = restrictions.map((item) => item.normalizedTarget).join('|');
           const isAlreadyActive = restrictions.every((item) => (state.foodRestrictions ?? []).some((old) =>
             old.status === item.status && old.normalizedTarget === item.normalizedTarget && old.classification === item.classification &&
             Boolean(old.protectiveSafetyHold) === Boolean(item.protectiveSafetyHold)));
           if (isAlreadyActive) return { nextState: state, result: { ok: true, summary: 'A restrição já consta no estado oficial.', data: { appliedToState: false, outcomeKind: 'read_only' } } };
+          if (possible) {
+            // Existing nutrition authority accepts a structured *pending* safety
+            // item without projecting an unconfirmed OperationalFact or target.
+            const now = new Date().toISOString();
+            const pending = mergeStructuredFoodRestrictions(state.foodRestrictions ?? [], restrictions, now);
+            const nextState = updateCalibrationProfileAndReevaluate(state, {
+              eatsEverything: false, interpretedFoodRestrictions: pending,
+            }, 'chat');
+            return { nextState, result: { ok: true,
+              summary: 'Proteção alimentar provisória ativa; falta esclarecer a declaração.',
+              data: { appliedToState: true, protectiveSafetyHold: true } } };
+          }
           return executeRecordOperationalFactSync(state, { ...args, summary: evidence.quote, canonicalKey: sourceKey }, scoped, restrictions);
         }
         return executeRecordOperationalFactSync(state, { ...args, summary: evidence.quote }, scoped);
@@ -4783,14 +4819,13 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
     declaration: {
       name: 'resolve_food_restriction',
       description:
-        'Confirma, corrige ou propõe remoção de uma restrição alimentar (ex: usuário confirmou que "plango" era "frango", ou resolveu contradição). ATENÇÃO: remover uma alergia, intolerância ou proteção preventiva NUNCA ocorre silenciosamente — cria Card de Confirmação explícito obrigatório.',
+        'Esclarece ou propõe retirar restrição PRÓPRIA já existente. Use ID oficial e correção literal. Relato de terceiro não é retratação. Saúde exige card para retirada.',
       parameters: {
         type: Type.OBJECT,
         properties: {
-          rawOrId: {
-            type: Type.STRING,
-            description: 'ID ou texto original do item pendente (ex: "plango").',
-          },
+          evidenceQuote: evidenceQuoteField,
+          assertion: { type: Type.STRING, enum: ['self_corrected'] },
+          rawOrId: { type: Type.STRING, description: 'ID oficial da restrição própria ativa.' },
           resolution: {
             type: Type.STRING,
             description: '"confirm" para confirmar/corrigir a exclusão ou "remove" se foi erro de digitação e o usuário come normalmente.',
@@ -4808,7 +4843,7 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
             description: 'Motivo declarado pelo usuário quando resolution="remove".',
           },
         },
-        required: ['rawOrId', 'resolution'],
+        required: ['rawOrId', 'resolution', 'evidenceQuote', 'assertion'],
       },
     },
     execute: (state, args, runtime) => {
@@ -4830,12 +4865,15 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
 
       const existingList = state.foodRestrictions ?? [];
       const normNeedle = rawOrId.toLowerCase().trim();
-      const matchedItem = existingList.find(
-        (i) =>
-          i.id === rawOrId ||
-          i.normalizedTarget.toLowerCase() === normNeedle ||
-          i.rawText.toLowerCase().trim() === normNeedle,
-      );
+      const matchedItem = existingList.find((i) => runtime?.requireFactEvidence
+        ? i.id === rawOrId && i.status !== 'retracted'
+        : i.id === rawOrId || i.normalizedTarget.toLowerCase() === normNeedle || i.rawText.toLowerCase().trim() === normNeedle);
+      const ownCorrection = runtime?.requireFactEvidence ? getCapabilityEvidence(args, runtime.userMessage ?? '') : null;
+      if (runtime?.requireFactEvidence && (!matchedItem || args.assertion !== 'self_corrected' || !ownCorrection ||
+        !isDirectDeclaration(ownCorrection.quote))) {
+        return { nextState: state, result: { ok: false, summary: 'Sem correção da restrição própria verificada',
+          error: 'Use o ID da restrição própria ativa e a citação literal que corrige esse item.' } };
+      }
       if (!matchedItem) {
         return {
           nextState: state,
@@ -5042,36 +5080,15 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
     declaration: {
       name: 'propose_safety_readiness_confirmation',
       description:
-        'Cria um CARD OFICIAL de aprovação explícita pelo usuário para confirmar prontidão física OU prontidão alimentar. REGRA CRÍTICA: ausência de informação (usuário dizendo que ainda não declarou/informou se tem alergias ou limitações) NÃO É ausência de alergia — NUNCA crie declarationKind="no_restrictions" ou eatsEverything=true se a pessoa disse que ainda não declarou ou está em dúvida! Separe sempre físico e alimentação em cards distintos.',
+        'Propõe aceite de prontidão apenas no domínio declarado. Consultar treino não é declaração física. Novas alergias são registradas antes do card; ausência deve ser explícita.',
       parameters: {
         type: Type.OBJECT,
         properties: {
-          domain: {
-            type: Type.STRING,
-            description: '"physical" (prontidão física/treino) ou "food" (prontidão alimentar/dieta).',
-          },
-          declarationKind: {
-            type: Type.STRING,
-            description: '"no_restrictions" (SOMENTE quando a pessoa afirmou explicitamente não ter alergias/limitações) ou "restrictions_declared" (restrições/limitações declaradas).',
-          },
-          summary: {
-            type: Type.STRING,
-            description: 'Resumo curto e objetivo do que o usuário declarou para confirmar no card.',
-          },
-          limitations: {
-            type: Type.STRING,
-            description: 'Opcional (domain=physical): limitações físicas declaradas ou vazio se nenhuma.',
-          },
-          naoComoText: {
-            type: Type.STRING,
-            description: 'Opcional (domain=food): restrições alimentares declaradas ou vazio se nenhuma.',
-          },
-          eatsEverything: {
-            type: Type.BOOLEAN,
-            description: 'Opcional (domain=food): true SOMENTE se o usuário afirmou explicitamente não ter alergias nem restrições.',
-          },
+          domain: { type: Type.STRING, enum: ['physical', 'food'] },
+          evidenceQuote: evidenceQuoteField,
+          declarationKind: { type: Type.STRING, enum: ['no_restrictions', 'restrictions_declared'] },
         },
-        required: ['domain', 'summary'],
+        required: ['domain', 'declarationKind', 'evidenceQuote'],
       },
     },
     execute: (state, args, runtime) => {
@@ -5088,16 +5105,35 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
         };
       }
       const declarationKind = asString(args.declarationKind) ?? 'no_restrictions';
-      const limitations = typeof args.limitations === 'string' ? args.limitations.trim() : undefined;
-      const naoComoText = typeof args.naoComoText === 'string' ? args.naoComoText.trim() : undefined;
-      const eatsEverything = typeof args.eatsEverything === 'boolean' ? args.eatsEverything : undefined;
+      const limitations = !runtime?.requireFactEvidence && typeof args.limitations === 'string' ? args.limitations.trim() : undefined;
+      const naoComoText = !runtime?.requireFactEvidence && typeof args.naoComoText === 'string' ? args.naoComoText.trim() : undefined;
+      const eatsEverything = !runtime?.requireFactEvidence && typeof args.eatsEverything === 'boolean' ? args.eatsEverything : undefined;
       const claimsNoRestrictions = declarationKind === 'no_restrictions' || eatsEverything === true;
+      const evidence = runtime?.requireFactEvidence
+        ? getCapabilityEvidence(args, runtime.userMessage ?? '') : null;
+      if (runtime?.requireFactEvidence) {
+        const currentOwnFact = getActiveOperationalFacts(state.operationalFacts, state.activeDate).some((f) => {
+          const span = f.value.sourceSpan as { turnId?: string; quote?: string } | undefined;
+          const sameDomain = domain === 'physical' ? f.factType === 'PHYSICAL_CONSTRAINT'
+            : f.factType === 'FOOD_CONSTRAINT' || f.factType === 'FOOD_EXCLUSION';
+          return sameDomain && evidence?.quote === span?.quote && Boolean(runtime.sourceTurnId) && span?.turnId === runtime.sourceTurnId;
+        });
+        const initialCompletion = claimsNoRestrictions && resolveSafetyReadiness(state)[domain] === 'pending_confirmation';
+        const existingFoodConsent = domain === 'food' && !claimsNoRestrictions && resolveSafetyReadiness(state).food === 'pending_confirmation' &&
+          !hasMaterialPendingFoodSafetyBlock(state).blocked &&
+          (state.foodRestrictions ?? []).some((f) => f.status === 'confirmed' && f.rawText === evidence?.quote);
+        if (!evidence || !isDirectDeclaration(evidence.quote) || (domain === 'physical' && !currentOwnFact && !initialCompletion) ||
+          (domain === 'food' && !currentOwnFact && !existingFoodConsent && !initialCompletion)) {
+          return { nextState: state, result: { ok: false, summary: 'Nenhuma nova declaração verificável neste domínio',
+            error: 'Uma consulta não cria card. O aceite precisa da declaração própria literal do mesmo domínio.' } };
+        }
+      }
 
       if (domain === 'food') {
         // Distinção UNKNOWN vs ABSENT (recuperado de declaration-semantics.ts do GUTO original):
         // ausência de informação ("ainda não declarei alergias", dúvida ou hipótese) NUNCA autoriza card `no_restrictions`.
         if (claimsNoRestrictions && runtime?.userMessage) {
-          const interpreted = interpretFoodDeclaration(runtime.userMessage);
+          const interpreted = interpretFoodDeclaration(evidence?.quote ?? runtime.userMessage);
           if (interpreted.state === 'UNKNOWN' || !interpreted.explicitAbsenceDeclared) {
             return {
               nextState: state,
@@ -5171,7 +5207,8 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
         }
       }
       const nowIso = new Date().toISOString();
-      const summary = asString(args.summary) ?? (domain === 'physical' ? 'Confirmar condições físicas para treino' : 'Confirmar condições alimentares para dieta');
+      const summary = evidence?.quote ?? asString(args.summary) ??
+        (domain === 'physical' ? 'Confirmar condições físicas para treino' : 'Confirmar condições alimentares para dieta');
       const newProposalId = generateDeterministicId('prop-ready');
       const activeRestrictionIds =
         domain === 'food'
@@ -5193,7 +5230,8 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
         payload: {
           domain,
           declarationKind,
-          ...(limitations !== undefined ? { limitations } : {}),
+          ...(limitations !== undefined ? { limitations } : evidence && domain === 'physical'
+            ? { limitations: claimsNoRestrictions ? '' : evidence.quote } : {}),
           ...(naoComoText !== undefined ? { naoComoText } : {}),
           ...(eatsEverything !== undefined ? { eatsEverything } : {}),
         },
@@ -5640,10 +5678,23 @@ export function inferInitialDomainsForTurn(params: {
 
 export function getFunctionDeclarationsForDomains(
   domains: Set<CapabilityDomain>,
+  liveState?: GutoState,
 ): FunctionDeclaration[] {
+  // Keep all applicable domains without classifying the user's words a second
+  // time. Does not hide direct cancellation of an official commitment.
+  const unavailable = new Set<string>();
+  if (liveState) {
+    if (!(liveState.foodRestrictions ?? []).some((f) => f.status !== 'retracted')) {
+      unavailable.add('resolve_food_restriction');
+    }
+    if (!liveState.proposals.some((p) => p.status === 'pending')) {
+      unavailable.add('resolve_pending_proposal');
+      unavailable.add('revise_proposal');
+    }
+  }
   return GUTO_CAPABILITIES.filter(
-    (cap) => domains.has(cap.domain) && !HIDDEN_LEGACY_TOOLS.has(cap.name),
-  ).map(({ declaration }) => OFFICIAL_READBACK_TOOLS.has(declaration.name ?? '') && declaration.parameters
+    (cap) => domains.has(cap.domain) && !HIDDEN_LEGACY_TOOLS.has(cap.name) && !unavailable.has(cap.name),
+  ).map(({ declaration }) => !liveState && OFFICIAL_READBACK_TOOLS.has(declaration.name ?? '') && declaration.parameters
     ? {
       ...declaration,
       parameters: {

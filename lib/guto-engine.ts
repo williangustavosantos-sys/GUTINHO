@@ -4443,7 +4443,9 @@ export function updateCalibrationProfileAndReevaluate(
     );
   }
   for (const fr of nextFoodRestrictions) {
-    if (fr.status === 'confirmed' || (fr.status === 'pending_clarification' && fr.protectiveSafetyHold)) {
+    // Pending protections are read from foodRestrictions; only confirmed user
+    // reports are mirrored into operational facts.
+    if (fr.status === 'confirmed') {
       syncFact(
         fr.classification === 'allergy' || fr.classification === 'intolerance' || fr.protectiveSafetyHold
           ? 'FOOD_CONSTRAINT'

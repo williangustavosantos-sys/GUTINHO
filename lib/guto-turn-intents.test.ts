@@ -97,3 +97,59 @@ test('Official daily XP and total XP are different views of the same state', () 
   });
   assert.equal(v.governedReply, 'Saldo: 140 XP. Hoje: 30 XP.');
 });
+
+test('model supplies literal evidence only: server computes Unicode offsets and permits food card, not a workout question', async () => {
+  const s = setup();
+  const quote = 'Sono allergica al sesamo.';
+  const userMessage = '🧭 ' + quote + ' Mia sorella non tollera il latte. L’allenamento è sospeso?';
+  const runtime = { userMessage, sourceTurnId: 'alive-it', requireFactEvidence: true };
+  const { nextState, result } = await executeGutoCapabilityAsync(s, 'record_operational_fact', {
+    factType: 'FOOD_CONSTRAINT', assertion: 'self_asserted', evidenceQuote: quote,
+  }, runtime);
+  assert.equal(result.ok, true, result.error);
+  assert.equal(evaluateDietPlanSafetyStatus(nextState).suspended, true);
+  assert.ok(nextState.foodRestrictions?.some((x) => x.normalizedTarget === 'gergelim'));
+  assert.ok(nextState.operationalFacts?.some((f) => (f.value.sourceSpan as { start?: number } | undefined)?.start === 2));
+  const physical = await executeGutoCapabilityAsync(nextState, 'propose_safety_readiness_confirmation', {
+    domain:'physical', declarationKind:'restrictions_declared', summary:'Reconfirmar treino', evidenceQuote:'L’allenamento è sospeso?',
+  }, runtime);
+  assert.equal(physical.result.ok, false);
+  assert.equal(physical.nextState, nextState);
+  const food = await executeGutoCapabilityAsync(nextState, 'propose_safety_readiness_confirmation', {
+    domain:'food', declarationKind:'restrictions_declared', summary:'Confirmar reação alimentar', evidenceQuote:quote,
+  }, runtime);
+  assert.equal(food.result.ok, true, food.result.error);
+  assert.equal(food.result.proposalCreated?.basedOnFoodVersion, nextState.foodSafetyVersion);
+});
+
+test('own possible risk suspends food without confirmed facts; third party and bogus quote do not', async () => {
+  const s = setup();
+  const quote = 'Talvez eu seja alérgica ao ovo.';
+  const third = 'Minha irmã tem alergia a leite.';
+  const runtime = { requireFactEvidence: true, userMessage: quote + ' ' + third };
+  for (const [assertion, evidenceQuote] of [['other', third], ['self_possible', 'Tenho alergia a leite.']]) {
+    const invalid = await executeGutoCapabilityAsync(s, 'record_operational_fact', {
+      factType: 'FOOD_CONSTRAINT', assertion, evidenceQuote,
+    }, runtime);
+    assert.equal(invalid.nextState, s);
+  }
+  const valid = await executeGutoCapabilityAsync(s, 'record_operational_fact', {
+    factType: 'FOOD_CONSTRAINT', assertion: 'self_possible', evidenceQuote: quote,
+  }, runtime);
+  assert.equal(valid.result.ok, true, valid.result.error);
+  assert.ok(valid.nextState.foodRestrictions?.some((f) => f.status === 'pending_clarification' && f.protectiveSafetyHold));
+  assert.ok(!valid.nextState.operationalFacts?.some((f) => f.factType === 'FOOD_CONSTRAINT'));
+  assert.equal(evaluateDietPlanSafetyStatus(valid.nextState).suspended, true);
+  assert.equal(valid.nextState.safetyReadiness?.physical, 'confirmed');
+  assert.equal(valid.nextState.foodSafetyVersion, 5);
+});
+
+test('an apparent correction cannot target nonexistent official food or a name supplied by the model', async () => {
+  const s = setup();
+  const quote = 'My sister is allergic to dairy, not me.';
+  const r = await executeGutoCapabilityAsync(s, 'resolve_food_restriction', {
+    assertion:'self_corrected', evidenceQuote:quote, rawOrId:'lactose', resolution:'remove',
+  }, {userMessage:quote, requireFactEvidence:true});
+  assert.equal(r.nextState,s);
+  assert.equal(r.result.ok,false);
+});

@@ -385,6 +385,7 @@ export function buildPromptLayers(
   state: GutoState,
   options?: {
     mountedDomains?: Set<CapabilityDomain>;
+    groundedTurnProtocol?: boolean;
     mode?: 'chat' | 'proactive' | 'first_contact';
     dossier?: ReadyContextDossier;
     cognitiveSlice?: CompactCognitiveContextSlice;
@@ -502,6 +503,9 @@ export function buildPromptLayers(
     ...(upcomingCommitments.length > 0 ? { upcomingCommitments } : {}),
     ...(activePhysicalLimitations.length > 0 ? { activePhysicalLimitations } : {}),
     ...(confirmedFoodExclusions.length > 0 ? { confirmedFoodRestrictions: confirmedFoodExclusions } : {}),
+    ...(options?.groundedTurnProtocol && (state.foodRestrictions ?? []).some((f) => f.status !== 'retracted')
+      ? { foodRestrictionRefs: (state.foodRestrictions ?? []).filter((f) => f.status !== 'retracted')
+        .map((f) => ({ id: f.id, target: f.normalizedTarget, status: f.status })) } : {}),
     ...(recentWorkouts.length > 0 ? { recentWorkouts } : {}),
     ...(pendingFoods.length > 0
       ? {
@@ -576,7 +580,9 @@ export function buildPromptLayers(
           '- SEGURANÇA ALIMENTAR: ausência de info não é ausência de alergia — nunca crie `no_restrictions`/`eatsEverything=true` sem declaração explícita. Perguntas não são restrições; respeite `pendingFoodClarifications` e `dietSafety.status="suspended"`.',
           '- MISSÃO E XP: 1 missão oficial/dia (+30 XP) só com `userDeclarationQuote` explícito. Oportunista = 0 XP; água/refeições/agenda = 0 XP.',
           '- AGENDA: proposta ≠ compromisso. Desistência/recusa explícita encerra o card por ID mesmo se também houver consulta. Dependências: IDs. Correção: revise_proposal.',
-          '- LEITURA: água/dieta get_nutrition_plan, XP get_dupla_trajectory, treino get_workout_context/get_weekly_plan, agenda query_memory_and_journey(view=agenda). Consultas diretas completas: completeWithReadback=true. Alergia/dor: fato operacional e card de segurança, não memória geral.',
+          options?.groundedTurnProtocol
+            ? '- LEITURAS: use declare_turn_coverage no mesmo lote, apenas para as consultas pedidas; next_commitment não é agenda inteira. O servidor já sabe os valores. Use ferramentas detalhadas só se a próxima decisão precisar delas. Dialogue é somente negociação, nunca repita números, ações ou status.'
+            : '- LEITURA: água/dieta get_nutrition_plan, XP get_dupla_trajectory, treino get_workout_context/get_weekly_plan, agenda query_memory_and_journey(view=agenda). Consultas diretas completas: completeWithReadback=true. Alergia/dor: fato operacional e card de segurança, não memória geral.',
           '- PRESCRIÇÃO: respeite `workoutAuth` (adapte só a sessão de hoje se permitido, preservando a ficha do profissional) e use ferramentas sem inventar dados.',
         ].join('\n');
 
@@ -600,6 +606,7 @@ export function buildCompactOrientationPrompt(
   state: GutoState,
   options?: {
     mountedDomains?: Set<CapabilityDomain>;
+    groundedTurnProtocol?: boolean;
     mode?: 'chat' | 'proactive' | 'first_contact';
     dossier?: ReadyContextDossier;
     cognitiveSlice?: CompactCognitiveContextSlice;
@@ -778,12 +785,16 @@ export async function runGutoTurn(params: {
           proactiveTriggerKinds: params.proactiveTriggerKinds,
         });
 
-  // Dossiê contextual + fatia cognitiva pré-montados com recuperação semântica gemini-embedding-2
+  const groundedTurnProtocol = (params.mode ?? 'chat') === 'chat' && params.modelRunner.groundedTurnProtocol === true;
+  const sourceTurnId = params.clientTurnId ?? generateDeterministicId('turn-evidence');
+  // Official projections are built directly. Chat uses the existing local
+  // relational search once; operational reads never require external embeddings.
   const dossierStart = Date.now();
   let currentDossier = await buildReadyContextDossier({
     state: workingState,
     userMessage: params.userMessage,
-    ai: params.embeddingClient,
+    ai: groundedTurnProtocol ? null : params.embeddingClient,
+    relationalOnly: groundedTurnProtocol,
   });
   const dossierMs = Date.now() - dossierStart;
 
@@ -791,7 +802,7 @@ export async function runGutoTurn(params: {
   const initialCognitiveSlice = await buildSemanticCognitiveContext({
     state: workingState,
     userMessage: params.userMessage,
-    ai: params.embeddingClient,
+    ai: groundedTurnProtocol ? null : params.embeddingClient,
     ...(isCloudSqlConfigured()
       ? {
           hybridSearch: searchCognitivePostgresHybrid,
@@ -840,7 +851,6 @@ export async function runGutoTurn(params: {
     parts: [{ text: params.userMessage.trim() || 'Olá' }],
   });
 
-  const groundedTurnProtocol = (params.mode ?? 'chat') === 'chat' && params.modelRunner.groundedTurnProtocol === true;
   const requestedOfficialReads = new Set<OfficialReadView>();
   let contextualDialogue: string | undefined;
   let finalReply = '';
@@ -850,19 +860,20 @@ export async function runGutoTurn(params: {
   for (let round = 0; round < maxRounds; round += 1) {
     aiCallsCount += 1;
     const declarations =
-      params.mode === 'first_contact' ? [] : getFunctionDeclarationsForDomains(mountedDomains);
+      params.mode === 'first_contact' ? [] : getFunctionDeclarationsForDomains(mountedDomains, groundedTurnProtocol ? workingState : undefined);
     if (groundedTurnProtocol) declarations.push(turnCoverageDeclaration);
     lastDeclCount = declarations.length;
 
     let systemInstruction = buildCompactOrientationPrompt(workingState, {
       mountedDomains,
+      groundedTurnProtocol,
       mode: params.mode ?? 'chat',
       dossier: currentDossier,
       cognitiveSlice: initialCognitiveSlice,
       userMessage: params.userMessage,
     });
 
-    if (groundedTurnProtocol) systemInstruction += '\nUse declare_turn_coverage para reunir as consultas, mesmo com escritas. Use record_operational_fact com citação literal e classificação por oração; só afirme fatos próprios. Responda em todas as frentes, sem misturar proposta e execução.';
+    if (groundedTurnProtocol) systemInstruction += '\nPROCEDÊNCIA: para cada declaração própria, copie a oração inteira em evidenceQuote, sem offsets. Se há possível reação própria, marque self_possible; nunca converta a fala sobre outra pessoa em inclusão ou retirada. Grave alergia/risco primeiro, proponha o card alimentar com a mesma citação no mesmo lote quando houver declaração clara, e consulte o treino sem criar card físico. Não cancele dependentes de um card por conta própria: o servidor encerra a cadeia. Quando as leituras e ações já estiverem no lote, readyToRender=true; não use dialogue para narrá-las.';
     // Coleta deltas por rodada em buffer isolado: rodadas intermediárias com tool-calling
     // NUNCA vazam texto especulativo para o stream antes do desfecho oficial final.
     const roundDeltas: string[] = [];
@@ -930,7 +941,7 @@ export async function runGutoTurn(params: {
           userMessage: params.userMessage,
           mode: params.mode === 'proactive' ? 'proactive' : 'chat',
           requireFactEvidence: groundedTurnProtocol,
-          sourceTurnId: params.clientTurnId,
+          sourceTurnId,
         });
         toolExecutionsMs += Date.now() - toolStart;
         completeFromReadback &&= canCompleteOfficialRead(toolName, args, execution.result.ok);
@@ -1039,6 +1050,7 @@ export async function runGutoTurn(params: {
           state: workingState,
           userMessage: params.userMessage,
           ai: null,
+          relationalOnly: groundedTurnProtocol,
         });
         dossierRefreshMs += Date.now() - refreshStart;
       }
