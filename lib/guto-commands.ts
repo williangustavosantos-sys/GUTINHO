@@ -2774,7 +2774,14 @@ export function verifyTurnOfficialOutcome(params: {
       }
     }
   }
-  if (officialReads.has('get_dupla_trajectory') || views.has('xp')) parts.push(`${postState.xpTotal} XP.`);
+  if (officialReads.has('get_dupla_trajectory') || views.has('xp')) {
+    parts.push(views.has('xp') ? (lang === 'it-IT' ? `Saldo: ${postState.xpTotal} XP.` :
+      lang === 'en-US' ? `Balance: ${postState.xpTotal} XP.` : `Saldo: ${postState.xpTotal} XP.`) : `${postState.xpTotal} XP.`);
+  }
+  if (views.has('xp_today')) {
+    const today = postState.xpByDate[postState.activeDate] ?? 0;
+    parts.push(lang === 'it-IT' ? `Oggi: ${today} XP.` : lang === 'en-US' ? `Today: ${today} XP.` : `Hoje: ${today} XP.`);
+  }
   if (views.has('agenda') || views.has('next_commitment') || executions.some((e) => e.ok && e.toolName === 'query_memory_and_journey' && e.data?.view === 'agenda')) {
     const ordered = postState.commitments.filter((c) => c.date >= postState.activeDate && c.status === 'pendente')
       .sort((a, b) => `${a.date}T${a.startTime}`.localeCompare(`${b.date}T${b.startTime}`));
@@ -2794,7 +2801,11 @@ export function verifyTurnOfficialOutcome(params: {
   // restore the draft's operational assertions after the official readback.
   const dialogue = turnResult.groundedTurnProtocol && kind !== 'failed' && kind !== 'unknown' && turnResult.contextualDialogue?.trim();
   if (parts.length) {
-    governedReply = [kind !== 'read_only' ? officialConfirmationLine ?? buildOfficialPartialExecutionLine(lang, { appliedReceipts, pendingProposalReceipts, failedActionReceipts }) : '', ...parts, dialogue].filter(Boolean).join(' ');
+    const prefix = kind === 'read_only' ? ''
+      : kind === 'pending_proposal' && !partialExecution
+        ? buildOfficialPendingProposalReply(lang, verifiedPendingProposals)
+        : officialConfirmationLine ?? buildOfficialPartialExecutionLine(lang, { appliedReceipts, pendingProposalReceipts, failedActionReceipts });
+    governedReply = [prefix, ...parts, dialogue].filter(Boolean).join(' ');
     officialConfirmationLine = governedReply;
     replyWasGoverned = true;
   } else if (!replyWasGoverned && kind === 'verified_mutation' && appliedReceipts.length) {

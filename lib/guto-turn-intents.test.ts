@@ -88,3 +88,12 @@ test('Coverage and cancellation in a single round render confirmed water/agenda 
   assert.match(v.governedReply, /Quer comparar horários/);
   assert.equal(v.officialOutcome.verifiedMutationsCount, 1);
 });
+
+test('Official daily XP and total XP are different views of the same state', () => {
+  const s = { ...setup(), xpByDate: { [date]: 30 } };
+  const v = verifyTurnOfficialOutcome({ preState: s, postState: s, attempt: 1, committedRevision: 2,
+    turnResult: { reply: 'Hoje você ganhou 140 XP', groundedTurnProtocol: true, requestedOfficialReads: ['xp_today', 'xp'],
+      nextState: s, actions: [], createdProposals: [], modelsUsed: ['controlled'], latencyMs: 0 },
+  });
+  assert.equal(v.governedReply, 'Saldo: 140 XP. Hoje: 30 XP.');
+});
