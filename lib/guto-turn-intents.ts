@@ -1,4 +1,5 @@
 import { Type, type FunctionDeclaration } from '@google/genai';
+import { isRealIsoCalendarDate } from './guto-time-and-bond';
 
 export interface TurnSourceSpan {
   quote: string;
@@ -32,7 +33,31 @@ export function resolveTurnSourceSpan(message: string, input: unknown): TurnSour
   return { quote, start: offset, end: offset + Array.from(quote).length };
 }
 
-export const OFFICIAL_READ_VIEWS = ['water', 'diet', 'workout', 'week', 'agenda', 'next_commitment', 'xp', 'xp_today'] as const;
+// Scope integrity, not attribution inference. A span cut out from inside a
+// sentence (including after a colon or inside quotation marks) is not sufficient
+// evidence of a first-person report. The model still interprets the whole turn.
+export function hasIntactReportScope(message: string, span: TurnSourceSpan, locale: string): boolean {
+  const units = Array.from(message);
+  const before = units.slice(0, span.start).join('');
+  const offset = before.length;
+  const sentence = [...new Intl.Segmenter(locale, { granularity: 'sentence' }).segment(message)]
+    .find((part) => offset >= part.index && offset < part.index + part.segment.length);
+  if (!sentence) return false;
+  const sentenceEnd = sentence.index + sentence.segment.length;
+  const prefix = message.slice(sentence.index, offset).split(';').at(-1) ?? '';
+  if (/[\p{L}\p{N}:"“”«»„‹›]/u.test(prefix)) return false;
+  // Quotation markup is allowed in ordinary conversation, not as standalone
+  // ownership evidence for a safety write. Apostrophes in words are unaffected.
+  if (/["“”«»„‹›]/u.test(span.quote)) return false;
+  const suffix = message.slice(offset + span.quote.length, sentenceEnd).split(';', 1)[0];
+  return !/[\p{L}\p{N}:"“”«»„‹›]/u.test(suffix);
+}
+
+export function officialJourneyDate(value: unknown): string | undefined {
+  return isRealIsoCalendarDate(value) ? value : undefined;
+}
+
+export const OFFICIAL_READ_VIEWS = ['water', 'diet', 'workout', 'week', 'agenda', 'next_commitment', 'xp', 'xp_today', 'journey', 'calibration', 'dupla'] as const;
 export type OfficialReadView = typeof OFFICIAL_READ_VIEWS[number];
 export function officialReadViews(input: unknown): OfficialReadView[] {
   if (!Array.isArray(input)) return [];
@@ -41,12 +66,13 @@ export function officialReadViews(input: unknown): OfficialReadView[] {
 
 export const turnCoverageDeclaration: FunctionDeclaration = {
   name: 'declare_turn_coverage',
-  description: 'Em um único chamado, indique todas as leituras pedidas, inclusive com ações. xp é saldo; xp_today é ganho líquido no dia. O servidor lê o estado depois das escritas.',
+  description: 'Indique todas as leituras pedidas no mesmo lote das ações. O servidor responde com o estado confirmado. Para conversa sem operações ou dados do app, envie reads=[] e dialogue.',
   parameters: {
     type: Type.OBJECT,
     properties: {
       reads: { type: Type.ARRAY, items: { type: Type.STRING, enum: [...OFFICIAL_READ_VIEWS] } },
-      dialogue: { type: Type.STRING, description: 'Opcional: pergunta, explicação ou negociação contextual. Sem afirmar dados oficiais, alterações ou resultados.' },
+      date: { type: Type.STRING, description: 'Data ISO para a consulta ao Percurso. Sem data, devolve os últimos dias registrados.' },
+      dialogue: { type: Type.STRING, description: 'Somente conversa sem leituras nem operações. Não use para relatar dados do app.' },
       readyToRender: { type: Type.BOOLEAN, description: 'true apenas quando não precisa de mais ferramentas nem de interpretação após os resultados.' },
     },
     required: ['reads'],

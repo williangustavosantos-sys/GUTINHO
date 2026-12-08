@@ -30,9 +30,15 @@ export function declarationClauses(message: string): string[] {
  * Modalidade e atribuição precedem polaridade: hipótese ("talvez", "não sei") ou
  * relato de terceiro ("meu irmão", "my friend") nunca vira fato operacional da pessoa.
  */
+// Reuse the inherited third-party veto independently of uncertainty.
+// Provisional risk deliberately permits uncertainty, not attributed risk.
+export function hasExplicitThirdPartySubject(clause: string): boolean {
+  return /\b(?:meu irmao|minha irma|meu amigo|minha amiga|mio fratello|mia sorella|my brother|my sister|my friend)\b/u.test(normalizeDeclaration(clause));
+}
+
 export function isDirectDeclaration(clause: string): boolean {
   const norm = normalizeDeclaration(clause);
-  return !/\b(?:talvez|forse|maybe|se|if|nao sei|non so|i don't know|i do not know|nao posso afirmar|non posso affermare|ainda nao declarei|ainda nao informei|nao declarei ainda|non ho ancora dichiarato|haven't declared yet|have not declared yet|meu irmao|minha irma|meu amigo|minha amiga|mio fratello|mia sorella|my brother|my sister|my friend)\b/u.test(
+  return !hasExplicitThirdPartySubject(clause) && !/\b(?:talvez|forse|maybe|se|if|nao sei|non so|i don't know|i do not know|nao posso afirmar|non posso affermare|ainda nao declarei|ainda nao informei|nao declarei ainda|non ho ancora dichiarato|haven't declared yet|have not declared yet)\b/u.test(
     norm,
   );
 }

@@ -1,4 +1,4 @@
-import type { OfficialReadView } from './guto-turn-intents';
+import { officialJourneyDate, type OfficialReadView } from './guto-turn-intents';
 import { createHash } from 'node:crypto';
 import { actionFieldKey, captureOfficialActionChanges, officialActionRows, sameActionValue } from './guto-action-readback';
 import {
@@ -7,6 +7,8 @@ import {
   applyInitialCalibration,
   authorizeMissionCompletion,
   authorizePrescriptionChange,
+  calculateEvolutionStage,
+  calculateStreakDays,
   cancelOrRescheduleCommitmentWithCascade,
   commitProposal,
   completeOfficialDailyMission,
@@ -1671,6 +1673,7 @@ export interface TransactionalTurnPayload {
   groundedTurnProtocol?: boolean;
   requestedOfficialReads?: OfficialReadView[];
   contextualDialogue?: string;
+  requestedJourneyDate?: string;
   stageTimingsMs?: Record<string, number>;
   officialOutcome?: TurnOfficialOutcome;
 }
@@ -2791,6 +2794,13 @@ export function verifyTurnOfficialOutcome(params: {
     parts.push(views.has('xp') ? (lang === 'it-IT' ? `Saldo: ${postState.xpTotal} XP.` :
       lang === 'en-US' ? `Balance: ${postState.xpTotal} XP.` : `Saldo: ${postState.xpTotal} XP.`) : `${postState.xpTotal} XP.`);
   }
+  if (views.has('dupla')) {
+    const stage = calculateEvolutionStage(postState.xpTotal);
+    const streak = calculateStreakDays(postState.xpByDate, postState.activeDate);
+    parts.push(lang === 'it-IT' ? `Stadio: ${stage.label}. Saldo: ${postState.xpTotal} XP. Serie: ${streak} giorni.`
+      : lang === 'en-US' ? `Stage: ${stage.label}. Balance: ${postState.xpTotal} XP. Streak: ${streak} days.`
+      : `Estágio: ${stage.label}. Saldo: ${postState.xpTotal} XP. Sequência: ${streak} dias.`);
+  }
   if (views.has('xp_today')) {
     const today = postState.xpByDate[postState.activeDate] ?? 0;
     parts.push(lang === 'it-IT' ? `Oggi: ${today} XP.` : lang === 'en-US' ? `Today: ${today} XP.` : `Hoje: ${today} XP.`);
@@ -2810,22 +2820,67 @@ export function verifyTurnOfficialOutcome(params: {
     const dayLabel = (index: number) => new Intl.DateTimeFormat(locale, { weekday: 'long', timeZone: 'UTC' }).format(Date.UTC(2026, 0, 4 + index));
     if (days.length) parts.push(days.map((day) => `${dayLabel(day.dayOfWeek)}: ${day.title}, ${day.scheduledTime ?? '—'}, ${day.durationMin} min`).join('; ') + '.');
   }
-  // Contextual negotiation is a separate, explicitly typed channel; never
-  // restore the draft's operational assertions after the official readback.
-  const dialogue = turnResult.groundedTurnProtocol && kind !== 'failed' && kind !== 'unknown' && failedActionsCount === 0 &&
-    !executions.some((e) => e.toolName === 'record_operational_fact' && e.ok && e.changes?.some((c) => c.field === 'foodRestriction')) &&
-    turnResult.contextualDialogue?.trim();
+  if (views.has('calibration')) {
+    const c = postState.activation.calibration;
+    const heading = lang === 'it-IT' ? 'Calibrazione' : lang === 'en-US' ? 'Calibration' : 'Calibragem';
+    const age = lang === 'it-IT' ? 'anni' : lang === 'en-US' ? 'years old' : 'anos';
+    const values = [[c.city, c.country].filter(Boolean).join(', '), `${c.age} ${age}`,
+      `${c.weightKg} kg`, `${c.heightCm} cm`, c.fitnessLevel, c.trainingLocation].filter(Boolean);
+    parts.push(`${heading}: ${values.join(' · ')}.`);
+  }
+  if (views.has('journey')) {
+    const explicitDate = officialJourneyDate(turnResult.requestedJourneyDate);
+    const counts = new Map<string, { meals: number; workout: boolean; water: number; xp: number; commitments: string[] }>();
+    const entry = (date: string) => {
+      if (!counts.has(date)) counts.set(date, { meals: 0, workout: false, water: 0, xp: 0, commitments: [] });
+      return counts.get(date)!;
+    };
+    for (const date of postState.validatedWorkoutDates) entry(date).workout = true;
+    for (const meal of postState.meals) entry(meal.date).meals++;
+    for (const [date, ml] of Object.entries(postState.waterByDate)) if (ml) entry(date).water = ml;
+    for (const [date, xp] of Object.entries(postState.xpByDate)) if (xp) entry(date).xp = xp;
+    for (const commitment of postState.commitments) {
+      if (commitment.status !== 'pendente') {
+        const cancelled = commitment.status === 'cancelado';
+        const status = lang === 'it-IT' ? (cancelled ? 'annullato' : 'concluso')
+          : lang === 'en-US' ? (cancelled ? 'cancelled' : 'completed')
+          : (cancelled ? 'cancelado' : 'concluído');
+        entry(commitment.date).commitments.push(`${commitment.title} (${status})`);
+      }
+    }
+    const dates = [...counts.keys()].filter((date) => date <= postState.activeDate && (!explicitDate || date === explicitDate))
+      .sort().slice(-7);
+    const heading = lang === 'it-IT' ? 'Percorso' : lang === 'en-US' ? 'Journey' : 'Percurso';
+    const noHistory = lang === 'it-IT' ? 'Nessun dato registrato' : lang === 'en-US' ? 'No recorded activity' : 'Nenhuma atividade registrada';
+    const workout = lang === 'it-IT' ? 'allenamento convalidato' : lang === 'en-US' ? 'validated workout' : 'treino validado';
+    const meals = lang === 'it-IT' ? 'pasti' : lang === 'en-US' ? 'meals' : 'refeições';
+    parts.push(heading + ': ' + (dates.length ? dates.map((date) => {
+      const day = counts.get(date)!;
+      return [date, ...(day.workout ? [workout] : []), `${day.meals} ${meals}`, `${day.water} ml`, `${day.xp} XP`, ...day.commitments].join(' · ');
+    }).join('; ') : noHistory + (explicitDate ? ` (${explicitDate})` : '')) + '.');
+  }
   if (parts.length) {
     const prefix = kind === 'read_only' ? ''
       : kind === 'pending_proposal' && !partialExecution
         ? buildOfficialPendingProposalReply(lang, verifiedPendingProposals)
         : officialConfirmationLine ?? buildOfficialPartialExecutionLine(lang, { appliedReceipts, pendingProposalReceipts, failedActionReceipts });
-    governedReply = [prefix, ...parts, dialogue].filter(Boolean).join(' ');
+    governedReply = [prefix, ...parts].filter(Boolean).join(' ');
     officialConfirmationLine = governedReply;
     replyWasGoverned = true;
   } else if (!replyWasGoverned && kind === 'verified_mutation' && appliedReceipts.length) {
-    governedReply = [buildOfficialPartialExecutionLine(lang, { appliedReceipts, pendingProposalReceipts, failedActionReceipts }), dialogue].filter(Boolean).join(' ');
+    governedReply = buildOfficialPartialExecutionLine(lang, { appliedReceipts, pendingProposalReceipts, failedActionReceipts });
     officialConfirmationLine = governedReply;
+    replyWasGoverned = true;
+  }
+
+  if (turnResult.groundedTurnProtocol && !replyWasGoverned) {
+    // An untyped draft can never fill a missing operational response. This is a
+    // channel/authority rule, not a detector for quantities or wording.
+    const conversational = normalizedActions.length === 0 && views.size === 0 ? turnResult.contextualDialogue?.trim() : '';
+    governedReply = conversational || (lang === 'it-IT'
+      ? 'Non ho un dato verificato per risponderti. Che cosa vuoi che controlli?'
+      : lang === 'en-US' ? 'I don’t have a verified answer yet. What should I check?'
+      : 'Ainda não tenho uma resposta verificada. O que você quer que eu confira?');
     replyWasGoverned = true;
   }
 

@@ -1,4 +1,4 @@
-import { officialReadViews, turnCoverageDeclaration, type OfficialReadView } from './guto-turn-intents';
+import { officialJourneyDate, officialReadViews, turnCoverageDeclaration, type OfficialReadView } from './guto-turn-intents';
 import {
   type Content,
   type FunctionCall,
@@ -581,7 +581,7 @@ export function buildPromptLayers(
           '- MISSÃO E XP: 1 missão oficial/dia (+30 XP) só com `userDeclarationQuote` explícito. Oportunista = 0 XP; água/refeições/agenda = 0 XP.',
           '- AGENDA: proposta ≠ compromisso. Desistência/recusa explícita encerra o card por ID mesmo se também houver consulta. Dependências: IDs. Correção: revise_proposal.',
           options?.groundedTurnProtocol
-            ? '- LEITURAS: use declare_turn_coverage no mesmo lote, apenas para as consultas pedidas; next_commitment não é agenda inteira. O servidor já sabe os valores. Use ferramentas detalhadas só se a próxima decisão precisar delas. Dialogue é somente negociação, nunca repita números, ações ou status.'
+            ? '- LEITURAS: use declare_turn_coverage no mesmo lote das ações. Para conversa sem dados oficiais nem operações, envie reads=[] e dialogue no mesmo chamado. Para valores oficiais use reads (journey é Percurso passado; calibration é calibragem; dupla é estágio e saldo). Não repita leituras nem recibos em dialogue.'
             : '- LEITURA: água/dieta get_nutrition_plan, XP get_dupla_trajectory, treino get_workout_context/get_weekly_plan, agenda query_memory_and_journey(view=agenda). Consultas diretas completas: completeWithReadback=true. Alergia/dor: fato operacional e card de segurança, não memória geral.',
           '- PRESCRIÇÃO: respeite `workoutAuth` (adapte só a sessão de hoje se permitido, preservando a ficha do profissional) e use ferramentas sem inventar dados.',
         ].join('\n');
@@ -644,6 +644,7 @@ export interface RunGutoTurnResult {
   actionExecutions?: ActionExecutionDetail[];
   requestedOfficialReads?: OfficialReadView[];
   contextualDialogue?: string;
+  requestedJourneyDate?: string;
   groundedTurnProtocol?: boolean;
   officialOutcome?: TurnOfficialOutcome;
   toolTraces: ToolCallTrace[];
@@ -853,6 +854,7 @@ export async function runGutoTurn(params: {
 
   const requestedOfficialReads = new Set<OfficialReadView>();
   let contextualDialogue: string | undefined;
+  let requestedJourneyDate: string | undefined;
   let finalReply = '';
   const maxRounds = params.maxRounds ?? 5;
   let lastDeclCount = 0;
@@ -925,7 +927,10 @@ export async function runGutoTurn(params: {
         const args = (call.args ?? {}) as Record<string, unknown>;
         if (groundedTurnProtocol && toolName === 'declare_turn_coverage') {
           for (const view of officialReadViews(args.reads)) requestedOfficialReads.add(view);
-          if (typeof args.dialogue === 'string' && args.dialogue.trim()) contextualDialogue = args.dialogue.trim().slice(0, 500);
+          if (requestedOfficialReads.has('journey')) requestedJourneyDate ??= officialJourneyDate(args.date);
+          if (requestedOfficialReads.size === 0 && typeof args.dialogue === 'string' && args.dialogue.trim()) {
+            contextualDialogue = args.dialogue.trim().slice(0, 500);
+          }
           coverageReady ||= args.readyToRender === true;
           completeFromReadback = false;
           responseParts.push({ functionResponse: { id: call.id, name: toolName,
@@ -1060,8 +1065,8 @@ export async function runGutoTurn(params: {
         break;
       }
 
-      if (coverageReady && requestedOfficialReads.size > 0 && (groundedFoodQuote || actionExecutions.every((e) => e.ok))) {
-        finalReply = '';
+      if (coverageReady && (requestedOfficialReads.size > 0 || actionExecutions.length > 0 || contextualDialogue)) {
+        finalReply = actionExecutions.length === 0 && requestedOfficialReads.size === 0 ? contextualDialogue ?? '' : '';
         break;
       }
       if (completeFromReadback && actionExecutions.every((e) => e.outcomeKind === 'read_only')) {
@@ -1088,7 +1093,7 @@ export async function runGutoTurn(params: {
       continue;
     }
 
-    finalRoundDeltas = roundDeltas;
+    finalRoundDeltas = groundedTurnProtocol ? [] : roundDeltas;
     finalReply = (turn.text ?? '').trim();
     break;
   }
@@ -1160,7 +1165,7 @@ export async function runGutoTurn(params: {
 
   return {
     reply: finalReply,
-    ...(groundedTurnProtocol ? { groundedTurnProtocol, requestedOfficialReads: [...requestedOfficialReads], contextualDialogue } : {}),
+    ...(groundedTurnProtocol ? { groundedTurnProtocol, requestedOfficialReads: [...requestedOfficialReads], requestedJourneyDate, contextualDialogue } : {}),
     userMessage: params.userMessage,
     history: recentHistory,
     nextState: workingState,

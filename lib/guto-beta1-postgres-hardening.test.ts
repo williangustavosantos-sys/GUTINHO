@@ -142,3 +142,11 @@ describe('Beta 1 Hardening — Incremental Diff & Protected Cloud Scheduler Swee
     assert.equal(byAdmin.triggerSource, 'manual_api');
   });
 });
+
+it('fails closed instead of choosing a local authority in production or with partial SQL config', async () => {
+  const { isCloudSqlConfigured } = await import('../src/db/index.ts');
+  assert.throws(() => isCloudSqlConfigured({ NODE_ENV:'production' }), /PostgreSQL/);
+  assert.throws(() => isCloudSqlConfigured({ NODE_ENV:'development', SQL_HOST:'localhost' }), /PostgreSQL/);
+  assert.equal(isCloudSqlConfigured({ NODE_ENV:'test' }), false);
+  assert.equal(isCloudSqlConfigured({ NODE_ENV:'production', SQL_HOST:'localhost', SQL_USER:'test', SQL_PASSWORD:'test', SQL_DB_NAME:'test' }), true);
+});

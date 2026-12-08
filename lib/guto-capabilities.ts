@@ -1,4 +1,4 @@
-import { resolveTurnSourceSpan, type TurnSourceSpan } from './guto-turn-intents';
+import { hasIntactReportScope, resolveTurnSourceSpan, type TurnSourceSpan } from './guto-turn-intents';
 import { OFFICIAL_READBACK_TOOLS } from './guto-action-readback';
 import { Type, type FunctionDeclaration } from '@google/genai';
 import {
@@ -39,6 +39,7 @@ import {
   findCompatibleExerciseAlternatives,
   normalizeText,
   scanSessionBiomechanicalRisks,
+  extractLimitationFlags,
 } from './guto-training-kb';
 import {
   calculateFoodSubstitution,
@@ -63,7 +64,7 @@ import {
   upsertOperationalFact,
 } from './guto-memory';
 import { interpretFoodDeclarationsSemantically } from './guto-food-safety';
-import { interpretFoodDeclaration, isDirectDeclaration } from './guto-declaration-semantics';
+import { hasExplicitThirdPartySubject, interpretFoodDeclaration, isDirectDeclaration, isDurablePhysicalConstraintDeclaration } from './guto-declaration-semantics';
 import {
   buildPersonalizedDietPlan,
   getDayOfWeekIndex,
@@ -677,7 +678,7 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
             ...(!nonAssertion ? { error: 'Indique a afirmação e sua origem antes de registrar.' } : {}),
             data: { appliedToState: false, ...(nonAssertion ? { outcomeKind: 'read_only' } : {}) } } };
         }
-        if (!evidence || (!possible && !isDirectDeclaration(evidence.quote)) || (resolveOnly && args.assertion !== 'self_corrected')) {
+        if (!evidence || (possible ? hasExplicitThirdPartySubject(evidence.quote) : !isDirectDeclaration(evidence.quote)) || (resolveOnly && args.assertion !== 'self_corrected')) {
           return { nextState: state, result: { ok: false, summary: 'Origem da declaração não verificada',
             error: 'Citação não verificável. Copie o trecho próprio literal, sem offsets, ou peça esclarecimento; não declare que gravou.' } };
         }
@@ -688,6 +689,21 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
           return { nextState: state, result: { ok: false, summary: 'Correção exige alvo oficial e autorização',
             error: foodFact ? 'Use a retratação alimentar oficial e seu card para retirar proteção.' : 'Informe o ID do fato ativo do mesmo domínio que a citação corrige.' } };
         }
+        if ((foodFact || rawType === 'PHYSICAL_CONSTRAINT') &&
+          !hasIntactReportScope(message, evidence, state.settings.language)) {
+          return { nextState: state, result: { ok: false, summary: 'A citação omite o contexto de quem relatou ou do que foi declarado.',
+            error: 'Confirme com o aluno a quem se refere antes de mudar a proteção.' } };
+        }
+        if (rawType === 'PHYSICAL_CONSTRAINT' && !resolveOnly && !targetId) {
+          const durable = isDurablePhysicalConstraintDeclaration(evidence.quote);
+          const hasSessionEvidence = extractLimitationFlags([evidence.quote]).length > 0;
+          if (!durable && !hasSessionEvidence) {
+            return { nextState: state, result: { ok: false, summary: 'O relato não confirma uma condição física aplicável.',
+              error: 'Diferencie a preferência do aluno de uma limitação ou sintoma que afete o treino.' } };
+          }
+          // A transient report cannot become a permanent profile condition.
+          if (!durable) args = { ...args, scope: 'session' };
+        }
         const scoped = { ...runtime, userMessage: evidence.quote, factEvidence: evidence };
         if ((rawType === 'FOOD_CONSTRAINT' || rawType === 'FOOD_EXCLUSION') && !resolveOnly) {
           const parsed = parseNaoComoRestrictions(evidence.quote, 'chat');
@@ -696,7 +712,9 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
               summary: 'Preferência e restrição de saúde são operações diferentes.',
               error: 'Não grave risco de saúde por exclusão, nem relato de terceiro como fato próprio.' } };
           }
-          const found = possible ? parsed.filter((item) => isProtectedHealthRestriction(item)) : parsed;
+          const found = rawType === 'FOOD_CONSTRAINT'
+            ? parsed.filter((item) => isProtectedHealthRestriction(item))
+            : parsed;
           if (found.length === 0) {
             return { nextState: state, result: { ok: false, summary: 'O alvo alimentar não pôde ser verificado no trecho',
               error: 'Não invente um alimento. Peça esclarecimento antes de recomendar.' } };
@@ -4875,6 +4893,7 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
         : i.id === rawOrId || i.normalizedTarget.toLowerCase() === normNeedle || i.rawText.toLowerCase().trim() === normNeedle);
       const ownCorrection = runtime?.requireFactEvidence ? getCapabilityEvidence(args, runtime.userMessage ?? '') : null;
       if (runtime?.requireFactEvidence && (!matchedItem || args.assertion !== 'self_corrected' || !ownCorrection ||
+        !hasIntactReportScope(runtime.userMessage ?? '', ownCorrection, state.settings.language) ||
         !isDirectDeclaration(ownCorrection.quote))) {
         return { nextState: state, result: { ok: false, summary: 'Sem correção da restrição própria verificada',
           error: 'Use o ID da restrição própria ativa e a citação literal que corrige esse item.' } };
@@ -5127,7 +5146,8 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
         const existingFoodConsent = domain === 'food' && !claimsNoRestrictions && resolveSafetyReadiness(state).food === 'pending_confirmation' &&
           !hasMaterialPendingFoodSafetyBlock(state).blocked &&
           (state.foodRestrictions ?? []).some((f) => f.status === 'confirmed' && f.rawText === evidence?.quote);
-        if (!evidence || !isDirectDeclaration(evidence.quote) || (domain === 'physical' && !currentOwnFact && !initialCompletion) ||
+        if (!evidence || !hasIntactReportScope(runtime.userMessage ?? '', evidence, state.settings.language) ||
+          !isDirectDeclaration(evidence.quote) || (domain === 'physical' && !currentOwnFact && !initialCompletion) ||
           (domain === 'food' && !currentOwnFact && !existingFoodConsent && !initialCompletion)) {
           return { nextState: state, result: { ok: false, summary: 'Nenhuma nova declaração verificável neste domínio',
             error: 'Uma consulta não cria card. O aceite precisa da declaração própria literal do mesmo domínio.' } };
@@ -5689,6 +5709,12 @@ export function getFunctionDeclarationsForDomains(
   // time. Does not hide direct cancellation of an official commitment.
   const unavailable = new Set<string>();
   if (liveState) {
+    // These reads are served by declare_turn_coverage from official state.
+    // Keep the implementations for proactive and direct calls, and keep the
+    // detailed training, nutrition and agenda operations for actual negotiation.
+    // Narrow only parameters that grounded chat already refuses or ignores.
+    // Direct/legacy and proactive callers keep their current contracts.
+    unavailable.add('get_dupla_trajectory');
     if (!(liveState.foodRestrictions ?? []).some((f) => f.status !== 'retracted')) {
       unavailable.add('resolve_food_restriction');
     }
@@ -5699,7 +5725,14 @@ export function getFunctionDeclarationsForDomains(
   }
   return GUTO_CAPABILITIES.filter(
     (cap) => domains.has(cap.domain) && !HIDDEN_LEGACY_TOOLS.has(cap.name) && !unavailable.has(cap.name),
-  ).map(({ declaration }) => !liveState && OFFICIAL_READBACK_TOOLS.has(declaration.name ?? '') && declaration.parameters
+  ).map(({ declaration }) => {
+    const parameters = declaration.parameters;
+    if (liveState && parameters?.properties && declaration.name === 'update_calibration_profile') {
+      const { age, weightKg, heightCm } = parameters.properties;
+      return { ...declaration, description: 'Atualiza idade, peso ou altura declarados pelo aluno.',
+        parameters: { ...parameters, properties: { age, weightKg, heightCm } } };
+    }
+    return !liveState && OFFICIAL_READBACK_TOOLS.has(declaration.name ?? '') && declaration.parameters
     ? {
       ...declaration,
       parameters: {
@@ -5710,7 +5743,8 @@ export function getFunctionDeclarationsForDomains(
         },
       },
     }
-    : declaration);
+    : declaration;
+  });
 }
 
 export function executeGutoCapability(

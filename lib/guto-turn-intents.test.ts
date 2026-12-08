@@ -85,7 +85,7 @@ test('Coverage and cancellation in a single round render confirmed water/agenda 
   assert.match(v.governedReply, /430 ml/);
   assert.match(v.governedReply, /Ateliê.*16:00/);
   assert.doesNotMatch(v.governedReply, /Independente/);
-  assert.match(v.governedReply, /Quer comparar horários/);
+  assert.doesNotMatch(v.governedReply, /Quer comparar horários/);
   assert.equal(v.officialOutcome.verifiedMutationsCount, 1);
 });
 
@@ -215,4 +215,59 @@ test('a workout status read cannot deny an independently verified provisional fo
   assert.doesNotMatch(v.governedReply,/Nada foi alterado/i);
   assert.match(v.governedReply,/penden|prote|bloqueio/iu);
   assert.equal(evaluateDietPlanSafetyStatus(t.nextState).suspended,true);
+});
+
+test('a post-commit hydration result cannot be contradicted by either draft channel', () => {
+  const s = setup();
+  const common = { groundedTurnProtocol: true, nextState: s, actions: [], createdProposals: [], modelsUsed: ['controlled'], latencyMs: 0,
+    reply: 'Você já bebeu 900 ml.' };
+  for (const turnResult of [common, { ...common, requestedOfficialReads: ['water' as const],
+      contextualDialogue: 'Você já bebeu 900 ml.' }]) {
+    const v = verifyTurnOfficialOutcome({ preState: s, postState: s, attempt: 1, committedRevision: 2,
+      turnResult });
+    assert.doesNotMatch(v.governedReply, /900/);
+    assert.equal(v.replyWasGoverned, true);
+    if ('requestedOfficialReads' in turnResult) assert.match(v.governedReply, /430 ml/);
+  }
+});
+
+test('a literal nested utterance does not acquire ownership from the model label', async () => {
+  const s = setup();
+  for (const [userMessage, evidenceQuote, assertion] of [
+    ['A colega da portaria contou: “Tenho alergia a ovo.” Qual é o treino?', 'Tenho alergia a ovo.', 'self_asserted'],
+    ['Valentina mi ha scritto: «Forse sono allergica al sesamo.»', 'Forse sono allergica al sesamo.', 'self_possible'],
+    ['The neighbour told me: I might be allergic to peanuts.', 'I might be allergic to peanuts.', 'self_possible'],
+    ['My sister might be allergic to milk.', 'My sister might be allergic to milk.', 'self_possible'],
+  ]) {
+    const r = await executeGutoCapabilityAsync(s, 'record_operational_fact', { factType: 'FOOD_CONSTRAINT', evidenceQuote, assertion },
+      { userMessage, requireFactEvidence: true });
+    assert.equal(r.nextState, s, userMessage);
+    assert.equal(evaluateDietPlanSafetyStatus(r.nextState).suspended, false);
+  }
+});
+
+test('ordinary exercise preferences do not become physical conditions or resolve them', async () => {
+  const s = setup();
+  for (const evidenceQuote of ['Prefiro treinar com halteres.', 'Preferisco usare la cyclette.', 'I prefer walking to running.']) {
+    const r = await executeGutoCapabilityAsync(s, 'record_operational_fact', { factType:'PHYSICAL_CONSTRAINT', evidenceQuote, assertion:'self_asserted' },
+      { userMessage:evidenceQuote, requireFactEvidence:true });
+    assert.equal(r.nextState, s);
+  }
+});
+
+test('calibration and a bounded historical journey are direct projections of the official state', async () => {
+  const prior = setup();
+  const s = { ...prior, activation: {...prior.activation, calibration:{...prior.activation.calibration, city: 'Verona', weightKg: 83}},
+    xpByDate: {'2026-12-06': 30, '2026-12-07': -20},
+    validatedWorkoutDates: ['2026-12-06'] };
+  const calls = [{ name: 'declare_turn_coverage', args:{reads:['calibration', 'journey'], date:'2026-12-06', readyToRender:true} }];
+  const t = await runGutoTurn({state:s, userMessage:'Qual o peso da calibragem e o que consta no Percurso do dia 6?',
+    modelRunner:{groundedTurnProtocol:true,async generateTurn(){
+      return {functionCalls:calls,modelContent:{role:'model',parts:calls.map((functionCall)=>({functionCall}))}};
+    }}});
+  const v = verifyTurnOfficialOutcome({preState:s,postState:t.nextState,turnResult:t,attempt:1,committedRevision:2});
+  assert.match(v.governedReply,/83 kg/);
+  assert.match(v.governedReply,/Verona/);
+  assert.match(v.governedReply,/2026-12-06.*30 XP/);
+  assert.doesNotMatch(v.governedReply,/2026-12-07|−20 XP/);
 });
