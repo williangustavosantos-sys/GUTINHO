@@ -32,7 +32,7 @@ export function resolveTurnSourceSpan(message: string, input: unknown): TurnSour
   return { quote, start: offset, end: offset + Array.from(quote).length };
 }
 
-export const OFFICIAL_READ_VIEWS = ['water', 'diet', 'workout', 'week', 'agenda', 'next_commitment', 'xp'] as const;
+export const OFFICIAL_READ_VIEWS = ['water', 'diet', 'workout', 'week', 'agenda', 'next_commitment', 'xp', 'xp_today'] as const;
 export type OfficialReadView = typeof OFFICIAL_READ_VIEWS[number];
 export function officialReadViews(input: unknown): OfficialReadView[] {
   if (!Array.isArray(input)) return [];
@@ -41,7 +41,7 @@ export function officialReadViews(input: unknown): OfficialReadView[] {
 
 export const turnCoverageDeclaration: FunctionDeclaration = {
   name: 'declare_turn_coverage',
-  description: 'Em um único chamado, indique TODAS as leituras oficiais pedidas neste turno, inclusive junto de ações. O servidor resolve após as escritas. Não registre ações aqui.',
+  description: 'Em um único chamado, indique todas as leituras pedidas, inclusive com ações. xp é saldo; xp_today é ganho líquido no dia. O servidor lê o estado depois das escritas.',
   parameters: {
     type: Type.OBJECT,
     properties: {
