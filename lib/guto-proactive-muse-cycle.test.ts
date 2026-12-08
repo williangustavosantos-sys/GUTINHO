@@ -566,3 +566,54 @@ test('Proactive Cycle (Session Adaptation Blocked by Coach Permission): card exp
   assert.equal(reloaded.xpTotal, lockedDuo.xpTotal);
   assert.equal(JSON.stringify(reloaded.weeklyPlan), originalWeeklyPlan);
 });
+
+test('Virada mantém a data e missão oficiais quando a avaliação proativa fica indisponível', async () => {
+  const initial = makeCoachDuoForProactiveCycle('2026-04-20');
+  const mem = makeMemoryRepo({
+    ...initial,
+    proactivePlannedActions: [{
+      id: 'existing-followup',
+      commitmentId: initial.commitments[0].id,
+      kind: 'post_event_outcome',
+      summary: 'Conferir como foi a reunião',
+      scheduledDate: '2026-04-21',
+      createdAt: '2026-04-20T14:00:00Z',
+      status: 'planned',
+    }],
+  });
+  let providerCalls = 0;
+  let pushCalls = 0;
+  const now = new Date('2026-04-21T14:00:00Z');
+  const unavailable: AgentModelRunner = {
+    async generateTurn() {
+      providerCalls++;
+      throw new Error('test: Gemini indisponível, HTTP 503');
+    },
+  };
+  const options = {
+    now,
+    repository: mem.repo,
+    fetchWeather: false,
+    runCognitiveConsolidation: false,
+    modelRunner: unavailable,
+    pushDispatcher: async () => {
+      pushCalls++;
+      return { delivered: 0, attempted: 0, expiredRemoved: 0, errors: [] };
+    },
+  };
+  const result = await runServerProactiveSweep(options);
+  const updated = mem.getState();
+  assert.ok(providerCalls > 0);
+  assert.equal(result.rolledDaysCount, 1);
+  assert.equal(result.results[0].decision, 'skipped');
+  assert.match(result.results[0].reason ?? '', /indisponível/);
+  assert.equal(updated.activeDate, '2026-04-21');
+  assert.equal(updated.proactivePlannedActions?.[0].status, 'planned');
+  assert.ok(!updated.proactive.handledTriggerKeys.includes('planned:existing-followup'));
+  assert.equal(updated.messages.length, initial.messages.length);
+  assert.equal(pushCalls, 0);
+  const second = await runServerProactiveSweep(options);
+  assert.equal(second.rolledDaysCount, 0);
+  assert.equal(mem.getState().revision, updated.revision);
+  assert.equal(mem.getState().xpTotal, updated.xpTotal);
+});

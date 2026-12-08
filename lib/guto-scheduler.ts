@@ -248,6 +248,7 @@ export async function runServerProactiveSweep(options?: {
       let persistedState: GutoState = loaded;
       let didPersist = false;
       let persistenceFailedReason: string | undefined;
+      let proactiveEvaluationFailed = false;
 
       // Reavaliação transacional com concorrência otimista (`saveWithRevisionCheck`) ANTES de qualquer Web Push:
       // se a gravação no PostgreSQL falhar ou der conflito não resolvido, NENHUM Web Push é disparado!
@@ -259,15 +260,29 @@ export async function runServerProactiveSweep(options?: {
         }
         workingState = latestLoaded;
         expectedRev = latestLoaded.revision;
-        rolledDayFrom = undefined;
+        persistedState = latestLoaded;
         cognitiveConsolidatedEpisodes = 0;
         remSynthesized = false;
 
         const currentOpDate = getOperationalDateForTimezone(now, workingState.timezone ?? 'America/Sao_Paulo');
         if (currentOpDate > workingState.activeDate) {
-          rolledDayFrom = workingState.activeDate;
-          workingState = advanceStateToDate(workingState, currentOpDate);
-          if (attempt === 1) rolledDaysCount += 1;
+          // A virada, Missão e XP oficiais não aguardam o provedor da conversa.
+          const previousDate = workingState.activeDate;
+          try {
+            workingState = await repository.saveWithRevisionCheck(
+              userId,
+              advanceStateToDate(workingState, currentOpDate),
+              expectedRev,
+            );
+            expectedRev = workingState.revision;
+            persistedState = workingState;
+            rolledDayFrom = previousDate;
+            rolledDaysCount += 1;
+          } catch (err) {
+            if (err instanceof Error && err.name === 'RevisionConflictError' && attempt < 2) continue;
+            persistenceFailedReason = err instanceof Error ? err.message : 'Virada operacional não persistida.';
+            break;
+          }
         }
 
         const currentLifecycle = workingState.relationshipLifecycle ?? {
@@ -343,16 +358,21 @@ export async function runServerProactiveSweep(options?: {
               )
             : null;
 
-        const evaluatedCheck = await runProactiveCheck({
-          state: workingState,
-          modelRunner: runner,
-          weather,
-          now,
-          enforceQuietHours,
-        });
+        let evaluatedCheck: Awaited<ReturnType<typeof runProactiveCheck>>;
+        try {
+          evaluatedCheck = await runProactiveCheck({
+            state: workingState,
+            modelRunner: runner,
+            weather,
+            now,
+            enforceQuietHours,
+          });
+        } catch {
+          proactiveEvaluationFailed = true;
+          break;
+        }
 
         const shouldPersist =
-          Boolean(rolledDayFrom) ||
           lifecycleEval.transitioned ||
           cognitiveConsolidatedEpisodes > 0 ||
           remSynthesized ||
@@ -393,17 +413,19 @@ export async function runServerProactiveSweep(options?: {
       if (!check) {
         results.push({
           userId,
-          operationalDate: workingState.activeDate,
+          operationalDate: persistedState.activeDate,
           rolledDayFrom,
-          bondState: workingState.relationshipLifecycle?.state ?? 'ACTIVE',
+          bondState: persistedState.relationshipLifecycle?.state ?? 'ACTIVE',
           decision: 'skipped',
           triggersCount: 0,
-          llmCalled: false,
+          llmCalled: proactiveEvaluationFailed && runner !== null,
           webPushDelivered: 0,
           webPushAcceptedByService: 0,
           webPushAttempted: 0,
           deviceDeliveryVerified: false,
-          reason: persistenceFailedReason ?? 'Persistência oficial não concluída; nenhum push enviado.',
+          reason: proactiveEvaluationFailed
+            ? 'Avaliação proativa indisponível; nenhum contato enviado. Ações pendentes permanecem disponíveis.'
+            : persistenceFailedReason ?? 'Persistência oficial não concluída; nenhum push enviado.',
         });
         continue;
       }
