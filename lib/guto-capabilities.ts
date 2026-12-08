@@ -5694,15 +5694,7 @@ export function getFunctionDeclarationsForDomains(
   }
   return GUTO_CAPABILITIES.filter(
     (cap) => domains.has(cap.domain) && !HIDDEN_LEGACY_TOOLS.has(cap.name) && !unavailable.has(cap.name),
-  ).map(({ declaration }) => {
-    if (liveState && declaration.name === 'update_calibration_profile' && declaration.parameters) {
-      const props = declaration.parameters.properties ?? {};
-      // Safety belongs to grounded facts and the versioned card, not duplicated profile fields.
-      return { ...declaration, description: 'Atualiza idade, peso ou altura conhecidos da pessoa.',
-        parameters: { ...declaration.parameters,
-          properties: { age: props.age, weightKg: props.weightKg, heightCm: props.heightCm } } };
-    }
-    return !liveState && OFFICIAL_READBACK_TOOLS.has(declaration.name ?? '') && declaration.parameters
+  ).map(({ declaration }) => !liveState && OFFICIAL_READBACK_TOOLS.has(declaration.name ?? '') && declaration.parameters
     ? {
       ...declaration,
       parameters: {
@@ -5713,8 +5705,7 @@ export function getFunctionDeclarationsForDomains(
         },
       },
     }
-    : declaration;
-  });
+    : declaration);
 }
 
 export function executeGutoCapability(
