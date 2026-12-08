@@ -1,4 +1,33 @@
 import type { GutoState, OfficialActionFieldChange } from './guto-types';
+import { officialJourneyDate, type WorkoutHistoryRead } from './guto-turn-intents';
+
+export function projectRecordedWorkout(state: GutoState, { on, includeDetails }: WorkoutHistoryRead) {
+  const archived = (state.workoutHistory ?? []).filter((record) => record.status === 'concluido');
+  const feedback = state.exerciseFeedbackHistory ?? [];
+  const recordedSets = (item: typeof feedback[number]) => item.sets.filter((set) =>
+    set.completed && Number.isFinite(set.reps) && set.reps > 0 && Number.isFinite(set.loadKg) && set.loadKg >= 0);
+  const target = on === 'latest' ? [
+    ...state.validatedWorkoutDates, ...archived.map((record) => record.date),
+    ...feedback.filter((item) => recordedSets(item).length).map((item) => item.date),
+  ].filter((date) => date <= state.activeDate).sort().at(-1) : officialJourneyDate(on);
+  if (!target || target > state.activeDate) return { date: null, status: 'not_recorded' as const };
+  const session = archived.find((record) => record.date === target);
+  const completed = Boolean(session) || state.validatedWorkoutDates.includes(target);
+  const title = session ? { title: session.title } : {};
+  if (completed && !includeDetails) return { date: target, status: 'validated' as const, ...title };
+  const byExercise = new Map(feedback.filter((item) => item.date === target)
+    .map((item) => [JSON.stringify([item.sourceSessionId ?? null, item.exerciseId]), item]));
+  const performed = [...byExercise.values()].flatMap((item) => {
+    const sets = recordedSets(item).map(({ reps, loadKg }) => ({ reps, loadKg }));
+    return sets.length ? [{ name: item.exerciseName, sets }] : [];
+  });
+  return {
+    date: target,
+    status: completed ? 'validated' as const : performed.length ? 'sets_logged' as const : 'not_recorded' as const,
+    ...title,
+    ...(includeDetails ? { exercises: performed } : {}),
+  };
+}
 
 export const OFFICIAL_READBACK_TOOLS = new Set([
   'get_workout_context', 'get_weekly_plan', 'get_nutrition_plan', 'get_dupla_trajectory', 'query_memory_and_journey',

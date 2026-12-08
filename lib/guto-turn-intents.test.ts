@@ -608,3 +608,50 @@ test('explicit history uses the corrected date and never substitutes the nearest
   assert.doesNotMatch(v.governedReply, /2026-12-06|segunda-feira|Sessão oficial/);
   assert.equal(v.officialOutcome.verifiedMutationsCount, 0);
 });
+
+test('explicit not-ready sends factual history to continuation and reviews the new draft only', async () => {
+  const s = { ...setup(), workoutHistory: [], validatedWorkoutDates: ['2026-12-06'] };
+  const calls = [
+    {name:'get_workout_history',id:'history',args:{on:'2026-12-06',includeDetails:true}},
+    {name:'declare_turn_coverage',id:'coverage',args:{reads:['water'],readyToRender:false,dialogue:'Fala provisória.'}},
+  ];
+  let rounds = 0, reviewed = 0;
+  const t = await runGutoTurn({ state:s, maxRounds:2, userMessage:'Eu treinei no dia 6? E hoje quanto de água consta? Me ajuda a retomar.',
+    modelRunner:{groundedTurnProtocol:true, dialogueReviewScope:'speech', async generateTurn({contents}) {
+      if (++rounds === 1) return {functionCalls:calls,modelContent:{role:'model',parts:calls.map(functionCall=>({functionCall}))}};
+      const responses = contents.at(-1)?.parts?.map((p)=>p.functionResponse);
+      const history = responses?.find((p)=>p?.name==='get_workout_history')?.response?.data;
+      assert.deepEqual(history,{date:'2026-12-06',status:'validated',exercises:[]});
+      const coverage = responses?.find((p)=>p?.name==='declare_turn_coverage')?.response?.results;
+      assert.deepEqual(coverage,['Hoje você registrou 430 ml de água.']);
+      return {text:'Vamos retomar por uma manhã que caiba bem.'};
+    }, async reviewContextualDialogue(input) {
+      reviewed++;
+      assert.deepEqual(input.fragments,['Vamos retomar por uma manhã que caiba bem.']);
+      assert.ok(input.officialResults?.some((part)=>part.includes('treino validado')));
+      assert.ok(input.officialResults?.some((part)=>part.includes('430 ml')));
+      return {text:'{"keep":[0],"reads":["diet","journey"],"date":"2026-12-04"}'};
+    }}
+  });
+  assert.equal(rounds,2);
+  assert.equal(reviewed,1);
+  const v=verifyTurnOfficialOutcome({preState:s,postState:t.nextState,turnResult:t,attempt:1,committedRevision:2});
+  assert.deepEqual(v.officialOutcome.requestedOfficialReads,['workout_history','water']);
+  assert.match(v.governedReply,/2026-12-06.*treino validado/);
+  assert.match(v.governedReply,/Vamos retomar por uma manhã/);
+  assert.doesNotMatch(v.governedReply,/Fala provisória|2026-12-04|Exclusões|Percurso:/);
+  assert.equal(v.officialOutcome.verifiedMutationsCount,0);
+});
+
+test('speech-only review leaves a relational turn read-free while recovery remains opt-in compatible', async () => {
+  const state=setup();
+  for (const limited of [false,true]) {
+    const t=await runGutoTurn({state, userMessage:'Só queria desabafar, não precisa consultar a minha ficha.',
+      modelRunner:{groundedTurnProtocol:true,...(limited?{dialogueReviewScope:'speech' as const}:{}),
+        async generateTurn(){return {text:'Pode falar. Tô aqui.'};},
+        async reviewContextualDialogue(){return {text:'{"keep":[0,1],"reads":["diet"]}'};}}});
+    const v=verifyTurnOfficialOutcome({preState:state,postState:t.nextState,turnResult:t,attempt:1,committedRevision:2});
+    assert.match(v.governedReply,/Pode falar. Tô aqui./);
+    assert.deepEqual(v.officialOutcome.requestedOfficialReads,limited?[]:['diet']);
+  }
+});

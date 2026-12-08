@@ -1,6 +1,6 @@
 import { officialJourneyDate, type OfficialReadView, type WorkoutHistoryRead } from './guto-turn-intents';
 import { createHash } from 'node:crypto';
-import { actionFieldKey, captureOfficialActionChanges, officialActionRows, sameActionValue } from './guto-action-readback';
+import { actionFieldKey, captureOfficialActionChanges, officialActionRows, projectRecordedWorkout, sameActionValue } from './guto-action-readback';
 import {
   adaptWorkoutForMinutes,
   appendDecisionAudit,
@@ -1909,33 +1909,130 @@ export function buildOfficialFoodPendingClarificationReply(
     : `${confPart}${blockPart}Para não atribuir errado, ${pendingLabels} se refere a qual desses alimentos (ou a ambos)?`;
 }
 
+/** The same explicit facts for contextual review and for final state readback. */
+export function projectOfficialReadParts(
+  postState: GutoState,
+  turnResult: Pick<TransactionalTurnPayload, 'groundedTurnProtocol' | 'requestedOfficialReads' | 'requestedJourneyDate' | 'requestedWorkoutHistory'>,
+  evidence?: { executions: TurnActionExecutionInput[]; tools: Set<string>; allowImplicit: boolean },
+): string[] {
+  const lang = postState.settings.language;
+  const { executions = [], tools: officialReads = new Set<string>(), allowImplicit: implicitReadAllowed = false } = evidence ?? {};
+  const views = new Set(turnResult.requestedOfficialReads ?? []);
+  const parts: string[] = [];
+  if (views.has('workout') || (officialReads.has('get_workout_context') && !turnResult.groundedTurnProtocol)) parts.push(buildOfficialWorkoutContextReply(lang, postState));
+  const nutritionReads = executions.filter((e) => e.ok && e.toolName === 'get_nutrition_plan');
+  if (views.has('water') || views.has('diet') || (implicitReadAllowed && officialReads.has('get_nutrition_plan'))) {
+    const water = postState.waterByDate[postState.activeDate] ?? 0;
+    const safety = evaluateDietPlanSafetyStatus(postState);
+    const status = safety.suspended ? (safety.reason ?? '') : '';
+    parts.push(lang === 'it-IT' ? `Oggi hai registrato ${water} ml d’acqua. ${status}`.trim()
+      : lang === 'en-US' ? `You logged ${water} ml of water today. ${status}`.trim()
+      : `Hoje você registrou ${water} ml de água. ${status}`.trim());
+    if (views.has('diet') || (implicitReadAllowed && nutritionReads.some((e) => e.data?.view !== 'hydration'))) {
+      const active = collectAllConfirmedFoodExclusions(postState);
+      if (active.length) parts.push((lang === 'it-IT' ? 'Esclusioni: ' : lang === 'en-US' ? 'Exclusions: ' : 'Exclusões: ') + active.join(', ') + '.');
+      const pending = officialNamedFoodPendingLine(lang, safety.pendingClarifications);
+      if (pending) parts.push(pending);
+      if (!safety.suspended) {
+        const requested = nutritionReads.flatMap((e) => Array.isArray(e.data?.officialPlanSlots) ? e.data.officialPlanSlots.map((x: { category?: string }) => x.category) : []);
+        const slots = postState.dietPlan.slots.filter((slot) => (!requested.length && views.has('diet')) || requested.includes(slot.category));
+        if (slots.length) parts.push(slots.map((slot) => `${slot.label}: ${slot.items.map((item) => `${item.name} (${item.grams} g)`).join(', ')}`).join('; ') + '.');
+      }
+    }
+  }
+  if (views.has('xp') || (implicitReadAllowed && officialReads.has('get_dupla_trajectory'))) {
+    parts.push(views.has('xp') ? (lang === 'it-IT' ? `Saldo: ${postState.xpTotal} XP.` :
+      lang === 'en-US' ? `Balance: ${postState.xpTotal} XP.` : `Saldo: ${postState.xpTotal} XP.`) : `${postState.xpTotal} XP.`);
+  }
+  if (views.has('dupla')) {
+    const stage = calculateEvolutionStage(postState.xpTotal);
+    const streak = calculateStreakDays(postState.xpByDate, postState.activeDate);
+    parts.push(lang === 'it-IT' ? `Stadio: ${stage.label}. Saldo: ${postState.xpTotal} XP. Serie: ${streak} giorni.`
+      : lang === 'en-US' ? `Stage: ${stage.label}. Balance: ${postState.xpTotal} XP. Streak: ${streak} days.`
+      : `Estágio: ${stage.label}. Saldo: ${postState.xpTotal} XP. Sequência: ${streak} dias.`);
+  }
+  if (views.has('xp_today')) {
+    const today = postState.xpByDate[postState.activeDate] ?? 0;
+    parts.push(lang === 'it-IT' ? `Oggi: ${today} XP.` : lang === 'en-US' ? `Today: ${today} XP.` : `Hoje: ${today} XP.`);
+  }
+  if (views.has('agenda') || views.has('next_commitment') || (implicitReadAllowed && executions.some((e) => e.ok && e.toolName === 'query_memory_and_journey' && e.data?.view === 'agenda'))) {
+    const ordered = postState.commitments.filter((c) => c.date >= postState.activeDate && c.status === 'pendente')
+      .sort((a, b) => `${a.date}T${a.startTime}`.localeCompare(`${b.date}T${b.startTime}`));
+    const upcoming = views.has('next_commitment') && !views.has('agenda') ? ordered.slice(0, 1) : ordered;
+    parts.push(upcoming.length ? upcoming.map((c) => `${c.title} (${c.date} ${c.startTime})`).join('; ') + '.'
+      : lang === 'it-IT' ? 'Nessun impegno futuro confermato.' : lang === 'en-US' ? 'No confirmed upcoming commitments.' : 'Nenhum compromisso futuro confirmado.');
+    const pending = postState.proposals.filter((p) => p.status === 'pending' && (p.type === 'schedule_commitment' || p.type === 'reschedule_commitment'));
+    if (pending.length && (!views.has('next_commitment') || views.has('agenda'))) parts.push((lang === 'it-IT' ? 'Proposte aperte: ' : lang === 'en-US' ? 'Open proposals: ' : 'Propostas pendentes: ') + pending.map((p) => p.title).join('; ') + '.');
+  }
+  if (views.has('week') || (!turnResult.groundedTurnProtocol && officialReads.has('get_weekly_plan'))) {
+    const days = postState.weeklyPlan.days.filter((d) => !d.isRestDay && d.exercises.length);
+    const locale = lang;
+    const dayLabel = (index: number) => new Intl.DateTimeFormat(locale, { weekday: 'long', timeZone: 'UTC' }).format(Date.UTC(2026, 0, 4 + index));
+    if (days.length) parts.push(days.map((day) => `${dayLabel(day.dayOfWeek)}: ${day.title}, ${day.scheduledTime ?? '—'}, ${day.durationMin} min`).join('; ') + '.');
+  }
+  if (views.has('calibration')) {
+    const c = postState.activation.calibration;
+    const heading = lang === 'it-IT' ? 'Calibrazione' : lang === 'en-US' ? 'Calibration' : 'Calibragem';
+    const age = lang === 'it-IT' ? 'anni' : lang === 'en-US' ? 'years old' : 'anos';
+    const values = [[c.city, c.country].filter(Boolean).join(', '), `${c.age} ${age}`,
+      `${c.weightKg} kg`, `${c.heightCm} cm`, c.fitnessLevel, c.trainingLocation].filter(Boolean);
+    parts.push(`${heading}: ${values.join(' · ')}.`);
+  }
+  if (views.has('journey')) {
+    const explicitDate = officialJourneyDate(turnResult.requestedJourneyDate);
+    const counts = new Map<string, { meals: number; workout: boolean; water: number; xp: number; commitments: string[] }>();
+    const entry = (date: string) => {
+      if (!counts.has(date)) counts.set(date, { meals: 0, workout: false, water: 0, xp: 0, commitments: [] });
+      return counts.get(date)!;
+    };
+    for (const date of postState.validatedWorkoutDates) {
+      entry(date).workout = projectRecordedWorkout(postState, { on: date, includeDetails: false }).status === 'validated';
+    }
+    for (const meal of postState.meals) entry(meal.date).meals++;
+    for (const [date, ml] of Object.entries(postState.waterByDate)) if (ml) entry(date).water = ml;
+    for (const [date, xp] of Object.entries(postState.xpByDate)) if (xp) entry(date).xp = xp;
+    for (const commitment of postState.commitments) {
+      if (commitment.status !== 'pendente') {
+        const cancelled = commitment.status === 'cancelado';
+        const status = lang === 'it-IT' ? (cancelled ? 'annullato' : 'concluso')
+          : lang === 'en-US' ? (cancelled ? 'cancelled' : 'completed')
+          : (cancelled ? 'cancelado' : 'concluído');
+        entry(commitment.date).commitments.push(`${commitment.title} (${status})`);
+      }
+    }
+    const dates = [...counts.keys()].filter((date) =>
+      date <= postState.activeDate && (!explicitDate || date === explicitDate)).sort().slice(-7);
+    const heading = lang === 'it-IT' ? 'Percorso' : lang === 'en-US' ? 'Journey' : 'Percurso';
+    const noHistory = lang === 'it-IT' ? 'Nessun dato registrato' : lang === 'en-US' ? 'No recorded activity' : 'Nenhuma atividade registrada';
+    const workout = lang === 'it-IT' ? 'allenamento convalidato' : lang === 'en-US' ? 'validated workout' : 'treino validado';
+    const meals = lang === 'it-IT' ? 'pasti' : lang === 'en-US' ? 'meals' : 'refeições';
+    parts.push(heading + ': ' + (dates.length ? dates.map((date) => {
+      const day = counts.get(date)!;
+      return [date, ...(day.workout ? [workout] : []), `${day.meals} ${meals}`, `${day.water} ml`, `${day.xp} XP`, ...day.commitments].join(' · ');
+    }).join('; ') : noHistory + (explicitDate ? ` (${explicitDate})` : '')) + '.');
+  }
+  if (turnResult.requestedWorkoutHistory) {
+    parts.push(buildOfficialWorkoutHistoryReply(lang, postState, turnResult.requestedWorkoutHistory));
+  }
+  return parts;
+}
+
 function buildOfficialWorkoutHistoryReply(lang: AppLanguage, state: GutoState, { on, includeDetails }: WorkoutHistoryRead): string {
-  const archived = (state.workoutHistory ?? []).filter((record) => record.status === 'concluido');
-  const feedback = state.exerciseFeedbackHistory ?? [];
-  const recordedSets = (item: typeof feedback[number]) => item.sets.filter((set) =>
-    set.completed && Number.isFinite(set.reps) && set.reps > 0 && Number.isFinite(set.loadKg) && set.loadKg >= 0);
-  const target = on === 'latest' ? [
-    ...state.validatedWorkoutDates, ...archived.map((record) => record.date),
-    ...feedback.filter((item) => recordedSets(item).length).map((item) => item.date),
-  ].filter((date) => date <= state.activeDate).sort().at(-1) : officialJourneyDate(on);
+  const record = projectRecordedWorkout(state, { on, includeDetails });
   const noRecord = lang === 'it-IT' ? 'Nessun allenamento registrato' :
     lang === 'en-US' ? 'No recorded workout' : 'Nenhum treino registrado';
-  if (!target || target > state.activeDate) return noRecord + '.';
-  const session = archived.find((record) => record.date === target);
-  const completed = Boolean(session) || state.validatedWorkoutDates.includes(target);
-  const byExercise = new Map(feedback.filter((item) => item.date === target)
-    .map((item) => [JSON.stringify([item.sourceSessionId ?? null, item.exerciseId]), item]));
-  const performed = [...byExercise.values()].filter((item) => recordedSets(item).length);
-  if (!completed && !performed.length) return `${target} · ${noRecord}.`;
+  if (!record.date) return noRecord + '.';
+  const { date: target, exercises = [] } = record;
+  if (record.status === 'not_recorded') return `${target} · ${noRecord}.`;
 
-  const status = completed
+  const status = record.status === 'validated'
     ? (lang === 'it-IT' ? 'allenamento convalidato' : lang === 'en-US' ? 'validated workout' : 'treino validado')
     : (lang === 'it-IT' ? 'allenamento non convalidato' : lang === 'en-US' ? 'workout not validated' : 'treino não validado');
-  const parts = [target, status, session?.title].filter(Boolean);
-  if (includeDetails && performed.length) {
+  const parts = [target, status, record.title].filter(Boolean);
+  if (includeDetails && exercises.length) {
     const heading = lang === 'it-IT' ? 'Serie registrate' : lang === 'en-US' ? 'Logged sets' : 'Séries registradas';
     const number = new Intl.NumberFormat(lang, { maximumFractionDigits: 2 });
-    parts.push(`${heading}: ${performed.map((item) => `${item.exerciseName} (${recordedSets(item).map((set) =>
+    parts.push(`${heading}: ${exercises.map((item) => `${item.name} (${item.sets.map((set) =>
       `${number.format(set.reps)} × ${number.format(set.loadKg)} kg`).join(', ')})`).join('; ')}`);
   } else if (includeDetails) {
     parts.push(lang === 'it-IT' ? 'Dettaglio degli esercizi non registrato'
@@ -2732,10 +2829,6 @@ export function verifyTurnOfficialOutcome(params: {
   const alternativesRan = normalizedActions.some(
     (a) => a.toolName === 'find_exercise_alternatives' && a.ok,
   );
-  const workoutContextRan = normalizedActions.some(
-    (a) => a.toolName === 'get_workout_context' && a.ok,
-  );
-
   let governedReply = turnResult.reply;
   let replyWasGoverned = false;
   let officialConfirmationLine: string | undefined;
@@ -2815,104 +2908,11 @@ export function verifyTurnOfficialOutcome(params: {
     replyWasGoverned = true;
   }
 
-  // Render official reads from the same confirmed state as the corresponding UI.
-  const officialReads = new Set(normalizedActions.filter((a) => a.ok && a.outcomeKind === 'read_only').map((a) => a.toolName));
-  const views = new Set(turnResult.requestedOfficialReads ?? []);
-  const implicitReadAllowed = !turnResult.groundedTurnProtocol || !turnResult.reviewedReadCoverage;
-  const parts: string[] = [];
-  if (views.has('workout') || (workoutContextRan && !turnResult.groundedTurnProtocol)) parts.push(buildOfficialWorkoutContextReply(lang, postState));
-  const nutritionReads = executions.filter((e) => e.ok && e.toolName === 'get_nutrition_plan');
-  if (views.has('water') || views.has('diet') || (implicitReadAllowed && officialReads.has('get_nutrition_plan'))) {
-    const water = postState.waterByDate[postState.activeDate] ?? 0;
-    const safety = evaluateDietPlanSafetyStatus(postState);
-    const status = safety.suspended ? (safety.reason ?? '') : '';
-    parts.push(lang === 'it-IT' ? `Oggi hai registrato ${water} ml d’acqua. ${status}`.trim()
-      : lang === 'en-US' ? `You logged ${water} ml of water today. ${status}`.trim()
-      : `Hoje você registrou ${water} ml de água. ${status}`.trim());
-    if (views.has('diet') || (implicitReadAllowed && nutritionReads.some((e) => e.data?.view !== 'hydration'))) {
-      const active = collectAllConfirmedFoodExclusions(postState);
-      if (active.length) parts.push((lang === 'it-IT' ? 'Esclusioni: ' : lang === 'en-US' ? 'Exclusions: ' : 'Exclusões: ') + active.join(', ') + '.');
-      const pending = officialNamedFoodPendingLine(lang, safety.pendingClarifications);
-      if (pending) parts.push(pending);
-      if (!safety.suspended) {
-        const requested = nutritionReads.flatMap((e) => Array.isArray(e.data?.officialPlanSlots) ? e.data.officialPlanSlots.map((x: { category?: string }) => x.category) : []);
-        const slots = postState.dietPlan.slots.filter((slot) => (!requested.length && views.has('diet')) || requested.includes(slot.category));
-        if (slots.length) parts.push(slots.map((slot) => `${slot.label}: ${slot.items.map((item) => `${item.name} (${item.grams} g)`).join(', ')}`).join('; ') + '.');
-      }
-    }
-  }
-  if (views.has('xp') || (implicitReadAllowed && officialReads.has('get_dupla_trajectory'))) {
-    parts.push(views.has('xp') ? (lang === 'it-IT' ? `Saldo: ${postState.xpTotal} XP.` :
-      lang === 'en-US' ? `Balance: ${postState.xpTotal} XP.` : `Saldo: ${postState.xpTotal} XP.`) : `${postState.xpTotal} XP.`);
-  }
-  if (views.has('dupla')) {
-    const stage = calculateEvolutionStage(postState.xpTotal);
-    const streak = calculateStreakDays(postState.xpByDate, postState.activeDate);
-    parts.push(lang === 'it-IT' ? `Stadio: ${stage.label}. Saldo: ${postState.xpTotal} XP. Serie: ${streak} giorni.`
-      : lang === 'en-US' ? `Stage: ${stage.label}. Balance: ${postState.xpTotal} XP. Streak: ${streak} days.`
-      : `Estágio: ${stage.label}. Saldo: ${postState.xpTotal} XP. Sequência: ${streak} dias.`);
-  }
-  if (views.has('xp_today')) {
-    const today = postState.xpByDate[postState.activeDate] ?? 0;
-    parts.push(lang === 'it-IT' ? `Oggi: ${today} XP.` : lang === 'en-US' ? `Today: ${today} XP.` : `Hoje: ${today} XP.`);
-  }
-  if (views.has('agenda') || views.has('next_commitment') || (implicitReadAllowed && executions.some((e) => e.ok && e.toolName === 'query_memory_and_journey' && e.data?.view === 'agenda'))) {
-    const ordered = postState.commitments.filter((c) => c.date >= postState.activeDate && c.status === 'pendente')
-      .sort((a, b) => `${a.date}T${a.startTime}`.localeCompare(`${b.date}T${b.startTime}`));
-    const upcoming = views.has('next_commitment') && !views.has('agenda') ? ordered.slice(0, 1) : ordered;
-    parts.push(upcoming.length ? upcoming.map((c) => `${c.title} (${c.date} ${c.startTime})`).join('; ') + '.'
-      : lang === 'it-IT' ? 'Nessun impegno futuro confermato.' : lang === 'en-US' ? 'No confirmed upcoming commitments.' : 'Nenhum compromisso futuro confirmado.');
-    const pending = postState.proposals.filter((p) => p.status === 'pending' && (p.type === 'schedule_commitment' || p.type === 'reschedule_commitment'));
-    if (pending.length && (!views.has('next_commitment') || views.has('agenda'))) parts.push((lang === 'it-IT' ? 'Proposte aperte: ' : lang === 'en-US' ? 'Open proposals: ' : 'Propostas pendentes: ') + pending.map((p) => p.title).join('; ') + '.');
-  }
-  if (views.has('week') || (!turnResult.groundedTurnProtocol && officialReads.has('get_weekly_plan'))) {
-    const days = postState.weeklyPlan.days.filter((d) => !d.isRestDay && d.exercises.length);
-    const locale = lang;
-    const dayLabel = (index: number) => new Intl.DateTimeFormat(locale, { weekday: 'long', timeZone: 'UTC' }).format(Date.UTC(2026, 0, 4 + index));
-    if (days.length) parts.push(days.map((day) => `${dayLabel(day.dayOfWeek)}: ${day.title}, ${day.scheduledTime ?? '—'}, ${day.durationMin} min`).join('; ') + '.');
-  }
-  if (views.has('calibration')) {
-    const c = postState.activation.calibration;
-    const heading = lang === 'it-IT' ? 'Calibrazione' : lang === 'en-US' ? 'Calibration' : 'Calibragem';
-    const age = lang === 'it-IT' ? 'anni' : lang === 'en-US' ? 'years old' : 'anos';
-    const values = [[c.city, c.country].filter(Boolean).join(', '), `${c.age} ${age}`,
-      `${c.weightKg} kg`, `${c.heightCm} cm`, c.fitnessLevel, c.trainingLocation].filter(Boolean);
-    parts.push(`${heading}: ${values.join(' · ')}.`);
-  }
-  if (views.has('journey')) {
-    const explicitDate = officialJourneyDate(turnResult.requestedJourneyDate);
-    const counts = new Map<string, { meals: number; workout: boolean; water: number; xp: number; commitments: string[] }>();
-    const entry = (date: string) => {
-      if (!counts.has(date)) counts.set(date, { meals: 0, workout: false, water: 0, xp: 0, commitments: [] });
-      return counts.get(date)!;
-    };
-    for (const date of postState.validatedWorkoutDates) entry(date).workout = true;
-    for (const meal of postState.meals) entry(meal.date).meals++;
-    for (const [date, ml] of Object.entries(postState.waterByDate)) if (ml) entry(date).water = ml;
-    for (const [date, xp] of Object.entries(postState.xpByDate)) if (xp) entry(date).xp = xp;
-    for (const commitment of postState.commitments) {
-      if (commitment.status !== 'pendente') {
-        const cancelled = commitment.status === 'cancelado';
-        const status = lang === 'it-IT' ? (cancelled ? 'annullato' : 'concluso')
-          : lang === 'en-US' ? (cancelled ? 'cancelled' : 'completed')
-          : (cancelled ? 'cancelado' : 'concluído');
-        entry(commitment.date).commitments.push(`${commitment.title} (${status})`);
-      }
-    }
-    const dates = [...counts.keys()].filter((date) =>
-      date <= postState.activeDate && (!explicitDate || date === explicitDate)).sort().slice(-7);
-    const heading = lang === 'it-IT' ? 'Percorso' : lang === 'en-US' ? 'Journey' : 'Percurso';
-    const noHistory = lang === 'it-IT' ? 'Nessun dato registrato' : lang === 'en-US' ? 'No recorded activity' : 'Nenhuma atividade registrada';
-    const workout = lang === 'it-IT' ? 'allenamento convalidato' : lang === 'en-US' ? 'validated workout' : 'treino validado';
-    const meals = lang === 'it-IT' ? 'pasti' : lang === 'en-US' ? 'meals' : 'refeições';
-    parts.push(heading + ': ' + (dates.length ? dates.map((date) => {
-      const day = counts.get(date)!;
-      return [date, ...(day.workout ? [workout] : []), `${day.meals} ${meals}`, `${day.water} ml`, `${day.xp} XP`, ...day.commitments].join(' · ');
-    }).join('; ') : noHistory + (explicitDate ? ` (${explicitDate})` : '')) + '.');
-  }
-  if (turnResult.requestedWorkoutHistory) {
-    parts.push(buildOfficialWorkoutHistoryReply(lang, postState, turnResult.requestedWorkoutHistory));
-  }
+  const parts = projectOfficialReadParts(postState, turnResult, {
+    executions,
+    tools: new Set(normalizedActions.filter((a) => a.ok && a.outcomeKind === 'read_only').map((a) => a.toolName)),
+    allowImplicit: !turnResult.groundedTurnProtocol || !turnResult.reviewedReadCoverage,
+  });
   if (parts.length) {
     const prefix = kind === 'read_only' ? ''
       : kind === 'pending_proposal' && !partialExecution
@@ -2961,7 +2961,7 @@ export function verifyTurnOfficialOutcome(params: {
       ...(pendingProposalReceipts.length > 0 ? { pendingProposalReceipts } : {}),
       ...(failedActionReceipts.length > 0 ? { failedActionReceipts } : {}),
       stateVersions,
-      ...(turnResult.groundedTurnProtocol ? { requestedOfficialReads: [...views] } : {}),
+      ...(turnResult.groundedTurnProtocol ? { requestedOfficialReads: [...new Set(turnResult.requestedOfficialReads ?? [])] } : {}),
       officialConfirmationLine,
       committedRevision,
       winningAttempt: attempt,
