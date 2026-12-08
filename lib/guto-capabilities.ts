@@ -684,13 +684,18 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
         const targetId = asString(args.supersedesFactId);
         const foodFact = rawType === 'FOOD_CONSTRAINT' || rawType === 'FOOD_EXCLUSION';
         if ((targetId && (args.assertion !== 'self_corrected' || !getActiveOperationalFacts(state.operationalFacts, state.activeDate, { factType: rawType }).some((f) => f.id === targetId)))
-          || (resolveOnly && !targetId) || (foodFact && (resolveOnly || targetId))) {
+          || (resolveOnly && !targetId) || (foodFact && (resolveOnly || targetId || args.assertion === 'self_corrected'))) {
           return { nextState: state, result: { ok: false, summary: 'Correção exige alvo oficial e autorização',
             error: foodFact ? 'Use a retratação alimentar oficial e seu card para retirar proteção.' : 'Informe o ID do fato ativo do mesmo domínio que a citação corrige.' } };
         }
         const scoped = { ...runtime, userMessage: evidence.quote, factEvidence: evidence };
         if ((rawType === 'FOOD_CONSTRAINT' || rawType === 'FOOD_EXCLUSION') && !resolveOnly) {
           const parsed = parseNaoComoRestrictions(evidence.quote, 'chat');
+          if (rawType === 'FOOD_EXCLUSION' && parsed.some(isProtectedHealthRestriction)) {
+            return { nextState: state, result: { ok: false,
+              summary: 'Preferência e restrição de saúde são operações diferentes.',
+              error: 'Não grave risco de saúde por exclusão, nem relato de terceiro como fato próprio.' } };
+          }
           const found = possible ? parsed.filter((item) => isProtectedHealthRestriction(item)) : parsed;
           if (found.length === 0) {
             return { nextState: state, result: { ok: false, summary: 'O alvo alimentar não pôde ser verificado no trecho',

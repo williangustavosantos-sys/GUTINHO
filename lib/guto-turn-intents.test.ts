@@ -179,3 +179,17 @@ test('a verified food admission gets a versioned card and a rejected side action
   assert.doesNotMatch(result.governedReply,/Apaguei lactose/);
   assert.equal(evaluateDietPlanSafetyStatus(t.nextState).suspended,true);
 });
+
+test('a quoted correction without a target and a preference with a health conflict cannot create a new allergy', async () => {
+  const s = setup();
+  const quote = 'Peanut allergy is my flatmate’s, not mine.';
+  const runtime = { requireFactEvidence: true, userMessage: quote };
+  for (const assertion of ['self_corrected','self_asserted']) {
+    const r = await executeGutoCapabilityAsync(s, 'record_operational_fact', {
+      factType:'FOOD_EXCLUSION', assertion, evidenceQuote:quote,
+    }, runtime);
+    assert.equal(r.nextState,s);
+    assert.equal(r.result.ok,false);
+    assert.equal(evaluateDietPlanSafetyStatus(r.nextState).suspended,false);
+  }
+});
