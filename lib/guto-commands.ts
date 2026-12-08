@@ -1864,20 +1864,25 @@ export function buildOfficialFoodPendingClarificationReply(
   const pending = getPendingFoodClarifications(postState.foodRestrictions);
   const pendingLabels = pending.map((p) => `"${p.rawText}"`).join(', ');
   const dietSafety = evaluateDietPlanSafetyStatus(postState);
+  const identified = pending.length === 1 && pending[0].allergenCategory && pending[0].allergenCategory !== 'unknown'
+    ? formatLocalizedFoodTarget(pending[0].normalizedTarget, lang) : '';
 
   if (lang === 'it-IT') {
     const confPart = uniqueConfirmed.length > 0 ? `Ho registrato: ${uniqueConfirmed.join(', ')}. ` : '';
     const blockPart = dietSafety.suspended ? 'Il piano alimentare attuale resta in blocco preventivo. ' : '';
-    return `${confPart}${blockPart}Per non sbagliare, ${pendingLabels} si riferisce a quale di questi alimenti (o a entrambi)?`;
+    return identified ? `${confPart}${blockPart}Vuoi chiarire che cosa ti è successo con ${identified}?`
+      : `${confPart}${blockPart}Per non sbagliare, ${pendingLabels} si riferisce a quale di questi alimenti (o a entrambi)?`;
   }
   if (lang === 'en-US') {
     const confPart = uniqueConfirmed.length > 0 ? `I recorded: ${uniqueConfirmed.join(', ')}. ` : '';
     const blockPart = dietSafety.suspended ? 'Your current meal plan remains on preventive hold. ' : '';
-    return `${confPart}${blockPart}Just to be exact, which of those foods (or both) does ${pendingLabels} apply to?`;
+    return identified ? `${confPart}${blockPart}Can you tell me what happened when you had ${identified}?`
+      : `${confPart}${blockPart}Just to be exact, which of those foods (or both) does ${pendingLabels} apply to?`;
   }
   const confPart = uniqueConfirmed.length > 0 ? `Registrei: ${uniqueConfirmed.join(', ')}. ` : '';
   const blockPart = dietSafety.suspended ? 'A dieta atual segue em bloqueio preventivo. ' : '';
-  return `${confPart}${blockPart}Para não atribuir errado, ${pendingLabels} se refere a qual desses alimentos (ou a ambos)?`;
+  return identified ? `${confPart}${blockPart}O que você percebeu quando comeu ${identified}?`
+    : `${confPart}${blockPart}Para não atribuir errado, ${pendingLabels} se refere a qual desses alimentos (ou a ambos)?`;
 }
 
 export function buildOfficialWorkoutContextReply(
@@ -2613,8 +2618,16 @@ export function verifyTurnOfficialOutcome(params: {
     return false;
   });
 
+  // A structured question about workout status does not negate a verified
+  // food-only safety receipt just because the reply mentions the workout.
+  const workoutReadWithVerifiedFoodSafety =
+    turnResult.groundedTurnProtocol && turnResult.requestedOfficialReads?.includes('workout') &&
+    actionReceipts.some((receipt, index) => receipt.outcomeKind === 'verified_mutation' &&
+      receipt.toolName === 'record_operational_fact' &&
+      executions[index]?.data?.protectiveSafetyHold === true &&
+      receipt.changes?.some((change) => change.field === 'foodRestriction'));
   const unverifiedWorkoutOperation =
-    inWorkoutOperationContext &&
+    !workoutReadWithVerifiedFoodSafety && inWorkoutOperationContext &&
     !executedWorkoutDomainTool &&
     verifiedWorkoutSwaps.length === 0 &&
     pendingProposalsCount === 0;

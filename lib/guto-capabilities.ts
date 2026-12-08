@@ -726,7 +726,7 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
             }, 'chat');
             return { nextState, result: { ok: true,
               summary: 'Proteção alimentar provisória ativa; falta esclarecer a declaração.',
-              data: { appliedToState: true, protectiveSafetyHold: true } } };
+              data: { appliedToState: true, protectiveSafetyHold: true, factType: 'FOOD_CONSTRAINT' } } };
           }
           return executeRecordOperationalFactSync(state, { ...args, summary: evidence.quote, canonicalKey: sourceKey }, scoped, restrictions);
         }

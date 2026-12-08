@@ -193,3 +193,26 @@ test('a quoted correction without a target and a preference with a health confli
     assert.equal(evaluateDietPlanSafetyStatus(r.nextState).suspended,false);
   }
 });
+
+test('a workout status read cannot deny an independently verified provisional food hold', async () => {
+  const s = setup();
+  const quote = 'Talvez eu seja alérgica ao ovo.';
+  const userMessage = quote + ' Como ficou o treino de hoje?';
+  const calls = [
+    { id:'possible', name:'record_operational_fact', args:{factType:'FOOD_CONSTRAINT', assertion:'self_possible', evidenceQuote:quote} },
+    { id:'read', name:'declare_turn_coverage', args:{reads:['workout'], readyToRender:true} },
+  ];
+  const t = await runGutoTurn({state:s, userMessage, clientTurnId:'test-provisional-with-workout',
+    modelRunner:{groundedTurnProtocol:true, async generateTurn() {
+      return {functionCalls:calls, modelContent:{role:'model', parts:calls.map((functionCall)=>({functionCall}))}};
+    }},
+  });
+  const v = verifyTurnOfficialOutcome({
+    preState:s,postState:t.nextState,turnResult:{...t,reply:'Sobre o treino de hoje, supino reto com barra: estava pausado.'},
+    attempt:1,committedRevision:2,
+  });
+  assert.equal(v.officialOutcome.verifiedMutationsCount,1);
+  assert.doesNotMatch(v.governedReply,/Nada foi alterado/i);
+  assert.match(v.governedReply,/penden|prote|bloqueio/iu);
+  assert.equal(evaluateDietPlanSafetyStatus(t.nextState).suspended,true);
+});
