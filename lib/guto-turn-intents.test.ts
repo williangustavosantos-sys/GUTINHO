@@ -271,3 +271,154 @@ test('calibration and a bounded historical journey are direct projections of the
   assert.match(v.governedReply,/2026-12-06.*30 XP/);
   assert.doesNotMatch(v.governedReply,/2026-12-07|−20 XP/);
 });
+
+test('Percurso separates a validated day from the exercises explicitly logged for that date', async () => {
+  const active = setup();
+  const olderDate = '2026-12-05';
+  const queriedDate = '2026-12-06';
+  const record = { id: 'wh-earlier', date: queriedDate, title: 'Sessão de sábado', status: 'concluido' as const,
+    durationMin: 33, baseDurationMin: 40, adapted: true, completedSets: 2, totalSets: 5, tonnageKg: 288 };
+  const oneSet = { setNumber: 1, loadKg: 24, reps: 12, completed: true, techniqueType: 'STRAIGHT_SET' as const };
+  const feedback = { date: queriedDate, exerciseId: 'row-logged', exerciseName: 'Remada no cabo',
+    repRangeLow: 8, repRangeHigh: 12, difficulty: 'BOA' as const, cause: null, pain: false };
+  const state = { ...active, workoutHistory: [record], validatedWorkoutDates: [olderDate, queriedDate],
+    exerciseFeedbackHistory: [
+      { ...feedback, sets: [{ ...oneSet, loadKg: 19 }] },
+      { ...feedback, sets: [oneSet, { ...oneSet, setNumber: 2, reps: 10, loadKg: 26, completed: false }] },
+      { ...feedback, date, exerciseId: 'current-ex', exerciseName: 'Exercício de hoje', sets: [oneSet] },
+    ] };
+  const run = async (userMessage: string, wantedDate: string, workoutDetails: boolean) => {
+    const calls = [{ name: 'declare_turn_coverage',
+      args: { reads: ['journey'], date: wantedDate, workoutDetails, readyToRender: true } }];
+    const t = await runGutoTurn({ state, userMessage, modelRunner: {
+      groundedTurnProtocol: true, async generateTurn() {
+        return { functionCalls: calls, modelContent: { role: 'model', parts: calls.map((functionCall) => ({ functionCall })) } };
+      },
+    } });
+    return verifyTurnOfficialOutcome({ preState: state, postState: t.nextState, turnResult: t, attempt: 1, committedRevision: 2 });
+  };
+
+  const validated = await run('Eu treinei no dia 6?', queriedDate, false);
+  assert.match(validated.governedReply, /2026-12-06 · treino validado/);
+  assert.doesNotMatch(validated.governedReply, /Remada|Sessão de sábado/);
+  const details = await run('O que fiz no treino do dia 6?', queriedDate, true);
+  assert.match(details.governedReply, /Sessão de sábado.*Séries registradas: Remada no cabo \(12 × 24 kg\)/u);
+  assert.doesNotMatch(details.governedReply, /19 kg|26 kg|Exercício de hoje/);
+  const legacy = await run('O que eu treinei no dia 5?', olderDate, true);
+  assert.match(legacy.governedReply, /treino validado.*Detalhes dos exercícios não registrados/);
+  assert.doesNotMatch(legacy.governedReply, /Remada|Exercício de hoje/);
+});
+
+test('grounded mixed turn publishes reviewed empathy alongside official water, never the contradictory draft', async () => {
+  const state = { ...setup(), messages: [{ id:'prior', role:'guto' as const, content:'Seu supino está na ficha.', timestamp:date }] };
+  const safe = 'Que dia pesado. Quer me contar o que aconteceu?';
+  const calls = [{ name: 'declare_turn_coverage', args:{reads:['water'],dialogue:safe + ' Você tomou 900 ml.',readyToRender:true} }];
+  const t = await runGutoTurn({state, userMessage:'O dia foi pesado. Quanto de água consta?',
+    modelRunner:{groundedTurnProtocol:true, async generateTurn(){
+      return {functionCalls:calls,modelContent:{role:'model',parts:calls.map((functionCall)=>({functionCall}))}};
+    }, async reviewContextualDialogue({fragments}) {
+      assert.deepEqual(fragments, ['Que dia pesado.', 'Quer me contar o que aconteceu?', 'Você tomou 900 ml.']);
+      return {text:'{"keep":[0,1],"reads":["water"]}'};
+    }},
+  });
+  const v=verifyTurnOfficialOutcome({preState:state,postState:t.nextState,turnResult:t,attempt:1,committedRevision:2});
+  assert.equal(v.officialOutcome.kind,'read_only');
+  assert.match(v.governedReply,/430 ml/);
+  assert.ok(v.governedReply.includes(safe));
+  assert.doesNotMatch(v.governedReply,/900|alteração|treino/);
+  assert.doesNotMatch(v.officialOutcome.officialConfirmationLine ?? '',/dia pesado/);
+});
+
+test('grounded conversation can be purely relational after a workout, without creating a failed action', async () => {
+  const state = { ...setup(), messages: [{ id:'prior', role:'guto' as const, content:'Seu supino está na ficha.', timestamp:date }] };
+  const dialogue='Ci sono. Ti va di raccontarmi com’è andata?';
+  const t=await runGutoTurn({state,userMessage:'Vorrei solo parlare.',
+    modelRunner:{groundedTurnProtocol:true,async generateTurn(){return {text:dialogue};},
+      async reviewContextualDialogue(){return {text:'{"keep":[0,1],"reads":[]}'};}}});
+  const v=verifyTurnOfficialOutcome({preState:state,postState:t.nextState,turnResult:t,attempt:1,committedRevision:2});
+  assert.equal(v.governedReply,dialogue);
+  assert.equal(v.officialOutcome.kind,'read_only');
+  assert.deepEqual(v.officialOutcome.actionReceipts,[]);
+});
+
+test('dated workout read routes to Percurso and an actual request without execution is not a receipt', async () => {
+  const state={...setup(),validatedWorkoutDates:['2026-12-06']};
+  const calls=[{name:'declare_turn_coverage',args:{reads:['workout','water'],date:'2026-12-06',workoutDetails:true,workoutChangeRequested:true,readyToRender:true}}];
+  const t=await runGutoTurn({state,userMessage:'Treinei dia seis? E queria que mudasse minha sessão de hoje.',
+    modelRunner:{groundedTurnProtocol:true,async generateTurn(){return {functionCalls:calls,
+      modelContent:{role:'model',parts:calls.map((functionCall)=>({functionCall}))}};}}});
+  const v=verifyTurnOfficialOutcome({preState:state,postState:t.nextState,turnResult:t,attempt:1,committedRevision:2});
+  assert.deepEqual(v.officialOutcome.requestedOfficialReads,['water','journey']);
+  assert.match(v.governedReply,/2026-12-06 · treino validado/);
+  assert.doesNotMatch(v.governedReply,/Sessão oficial de hoje/);
+  assert.equal(v.officialOutcome.kind,'unknown');
+  assert.equal(v.officialOutcome.verifiedMutationsCount,0);
+});
+
+test('bad or unavailable dialogue review never suppresses verified readback or releases raw prose', async () => {
+  const state=setup();
+  const calls=[{name:'declare_turn_coverage',args:{reads:['water'],dialogue:'Já foram 900 ml.',readyToRender:true}}];
+  for(const response of ['[3]','["0"]','not-json','!throw']) {
+    const t=await runGutoTurn({state,userMessage:'Quanta água?',
+      modelRunner:{groundedTurnProtocol:true,async generateTurn(){return {functionCalls:calls,
+        modelContent:{role:'model',parts:calls.map((functionCall)=>({functionCall}))}};},
+        async reviewContextualDialogue(){if(response==='!throw') throw new Error('unavailable'); return {text:response};}}});
+    const v=verifyTurnOfficialOutcome({preState:state,postState:t.nextState,turnResult:t,attempt:1,committedRevision:2});
+    assert.equal(v.officialOutcome.kind,'read_only');
+    assert.match(v.governedReply,/430 ml/);
+    assert.doesNotMatch(v.governedReply,/900/);
+  }
+});
+
+test('reply coverage restores an omitted water read and drops an unrequested weekly plan in the same dialogue review', async () => {
+  const state=setup();
+  for (const mixed of [false,true]) {
+    const calls=[{name:'declare_turn_coverage',args:{reads:['week'],dialogue:'Quer conversar sobre o que te cansou?',readyToRender:true}}];
+    const t=await runGutoTurn({state,userMessage:mixed?'Estou sem energia. Quanta água consta?':'Estou sem energia, só queria conversar.',
+      modelRunner:{groundedTurnProtocol:true,async generateTurn(){return {functionCalls:calls,
+        modelContent:{role:'model',parts:calls.map((functionCall)=>({functionCall}))}};},
+        async reviewContextualDialogue(input) {
+          assert.deepEqual(input.proposedReads,['week']);
+          return {text:JSON.stringify({keep:[0],reads:mixed?['water']:[]})};
+        }}});
+    const v=verifyTurnOfficialOutcome({preState:state,postState:t.nextState,turnResult:t,attempt:1,committedRevision:2});
+    assert.deepEqual(v.officialOutcome.requestedOfficialReads,mixed?['water']:[]);
+    assert.equal(v.officialOutcome.kind,'read_only');
+    assert.match(v.governedReply,/Quer conversar/);
+    assert.equal(v.governedReply.includes('430 ml'),mixed);
+    assert.doesNotMatch(v.governedReply,/segunda-feira|treino não/);
+  }
+});
+
+test('review cannot erase the acknowledged workout question during a provisional food-safety write', async () => {
+  const state=setup();
+  const quote='Talvez eu seja alérgica ao ovo.';
+  const calls=[
+    {name:'record_operational_fact',args:{factType:'FOOD_CONSTRAINT',assertion:'self_possible',evidenceQuote:quote}},
+    {name:'declare_turn_coverage',args:{reads:['workout'],readyToRender:true,dialogue:'Vamos cuidar disso com calma.'}},
+  ];
+  const t=await runGutoTurn({state,userMessage:quote+' Meu treino está disponível?',
+    modelRunner:{groundedTurnProtocol:true,async generateTurn(){return {functionCalls:calls,
+      modelContent:{role:'model',parts:calls.map((functionCall)=>({functionCall}))}};},
+      async reviewContextualDialogue(){return {text:'{"keep":[0],"reads":["diet"]}'};}}});
+  const v=verifyTurnOfficialOutcome({preState:state,postState:t.nextState,turnResult:t,attempt:1,committedRevision:2});
+  assert.deepEqual(v.officialOutcome.requestedOfficialReads,['workout']);
+  assert.equal(v.officialOutcome.verifiedMutationsCount,1);
+  assert.equal(evaluateDietPlanSafetyStatus(t.nextState).suspended,true);
+  assert.match(v.governedReply,/Sessão oficial de hoje|Treino planejado/u);
+  assert.match(v.governedReply,/Vamos cuidar disso/);
+});
+
+test('a fully composed read-and-dialogue turn needs no extra generation just because readyToRender is omitted', async () => {
+  const state=setup();
+  const calls=[{name:'declare_turn_coverage',args:{reads:['water'],dialogue:'Como você está se sentindo?'}}];
+  let generationCalls=0;
+  const t=await runGutoTurn({state,userMessage:'Tive um dia pesado. Quanto de água anotei?',
+    modelRunner:{groundedTurnProtocol:true,async generateTurn(){generationCalls++;
+      return {functionCalls:calls,modelContent:{role:'model',parts:calls.map(functionCall=>({functionCall}))}};},
+      async reviewContextualDialogue(){return {text:'{"keep":[0],"reads":["water"]}'};}}});
+  const v=verifyTurnOfficialOutcome({preState:state,postState:t.nextState,turnResult:t,attempt:1,committedRevision:2});
+  assert.equal(generationCalls,1);
+  assert.match(v.governedReply,/430 ml/);
+  assert.match(v.governedReply,/Como você está/);
+});

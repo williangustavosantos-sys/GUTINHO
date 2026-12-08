@@ -66,13 +66,15 @@ export function officialReadViews(input: unknown): OfficialReadView[] {
 
 export const turnCoverageDeclaration: FunctionDeclaration = {
   name: 'declare_turn_coverage',
-  description: 'Indique todas as leituras pedidas no mesmo lote das ações. O servidor responde com o estado confirmado. Para conversa sem operações ou dados do app, envie reads=[] e dialogue.',
+  description: 'Indique as leituras pedidas e a conversa contextual, inclusive no mesmo turno. Dados e operações confirmadas saem do estado e dos recibos, não de dialogue.',
   parameters: {
     type: Type.OBJECT,
     properties: {
       reads: { type: Type.ARRAY, items: { type: Type.STRING, enum: [...OFFICIAL_READ_VIEWS] } },
-      date: { type: Type.STRING, description: 'Data ISO para a consulta ao Percurso. Sem data, devolve os últimos dias registrados.' },
-      dialogue: { type: Type.STRING, description: 'Somente conversa sem leituras nem operações. Não use para relatar dados do app.' },
+      date: { type: Type.STRING, description: 'Data ISO pedida para treino ou Percurso; use também na consulta de treino passada. O servidor resolve hoje vs. histórico.' },
+      workoutDetails: { type: Type.BOOLEAN, description: 'true para detalhes históricos de exercícios/séries.' },
+      dialogue: { type: Type.STRING, description: 'Acolhimento, orientação ou negociação natural em frases separadas. Também em turno misto; nunca inclua números/status do app ou alegue ação concluída.' },
+      workoutChangeRequested: { type: Type.BOOLEAN, description: 'true somente se a pessoa pediu executar uma mudança na sessão; menção, dúvida, negociação e pedido de opções não são execução.' },
       readyToRender: { type: Type.BOOLEAN, description: 'true apenas quando não precisa de mais ferramentas nem de interpretação após os resultados.' },
     },
     required: ['reads'],

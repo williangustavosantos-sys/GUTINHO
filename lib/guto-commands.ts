@@ -1672,8 +1672,11 @@ export interface TransactionalTurnPayload {
   latencyMs: number;
   groundedTurnProtocol?: boolean;
   requestedOfficialReads?: OfficialReadView[];
-  contextualDialogue?: string;
+  reviewedDialogue?: string;
+  reviewedReadCoverage?: boolean;
+  workoutChangeRequested?: boolean;
   requestedJourneyDate?: string;
+  requestedJourneyWorkoutDetails?: boolean;
   stageTimingsMs?: Record<string, number>;
   officialOutcome?: TurnOfficialOutcome;
 }
@@ -2607,10 +2610,13 @@ export function verifyTurnOfficialOutcome(params: {
     });
   }
 
-  const inWorkoutOperationContext =
+  // Legacy callers lack structured intent. Real chat never uses a mention in
+  // free text or previous turns as proof that a change was requested.
+  const inWorkoutOperationContext = !turnResult.groundedTurnProtocol && (
     textReferencesTodaySessionExercise(preState, turnResult.userMessage) ||
     textReferencesTodaySessionExercise(preState, turnResult.reply) ||
-    previousTurnHadOpenWorkoutContext(preState, turnResult.history);
+    previousTurnHadOpenWorkoutContext(preState, turnResult.history)
+  );
 
   const executedWorkoutDomainTool = normalizedActions.some((a, idx) => {
     if (WORKOUT_DOMAIN_OPERATION_TOOLS.has(a.toolName)) return true;
@@ -2621,19 +2627,11 @@ export function verifyTurnOfficialOutcome(params: {
     return false;
   });
 
-  // A structured question about workout status does not negate a verified
-  // food-only safety receipt just because the reply mentions the workout.
-  const workoutReadWithVerifiedFoodSafety =
-    turnResult.groundedTurnProtocol && turnResult.requestedOfficialReads?.includes('workout') &&
-    actionReceipts.some((receipt, index) => receipt.outcomeKind === 'verified_mutation' &&
-      receipt.toolName === 'record_operational_fact' &&
-      executions[index]?.data?.protectiveSafetyHold === true &&
-      receipt.changes?.some((change) => change.field === 'foodRestriction'));
-  const unverifiedWorkoutOperation =
-    !workoutReadWithVerifiedFoodSafety && inWorkoutOperationContext &&
-    !executedWorkoutDomainTool &&
-    verifiedWorkoutSwaps.length === 0 &&
-    pendingProposalsCount === 0;
+  const workoutChangeAttempted = normalizedActions.some((a) => a.toolName === 'adapt_today_workout');
+  const unverifiedWorkoutOperation = turnResult.groundedTurnProtocol
+    ? turnResult.workoutChangeRequested === true && !workoutChangeAttempted && pendingProposalsCount === 0
+    : inWorkoutOperationContext && !executedWorkoutDomainTool &&
+      verifiedWorkoutSwaps.length === 0 && pendingProposalsCount === 0;
 
   const unverifiedRequiredMutation =
     Boolean(requireVerifiedMutation) &&
@@ -2690,10 +2688,10 @@ export function verifyTurnOfficialOutcome(params: {
   let officialConfirmationLine: string | undefined;
 
   const appliedReceipts = actionReceipts.filter((r) => r.outcomeKind === 'verified_mutation');
-  const falsePendingClaim = replyFalselyClaimsUnexecutedMutation(turnResult.reply, true);
-  const falseReadOnlyMutationClaim = replyFalselyClaimsUnexecutedMutation(turnResult.reply, false);
+  const falsePendingClaim = !turnResult.groundedTurnProtocol && replyFalselyClaimsUnexecutedMutation(turnResult.reply, true);
+  const falseReadOnlyMutationClaim = !turnResult.groundedTurnProtocol && replyFalselyClaimsUnexecutedMutation(turnResult.reply, false);
   const contradictedDuration =
-    verifiedWorkoutSwaps.length === 0
+    !turnResult.groundedTurnProtocol && verifiedWorkoutSwaps.length === 0
       ? detectContradictedWorkoutDuration(turnResult.reply, postState)
       : null;
 
@@ -2725,7 +2723,8 @@ export function verifyTurnOfficialOutcome(params: {
   } else if (
     kind === 'pending_proposal' &&
     verifiedWorkoutSwaps.length === 0 &&
-    (inWorkoutOperationContext ||
+    (turnResult.groundedTurnProtocol ||
+      inWorkoutOperationContext ||
       falsePendingClaim ||
       !PENDING_CONFIRMATION_CUE_RE.test(normalizeText(turnResult.reply)))
   ) {
@@ -2761,26 +2760,24 @@ export function verifyTurnOfficialOutcome(params: {
     officialConfirmationLine = buildOfficialAlternativesReply(lang, alternativesExec?.data);
     governedReply = officialConfirmationLine;
     replyWasGoverned = true;
-  } else if (verifiedWorkoutSwaps.length === 0 && workoutContextRan) {
-    officialConfirmationLine = buildOfficialWorkoutContextReply(lang, postState);
-    governedReply = officialConfirmationLine;
-    replyWasGoverned = true;
   }
 
   // Render official reads from the same confirmed state as the corresponding UI.
   const officialReads = new Set(normalizedActions.filter((a) => a.ok && a.outcomeKind === 'read_only').map((a) => a.toolName));
   const views = new Set(turnResult.requestedOfficialReads ?? []);
+  const datedHistory = views.has('journey') && officialJourneyDate(turnResult.requestedJourneyDate) !== undefined;
+  const implicitReadAllowed = !turnResult.groundedTurnProtocol || !turnResult.reviewedReadCoverage;
   const parts: string[] = [];
-  if (workoutContextRan || views.has('workout')) parts.push(buildOfficialWorkoutContextReply(lang, postState));
+  if (views.has('workout') || (workoutContextRan && implicitReadAllowed && !datedHistory)) parts.push(buildOfficialWorkoutContextReply(lang, postState));
   const nutritionReads = executions.filter((e) => e.ok && e.toolName === 'get_nutrition_plan');
-  if (officialReads.has('get_nutrition_plan') || views.has('water') || views.has('diet')) {
+  if (views.has('water') || views.has('diet') || (implicitReadAllowed && officialReads.has('get_nutrition_plan'))) {
     const water = postState.waterByDate[postState.activeDate] ?? 0;
     const safety = evaluateDietPlanSafetyStatus(postState);
     const status = safety.suspended ? (safety.reason ?? '') : '';
     parts.push(lang === 'it-IT' ? `Oggi hai registrato ${water} ml d’acqua. ${status}`.trim()
       : lang === 'en-US' ? `You logged ${water} ml of water today. ${status}`.trim()
       : `Hoje você registrou ${water} ml de água. ${status}`.trim());
-    if (views.has('diet') || nutritionReads.some((e) => e.data?.view !== 'hydration')) {
+    if (views.has('diet') || (implicitReadAllowed && nutritionReads.some((e) => e.data?.view !== 'hydration'))) {
       const active = collectAllConfirmedFoodExclusions(postState);
       if (active.length) parts.push((lang === 'it-IT' ? 'Esclusioni: ' : lang === 'en-US' ? 'Exclusions: ' : 'Exclusões: ') + active.join(', ') + '.');
       if (!safety.suspended) {
@@ -2790,7 +2787,7 @@ export function verifyTurnOfficialOutcome(params: {
       }
     }
   }
-  if (officialReads.has('get_dupla_trajectory') || views.has('xp')) {
+  if (views.has('xp') || (implicitReadAllowed && officialReads.has('get_dupla_trajectory'))) {
     parts.push(views.has('xp') ? (lang === 'it-IT' ? `Saldo: ${postState.xpTotal} XP.` :
       lang === 'en-US' ? `Balance: ${postState.xpTotal} XP.` : `Saldo: ${postState.xpTotal} XP.`) : `${postState.xpTotal} XP.`);
   }
@@ -2805,7 +2802,7 @@ export function verifyTurnOfficialOutcome(params: {
     const today = postState.xpByDate[postState.activeDate] ?? 0;
     parts.push(lang === 'it-IT' ? `Oggi: ${today} XP.` : lang === 'en-US' ? `Today: ${today} XP.` : `Hoje: ${today} XP.`);
   }
-  if (views.has('agenda') || views.has('next_commitment') || executions.some((e) => e.ok && e.toolName === 'query_memory_and_journey' && e.data?.view === 'agenda')) {
+  if (views.has('agenda') || views.has('next_commitment') || (implicitReadAllowed && executions.some((e) => e.ok && e.toolName === 'query_memory_and_journey' && e.data?.view === 'agenda'))) {
     const ordered = postState.commitments.filter((c) => c.date >= postState.activeDate && c.status === 'pendente')
       .sort((a, b) => `${a.date}T${a.startTime}`.localeCompare(`${b.date}T${b.startTime}`));
     const upcoming = views.has('next_commitment') && !views.has('agenda') ? ordered.slice(0, 1) : ordered;
@@ -2814,7 +2811,7 @@ export function verifyTurnOfficialOutcome(params: {
     const pending = postState.proposals.filter((p) => p.status === 'pending' && (p.type === 'schedule_commitment' || p.type === 'reschedule_commitment'));
     if (pending.length && (!views.has('next_commitment') || views.has('agenda'))) parts.push((lang === 'it-IT' ? 'Proposte aperte: ' : lang === 'en-US' ? 'Open proposals: ' : 'Propostas pendentes: ') + pending.map((p) => p.title).join('; ') + '.');
   }
-  if (officialReads.has('get_weekly_plan') || views.has('week')) {
+  if (views.has('week') || (implicitReadAllowed && officialReads.has('get_weekly_plan') && !datedHistory)) {
     const days = postState.weeklyPlan.days.filter((d) => !d.isRestDay && d.exercises.length);
     const locale = lang;
     const dayLabel = (index: number) => new Intl.DateTimeFormat(locale, { weekday: 'long', timeZone: 'UTC' }).format(Date.UTC(2026, 0, 4 + index));
@@ -2836,6 +2833,15 @@ export function verifyTurnOfficialOutcome(params: {
       return counts.get(date)!;
     };
     for (const date of postState.validatedWorkoutDates) entry(date).workout = true;
+    const workoutHistory = postState.workoutHistory ?? [];
+    const exerciseHistory = postState.exerciseFeedbackHistory ?? [];
+    const wantWorkoutDetails = turnResult.requestedJourneyWorkoutDetails === true;
+    if (wantWorkoutDetails) {
+      for (const record of workoutHistory) entry(record.date);
+      for (const feedback of exerciseHistory) {
+        if (feedback.sets.some((set) => set.completed && set.reps > 0)) entry(feedback.date);
+      }
+    }
     for (const meal of postState.meals) entry(meal.date).meals++;
     for (const [date, ml] of Object.entries(postState.waterByDate)) if (ml) entry(date).water = ml;
     for (const [date, xp] of Object.entries(postState.xpByDate)) if (xp) entry(date).xp = xp;
@@ -2848,15 +2854,45 @@ export function verifyTurnOfficialOutcome(params: {
         entry(commitment.date).commitments.push(`${commitment.title} (${status})`);
       }
     }
-    const dates = [...counts.keys()].filter((date) => date <= postState.activeDate && (!explicitDate || date === explicitDate))
-      .sort().slice(-7);
+    const dates = [...counts.keys()].filter((date) =>
+      date <= postState.activeDate
+      && (explicitDate
+        ? date === explicitDate
+        : !wantWorkoutDetails || counts.get(date)!.workout || workoutHistory.some((session) => session.date === date)
+          || exerciseHistory.some((item) => item.date === date && item.sets.some((set) => set.completed && set.reps > 0))),
+    ).sort().slice(wantWorkoutDetails && !explicitDate ? -1 : -7);
     const heading = lang === 'it-IT' ? 'Percorso' : lang === 'en-US' ? 'Journey' : 'Percurso';
     const noHistory = lang === 'it-IT' ? 'Nessun dato registrato' : lang === 'en-US' ? 'No recorded activity' : 'Nenhuma atividade registrada';
     const workout = lang === 'it-IT' ? 'allenamento convalidato' : lang === 'en-US' ? 'validated workout' : 'treino validado';
     const meals = lang === 'it-IT' ? 'pasti' : lang === 'en-US' ? 'meals' : 'refeições';
     parts.push(heading + ': ' + (dates.length ? dates.map((date) => {
       const day = counts.get(date)!;
-      return [date, ...(day.workout ? [workout] : []), `${day.meals} ${meals}`, `${day.water} ml`, `${day.xp} XP`, ...day.commitments].join(' · ');
+      const workoutDetail = [];
+      if (wantWorkoutDetails) {
+        const archived = workoutHistory.find((session) => session.date === date);
+        if (archived) workoutDetail.push(archived.title);
+        // The weekly plan and today's session are not historical execution evidence.
+        // Use dated feedback only, keeping the latest record for each session/exercise.
+        const feedbackByExercise = new Map(exerciseHistory.filter((record) => record.date === date)
+          .map((record) => [JSON.stringify([record.sourceSessionId ?? null, record.exerciseId]), record]));
+        const number = new Intl.NumberFormat(lang, { maximumFractionDigits: 2 });
+        const loggedSets = [];
+        for (const feedback of feedbackByExercise.values()) {
+          const performed = feedback.sets.filter((set) => set.completed && set.reps > 0
+            && Number.isFinite(set.reps) && Number.isFinite(set.loadKg) && set.loadKg >= 0);
+          if (performed.length) {
+            loggedSets.push(`${feedback.exerciseName} (${performed.map((set) => `${number.format(set.reps)} × ${number.format(set.loadKg)} kg`).join(', ')})`);
+          }
+        }
+        if (loggedSets.length) {
+          const logged = lang === 'it-IT' ? 'Serie registrate' : lang === 'en-US' ? 'Logged sets' : 'Séries registradas';
+          workoutDetail.push(`${logged}: ${loggedSets.join('; ')}`);
+        } else if (day.workout || archived) {
+          workoutDetail.push(lang === 'it-IT' ? 'Dettaglio degli esercizi non registrato'
+            : lang === 'en-US' ? 'No exercise details recorded' : 'Detalhes dos exercícios não registrados');
+        }
+      }
+      return [date, ...(day.workout ? [workout] : []), ...workoutDetail, `${day.meals} ${meals}`, `${day.water} ml`, `${day.xp} XP`, ...day.commitments].join(' · ');
     }).join('; ') : noHistory + (explicitDate ? ` (${explicitDate})` : '')) + '.');
   }
   if (parts.length) {
@@ -2873,15 +2909,19 @@ export function verifyTurnOfficialOutcome(params: {
     replyWasGoverned = true;
   }
 
-  if (turnResult.groundedTurnProtocol && !replyWasGoverned) {
-    // An untyped draft can never fill a missing operational response. This is a
-    // channel/authority rule, not a detector for quantities or wording.
-    const conversational = normalizedActions.length === 0 && views.size === 0 ? turnResult.contextualDialogue?.trim() : '';
-    governedReply = conversational || (lang === 'it-IT'
-      ? 'Non ho un dato verificato per risponderti. Che cosa vuoi che controlli?'
-      : lang === 'en-US' ? 'I don’t have a verified answer yet. What should I check?'
-      : 'Ainda não tenho uma resposta verificada. O que você quer que eu confira?');
-    replyWasGoverned = true;
+  if (turnResult.groundedTurnProtocol) {
+    const dialogue = turnResult.reviewedDialogue?.trim();
+    // Natural conversation can accompany a receipt or a read, but it never
+    // substitutes for one or becomes part of the official confirmation line.
+    if (replyWasGoverned) {
+      if (dialogue) governedReply = [governedReply, dialogue].filter(Boolean).join('\n\n');
+    } else {
+      governedReply = dialogue || (lang === 'it-IT'
+        ? 'Non ho una risposta verificata. Che cosa vuoi che controlli?'
+        : lang === 'en-US' ? 'I don’t have a verified answer yet. What should I check?'
+        : 'Ainda não tenho uma resposta verificada. O que você quer que eu confira?');
+      replyWasGoverned = true;
+    }
   }
 
   const stateVersions = {
