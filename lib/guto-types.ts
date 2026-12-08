@@ -540,6 +540,7 @@ export interface TurnOfficialOutcome {
   };
   officialConfirmationLine?: string;
   idempotentReplay?: boolean;
+  requestedOfficialReads?: string[];
   committedRevision?: number;
   winningAttempt?: number;
   stageTimingsMs?: Record<string, number>;

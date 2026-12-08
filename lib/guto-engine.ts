@@ -4621,8 +4621,14 @@ export function updateCalibrationProfileAndReevaluate(
     );
   }
 
+  const protectionIdentity = (items: FoodRestrictionItem[] | undefined) => JSON.stringify(
+    (items ?? []).filter((item) => item.status !== 'retracted').map((item) =>
+      JSON.stringify([item.normalizedTarget, item.allergenCategory, item.classification, item.status, Boolean(item.protectiveSafetyHold)]))
+      .sort(),
+  );
+  const protectionChanged = protectionIdentity(state.foodRestrictions) !== protectionIdentity(nextFoodRestrictions);
   const nextFoodSafetyVersion =
-    foodFieldTouched && !confirmFoodReadiness
+    foodFieldTouched && (!confirmFoodReadiness || protectionChanged)
       ? (state.foodSafetyVersion ?? 0) + 1
       : (state.foodSafetyVersion ?? 0);
   const nextPhysicalSafetyVersion =

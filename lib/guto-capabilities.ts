@@ -1,3 +1,4 @@
+import { resolveTurnSourceSpan, sourceSpanSchema, type TurnSourceSpan } from './guto-turn-intents';
 import { OFFICIAL_READBACK_TOOLS } from './guto-action-readback';
 import { Type, type FunctionDeclaration } from '@google/genai';
 import {
@@ -123,6 +124,9 @@ export interface CapabilityRuntimeContext {
   mode?: 'chat' | 'proactive';
   confirmationSource?: 'ui_confirmation' | 'model_turn';
   uiConfirmedRetraction?: boolean;
+  requireFactEvidence?: boolean;
+  factEvidence?: TurnSourceSpan;
+  sourceTurnId?: string;
 }
 
 export interface GutoCapability {
@@ -237,6 +241,7 @@ function executeRecordOperationalFactSync(
   if (
     (rawType === 'FOOD_CONSTRAINT' || rawType === 'FOOD_EXCLUSION') &&
     !resolveOnly &&
+    !runtime?.factEvidence &&
     runtime?.userMessage &&
     !isDirectDeclaration(runtime.userMessage)
   ) {
@@ -306,12 +311,17 @@ function executeRecordOperationalFactSync(
 
   const upserted = upsertOperationalFact({
     existingFacts: state.operationalFacts,
+    ...(runtime?.factEvidence ? { value: {
+      sourceSpan: { ...(runtime.sourceTurnId ? { turnId: runtime.sourceTurnId } : {}),
+        start: runtime.factEvidence.start, end: runtime.factEvidence.end, quote: runtime.factEvidence.quote },
+    } } : {}),
     factType: rawType,
     canonicalKey,
     summary,
     scope,
     activeDate: state.activeDate,
-    supersedesQuery,
+    supersedesQuery: runtime?.factEvidence ? undefined : supersedesQuery,
+    supersedesFactId: runtime?.factEvidence ? asString(args.supersedesFactId) ?? undefined : undefined,
     resolveOnly,
     source: 'user_declared',
     newId,
@@ -392,6 +402,10 @@ function executeRecordOperationalFactSync(
         },
       },
     };
+    if (runtime?.factEvidence && (interpretedFoodRestrictions ?? []).some((item) =>
+      item.classification === 'allergy' || item.classification === 'intolerance' || item.protectiveSafetyHold)) {
+      nextState = { ...nextState, safetyReadiness: { ...resolveSafetyReadiness(nextState), food: 'pending_confirmation' } };
+    }
     dietSafetyAfter = evaluateDietPlanSafetyStatus(nextState);
   }
 
@@ -613,6 +627,10 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
       parameters: {
         type: Type.OBJECT,
         properties: {
+          sourceSpan: sourceSpanSchema,
+          supersedesFactId: { type: Type.STRING, description: 'ID do fato oficial do mesmo domínio que está sendo corrigido.' },
+          assertion: { type: Type.STRING, enum: ['self_asserted', 'self_corrected', 'other', 'uncertain', 'question'], description: 'Classifique esta oração individual, nunca a mensagem toda.' },
+
           factType: {
             type: Type.STRING,
             description:
@@ -649,6 +667,53 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
       const canonicalKey = asString(args.canonicalKey);
       const resolveOnly = Boolean(args.resolveOnly);
       let interpreted: FoodRestrictionItem[] | undefined;
+
+      // Chat provider chooses each semantic assertion. Only the exact anchored
+      // clause is interpreted; the surrounding questions are not evidence.
+      if (runtime?.requireFactEvidence || args.sourceSpan !== undefined) {
+        const message = runtime?.userMessage ?? '';
+        const evidence = resolveTurnSourceSpan(message, args.sourceSpan);
+        const asserted = args.assertion === 'self_asserted' || args.assertion === 'self_corrected';
+        if (!asserted) {
+          const nonAssertion = ['other', 'uncertain', 'question'].includes(String(args.assertion));
+          return { nextState: state, result: { ok: nonAssertion,
+            summary: nonAssertion ? 'Trecho não declara fato próprio; nada gravado.' : 'Classificação da declaração ausente.',
+            ...(!nonAssertion ? { error: 'Indique a afirmação e sua origem antes de registrar.' } : {}),
+            data: { appliedToState: false, ...(nonAssertion ? { outcomeKind: 'read_only' } : {}) } } };
+        }
+        if (!evidence || (resolveOnly && args.assertion !== 'self_corrected')) {
+          return { nextState: state, result: { ok: false, summary: 'Origem da declaração não verificada',
+            error: 'Use a citação exata da declaração/correção própria, com negação, sujeito e condição. Não grave nem libere o domínio por inferência.' } };
+        }
+        const targetId = asString(args.supersedesFactId);
+        const foodFact = rawType === 'FOOD_CONSTRAINT' || rawType === 'FOOD_EXCLUSION';
+        if ((targetId && (args.assertion !== 'self_corrected' || !getActiveOperationalFacts(state.operationalFacts, state.activeDate, { factType: rawType }).some((f) => f.id === targetId)))
+          || (resolveOnly && !targetId) || (foodFact && (resolveOnly || targetId))) {
+          return { nextState: state, result: { ok: false, summary: 'Correção exige alvo oficial e autorização',
+            error: foodFact ? 'Use a retratação alimentar oficial e seu card para retirar proteção.' : 'Informe o ID do fato ativo do mesmo domínio que a citação corrige.' } };
+        }
+        const scoped = { ...runtime, userMessage: evidence.quote, factEvidence: evidence };
+        if ((rawType === 'FOOD_CONSTRAINT' || rawType === 'FOOD_EXCLUSION') && !resolveOnly) {
+          const found = parseNaoComoRestrictions(evidence.quote, 'chat');
+          if (found.length === 0) {
+            return { nextState: state, result: { ok: false, summary: 'O alvo alimentar não pôde ser verificado no trecho',
+              error: 'Não invente um alimento. Peça esclarecimento antes de recomendar.' } };
+          }
+          // Explicit serious restrictions with an identified target are user reports,
+          // not clinical diagnoses. Known facts protect immediately; the existing
+          // readiness card remains separate. Unknowns retain the preventive hold.
+          const restrictions = found.map((item) => ({ ...item,
+            ...(rawType === 'FOOD_CONSTRAINT' && item.status === 'pending_clarification' ? { protectiveSafetyHold: true } : {}) }));
+          const sourceKey = restrictions.map((item) => item.normalizedTarget).join('|');
+          const isAlreadyActive = restrictions.every((item) => (state.foodRestrictions ?? []).some((old) =>
+            old.status === item.status && old.normalizedTarget === item.normalizedTarget && old.classification === item.classification &&
+            Boolean(old.protectiveSafetyHold) === Boolean(item.protectiveSafetyHold)));
+          if (isAlreadyActive) return { nextState: state, result: { ok: true, summary: 'A restrição já consta no estado oficial.', data: { appliedToState: false, outcomeKind: 'read_only' } } };
+          return executeRecordOperationalFactSync(state, { ...args, summary: evidence.quote, canonicalKey: sourceKey }, scoped, restrictions);
+        }
+        return executeRecordOperationalFactSync(state, { ...args, summary: evidence.quote }, scoped);
+      }
+
 
       if ((rawType === 'FOOD_CONSTRAINT' || rawType === 'FOOD_EXCLUSION') && !resolveOnly && summary) {
         // 1) Hipótese/terceiros (UNKNOWN) ou pergunta/negação sem restrição não disparam interpretador alimentar.
@@ -5108,6 +5173,11 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
         const activeFoodRestrictions = (state.foodRestrictions ?? []).filter(
           (r) => r.status !== 'retracted',
         );
+        if (runtime?.requireFactEvidence && naoComoText && parseNaoComoRestrictions(naoComoText, 'chat').some((item) =>
+          !activeFoodRestrictions.some((stored) => stored.normalizedTarget === item.normalizedTarget && stored.classification === item.classification))) {
+          return { nextState: state, result: { ok: false, summary: 'Card inclui restrição que ainda não foi registrada',
+            error: 'Registre primeiro a declaração própria com citação exata para que a proteção preceda o card.' } };
+        }
         const activeFoodFacts = getActiveOperationalFacts(state.operationalFacts, state.activeDate).filter(
           (f) => f.factType === 'FOOD_CONSTRAINT' || f.factType === 'FOOD_EXCLUSION',
         );
@@ -5377,7 +5447,12 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
         },
       };
     },
-    executeAsync: async (state, args) => {
+    executeAsync: async (state, args, runtime) => {
+      if (runtime?.requireFactEvidence && (args.naoComoText !== undefined || args.limitations !== undefined ||
+        args.eatsEverything !== undefined || args.confirmFoodReadiness === true || args.confirmPhysicalReadiness === true)) {
+        return { nextState: state, result: { ok: false, summary: 'Calibragem de segurança exige declaração e card oficiais',
+          error: 'Use record_operational_fact com o trecho próprio e o card de prontidão; para retirar proteção use a retratação autorizada.' } };
+      }
       const rawLimitations = typeof args.limitations === 'string' ? args.limitations : undefined;
       const naoComoText = typeof args.naoComoText === 'string' ? args.naoComoText : undefined;
       const eatsEverything =
