@@ -222,6 +222,21 @@ export function isDurablePhysicalConstraintDeclaration(declaration: string): boo
 }
 
 /**
+ * Sintoma físico pontual declarado em primeira pessoa (dor/incomodo atual).
+ * Mera menção a parte do corpo ou preferência de treino não é sintoma:
+ * sem este vocabulário, não há evidência de sessão para uma limitação física.
+ */
+export function hasPhysicalSymptomDeclaration(declaration: string): boolean {
+  return declarationClauses(declaration).some(
+    (clause) =>
+      isDirectDeclaration(clause) &&
+      /\b(?:dor|dores|doi|doendo|incomod\w*|pain|pains|hurt|hurts|hurting|ache|aches|aching|dolore|dolori|fa male)\b/u.test(
+        clause,
+      ),
+  );
+}
+
+/**
  * Portão fail-closed recuperado de `GUTOO/guto-backend/src/v3/flow.ts` (`hasUnexecutedMutationClaim`).
  * Detecta qualquer afirmação explícita de mutação oficial concluída (agenda, treino, carga,
  * dieta, hidratação, XP, restrições, prescrição) quando nenhuma mutação persistida a sustenta.

@@ -826,12 +826,57 @@ test('Physical constraint guard: transient reports stay session-scoped and prefe
   assert.equal(transient.result.ok, true, transient.result.error);
   assert.equal((transient.nextState.operationalFacts ?? []).find((f) => f.canonicalKey === 'ombro_direito')?.scope, 'session');
 
-  // Preference-only report mentioning a body part must not become a profile condition either.
+  // Preference-only report mentioning a body part is not a physical condition at all:
+  // it must generate no PHYSICAL_CONSTRAINT in any scope.
   const preference = record('Prefiro treinar ombro na máquina.', 'ombro_maquina');
-  assert.equal((preference.nextState.operationalFacts ?? []).find((f) => f.canonicalKey === 'ombro_maquina')?.scope, 'session');
+  assert.equal(preference.result.ok, false);
+  assert.equal(preference.nextState, base);
 
   // A report with no applicable physical evidence at all is refused without mutation.
   const noEvidence = record('Prefiro treinar em casa.', 'casa');
   assert.equal(noEvidence.result.ok, false);
   assert.equal(noEvidence.nextState, base);
+});
+
+test('Physical preference vs symptom vs durable declaration (PT/IT/EN unseen examples)', () => {
+  const base = buildReconciliationDuo({ physical: 'pending_confirmation', food: 'pending_confirmation' });
+  const record = (userMessage: string, canonicalKey: string) =>
+    executeGutoCapability(base, 'record_operational_fact', {
+      factType: 'PHYSICAL_CONSTRAINT', canonicalKey, summary: userMessage,
+    }, { userMessage });
+  const scopeOf = (r: ReturnType<typeof record>, key: string) =>
+    (r.nextState.operationalFacts ?? []).find((f) => f.canonicalKey === key)?.scope;
+
+  // Preferences stay preferences: refused as PHYSICAL_CONSTRAINT in every language.
+  for (const [msg, key] of [
+    ['Gosto mais de treinar ombro na máquina.', 'pref_pt'],
+    ['Preferisco allenare la spalla alla macchina.', 'pref_it'],
+    ['I prefer shoulder training on the machine.', 'pref_en'],
+  ] as const) {
+    const r = record(msg, key);
+    assert.equal(r.result.ok, false, msg);
+    assert.equal(r.nextState, base, msg);
+  }
+
+  // Transient symptom reports keep session protection in every language.
+  for (const [msg, key] of [
+    ['Sinto dor no joelho quando corro.', 'dor_pt'],
+    ['Mi fa male la schiena quando mi alleno.', 'dor_it'],
+    ['My lower back hurts when I train.', 'dor_en'],
+  ] as const) {
+    const r = record(msg, key);
+    assert.equal(r.result.ok, true, `${msg}: ${r.result.error}`);
+    assert.equal(scopeOf(r, key), 'session', msg);
+  }
+
+  // Durable limitation declarations keep profile scope in every language.
+  for (const [msg, key] of [
+    ['Tenho uma lesão no ombro e devo evitar empurrar.', 'dur_pt'],
+    ['Ho una lesione alla spalla e devo evitare di spingere.', 'dur_it'],
+    ['I have a shoulder injury and cannot push.', 'dur_en'],
+  ] as const) {
+    const r = record(msg, key);
+    assert.equal(r.result.ok, true, `${msg}: ${r.result.error}`);
+    assert.equal(scopeOf(r, key), 'profile', msg);
+  }
 });

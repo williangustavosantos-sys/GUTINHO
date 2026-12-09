@@ -63,7 +63,7 @@ import {
   upsertOperationalFact,
 } from './guto-memory';
 import { interpretFoodDeclarationsSemantically } from './guto-food-safety';
-import { interpretFoodDeclaration, isDirectDeclaration, isDurablePhysicalConstraintDeclaration } from './guto-declaration-semantics';
+import { hasPhysicalSymptomDeclaration, interpretFoodDeclaration, isDirectDeclaration, isDurablePhysicalConstraintDeclaration } from './guto-declaration-semantics';
 import {
   buildPersonalizedDietPlan,
   getDayOfWeekIndex,
@@ -284,12 +284,13 @@ function executeRecordOperationalFactSync(
   }
 
   // Physical reports from conversation: durable declarations may become
-  // profile conditions; transient reports stay session-scoped; reports with
-  // no applicable physical evidence are refused without mutation.
+  // profile conditions; transient symptom reports stay session-scoped;
+  // preference-only reports are not physical conditions in any scope and
+  // are refused here (preference belongs to BEHAVIORAL_PREFERENCE).
   if (rawType === 'PHYSICAL_CONSTRAINT' && !resolveOnly && runtime?.userMessage?.trim()) {
     const declaration = runtime.userMessage;
     if (!isDurablePhysicalConstraintDeclaration(declaration)) {
-      if (extractLimitationFlags([declaration]).length === 0) {
+      if (extractLimitationFlags([declaration]).length === 0 || !hasPhysicalSymptomDeclaration(declaration)) {
         return {
           nextState: state,
           result: {
