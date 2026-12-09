@@ -6,13 +6,14 @@ declare global {
   var _postgresPool: Pool | undefined;
 }
 
-export function isCloudSqlConfigured(): boolean {
-  return Boolean(
-    process.env.SQL_HOST &&
-      process.env.SQL_USER &&
-      process.env.SQL_PASSWORD &&
-      process.env.SQL_DB_NAME,
-  );
+export function isCloudSqlConfigured(env: NodeJS.ProcessEnv = process.env): boolean {
+  const required = ['SQL_HOST', 'SQL_USER', 'SQL_PASSWORD', 'SQL_DB_NAME'] as const;
+  const configured = required.every((name) => Boolean(env[name]?.trim()));
+  if (configured) return true;
+  if (env.NODE_ENV === 'production' || [...required, 'SQL_PORT'].some((name) => env[name] !== undefined)) {
+    throw new Error('PostgreSQL is required for this GUTO configuration; local storage fallback is disabled.');
+  }
+  return false;
 }
 
 /**
