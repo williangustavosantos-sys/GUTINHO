@@ -35,6 +35,7 @@ import {
   updateCalibrationProfileAndReevaluate,
 } from './guto-engine';
 import {
+  extractLimitationFlags,
   findCompatibleExerciseAlternatives,
   normalizeText,
   scanSessionBiomechanicalRisks,
@@ -62,7 +63,7 @@ import {
   upsertOperationalFact,
 } from './guto-memory';
 import { interpretFoodDeclarationsSemantically } from './guto-food-safety';
-import { interpretFoodDeclaration, isDirectDeclaration } from './guto-declaration-semantics';
+import { interpretFoodDeclaration, isDirectDeclaration, isDurablePhysicalConstraintDeclaration } from './guto-declaration-semantics';
 import {
   buildPersonalizedDietPlan,
   getDayOfWeekIndex,
@@ -225,7 +226,7 @@ function executeRecordOperationalFactSync(
     };
   }
   const canonicalKey = asString(args.canonicalKey) ?? normalizeText(summary).slice(0, 40);
-  const scope = asString(args.scope) === 'session' ? 'session' : 'profile';
+  let scope: 'session' | 'profile' = asString(args.scope) === 'session' ? 'session' : 'profile';
   const supersedesQuery = asString(args.supersedesQuery) ?? undefined;
   const resolveOnly = Boolean(args.resolveOnly);
   const nowIso = new Date().toISOString();
@@ -280,6 +281,26 @@ function executeRecordOperationalFactSync(
         },
       },
     };
+  }
+
+  // Physical reports from conversation: durable declarations may become
+  // profile conditions; transient reports stay session-scoped; reports with
+  // no applicable physical evidence are refused without mutation.
+  if (rawType === 'PHYSICAL_CONSTRAINT' && !resolveOnly && runtime?.userMessage?.trim()) {
+    const declaration = runtime.userMessage;
+    if (!isDurablePhysicalConstraintDeclaration(declaration)) {
+      if (extractLimitationFlags([declaration]).length === 0) {
+        return {
+          nextState: state,
+          result: {
+            ok: false,
+            summary: 'O relato não confirma uma condição física aplicável.',
+            error: 'Diferencie a preferência do aluno de uma limitação ou sintoma que afete o treino.',
+          },
+        };
+      }
+      scope = 'session';
+    }
   }
 
   const upserted = upsertOperationalFact({

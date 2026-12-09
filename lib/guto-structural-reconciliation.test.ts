@@ -808,3 +808,30 @@ test('PostgreSQL: a fresh safety card survives reload and only truly stale versi
   assert.equal(rejected.ok, false);
   assert.equal((await pg.load(id))!.proposals.find((p) => p.id === stale.result.proposalCreated!.id)?.status, 'rejected');
 });
+
+test('Physical constraint guard: transient reports stay session-scoped and preference-only reports never become profile conditions', () => {
+  const base = buildReconciliationDuo({ physical: 'pending_confirmation', food: 'pending_confirmation' });
+  const record = (userMessage: string, canonicalKey: string) =>
+    executeGutoCapability(base, 'record_operational_fact', {
+      factType: 'PHYSICAL_CONSTRAINT', canonicalKey, summary: userMessage,
+    }, { userMessage });
+
+  // Durable declaration (lesion + avoid) keeps profile scope.
+  const durable = record('Tenho uma lesão no ombro e devo evitar empurrar.', 'ombro');
+  assert.equal(durable.result.ok, true, durable.result.error);
+  assert.equal((durable.nextState.operationalFacts ?? []).find((f) => f.factType === 'PHYSICAL_CONSTRAINT')?.scope, 'profile');
+
+  // Transient pain report is recorded only for the session, never as a permanent profile condition.
+  const transient = record('Sinto dor no ombro direito ao empurrar hoje.', 'ombro_direito');
+  assert.equal(transient.result.ok, true, transient.result.error);
+  assert.equal((transient.nextState.operationalFacts ?? []).find((f) => f.canonicalKey === 'ombro_direito')?.scope, 'session');
+
+  // Preference-only report mentioning a body part must not become a profile condition either.
+  const preference = record('Prefiro treinar ombro na máquina.', 'ombro_maquina');
+  assert.equal((preference.nextState.operationalFacts ?? []).find((f) => f.canonicalKey === 'ombro_maquina')?.scope, 'session');
+
+  // A report with no applicable physical evidence at all is refused without mutation.
+  const noEvidence = record('Prefiro treinar em casa.', 'casa');
+  assert.equal(noEvidence.result.ok, false);
+  assert.equal(noEvidence.nextState, base);
+});
