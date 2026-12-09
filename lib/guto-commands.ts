@@ -805,6 +805,21 @@ export async function executeAuthoritativeDuoCommand(params: {
         }
 
         case 'adapt_workout_minutes': {
+          if (
+            serverState.workout.status === 'concluido' ||
+            serverState.validatedWorkoutDates.includes(targetOperationalDate)
+          ) {
+            return {
+              nextState: serverState,
+              shouldPersist: false,
+              result: {
+                ok: false,
+                xpAwarded: 0,
+                error:
+                  'Sessão já concluída: adaptação de tempo não altera o histórico. Correção explícita e coerente do desfecho é necessária antes de qualquer ajuste.',
+              },
+            };
+          }
           const physicalReadiness = evaluatePhysicalReadinessStatus(serverState);
           if (!physicalReadiness.ready) {
             return {

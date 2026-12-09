@@ -1856,6 +1856,25 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
         };
       }
 
+      if (state.workout.status === 'concluido') {
+        return {
+          nextState: state,
+          result: {
+            ok: false,
+            humanLabel: 'Sessão já concluída',
+            summary:
+              'A sessão de hoje já foi concluída e registrada; adaptação não altera o histórico sem correção explícita do desfecho.',
+            error:
+              'Não é possível adaptar duração nem substituir exercícios em uma sessão concluída. Nada foi alterado.',
+            data: {
+              appliedToState: false,
+              verifiedWorkoutStatus: state.workout.status,
+              verifiedExerciseCount: state.workout.exercises.length,
+            },
+          },
+        };
+      }
+
       const sessionAuth = authorizePrescriptionChange({
         state,
         domain: 'workout',

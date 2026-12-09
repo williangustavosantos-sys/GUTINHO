@@ -147,10 +147,11 @@ export default function MissionView({
     changeKind: 'session_adaptation',
     actor: { role: 'student' },
   });
-  const canAdaptSession = sessionAdaptationAuth.allowed;
   const isAlreadyValidated =
     officialMission.status === 'COMPLETED' ||
     state.validatedWorkoutDates.includes(state.activeDate);
+  const canAdaptSession =
+    sessionAdaptationAuth.allowed && workout.status !== 'concluido' && !isAlreadyValidated;
   const isRestDay = workout.status === 'descanso' || workout.exercises.length === 0;
   const activeLimitations = Array.from(
     new Set([

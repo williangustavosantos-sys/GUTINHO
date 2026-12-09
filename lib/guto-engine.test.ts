@@ -117,6 +117,39 @@ test('P0: finalize preserves effectively declared series only', () => {
   assert.equal(entry.tonnageKg, 240);
 });
 
+test('P1: reducing duration never increases dose (single-set exercise stays single-set)', () => {
+  const base = createInitialGutoState('2026-12-07');
+  const workout = {
+    ...base.workout,
+    status: 'pendente' as const,
+    durationMin: 37,
+    baseDurationMin: 37,
+    exercises: [{
+      ...base.workout.exercises[0],
+      restSeconds: 90,
+      sets: [{ id: 'set-1', reps: 10, weightKg: 24, completed: false }],
+    }],
+  };
+  const adapted = adaptWorkoutForMinutes(workout, 23);
+  assert.equal(adapted.durationMin, 23);
+  assert.equal(adapted.exercises[0].sets.length, 1);
+  assert.equal(adapted.exercises[0].sets[0].reps, 10);
+  assert.equal(adapted.exercises[0].sets[0].weightKg, 24);
+});
+
+test('P1: adaptation never alters a concluded session', () => {
+  const base = createInitialGutoState('2026-12-07');
+  const concluded = {
+    ...base.workout,
+    status: 'concluido' as const,
+    durationMin: 23,
+    baseDurationMin: 37,
+    validatedAt: '2026-12-07T20:00:00.000Z',
+  };
+  const adapted = adaptWorkoutForMinutes(concluded, 17);
+  assert.deepEqual(adapted, concluded);
+});
+
 test('adaptWorkoutForMinutes scales to 20 min while preserving baseDurationMin', () => {
   const state = createInitialGutoState('2026-05-12');
   const adapted = adaptWorkoutForMinutes(state.workout, 20);

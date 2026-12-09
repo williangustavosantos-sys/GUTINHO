@@ -2228,8 +2228,10 @@ export function adaptWorkoutForMinutes(
   workout: WorkoutSession,
   availableMinutes: number,
 ): WorkoutSession {
-  // Never fabricate a timed workout on a rest day or empty exercise list
-  if (workout.status === 'descanso' || workout.exercises.length === 0) {
+  // Never fabricate a timed workout on a rest day or empty exercise list.
+  // A concluded session is history: time adaptation requires an explicit,
+  // coherent correction, never a silent rewrite competing with the desfecho.
+  if (workout.status === 'descanso' || workout.status === 'concluido' || workout.exercises.length === 0) {
     return workout;
   }
   const clampedMin = Math.max(15, Math.min(120, Math.round(availableMinutes)));
@@ -2238,15 +2240,16 @@ export function adaptWorkoutForMinutes(
 
   const adaptedExercises: WorkoutExercise[] = workout.exercises.map((exercise) => {
     const completedSets = exercise.sets.filter((s) => s.completed);
-    const targetSets =
+    // Dose invariant: adaptation may reduce sets when time shrinks, but it
+    // never increases set count beyond the prescribed volume — no cloning
+    // the last set to hit a minimum. Shorter time never means more work.
+    const desiredSets =
       ratio <= 0.45
         ? Math.max(1, Math.min(2, exercise.sets.length))
         : ratio <= 0.75
-          ? Math.max(2, Math.min(exercise.sets.length, Math.round(exercise.sets.length * ratio)))
-          : Math.max(
-              exercise.sets.length,
-              Math.min(5, Math.round(exercise.sets.length * Math.min(1.25, ratio))),
-            );
+          ? Math.max(2, Math.round(exercise.sets.length * ratio))
+          : exercise.sets.length;
+    const targetSets = Math.min(exercise.sets.length, desiredSets);
 
     const nextRest =
       ratio <= 0.5
@@ -2259,16 +2262,6 @@ export function adaptWorkoutForMinutes(
     if (nextSets.length > targetSets) {
       const keepCount = Math.max(targetSets, completedSets.length);
       nextSets = nextSets.slice(0, keepCount);
-    } else if (nextSets.length < targetSets && nextSets.length > 0) {
-      const template = nextSets[nextSets.length - 1];
-      while (nextSets.length < targetSets) {
-        nextSets.push({
-          id: generateDeterministicId('set-adapt'),
-          reps: template.reps,
-          weightKg: template.weightKg,
-          completed: false,
-        });
-      }
     }
 
     return {
