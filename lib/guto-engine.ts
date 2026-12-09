@@ -2276,7 +2276,7 @@ export function adaptWorkoutForMinutes(
     durationMin: clampedMin,
     baseDurationMin: baseMin,
     adaptedForMinutes: clampedMin,
-    status: workout.status === 'concluido' ? 'concluido' : 'adaptado',
+    status: 'adaptado',
     exercises: adaptedExercises,
   };
 }
