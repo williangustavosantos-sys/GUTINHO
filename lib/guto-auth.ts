@@ -297,6 +297,31 @@ export function validateRealPassword(password: string): { ok: true } | { ok: fal
   return { ok: true };
 }
 
+/**
+ * Reconciles the organization claim on every auth record linked to a Duo
+ * (used when the official Studio/Duo link migrates, e.g. leaving a gym).
+ * Returns how many records were updated.
+ */
+export async function updateLocalUserOrgIdByLinkedUserId(
+  linkedUserId: string,
+  orgId: string,
+): Promise<number> {
+  const target = linkedUserId.trim();
+  if (!target) return 0;
+  return withAuthLock(async () => {
+    const users = await readAuthUsers();
+    let updated = 0;
+    for (const user of users) {
+      if (user.linkedUserId === target && user.orgId !== orgId) {
+        user.orgId = orgId;
+        updated += 1;
+      }
+    }
+    if (updated > 0) await persistAuthUsers(users);
+    return updated;
+  });
+}
+
 export async function findLocalUserByEmail(
   email: string,
 ): Promise<Omit<LocalAuthUserRecord, 'passwordHash' | 'passwordSalt'> | null> {

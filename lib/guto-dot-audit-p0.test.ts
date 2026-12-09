@@ -19,11 +19,15 @@ import { createCleanOnboardingState, shiftIsoDate } from './guto-seed';
 import { serverFileGutoRepository, type GutoRepository } from './guto-storage';
 import {
   createStudioStudent,
+  detachStudentToIndividual,
   getCoachStudentView,
   publishCollaborationDraft,
+  redeemInviteCode,
   rejectCollaborationDraft,
+  resolveEffectiveOrganizationId,
   updateStudentOfficialWeeklyPlanByCoach,
 } from './guto-studio';
+import { findLocalUserByEmail } from './guto-auth';
 import { rankArenaRows } from './guto-time-and-bond';
 import type { GutoState, WeeklyTrainingPlan } from './guto-types';
 
@@ -596,5 +600,63 @@ test('P0.2: Coach revisa recomendação pontual de carga (aprovar, editar com li
     assert.equal(onLegacyTargetDate.workout.exercises[0].sets[0].weightKg, 31);
   } finally {
     await cleanup();
+  }
+});
+
+test('P1: leaving the gym reconciles auth, directory and Duo link; Arena uses the official link', async () => {
+  const uniqueEmail = `arena-detach-${Date.now()}@example.com`;
+  const created = await createStudioStudent({
+    organizationId: 'org-movimento-milano',
+    coachId: 'coach-marco-rossi',
+    name: 'Sofia Arena Detach',
+    email: uniqueEmail,
+    language: 'pt-BR',
+    activeDate: '2026-06-01',
+  });
+  const userId = created.student.userId;
+  try {
+    const redeemed = await redeemInviteCode({
+      inviteCode: created.student.inviteCode,
+      email: uniqueEmail,
+      password: 'ArenaDetach2026!',
+      language: 'pt-BR',
+      activeDate: '2026-06-01',
+    });
+    assert.equal(redeemed.ok, true, redeemed.ok ? '' : redeemed.error);
+    const before = await findLocalUserByEmail(uniqueEmail);
+    assert.equal(before?.orgId, 'org-movimento-milano');
+
+    const detached = await detachStudentToIndividual({ userId });
+    assert.equal(detached.ok, true, detached.ok ? '' : detached.error);
+
+    // Same Duo preserved; official link migrated everywhere it is read.
+    assert.equal(detached.ok && detached.state.access.tenantId, 'org-guto-individual');
+    const after = await findLocalUserByEmail(uniqueEmail);
+    assert.equal(after?.orgId, 'org-guto-individual');
+
+    // Arena authority: directory/state (official, migrated) outrank the stale session claim.
+    assert.equal(
+      resolveEffectiveOrganizationId({
+        sessionOrgId: 'org-movimento-milano',
+        directoryOrgId: 'org-guto-individual',
+        stateTenantId: 'org-guto-individual',
+      }),
+      'org-guto-individual',
+    );
+    assert.equal(
+      resolveEffectiveOrganizationId({ sessionOrgId: 'org-movimento-milano', directoryOrgId: null, stateTenantId: null }),
+      'org-movimento-milano',
+    );
+  } finally {
+    const studioFile = path.join(TEST_DATA_DIR, 'studio-store.json');
+    try {
+      const raw = await fs.readFile(studioFile, 'utf8');
+      const parsed = JSON.parse(raw) as { students?: Array<{ userId: string }> };
+      if (Array.isArray(parsed.students)) {
+        parsed.students = parsed.students.filter((s) => s.userId !== userId);
+        await fs.writeFile(studioFile, JSON.stringify(parsed, null, 2), 'utf8');
+      }
+    } catch { /* ignore */ }
+    await fs.rm(path.join(TEST_DATA_DIR, 'duplas', userId), { recursive: true, force: true }).catch(() => undefined);
   }
 });

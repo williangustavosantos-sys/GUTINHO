@@ -35,6 +35,7 @@ interface ArenaViewProps {
 export default function ArenaView({ state, onNavigate }: ArenaViewProps) {
   const [tab, setTab] = useState<ArenaTab>('semana');
   const [entries, setEntries] = useState<ArenaRankedEntry[]>([]);
+  const [arenaError, setArenaError] = useState<string | null>(null);
   const [loadedTab, setLoadedTab] = useState<ArenaTab | null>(null);
   const loadingArena = loadedTab !== tab;
 
@@ -58,13 +59,22 @@ export default function ArenaView({ state, onNavigate }: ArenaViewProps) {
 
     fetch(`/api/studio/arena?${qs.toString()}`, { cache: 'no-store' })
       .then((res) => res.json())
-      .then((data: { ok?: boolean; entries?: ArenaRankedEntry[] }) => {
-        if (!cancelled && data.ok && Array.isArray(data.entries)) {
+      .then((data: { ok?: boolean; error?: string; entries?: ArenaRankedEntry[] }) => {
+        if (cancelled) return;
+        if (data.ok && Array.isArray(data.entries)) {
           setEntries(data.entries);
+          setArenaError(null);
+        } else {
+          // Falha de ranking é erro visível, nunca sinônimo de ranking vazio.
+          setEntries([]);
+          setArenaError(data.error ?? 'ranking_unavailable');
         }
       })
       .catch(() => {
-        if (!cancelled) setEntries([]);
+        if (!cancelled) {
+          setEntries([]);
+          setArenaError('ranking_unavailable');
+        }
       })
       .finally(() => {
         if (!cancelled) setLoadedTab(tab);
@@ -223,13 +233,23 @@ export default function ArenaView({ state, onNavigate }: ArenaViewProps) {
             <div className="w-11 h-11 rounded-full bg-cyan-50/90 dark:bg-cyan-500/15 border-2 border-cyan-200/90 dark:border-cyan-500/35 flex items-center justify-center">
               <Swords className="w-5 h-5 text-cyan-500" />
             </div>
-            <p className="text-[11.5px] leading-relaxed text-slate-600 dark:text-slate-300 max-w-xs">
-              {lang === 'it-IT'
-                ? 'Nessuna Coppia attiva in questa vista. GUTO non inventa mai concorrenti finti.'
-                : lang === 'en-US'
-                  ? 'No active Duos in this board yet. GUTO never invents fake competitors.'
-                  : 'Ainda não há Duplas ativas nesta visão. O GUTO nunca inventa competidores fictícios.'}
-            </p>
+            {arenaError ? (
+              <p className="text-[11.5px] leading-relaxed text-slate-600 dark:text-slate-300 max-w-xs">
+                {lang === 'it-IT'
+                  ? 'Impossibile caricare la classifica ora. Riapri la vista o riprova più tardi.'
+                  : lang === 'en-US'
+                    ? 'Could not load the ranking right now. Reopen this view or try again later.'
+                    : 'Não foi possível carregar o ranking agora. Reabra esta tela ou tente novamente mais tarde.'}
+              </p>
+            ) : (
+              <p className="text-[11.5px] leading-relaxed text-slate-600 dark:text-slate-300 max-w-xs">
+                {lang === 'it-IT'
+                  ? 'Nessuna Coppia attiva in questa vista. GUTO non inventa mai concorrenti finti.'
+                  : lang === 'en-US'
+                    ? 'No active Duos in this board yet. GUTO never invents fake competitors.'
+                    : 'Ainda não há Duplas ativas nesta visão. O GUTO nunca inventa competidores fictícios.'}
+              </p>
+            )}
           </div>
         ) : (
           <div className="flex-1 min-h-0 overflow-y-auto space-y-1.5 pr-0.5">

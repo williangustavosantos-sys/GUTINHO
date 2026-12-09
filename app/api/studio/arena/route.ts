@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { resolveRequestSession } from '@/lib/guto-auth';
 import { calculateEvolutionStage, calculateStreakDays } from '@/lib/guto-engine';
 import { serverFileGutoRepository } from '@/lib/guto-storage';
-import { getStudioDirectory } from '@/lib/guto-studio';
+import { getStudioDirectory, resolveEffectiveOrganizationId } from '@/lib/guto-studio';
 import {
   arenaPeriodStartKey,
   PACTO_INITIAL_XP_RESERVE,
@@ -98,11 +98,13 @@ export async function GET(req: NextRequest) {
     const studentById = new Map(directory.students.map((s) => [s.userId, s]));
     const orgById = new Map(directory.organizations.map((o) => [o.id, o]));
     const currentStudentRec = studentById.get(currentUserId);
-    const sessionOrgId =
-      session.orgId ??
-      currentStudentRec?.orgId ??
-      currentUserState?.access.tenantId ??
-      'org-guto-individual';
+    // Autoridade oficial do vínculo: diretório/estado da Dupla migram na
+    // desvinculação; a alegação da sessão é apenas cache e nunca prevalece.
+    const sessionOrgId = resolveEffectiveOrganizationId({
+      sessionOrgId: session.orgId,
+      directoryOrgId: currentStudentRec?.orgId ?? null,
+      stateTenantId: currentUserState?.access.tenantId ?? null,
+    });
 
     // Apenas Admin pode consultar outra empresa explicitamente; demais papéis ficam restritos à própria empresa.
     if (

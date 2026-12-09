@@ -17,6 +17,7 @@ import {
 import {
   findLocalUserByEmail,
   registerLocalUser,
+  updateLocalUserOrgIdByLinkedUserId,
   validateRealPassword,
   type AuthSessionPayload,
 } from './guto-auth';
@@ -2180,6 +2181,21 @@ export async function updateStudentCalibrationByProfessional(params: {
  * 3) Preserva a AUTORIA ORIGINAL e o histórico das prescrições anteriores (NÃO apaga nem atribui plano do Coach ao GUTO),
  *    apenas libera `lockedByProfessional: false` para que futuras atualizações passem à autoridade do GUTO.
  */
+/**
+ * Official organization authority for a Duo link: the Studio directory and
+ * the Duo state itself migrate atomically on detach; a session token's org
+ * claim is only a cache and never outranks them. Revocation is preserved:
+ * callers still authenticate as their own linked user.
+ */
+export function resolveEffectiveOrganizationId(params: {
+  sessionOrgId?: string | null;
+  directoryOrgId?: string | null;
+  stateTenantId?: string | null;
+}): string {
+  const pick = (v?: string | null) => (typeof v === 'string' && v.trim() ? v.trim() : null);
+  return pick(params.directoryOrgId) ?? pick(params.stateTenantId) ?? pick(params.sessionOrgId) ?? 'org-guto-individual';
+}
+
 export async function detachStudentToIndividual(params: {
   userId: string;
   reason?: string;
@@ -2221,6 +2237,7 @@ export async function detachStudentToIndividual(params: {
     student.orgId = 'org-guto-individual';
     student.coachId = internalCoach?.id ?? 'coach-guto-individual';
     await writeStudioDirectory(dir);
+    await updateLocalUserOrgIdByLinkedUserId(params.userId, 'org-guto-individual');
 
     // Preserva autoria histórica original nas prescrições, liberando apenas trava para futuras atualizações
     const detachedOutcome = await runWithServerRevisionReevaluation({
