@@ -89,6 +89,7 @@ export default function StudioPortal() {
   const [modalityBusy, setModalityBusy] = useState<string | null>(null);
   const [draftLoadEdits, setDraftLoadEdits] = useState<Record<string, Record<string, string>>>({});
   const [draftScopeChoice, setDraftScopeChoice] = useState<Record<string, 'single_session' | 'all_occurrences'>>({});
+  const [reviewingDraftId, setReviewingDraftId] = useState<string | null>(null);
 
   // Banco GUTO (89 catalog + custom exercises)
   const [bancoStats, setBancoStats] = useState<{
@@ -1628,6 +1629,40 @@ export default function StudioPortal() {
                                     <span>{draft.rationale}</span>
                                   </div>
                                 </div>
+                                {!isPunctualLoad && reviewingDraftId === draft.id && (
+                                  <div className="space-y-1.5 rounded-xl bg-white/80 dark:bg-slate-900/70 border border-cyan-200/70 dark:border-slate-700 px-2.5 py-2 text-[11px]">
+                                    <p className="font-extrabold text-cyan-900 dark:text-cyan-200">
+                                      Revisão do rascunho — nada foi publicado ainda.
+                                    </p>
+                                    {draft.domain === 'workout' &&
+                                      (draft.weeklyPlanDays ?? []).map((day) => (
+                                        <div key={day.dayOfWeek}>
+                                          <span className="font-bold">
+                                            {day.title} ({day.durationMin} min{day.isRestDay ? ' · descanso' : ''}):
+                                          </span>{' '}
+                                          {day.isRestDay
+                                            ? '—'
+                                            : day.exercises
+                                                .map((ex) => `${ex.name}: ${ex.sets.map((s) => `${s.reps}×${s.weightKg}kg`).join(', ')}`)
+                                                .join(' · ')}
+                                        </div>
+                                      ))}
+                                    {draft.domain === 'diet' &&
+                                      (draft.dietSlots ?? []).map((slot) => (
+                                        <div key={`${slot.category}-${slot.targetTime}`}>
+                                          <span className="font-bold">
+                                            {slot.label} ({slot.targetTime}):
+                                          </span>{' '}
+                                          {slot.items.map((item) => `${item.name} ${item.grams}g`).join(' · ')}
+                                        </div>
+                                      ))}
+                                    {draft.domain === 'diet' && draft.dietTotals && (
+                                      <p className="font-mono">
+                                        Totais: {draft.dietTotals.calories} kcal · P {draft.dietTotals.proteinGrams}g · C {draft.dietTotals.carbsGrams}g · G {draft.dietTotals.fatGrams}g
+                                      </p>
+                                    )}
+                                  </div>
+                                )}
                                 {isPunctualLoad && adjustments.length > 0 && (
                                   <div className="space-y-1.5 pt-1">
                                     {adjustments.map((adj) => {
@@ -1711,6 +1746,11 @@ export default function StudioPortal() {
                                     type="button"
                                     disabled={Boolean(modalityBusy)}
                                     onClick={() => {
+                                      if (!isPunctualLoad && reviewingDraftId !== draft.id) {
+                                        setReviewingDraftId(draft.id);
+                                        return;
+                                      }
+                                      setReviewingDraftId(null);
                                       const chosenScope =
                                         draftScopeChoice[draft.id] ??
                                         (adjustments[0]?.scope ?? 'single_session');
@@ -1740,7 +1780,11 @@ export default function StudioPortal() {
                                     }}
                                     className="shrink-0 guto-cyan-cta rounded-full px-3 py-1 text-[10.5px] font-extrabold cursor-pointer"
                                   >
-                                    {isPunctualLoad ? 'Aprovar & Aplicar' : 'Revisar & Publicar'}
+                                    {isPunctualLoad
+                                      ? 'Aprovar & Aplicar'
+                                      : reviewingDraftId === draft.id
+                                        ? 'Publicar rascunho'
+                                        : 'Revisar rascunho'}
                                   </button>
                                 </div>
                               </div>
