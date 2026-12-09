@@ -2044,6 +2044,88 @@ export function validateExercisesMediaPrescribability(
 }
 
 
+export interface SessionExerciseMediaRef {
+  catalogId?: string | null;
+  kbId?: string | null;
+  name?: string | null;
+}
+
+function normalizeMediaToken(value: string): string {
+  return value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim().replace(/\s+/g, " ");
+}
+
+/**
+ * Readback de mídia para exercícios de sessões persistidas (inclusive IDs
+ * legados): resolve a entrada oficial por catalogId, kbId (variantes
+ * hífen/underscore e prefixo legado), nome canônico e aliases. Nunca
+ * fabrica caminho: sem entrada oficial correspondente retorna null.
+ */
+export function resolveCatalogMediaForSessionExercise(
+  ref: SessionExerciseMediaRef,
+  options?: { mediaVerifier?: ExerciseMediaVerifier },
+): { entry: CatalogExercise; videoUrl: string; hasPhysicalMedia: boolean } | null {
+  const catalog = getAggregatedExerciseCatalog();
+  const finish = (entry: CatalogExercise) => ({
+    entry,
+    videoUrl: entry.videoUrl,
+    hasPhysicalMedia: isOfficialExercisePrescribable(entry, options),
+  });
+  const variants = (id?: string | null): string[] => {
+    const t = id?.trim() ?? "";
+    if (!t) return [];
+    return [...new Set([t, t.replace(/-/g, "_"), t.replace(/_/g, "-")])];
+  };
+
+  for (const cand of [...variants(ref.catalogId), ...variants(ref.kbId)]) {
+    const entry = getCatalogById(cand);
+    if (entry) return finish(entry);
+  }
+
+  for (const cand of variants(ref.kbId)) {
+    const parts = cand.split(/[-_]+/).filter(Boolean);
+    for (let n = parts.length - 1; n >= 1; n -= 1) {
+      const entry = getCatalogById(parts.slice(0, n).join("_"));
+      if (entry) return finish(entry);
+    }
+  }
+
+  const nameN = ref.name ? normalizeMediaToken(ref.name) : "";
+  if (nameN) {
+    const canonicalValues = (e: CatalogExercise) => [
+      e.canonicalNamePt,
+      ...Object.values(e.namesByLanguage),
+    ];
+    const aliasValues = (e: CatalogExercise) => Object.values(e.aliasesByLanguage).flat();
+    const exactTier = [canonicalValues, aliasValues];
+    const exact = catalog.find((e) =>
+      exactTier.some((valuesOf) => valuesOf(e).some((v) => normalizeMediaToken(v) === nameN)),
+    );
+    if (exact) return finish(exact);
+
+    const longestUniquePrefix = (valuesOf: (e: CatalogExercise) => string[]) => {
+      let best: CatalogExercise | undefined;
+      let bestLen = 0;
+      let tied = false;
+      for (const e of catalog) {
+        for (const v of valuesOf(e)) {
+          const vn = normalizeMediaToken(v);
+          if (vn.length >= 4 && nameN.startsWith(`${vn} `)) {
+            if (vn.length > bestLen) { best = e; bestLen = vn.length; tied = false; }
+            else if (vn.length === bestLen && best !== e) { tied = true; }
+          }
+        }
+      }
+      return tied ? undefined : best;
+    };
+    const byCanonical = longestUniquePrefix(canonicalValues);
+    if (byCanonical) return finish(byCanonical);
+    const byAlias = longestUniquePrefix(aliasValues);
+    if (byAlias) return finish(byAlias);
+  }
+
+  return null;
+}
+
 const catalogById = new Map<string, CatalogExercise>(
   ValidatedExerciseCatalog.map((e) => [e.id, e])
 );

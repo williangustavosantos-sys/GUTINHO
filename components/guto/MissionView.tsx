@@ -34,6 +34,7 @@ import {
 } from '@/lib/guto-engine';
 import { getPhase2Copy } from '@/lib/guto-i18n';
 import { getActiveOperationalFacts } from '@/lib/guto-memory';
+import { resolveCatalogMediaForSessionExercise } from '@/lib/guto-exercise-catalog';
 import { KB_TO_CATALOG_ID } from '@/lib/guto-plans';
 import { findCompatibleExerciseAlternatives } from '@/lib/guto-training-kb';
 import type {
@@ -203,17 +204,30 @@ export default function MissionView({
   }, [feedback]);
 
   const focusedExercise = workout.exercises.find((e) => e.id === focusedExerciseId) ?? null;
-  const resolvedFocusedCatalogId = focusedExercise
-    ? (focusedExercise.catalogId ??
-      (focusedExercise.kbId ? KB_TO_CATALOG_ID[focusedExercise.kbId] : undefined) ??
-      focusedExercise.kbId ??
-      undefined)
-    : undefined;
-  const focusedMedia = resolvedFocusedCatalogId
-    ? (mediaMap[resolvedFocusedCatalogId] ??
-      mediaMap[resolvedFocusedCatalogId.replace(/-/g, '_')] ??
-      null)
+  const resolvedFocusedMedia = focusedExercise
+    ? resolveCatalogMediaForSessionExercise({
+        catalogId: focusedExercise.catalogId ?? KB_TO_CATALOG_ID[focusedExercise.kbId ?? ''],
+        kbId: focusedExercise.kbId,
+        name: focusedExercise.name,
+      })
     : null;
+  const focusedMedia: ExerciseMediaInfo | null = resolvedFocusedMedia
+    ? (mediaMap[resolvedFocusedMedia.entry.id] ?? {
+        kbId: resolvedFocusedMedia.entry.id,
+        name: resolvedFocusedMedia.entry.canonicalNamePt,
+        videoUrl: resolvedFocusedMedia.videoUrl,
+        hasPhysicalMedia: false,
+      })
+    : null;
+  const mediaMapLoaded = Object.keys(mediaMap).length > 0;
+  const hasVerifiedMediaFor = (ex: (typeof workout.exercises)[number]) => {
+    const resolved = resolveCatalogMediaForSessionExercise({
+      catalogId: ex.catalogId ?? KB_TO_CATALOG_ID[ex.kbId ?? ''],
+      kbId: ex.kbId,
+      name: ex.name,
+    });
+    return Boolean(resolved && mediaMap[resolved.entry.id]?.hasPhysicalMedia);
+  };
 
   const alternatives =
     focusedExercise && swapOpen
@@ -228,6 +242,19 @@ export default function MissionView({
 
   const handleStartPause = () => {
     const nextActive = !sessionActive;
+    if (nextActive && mediaMapLoaded) {
+      const unverified = workout.exercises.find((ex) => !hasVerifiedMediaFor(ex));
+      if (unverified) {
+        setFeedback(
+          lang === 'it-IT'
+            ? `Dimostrazione ufficiale verificata non disponibile per "${unverified.name}". Non è possibile iniziare senza il video ufficiale.`
+            : lang === 'en-US'
+              ? `Verified official demonstration unavailable for "${unverified.name}". Cannot start without the official video.`
+              : `Demonstração oficial verificada indisponível para "${unverified.name}". Não é possível iniciar sem a mídia oficial.`,
+        );
+        return;
+      }
+    }
     setSessionActive(nextActive);
     if (nextActive && workout.status === 'pendente') {
       onUpdateWorkout({ ...workout, status: 'em_andamento' });
@@ -1007,7 +1034,11 @@ export default function MissionView({
                   </p>
                   <p className="text-[9.5px] font-mono text-cyan-300/80 truncate">
                     {focusedMedia?.videoUrl ??
-                      `/exercise/visuals/${focusedExercise.kbId ?? focusedExercise.id}.mp4`}
+                      (lang === 'en-US'
+                        ? 'No verified official demonstration'
+                        : lang === 'it-IT'
+                          ? 'Nessuna dimostrazione ufficiale verificata'
+                          : 'Sem demonstração oficial verificada')}
                   </p>
                 </div>
               </div>
