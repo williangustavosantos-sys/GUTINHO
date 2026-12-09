@@ -902,7 +902,7 @@ export default function MissionView({
 
           <button
             type="button"
-            disabled={!confirmCompleted}
+            disabled={!confirmCompleted || isAlreadyValidated}
             onClick={handleFinalize}
             className={`flex-1 rounded-full py-2.5 px-3 flex items-center justify-center gap-1.5 text-[11px] font-extrabold uppercase tracking-[0.12em] transition-all ${
               confirmCompleted

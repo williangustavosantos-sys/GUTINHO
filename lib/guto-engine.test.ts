@@ -65,6 +65,58 @@ test('XP Life Reserve blocks BOTH gain and loss while xpProtection is active', (
   assert.equal(finalized.nextState.workout.status, 'concluido');
 });
 
+test('P0: repeated finalize never rewrites history, IDs, timestamps, declared sets, tonnage or XP', () => {
+  const base = createInitialGutoState('2026-12-07');
+  const firstExercise = base.workout.exercises[0];
+  assert.ok(firstExercise && firstExercise.sets.length >= 2);
+  const undeclared: typeof base = {
+    ...base,
+    workout: {
+      ...base.workout,
+      exercises: base.workout.exercises.map((ex, i) =>
+        i === 0
+          ? { ...ex, sets: ex.sets.map((s, j) => ({ ...s, reps: j === 0 ? 10 : s.reps, weightKg: j === 0 ? 24 : s.weightKg, completed: false })) }
+          : { ...ex, sets: ex.sets.map((s) => ({ ...s, completed: false })) }),
+    },
+  };
+
+  const once = finalizeWorkoutSession(undeclared);
+  assert.equal(once.alreadyValidated, false);
+  const entry1 = (once.nextState.workoutHistory ?? []).find((h) => h.date === '2026-12-07');
+  assert.ok(entry1);
+  // Good faith declares the session, never undeclared series.
+  assert.equal(entry1.completedSets, 0);
+  assert.equal(entry1.tonnageKg, 0);
+  assert.equal(once.nextState.workout.exercises[0].sets.every((s) => !s.completed), true);
+
+  // Repeat after reload (state as persisted) must be a no-op for history/XP.
+  const twice = finalizeWorkoutSession(once.nextState);
+  assert.equal(twice.alreadyValidated, true);
+  assert.equal(twice.xpAwarded, 0);
+  assert.deepEqual(twice.nextState.workoutHistory, once.nextState.workoutHistory);
+  assert.deepEqual(twice.nextState.workout, once.nextState.workout);
+  assert.equal(twice.nextState.xpTotal, once.nextState.xpTotal);
+});
+
+test('P0: finalize preserves effectively declared series only', () => {
+  const base = createInitialGutoState('2026-12-07');
+  const partial: typeof base = {
+    ...base,
+    workout: {
+      ...base.workout,
+      exercises: base.workout.exercises.map((ex, i) =>
+        i === 0
+          ? { ...ex, sets: ex.sets.map((s, j) => ({ ...s, reps: 10, weightKg: 24, completed: j === 0 })) }
+          : { ...ex, sets: ex.sets.map((s) => ({ ...s, completed: false })) }),
+    },
+  };
+  const res = finalizeWorkoutSession(partial);
+  const entry = (res.nextState.workoutHistory ?? []).find((h) => h.date === '2026-12-07');
+  assert.ok(entry);
+  assert.equal(entry.completedSets, 1);
+  assert.equal(entry.tonnageKg, 240);
+});
+
 test('adaptWorkoutForMinutes scales to 20 min while preserving baseDurationMin', () => {
   const state = createInitialGutoState('2026-05-12');
   const adapted = adaptWorkoutForMinutes(state.workout, 20);

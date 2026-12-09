@@ -727,13 +727,8 @@ export function completeOfficialDailyMission(
       status: 'concluido',
       validatedAt: working.workout.validatedAt ?? nowIso,
       adaptationReason: params?.note ?? working.workout.adaptationReason,
-      exercises:
-        outcome === 'completed'
-          ? working.workout.exercises.map((ex) => ({
-              ...ex,
-              sets: ex.sets.map((s) => ({ ...s, completed: true })),
-            }))
-          : working.workout.exercises,
+      // Mission completion never invents series: declared set flags stand.
+      exercises: working.workout.exercises,
     };
     const workoutSummary = calculateWorkoutSummary(reconciledWorkout);
     const wasAdapted =
@@ -2580,15 +2575,20 @@ export function finalizeWorkoutSession(
   const targetDate = options?.operationalDate?.trim() || state.activeDate;
   const isCurrentActiveDay = targetDate === state.activeDate;
   const alreadyValidated = state.validatedWorkoutDates.includes(targetDate);
+  // Idempotence protects the whole first desfecho — history entry (ID,
+  // timestamp, declared sets, tonnage), workout state and XP. A repeat
+  // confirmation (any idempotency key, after reload) never rewrites it.
+  if (alreadyValidated) {
+    return { nextState: state, xpAwarded: 0, alreadyValidated: true, blockedByProtection: state.xpProtection.active };
+  }
   const nowIso = new Date().toISOString();
+  // Good faith declares session completion, never undeclared series: set
+  // completion flags are preserved exactly as effectively declared.
   const completedWorkout: WorkoutSession = {
     ...state.workout,
     status: 'concluido',
     validatedAt: nowIso,
-    exercises: state.workout.exercises.map((ex) => ({
-      ...ex,
-      sets: ex.sets.map((s) => ({ ...s, completed: true })),
-    })),
+    exercises: state.workout.exercises,
   };
 
   const summary = calculateWorkoutSummary(completedWorkout);
