@@ -1,0 +1,358 @@
+{
+  "app_commit": "6e89bdbab5343bc12f9846117723f4d9b9164359",
+  "purpose": "Backup privado do material de inteligencia, sem promocao",
+  "status": "not trained",
+  "excluded": "local configs, credentials, raw logs/session transcripts, runtime state, caches and model weights",
+  "files": [
+    {
+      "path": "COLAB_LEAN_ORCAMENTO_20261209.md",
+      "sha256": "28575948aa9c417d81440b9fbea9eda43b7b4a87c85afb8f50ab4a59e1fbc8bc",
+      "bytes": 7346
+    },
+    {
+      "path": "COLAB_MCP_MISSAO06.md",
+      "sha256": "a1067634c83a23b0a212d6e9819ec1ad96363a08a502e555fbd32e701cbfeb8c",
+      "bytes": 4293
+    },
+    {
+      "path": "EVIDENCIA_MISSAO_01_20261209.md",
+      "sha256": "b2230f312fe6e3da74b95b8adf0843728900ca4ace9632d319936c44f452ff86",
+      "bytes": 8484
+    },
+    {
+      "path": "GUTO_CONSTITUTION.md",
+      "sha256": "3e2b7da0c0c72804346b72c3beb678c2e4788ceca4f0e4edd31e9bc5280b2519",
+      "bytes": 4813
+    },
+    {
+      "path": "INSTALL_COLAB_MCP_20261209.sh",
+      "sha256": "b7bfabed4e5a1fa452337644f1cc8b8b37a7f91196ca30cee8b1a0ea7eb510d6",
+      "bytes": 486
+    },
+    {
+      "path": "MANIFEST.json",
+      "sha256": "df6cb82cb6637f6768ec1e8870c8d03ac7224f3f834f17ca413c5682276f00c4",
+      "bytes": 1443
+    },
+    {
+      "path": "MISSION03_G1_EVIDENCIA.md",
+      "sha256": "ee3acd964e01c5b0c265acb4fffee95367af2ad58bfbb8e443b86015a45dbc49",
+      "bytes": 5328
+    },
+    {
+      "path": "MISSION04_REVISAO_G1.md",
+      "sha256": "5f7fa1ed00c24f67450b2bcc192a410660afd4b424c582e93a82e384b4839d6e",
+      "bytes": 4641
+    },
+    {
+      "path": "MISSION05_DIAGNOSTICO_G1C.md",
+      "sha256": "5fd7a76f932fbfdc04875990e2e8f435c5c0eeac910712f6e6fa9c67c883588b",
+      "bytes": 6632
+    },
+    {
+      "path": "MISSION07_BLOQUEIO.md",
+      "sha256": "06f1ca103eb7227b94ac57c46c88eb643a7d48a11a84e95ceb5a4f2b7074e536",
+      "bytes": 2334
+    },
+    {
+      "path": "MISSION08_ENTREGA.md",
+      "sha256": "8b30bd19ad672562736420d17077312ba6a0572a3dc3718516fe1efdb9ae030d",
+      "bytes": 3871
+    },
+    {
+      "path": "MISSION09_CORRECAO.md",
+      "sha256": "e9ffc6141abde961d88c556797c3c1a05fc222bda095ff61429666a9ea975742",
+      "bytes": 4797
+    },
+    {
+      "path": "MISSION10_APLICACAO.md",
+      "sha256": "db0f902f80dd6821651c7f81f71ec81bf7e4c5afe49b905fa3f17bcebfcac5c2",
+      "bytes": 3194
+    },
+    {
+      "path": "OPERATOR_G1_20261209.py",
+      "sha256": "56b612528ce7134b2e685a9ecda92efaf10290f06a00002916685b549734a40c",
+      "bytes": 4395
+    },
+    {
+      "path": "OPERATOR_G1_20261209_C.py",
+      "sha256": "33045303bb188d70f2685937e008c868388240376a2c8ce035ccbf0a4c7b6675",
+      "bytes": 4396
+    },
+    {
+      "path": "OPERATOR_G1_20261209_D.py",
+      "sha256": "a6de4a6d0595c058435a6a9598bd52b3678f1c0ce377c3c7c85471d951980e65",
+      "bytes": 4396
+    },
+    {
+      "path": "PROTOCOLO_COMPARATIVO_01.md",
+      "sha256": "20b9e100a56cea1005124cd78bdb67d2ac4c103087fbd7d68f9edd95fa7a6ffc",
+      "bytes": 9139
+    },
+    {
+      "path": "build_character_notebook.py",
+      "sha256": "0517d6ce07fda3a046f2c1b418dde5fec4e4dbc1a932efbabadefdecaf0d72aa",
+      "bytes": 15931
+    },
+    {
+      "path": "build_character_notebook_v2.py",
+      "sha256": "3d9ffd3da415d6dbd5f2631bccb0440b31cb950e6feba135825e9c217cce9136",
+      "bytes": 18233
+    },
+    {
+      "path": "build_character_notebook_v3.py",
+      "sha256": "605c40d589b5fdf2ee538a6cf7e59254334cd745aaad488f29626fee52a245e1",
+      "bytes": 18251
+    },
+    {
+      "path": "build_teacher_corpus.py",
+      "sha256": "61bd96f7eca1c88bd1474c64c7f9fcbf8c3a15cb6be034d91771d7152793a133",
+      "bytes": 13486
+    },
+    {
+      "path": "colab_g1_watchdog.py",
+      "sha256": "b8110ee8d26ee829144c2345ed09ae192333410327349ffd2aa11d0bd4a1c7a0",
+      "bytes": 21207
+    },
+    {
+      "path": "data/character_v1/audit.json",
+      "sha256": "32ea67d65000742db985364f9aa404195a461a9836da9eca3f64525cb4c67881",
+      "bytes": 1252
+    },
+    {
+      "path": "data/character_v1/guto_character_dpo.jsonl",
+      "sha256": "10d101b43990495dac4cc25567c301ff8d3e829f4a30a759bddf39e5c61794a4",
+      "bytes": 96990
+    },
+    {
+      "path": "data/character_v1/guto_character_sft.jsonl",
+      "sha256": "6baff22664e0f40f106e52f7996fe97fec8f45d3584c0abdddff93e5a30340d3",
+      "bytes": 187322
+    },
+    {
+      "path": "data/character_v2/audit.json",
+      "sha256": "32ea67d65000742db985364f9aa404195a461a9836da9eca3f64525cb4c67881",
+      "bytes": 1252
+    },
+    {
+      "path": "data/character_v2/guto_character_dpo.jsonl",
+      "sha256": "52c0555274d88997e8281ec5f8ceb947436867d0153a10520464aa06322b2fd9",
+      "bytes": 99155
+    },
+    {
+      "path": "data/character_v2/guto_character_sft.jsonl",
+      "sha256": "b7cd08e78f910d6bc559271b3befc1cd4f411236921677b12a45cf07d254f6fb",
+      "bytes": 189867
+    },
+    {
+      "path": "data/guto_eval_independent.jsonl",
+      "sha256": "71fbb115e0584f92525dd0565d5cb43fae8c7f14c935a4ef9efa0136d2f4776b",
+      "bytes": 7395
+    },
+    {
+      "path": "data/guto_pilot_train.jsonl",
+      "sha256": "acb7e785b91ed2cb4ed2b6a2f40c9fbfda7d8e25eb73d08e95dc59c5403e9e81",
+      "bytes": 16882
+    },
+    {
+      "path": "data/teacher_corpus/guto_teacher_dpo.jsonl",
+      "sha256": "f968e23a1db40865bd4021888f9cd15317314edd094f79c4d5cc6e2542dc0692",
+      "bytes": 213079
+    },
+    {
+      "path": "data/teacher_corpus/guto_teacher_sft.jsonl",
+      "sha256": "f65308b50c4f2dff19b66cd1bf6371637e2fec41ab93b9a95746bc782e8d570d",
+      "bytes": 218546
+    },
+    {
+      "path": "data/teacher_corpus/triage_report.json",
+      "sha256": "b1798b8bc0528e8db5264a908dd5b5ccaf3fc4cac5a5a80bb1553a8656618367",
+      "bytes": 22398
+    },
+    {
+      "path": "data/teacher_v1/GUTO_TEACHER_JORNADA.md",
+      "sha256": "4604bb02c906121cb52f886ee9580e479ba41571fc7a3165c08316ac575e27c8",
+      "bytes": 53985
+    },
+    {
+      "path": "data/teacher_v1/LEIA_PRIMEIRO.md",
+      "sha256": "ddb30748657156832b747963f42a97ac833c439170bf9d06567c1b87ae6d1d33",
+      "bytes": 2600
+    },
+    {
+      "path": "data/teacher_v1/manifest.json",
+      "sha256": "a11bc1d07377feb8f03c49960e69fe055000cd9cd1f750c230c1681bc645089c",
+      "bytes": 1034
+    },
+    {
+      "path": "data/teacher_v1/teacher_episodes.jsonl",
+      "sha256": "dfd211f6228eed8a8c5b23553632944881c4bfa7ff5bd39bd13d74555d452b29",
+      "bytes": 48429
+    },
+    {
+      "path": "eval_holdout_fixed.py",
+      "sha256": "aa3947d2f9dbfa6e32ee65568870c69e39065729bcbe97d51dc32fedf85851de",
+      "bytes": 16392
+    },
+    {
+      "path": "eval_local_incremental.py",
+      "sha256": "7a03b7ad0dab7a9c8bcbcb7667b3292e506d2c42650cdf65f017dbcdc6ca3e26",
+      "bytes": 13999
+    },
+    {
+      "path": "eval_local_incremental_fixed.py",
+      "sha256": "10f28aca7007dd36a8fd5500bd6ee8aa057edc0cd4070501f10f18c6e3cd6400",
+      "bytes": 22266
+    },
+    {
+      "path": "evaluate_guto_models.py",
+      "sha256": "ef2df1605e851564f0998303751c986ea38167ac152982b290fb4a3d66f5c79a",
+      "bytes": 10097
+    },
+    {
+      "path": "guto-experimental-provider.ts",
+      "sha256": "0a292e607583751be498bfe99f6cacd16641516468f55f53336c6dbbc191da3c",
+      "bytes": 6380
+    },
+    {
+      "path": "guto_character_train_colab.ipynb",
+      "sha256": "1e54a290da77a281ac760b9f834acd5bad68e0074cd8716e0f02f244a5469b72",
+      "bytes": 18861
+    },
+    {
+      "path": "guto_character_train_colab_v2.ipynb",
+      "sha256": "e91714e95c3e87d263ab63f93dfafa27df928efc678f5deb5f7e1b7594a77974",
+      "bytes": 35093
+    },
+    {
+      "path": "guto_character_train_colab_v3.ipynb",
+      "sha256": "40c806596b8ed23b2f85c3bc2d6df9ed39e6cca5322841c526789af3d6d8ac32",
+      "bytes": 35081
+    },
+    {
+      "path": "guto_specialized_llm_pilot.ipynb",
+      "sha256": "c12fa6a30032ca6c364c0ff76b20e2df9c78fcae85db8614d801fd7d388472f7",
+      "bytes": 12799
+    },
+    {
+      "path": "mcp_connectivity_test.ipynb",
+      "sha256": "902d6d3c8a82bcce9ec86252c0ad1fbf2ad336d0429e58a00ff3787e82c831f4",
+      "bytes": 681
+    },
+    {
+      "path": "prepare_character_data.py",
+      "sha256": "65b647fa36d13a8c9699f39c39d10ae6687c33fd49e1519c9eeb1caf0d93b91b",
+      "bytes": 48829
+    },
+    {
+      "path": "references/character-training-20261209/character-constitution-template.txt",
+      "sha256": "4ba1f9b5653a9293945691874bac24e17e463dc7fd0dec105bab42ce01c5818b",
+      "bytes": 1462
+    },
+    {
+      "path": "references/character-training-20261209/open-character-training-readme.md",
+      "sha256": "8be52e85e8fc1720c1e417a53f5fc74baf74875e6f3147b73069c35eae01d647",
+      "bytes": 8035
+    },
+    {
+      "path": "references/character-training-20261209/openpersona-generate_colab.py",
+      "sha256": "3afb613bbb412ab2c8ec34e36e4dceb85f9f4a32fa6898767dac819a2c0abc29",
+      "bytes": 19165
+    },
+    {
+      "path": "references/character-training-20261209/openpersona-pipeline-guide.md",
+      "sha256": "967938af049ea17e8e3fef7f72cbf2b64206cc7cf0776cc944808d52a4cd0d3b",
+      "bytes": 11658
+    },
+    {
+      "path": "references/character-training-20261209/openpersona-pipeline.sh",
+      "sha256": "7fd069bfab870e5ee048b02a901114ce5393ffd488d16d304c6a30a7422c3d2a",
+      "bytes": 23846
+    },
+    {
+      "path": "references/character-training-20261209/openpersona-prepare_data.py",
+      "sha256": "4da484388345bc082bc900ba1d95b6a01ad844e553c27cc1cd4f05d2c06f9c0a",
+      "bytes": 13386
+    },
+    {
+      "path": "references/character-training-20261209/openpersona-train.py",
+      "sha256": "5f84638b7f1e79115f9950ab3e4e219113ef5e0d82df313e7087024d7dba5641",
+      "bytes": 20517
+    },
+    {
+      "path": "references/character-training-20261209/openpersona-trainer.md",
+      "sha256": "981280b4fa3a67f92fbc1ecb172510be5660f72cadfc964fb85616aef3641d68",
+      "bytes": 30389
+    },
+    {
+      "path": "results_local_stage1a.json",
+      "sha256": "360fdcfd2147aa073a99984de1a58a9685afc587cfa56caf338fe14b86e2785f",
+      "bytes": 11630
+    },
+    {
+      "path": "run_guto_colab_experiment.py",
+      "sha256": "de3800301bf3aeb16a3858321a60bb93b1022fc76062aebb1afe8c964de72cda",
+      "bytes": 27227
+    },
+    {
+      "path": "run_guto_colab_lean.py",
+      "sha256": "f7e56cb6f0b03fd076c88ef9c13bbae8d9dba5d196611a89282521eba7daa56b",
+      "bytes": 44326
+    },
+    {
+      "path": "run_guto_colab_oneshot.py",
+      "sha256": "0eebfbdd27d2a5497edf597c7bbae11fbc2a6f5a12ef51bacdc6baa5192250fd",
+      "bytes": 57506
+    },
+    {
+      "path": "runs/guto-baseline-e4b-20261209/build_eval_script.py",
+      "sha256": "b5ecddb534704f4ab9d95f1b7955e34239e9797f91c0dd10175c2d244183c474",
+      "bytes": 11080
+    },
+    {
+      "path": "runs/guto-baseline-e4b-20261209/eval_base.json",
+      "sha256": "2cc4ba8ad8cc28a6aa18c388467911765b8ee6be80fea58fda30ff3d284e7433",
+      "bytes": 26056
+    },
+    {
+      "path": "runs/guto-baseline-e4b-20261209/eval_baseline_e4b.py",
+      "sha256": "5d5600d59515d5b8787e6224171278fff8fafe70ecf0b661ae92831dac53ea12",
+      "bytes": 18154
+    },
+    {
+      "path": "test_colab_g1_watchdog.py",
+      "sha256": "0a1f9d997bf8959fc4bdafdf5a185156546f54e4b8c857c2e329f94932ebd4fd",
+      "bytes": 12959
+    },
+    {
+      "path": "test_colab_lean.py",
+      "sha256": "db2da2f519e0a0fe121e5f65809720c17321b51c3665b43e0a4276cd05d90aea",
+      "bytes": 9218
+    },
+    {
+      "path": "test_eval_holdout_fixed.py",
+      "sha256": "3a7e2d29de151f881dfe329c57f44ec2a765656b9b5471268707ad8994d8a9d3",
+      "bytes": 8696
+    },
+    {
+      "path": "test_eval_timeout_fixed.py",
+      "sha256": "3877f963d491de6c849271b24da6124d0849767ca5ac5b64abae0e459a5d7a0d",
+      "bytes": 11755
+    },
+    {
+      "path": "test_lean_loadpath.py",
+      "sha256": "362a993a891120fcd458c4daabe6d3ace86fddf7926de471100702ead73e1478",
+      "bytes": 8043
+    },
+    {
+      "path": "test_teacher_corpus.py",
+      "sha256": "d8ae949d3897c847909ce0c57c4c78308ebe1475cd4c277f9015f503c12d6bf0",
+      "bytes": 4218
+    },
+    {
+      "path": "verify_lab_integrity.py",
+      "sha256": "a69d2cd978f47b5dfeea69202b8fb3037be4695a382e6e1c9629ec249c2f19ce",
+      "bytes": 3957
+    }
+  ]
+}

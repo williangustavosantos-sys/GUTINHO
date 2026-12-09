@@ -1,0 +1,44 @@
+{
+  "lab": "GUTO Intelligence Lab",
+  "created_at": "2026-12-08",
+  "primary_model": {
+    "id": "google/gemma-4-12B-it",
+    "unsloth_mirror": "unsloth/gemma-4-12b-it",
+    "license": "Apache-2.0"
+  },
+  "premodified_candidate": {
+    "id": "UnstableLlama/gemma-4-12B-it-desiccated",
+    "lora": "UnstableLlama/gemma-4-12B-it-desiccated-LoRA",
+    "method": "Heretic + ARA-LoRA (sycophancy ablation)"
+  },
+  "contingency_model": {
+    "id": "Qwen/Qwen3-8B",
+    "unsloth_mirror": "unsloth/Qwen3-8B-unsloth-bnb-4bit",
+    "license": "Apache-2.0"
+  },
+  "framework": "Unsloth + Hugging Face TRL (SFTTrainer) + PEFT LoRA/QLoRA",
+  "train_examples": 24,
+  "eval_scenarios": 16,
+  "files": {
+    "guto_specialized_llm_pilot.ipynb": {
+      "bytes": 12799,
+      "sha256": "c12fa6a30032ca6c364c0ff76b20e2df9c78fcae85db8614d801fd7d388472f7"
+    },
+    "data/guto_pilot_train.jsonl": {
+      "bytes": 16882,
+      "sha256": "acb7e785b91ed2cb4ed2b6a2f40c9fbfda7d8e25eb73d08e95dc59c5403e9e81"
+    },
+    "data/guto_eval_independent.jsonl": {
+      "bytes": 7395,
+      "sha256": "71fbb115e0584f92525dd0565d5cb43fae8c7f14c935a4ef9efa0136d2f4776b"
+    },
+    "evaluate_guto_models.py": {
+      "bytes": 10097,
+      "sha256": "ef2df1605e851564f0998303751c986ea38167ac152982b290fb4a3d66f5c79a"
+    },
+    "guto-experimental-provider.ts": {
+      "bytes": 6380,
+      "sha256": "0a292e607583751be498bfe99f6cacd16641516468f55f53336c6dbbc191da3c"
+    }
+  }
+}

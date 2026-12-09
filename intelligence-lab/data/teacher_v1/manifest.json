@@ -1,0 +1,27 @@
+{
+  "version": "teacher_v1",
+  "author": "ChatGPT — exemplos sintéticos autorais",
+  "status": "FONTE_AUTORAL_PRONTA_PARA_COMPILACAO_NATIVA_E_CURADORIA; NAO TREINADA",
+  "sources": [
+    "GUTO_TRANSFER.md (05/12/2026)",
+    "GUTO_JORNADA_DO_PRODUTO_BETA1.md (06/12/2026)"
+  ],
+  "episodes": 11,
+  "turns": 95,
+  "week_turns": 69,
+  "distinct_nonempty_responses": 92,
+  "silence_examples": 3,
+  "by_language": {
+    "pt-BR": 81,
+    "it-IT": 7,
+    "en-GB": 7
+  },
+  "exact_normalized_user_overlap_holdout": 0,
+  "holdout_sha256": "71fbb115e0584f92525dd0565d5cb43fae8c7f14c935a4ef9efa0136d2f4776b",
+  "limitations": [
+    "Não é formato nativo pronto para SFT/DPO; compile com ferramentas/retornos reais e sem vazar resultado anterior à chamada.",
+    "Sobreposição semântica e curadoria humana ainda necessárias; não treinar nos holdouts.",
+    "Exemplos PT predominantes; expandir IT/EN com variação causal e leitura humana antes da aprovação trilíngue.",
+    "Sem treino iniciado, sem promoção, sem gastos."
+  ]
+}
