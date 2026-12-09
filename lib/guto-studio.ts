@@ -7,6 +7,7 @@ import {
   authorizePrescriptionChange,
   calculateEvolutionStage,
   calculateStreakDays,
+  evaluatePhysicalReadinessStatus,
   generateDeterministicId,
   getActiveMemories,
   isProfessionalProtectedDietPlan,
@@ -708,6 +709,11 @@ export interface CoachStudentSafeView {
   weeklyPlan: WeeklyTrainingPlan;
   dietPlan: OfficialDietPlan;
   collaborationDrafts: PrescriptionCollaborationDraft[];
+  physicalReadiness: {
+    ready: boolean;
+    status: 'confirmed' | 'pending_confirmation' | 'paused_for_safety';
+    unsafeExerciseNames: string[];
+  };
   todayWorkout: WorkoutSession;
   workoutHistory: WorkoutHistoryEntry[];
   coachAlerts: CoachAdaptationAlert[];
@@ -808,6 +814,14 @@ export async function getCoachStudentView(
     weeklyPlan: state.weeklyPlan,
     dietPlan: state.dietPlan,
     collaborationDrafts: state.collaborationDrafts ?? [],
+    physicalReadiness: (() => {
+      const readiness = evaluatePhysicalReadinessStatus(state);
+      return {
+        ready: readiness.ready,
+        status: readiness.status,
+        unsafeExerciseNames: readiness.unsafeExercises.map((u) => u.name),
+      };
+    })(),
     todayWorkout: state.workout,
     workoutHistory: state.workoutHistory,
     coachAlerts: safeCoachAlerts,

@@ -1366,6 +1366,13 @@ export default function StudioPortal() {
                           {studentView.todayWorkout.status} · {studentView.todayWorkout.durationMin}{' '}
                           min
                         </p>
+                        {studentView.physicalReadiness && !studentView.physicalReadiness.ready ? (
+                          <p className="mt-1 inline-flex rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-extrabold text-amber-800">
+                            {studentView.physicalReadiness.status === 'paused_for_safety'
+                              ? `Pausada por segurança${studentView.physicalReadiness.unsafeExerciseNames.length > 0 ? `: ${studentView.physicalReadiness.unsafeExerciseNames.join(', ')}` : ''}`
+                              : 'Aguardando confirmação física'}
+                          </p>
+                        ) : null}
                       </div>
                       <div className="guto-card rounded-2xl p-2.5">
                         <p className="text-[10px] font-bold uppercase text-slate-500">

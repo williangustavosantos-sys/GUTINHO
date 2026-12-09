@@ -660,3 +660,70 @@ test('P1: leaving the gym reconciles auth, directory and Duo link; Arena uses th
     await fs.rm(path.join(TEST_DATA_DIR, 'duplas', userId), { recursive: true, force: true }).catch(() => undefined);
   }
 });
+
+test('P1: Studio coach view projects physical eligibility distinctly from execution status', async () => {
+  const uniqueEmail = `studio-physical-${Date.now()}@example.com`;
+  const created = await createStudioStudent({
+    organizationId: 'org-movimento-milano',
+    coachId: 'coach-marco-rossi',
+    name: 'Sofia Physical',
+    email: uniqueEmail,
+    language: 'pt-BR',
+    activeDate: '2026-06-01',
+  });
+  const userId = created.student.userId;
+  try {
+    const loaded = (await serverFileGutoRepository.load(userId))!;
+    const shoulderPain = {
+      ...loaded,
+      safetyReadiness: { physical: 'pending_confirmation' as const, food: 'confirmed' as const },
+      operationalFacts: [
+        ...(loaded.operationalFacts ?? []),
+        {
+          id: 'fact-shoulder-test', factType: 'PHYSICAL_CONSTRAINT' as const, canonicalKey: 'ombro',
+          summary: 'Dor no ombro direito ao empurrar', scope: 'profile' as const,
+          source: 'user_declared' as const, createdAt: '2026-06-01T10:00:00.000Z', updatedAt: '2026-06-01T10:00:00.000Z',
+          active: true,
+        },
+      ],
+      workout: {
+        ...loaded.workout,
+        status: 'pendente' as const,
+        exercises: [{
+          id: 'ex-supino-test', kbId: 'supino-reto-barra', catalogId: 'supino_reto',
+          name: 'Supino reto com barra', muscleGroup: 'Peitoral', movementPattern: 'horizontal_push',
+          equipment: 'barra', restSeconds: 120,
+          sets: [{ id: 'set-sup-test', reps: 10, weightKg: 24, completed: false }],
+        }],
+      },
+    };
+    await serverFileGutoRepository.save(userId, shoulderPain as GutoState);
+
+    const pendingView = (await getCoachStudentView(userId))!;
+    assert.equal(pendingView.todayWorkout.status, 'pendente');
+    assert.equal(pendingView.physicalReadiness.ready, false);
+    assert.equal(pendingView.physicalReadiness.status, 'pending_confirmation');
+
+    const confirmed = {
+      ...shoulderPain,
+      safetyReadiness: { physical: 'confirmed' as const, food: 'confirmed' as const },
+    };
+    await serverFileGutoRepository.save(userId, confirmed as GutoState);
+    const pausedView = (await getCoachStudentView(userId))!;
+    assert.equal(pausedView.todayWorkout.status, 'pendente');
+    assert.equal(pausedView.physicalReadiness.ready, false);
+    assert.equal(pausedView.physicalReadiness.status, 'paused_for_safety');
+    assert.ok(pausedView.physicalReadiness.unsafeExerciseNames.includes('Supino reto com barra'));
+  } finally {
+    const studioFile = path.join(TEST_DATA_DIR, 'studio-store.json');
+    try {
+      const raw = await fs.readFile(studioFile, 'utf8');
+      const parsed = JSON.parse(raw) as { students?: Array<{ userId: string }> };
+      if (Array.isArray(parsed.students)) {
+        parsed.students = parsed.students.filter((s) => s.userId !== userId);
+        await fs.writeFile(studioFile, JSON.stringify(parsed, null, 2), 'utf8');
+      }
+    } catch { /* ignore */ }
+    await fs.rm(path.join(TEST_DATA_DIR, 'duplas', userId), { recursive: true, force: true }).catch(() => undefined);
+  }
+});
