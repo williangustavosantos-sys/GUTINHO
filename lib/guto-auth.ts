@@ -33,9 +33,15 @@ export interface AuthSessionPayload {
   exp: number;
 }
 
-const DATA_DIR = path.join(process.cwd(), '.guto-data');
-const AUTH_FILE = path.join(DATA_DIR, 'auth-users.json');
-const SECRET_FILE = path.join(DATA_DIR, 'auth-secret.txt');
+function dataDir(): string {
+  return process.env.GUTO_DATA_DIR?.trim() || path.join(process.cwd(), '.guto-data');
+}
+function authFile(): string {
+  return path.join(dataDir(), 'auth-users.json');
+}
+function secretFile(): string {
+  return path.join(dataDir(), 'auth-secret.txt');
+}
 export const SESSION_COOKIE_NAME = 'guto_session';
 
 let cachedSecret: string | null = null;
@@ -51,7 +57,7 @@ function withAuthLock<T>(fn: () => Promise<T>): Promise<T> {
 }
 
 async function atomicWriteJson(filePath: string, data: unknown): Promise<void> {
-  await fs.mkdir(DATA_DIR, { recursive: true });
+  await fs.mkdir(dataDir(), { recursive: true });
   const tmp = `${filePath}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 6)}.tmp`;
   await fs.writeFile(tmp, JSON.stringify(data, null, 2), 'utf8');
   await fs.rename(tmp, filePath);
@@ -64,9 +70,9 @@ async function getSessionSecret(): Promise<string> {
     return cachedSecret;
   }
   if (cachedSecret) return cachedSecret;
-  await fs.mkdir(DATA_DIR, { recursive: true });
+  await fs.mkdir(dataDir(), { recursive: true });
   try {
-    const saved = (await fs.readFile(SECRET_FILE, 'utf8')).trim();
+    const saved = (await fs.readFile(secretFile(), 'utf8')).trim();
     if (saved.length >= 24) {
       cachedSecret = saved;
       return cachedSecret;
@@ -75,7 +81,7 @@ async function getSessionSecret(): Promise<string> {
     // Generate fresh cryptographically random 256-bit secret below
   }
   const fresh = crypto.randomBytes(32).toString('hex');
-  await fs.writeFile(SECRET_FILE, fresh, 'utf8');
+  await fs.writeFile(secretFile(), fresh, 'utf8');
   cachedSecret = fresh;
   return cachedSecret;
 }
@@ -89,11 +95,11 @@ export async function rotateSessionSecret(): Promise<{ rotated: boolean; source:
     cachedSecret = fromEnv;
     return { rotated: false, source: 'env' };
   }
-  await fs.mkdir(DATA_DIR, { recursive: true });
+  await fs.mkdir(dataDir(), { recursive: true });
   const fresh = crypto.randomBytes(32).toString('hex');
-  const tmp = `${SECRET_FILE}.${process.pid}.${Date.now()}.tmp`;
+  const tmp = `${secretFile()}.${process.pid}.${Date.now()}.tmp`;
   await fs.writeFile(tmp, fresh, 'utf8');
-  await fs.rename(tmp, SECRET_FILE);
+  await fs.rename(tmp, secretFile());
   cachedSecret = fresh;
   return { rotated: true, source: 'file' };
 }
@@ -153,7 +159,7 @@ async function persistAuthUsers(users: LocalAuthUserRecord[]): Promise<void> {
     await saveAuthUsersToPostgres(users);
     return;
   }
-  await atomicWriteJson(AUTH_FILE, users);
+  await atomicWriteJson(authFile(), users);
 }
 
 async function readAuthUsers(): Promise<LocalAuthUserRecord[]> {
@@ -164,9 +170,9 @@ async function readAuthUsers(): Promise<LocalAuthUserRecord[]> {
       return fromPg as LocalAuthUserRecord[];
     }
   } else {
-    await fs.mkdir(DATA_DIR, { recursive: true });
+    await fs.mkdir(dataDir(), { recursive: true });
     try {
-      const raw = await fs.readFile(AUTH_FILE, 'utf8');
+      const raw = await fs.readFile(authFile(), 'utf8');
       const parsed = JSON.parse(raw) as unknown;
       if (Array.isArray(parsed) && parsed.length > 0) {
         return parsed as LocalAuthUserRecord[];

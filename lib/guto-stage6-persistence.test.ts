@@ -1,4 +1,6 @@
 import test from 'node:test';
+import { isolateTestDataDir } from './guto-test-data-dir';
+const TEST_DATA_DIR = isolateTestDataDir('guto-stage6-persistence-');
 import assert from 'node:assert/strict';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
@@ -27,7 +29,7 @@ import {
   isCloudSqlConfigured,
 } from '../src/db/guto-pg-repository.ts';
 
-const DATA_DIR = path.join(process.cwd(), '.guto-data');
+const DATA_DIR = TEST_DATA_DIR;
 const DUPLAS_DIR = path.join(DATA_DIR, 'duplas');
 
 async function removeDuoDirSafe(userId: string): Promise<void> {

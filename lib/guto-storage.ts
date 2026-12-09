@@ -115,9 +115,15 @@ export interface GutoRepository {
   migrateLocalSqliteToPostgres(): Promise<SqliteToPostgresMigrationReport>;
 }
 
-const DATA_DIR = path.join(process.cwd(), '.guto-data');
-const DUPLAS_DIR = path.join(DATA_DIR, 'duplas');
-const LEGACY_STORE_FILE = path.join(DATA_DIR, 'dupla-store.json');
+function dataDir(): string {
+  return process.env.GUTO_DATA_DIR?.trim() || path.join(process.cwd(), '.guto-data');
+}
+function duplasDir(): string {
+  return path.join(dataDir(), 'duplas');
+}
+function legacyStoreFile(): string {
+  return path.join(dataDir(), 'dupla-store.json');
+}
 
 const duoLocks = new Map<string, Promise<void>>();
 
@@ -143,7 +149,7 @@ function sanitizeUserId(userId: string): string {
 }
 
 function getDuoDir(key: string): string {
-  return path.join(DUPLAS_DIR, key);
+  return path.join(duplasDir(), key);
 }
 
 async function atomicWriteJson(filePath: string, payload: unknown): Promise<void> {
@@ -165,7 +171,7 @@ async function readJsonFileOrNull<T>(filePath: string): Promise<T | null> {
 
 async function readLegacyStoreMap(): Promise<Record<string, unknown> | null> {
   try {
-    const raw = await fs.readFile(LEGACY_STORE_FILE, 'utf8');
+    const raw = await fs.readFile(legacyStoreFile(), 'utf8');
     const parsed = JSON.parse(raw) as unknown;
     return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : {};
   } catch (err: unknown) {
@@ -408,7 +414,7 @@ export const serverFileGutoRepository: GutoRepository = {
     }
 
     try {
-      const entries = await fs.readdir(DUPLAS_DIR, { withFileTypes: true });
+      const entries = await fs.readdir(duplasDir(), { withFileTypes: true });
       for (const entry of entries) {
         if (entry.isDirectory()) {
           ids.add(entry.name);

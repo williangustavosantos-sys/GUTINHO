@@ -6,9 +6,15 @@ import type { PushSubscription } from 'web-push';
 const webpush = ((webpushImport as unknown as { default?: typeof webpushImport }).default ??
   webpushImport) as typeof webpushImport;
 
-const DATA_DIR = path.join(process.cwd(), '.guto-data');
-const VAPID_FILE = path.join(DATA_DIR, 'vapid-keys.json');
-const SUBS_FILE = path.join(DATA_DIR, 'push-subscriptions.json');
+function dataDir(): string {
+  return process.env.GUTO_DATA_DIR?.trim() || path.join(process.cwd(), '.guto-data');
+}
+function vapidFile(): string {
+  return path.join(dataDir(), 'vapid-keys.json');
+}
+function subsFile(): string {
+  return path.join(dataDir(), 'push-subscriptions.json');
+}
 
 interface VapidKeyPair {
   publicKey: string;
@@ -41,9 +47,9 @@ export async function getOrCreateVapidKeys(): Promise<VapidKeyPair> {
     return cachedVapid;
   }
 
-  await fs.mkdir(DATA_DIR, { recursive: true });
+  await fs.mkdir(dataDir(), { recursive: true });
   try {
-    const raw = await fs.readFile(VAPID_FILE, 'utf8');
+    const raw = await fs.readFile(vapidFile(), 'utf8');
     const parsed = JSON.parse(raw) as VapidKeyPair;
     if (parsed.publicKey && parsed.privateKey) {
       cachedVapid = { ...parsed, subject: parsed.subject || subject };
@@ -60,14 +66,14 @@ export async function getOrCreateVapidKeys(): Promise<VapidKeyPair> {
     privateKey: generated.privateKey,
     subject,
   };
-  await fs.writeFile(VAPID_FILE, JSON.stringify(cachedVapid, null, 2), 'utf8');
+  await fs.writeFile(vapidFile(), JSON.stringify(cachedVapid, null, 2), 'utf8');
   webpush.setVapidDetails(subject, cachedVapid.publicKey, cachedVapid.privateKey);
   return cachedVapid;
 }
 
 async function readSubscriptions(): Promise<StoredUserSubscription[]> {
   try {
-    const raw = await fs.readFile(SUBS_FILE, 'utf8');
+    const raw = await fs.readFile(subsFile(), 'utf8');
     const parsed = JSON.parse(raw) as unknown;
     return Array.isArray(parsed) ? (parsed as StoredUserSubscription[]) : [];
   } catch {
@@ -76,10 +82,10 @@ async function readSubscriptions(): Promise<StoredUserSubscription[]> {
 }
 
 async function writeSubscriptions(subs: StoredUserSubscription[]): Promise<void> {
-  await fs.mkdir(DATA_DIR, { recursive: true });
-  const tmp = `${SUBS_FILE}.${Date.now()}.tmp`;
+  await fs.mkdir(dataDir(), { recursive: true });
+  const tmp = `${subsFile()}.${Date.now()}.tmp`;
   await fs.writeFile(tmp, JSON.stringify(subs, null, 2), 'utf8');
-  await fs.rename(tmp, SUBS_FILE);
+  await fs.rename(tmp, subsFile());
 }
 
 export async function savePushSubscription(

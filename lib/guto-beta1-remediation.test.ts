@@ -1,4 +1,6 @@
 import test from 'node:test';
+import { isolateTestDataDir } from './guto-test-data-dir';
+const TEST_DATA_DIR = isolateTestDataDir('guto-beta1-remediation-');
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';

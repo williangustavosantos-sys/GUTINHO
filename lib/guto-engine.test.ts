@@ -1,4 +1,6 @@
 import test from 'node:test';
+import { isolateTestDataDir } from './guto-test-data-dir';
+const TEST_DATA_DIR = isolateTestDataDir('guto-engine-');
 import assert from 'node:assert/strict';
 import { createInitialGutoState, shiftIsoDate } from './guto-seed';
 import {
@@ -711,7 +713,7 @@ test('Pilot 3: Studio Coach privacy wall NEVER leaks private Duo messages or per
   assert.equal(afterCoach.todayWorkout.title, 'Força Prescrita pelo Coach Marco');
 
   // Clean up test record from stores
-  const dataDir = path.join(process.cwd(), '.guto-data');
+  const dataDir = TEST_DATA_DIR;
   try {
     const dPath = path.join(dataDir, 'dupla-store.json');
     const dMap = JSON.parse(await fs.readFile(dPath, 'utf8')) as Record<string, unknown>;

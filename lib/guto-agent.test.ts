@@ -1,4 +1,6 @@
 import test from 'node:test';
+import { isolateTestDataDir } from './guto-test-data-dir';
+const TEST_DATA_DIR = isolateTestDataDir('guto-agent-');
 import assert from 'node:assert/strict';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
@@ -492,13 +494,13 @@ test('Scenario 5: Server persistence enforces optimistic concurrency (RevisionCo
   assert.equal(rejected.commitments.some((c) => c.title === 'Viagem SP'), false);
 
   // Cleanup test key
-  const storePath = path.join(process.cwd(), '.guto-data', 'dupla-store.json');
+  const storePath = path.join(TEST_DATA_DIR, 'dupla-store.json');
   try {
     const raw = await fs.readFile(storePath, 'utf8');
     const map = JSON.parse(raw) as Record<string, unknown>;
     delete map[testUserId];
     if (Object.keys(map).length === 0) {
-      await fs.rm(path.join(process.cwd(), '.guto-data'), { recursive: true, force: true });
+      await fs.rm(storePath, { force: true });
     } else {
       await fs.writeFile(storePath, JSON.stringify(map, null, 2), 'utf8');
     }

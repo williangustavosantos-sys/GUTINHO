@@ -1,4 +1,6 @@
 import test from 'node:test';
+import { isolateTestDataDir } from './guto-test-data-dir';
+const TEST_DATA_DIR = isolateTestDataDir('guto-first-week-journey-');
 import assert from 'node:assert/strict';
 import { createCleanOnboardingState } from './guto-seed';
 import {

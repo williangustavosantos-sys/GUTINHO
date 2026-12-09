@@ -68,8 +68,12 @@ import type {
   WorkoutSession,
 } from './guto-types';
 
-const DATA_DIR = path.join(process.cwd(), '.guto-data');
-const STUDIO_FILE = path.join(DATA_DIR, 'studio-store.json');
+function dataDir(): string {
+  return process.env.GUTO_DATA_DIR?.trim() || path.join(process.cwd(), '.guto-data');
+}
+function studioFile(): string {
+  return path.join(dataDir(), 'studio-store.json');
+}
 
 let studioWriteChain: Promise<void> = Promise.resolve();
 
@@ -149,7 +153,7 @@ async function readStudioDirectory(): Promise<StudioDirectoryState> {
 
   // Local isolated fallback (unit tests / offline dev without SQL_*)
   try {
-    const raw = await fs.readFile(STUDIO_FILE, 'utf8');
+    const raw = await fs.readFile(studioFile(), 'utf8');
     const parsed = JSON.parse(raw) as {
       organizations?: Array<Record<string, unknown>>;
       coaches?: Array<Record<string, unknown>>;
@@ -238,10 +242,10 @@ async function writeStudioDirectory(dir: StudioDirectoryState): Promise<void> {
     await saveStudioDirectoryToPostgres(dir);
     return;
   }
-  await fs.mkdir(DATA_DIR, { recursive: true });
-  const tempPath = `${STUDIO_FILE}.${Date.now()}.${Math.random().toString(36).slice(2, 6)}.tmp`;
+  await fs.mkdir(dataDir(), { recursive: true });
+  const tempPath = `${studioFile()}.${Date.now()}.${Math.random().toString(36).slice(2, 6)}.tmp`;
   await fs.writeFile(tempPath, JSON.stringify(dir, null, 2), 'utf8');
-  await fs.rename(tempPath, STUDIO_FILE);
+  await fs.rename(tempPath, studioFile());
 }
 
 function makeInviteCode(orgName: string, existingCodes: Set<string>): string {

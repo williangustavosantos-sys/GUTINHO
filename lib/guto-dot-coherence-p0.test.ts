@@ -1,4 +1,6 @@
 import test from 'node:test';
+import { isolateTestDataDir } from './guto-test-data-dir';
+const TEST_DATA_DIR = isolateTestDataDir('guto-dot-coherence-p0-');
 import assert from 'node:assert/strict';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
@@ -302,7 +304,7 @@ test('P0.2: Recomendação pontual para 14/12 afeta SOMENTE 14/12 sem alterar se
   const userId = created.student.userId;
 
   const cleanup = async () => {
-    const studioFile = path.join(process.cwd(), '.guto-data', 'studio-store.json');
+    const studioFile = path.join(TEST_DATA_DIR, 'studio-store.json');
     try {
       const raw = await fs.readFile(studioFile, 'utf8');
       const parsed = JSON.parse(raw) as { students?: Array<{ userId: string }> };
@@ -313,7 +315,7 @@ test('P0.2: Recomendação pontual para 14/12 afeta SOMENTE 14/12 sem alterar se
     } catch {
       // ignore
     }
-    await fs.rm(path.join(process.cwd(), '.guto-data', 'duplas', userId), {
+    await fs.rm(path.join(TEST_DATA_DIR, 'duplas', userId), {
       recursive: true,
       force: true,
     });
@@ -669,7 +671,7 @@ test('P0.2b: Escopo explícito all_occurrences atualiza todas as ocorrências na
   });
   const userId = created.student.userId;
   const cleanup = async () => {
-    const studioFile = path.join(process.cwd(), '.guto-data', 'studio-store.json');
+    const studioFile = path.join(TEST_DATA_DIR, 'studio-store.json');
     try {
       const raw = await fs.readFile(studioFile, 'utf8');
       const parsed = JSON.parse(raw) as { students?: Array<{ userId: string }> };
@@ -680,7 +682,7 @@ test('P0.2b: Escopo explícito all_occurrences atualiza todas as ocorrências na
     } catch {
       // ignore
     }
-    await fs.rm(path.join(process.cwd(), '.guto-data', 'duplas', userId), {
+    await fs.rm(path.join(TEST_DATA_DIR, 'duplas', userId), {
       recursive: true,
       force: true,
     });

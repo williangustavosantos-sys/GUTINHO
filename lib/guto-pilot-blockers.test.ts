@@ -1,4 +1,6 @@
 import test from 'node:test';
+import { isolateTestDataDir } from './guto-test-data-dir';
+const TEST_DATA_DIR = isolateTestDataDir('guto-pilot-blockers-');
 import assert from 'node:assert/strict';
 import {
   advanceStateToDate,

@@ -8,8 +8,10 @@ import type {
   GutoState,
 } from './guto-types';
 
-const DATA_DIR = path.join(process.cwd(), '.guto-data');
-const DEFAULT_DB_FILE = path.join(DATA_DIR, 'guto.sqlite');
+function defaultDbFile(): string {
+  const dir = process.env.GUTO_DATA_DIR?.trim() || path.join(process.cwd(), '.guto-data');
+  return path.join(dir, 'guto.sqlite');
+}
 
 export interface SqliteFtsMatch {
   itemId: string;
@@ -165,7 +167,7 @@ function initializeSchema(db: NodeDatabaseSync): void {
   }
 }
 
-export async function getGutoSqliteDb(dbFilePath: string = DEFAULT_DB_FILE): Promise<NodeDatabaseSync> {
+export async function getGutoSqliteDb(dbFilePath: string = defaultDbFile()): Promise<NodeDatabaseSync> {
   const existing = dbInstances.get(dbFilePath);
   if (existing) return existing;
 
@@ -177,7 +179,7 @@ export async function getGutoSqliteDb(dbFilePath: string = DEFAULT_DB_FILE): Pro
   return db;
 }
 
-export function closeGutoSqliteDb(dbFilePath: string = DEFAULT_DB_FILE): void {
+export function closeGutoSqliteDb(dbFilePath: string = defaultDbFile()): void {
   const existing = dbInstances.get(dbFilePath);
   if (existing) {
     try {
@@ -215,7 +217,7 @@ function sanitizeFtsQuery(rawQuery: string): string {
 
 export async function loadDuoFromSqlite(
   userId: string,
-  dbFilePath: string = DEFAULT_DB_FILE,
+  dbFilePath: string = defaultDbFile(),
 ): Promise<GutoState | null> {
   const db = await getGutoSqliteDb(dbFilePath);
   const row = db
@@ -293,7 +295,7 @@ export interface SqliteIdempotencyWriteInput {
 export async function getCommandIdempotencyRecordInSqlite(
   userId: string,
   idempotencyKey: string,
-  dbFilePath: string = DEFAULT_DB_FILE,
+  dbFilePath: string = defaultDbFile(),
 ): Promise<SqliteIdempotencyRecord | null> {
   const cleanKey = idempotencyKey.trim().slice(0, 120);
   if (!cleanKey) return null;
@@ -339,7 +341,7 @@ export async function getCommandIdempotencyRecordInSqlite(
 export async function hasCommandIdempotencyKeyInSqlite(
   userId: string,
   idempotencyKey: string,
-  dbFilePath: string = DEFAULT_DB_FILE,
+  dbFilePath: string = defaultDbFile(),
 ): Promise<boolean> {
   const rec = await getCommandIdempotencyRecordInSqlite(userId, idempotencyKey, dbFilePath);
   return rec !== null;
@@ -349,7 +351,7 @@ export async function saveDuoToSqliteTransactional(
   userId: string,
   state: GutoState,
   expectedRevision?: number,
-  dbFilePath: string = DEFAULT_DB_FILE,
+  dbFilePath: string = defaultDbFile(),
   idempotencyRecord?: SqliteIdempotencyWriteInput,
 ): Promise<
   | {
@@ -646,7 +648,7 @@ export async function saveDuoToSqliteTransactional(
 }
 
 export async function listSqliteUserIds(
-  dbFilePath: string = DEFAULT_DB_FILE,
+  dbFilePath: string = defaultDbFile(),
 ): Promise<string[]> {
   const db = await getGutoSqliteDb(dbFilePath);
   const rows = db.prepare('SELECT user_id FROM duplas ORDER BY user_id ASC').all() as Array<{
@@ -669,7 +671,7 @@ export async function searchCognitiveFtsBm25(params: {
   const matchExpr = sanitizeFtsQuery(params.query);
   if (!matchExpr) return [];
 
-  const db = await getGutoSqliteDb(params.dbFilePath ?? DEFAULT_DB_FILE);
+  const db = await getGutoSqliteDb(params.dbFilePath ?? defaultDbFile());
   const maxRows = Math.max(1, Math.min(50, params.limit ?? 20));
   const rawRows = db
     .prepare(
@@ -707,7 +709,7 @@ export async function searchCognitiveFtsBm25(params: {
 }
 
 export async function getSqlitePersistenceStats(
-  dbFilePath: string = DEFAULT_DB_FILE,
+  dbFilePath: string = defaultDbFile(),
 ): Promise<{
   duplasCount: number;
   episodesCount: number;

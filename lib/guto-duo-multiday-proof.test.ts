@@ -1,4 +1,6 @@
 import test from 'node:test';
+import { isolateTestDataDir } from './guto-test-data-dir';
+const TEST_DATA_DIR = isolateTestDataDir('guto-duo-multiday-proof-');
 import assert from 'node:assert/strict';
 import os from 'node:os';
 import path from 'node:path';

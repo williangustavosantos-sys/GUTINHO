@@ -1,4 +1,6 @@
 import test from 'node:test';
+import { isolateTestDataDir } from './guto-test-data-dir';
+const TEST_DATA_DIR = isolateTestDataDir('guto-dot-audit-p0-');
 import assert from 'node:assert/strict';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
@@ -323,7 +325,7 @@ test('P0.2: Coach revisa recomendação pontual de carga (aprovar, editar com li
 
   const cleanup = async () => {
     // Limpa apenas a Dupla sintética criada neste teste (sem tocar em Elio, Rita, pg-dot ou test-env)
-    const studioFile = path.join(process.cwd(), '.guto-data', 'studio-store.json');
+    const studioFile = path.join(TEST_DATA_DIR, 'studio-store.json');
     try {
       const raw = await fs.readFile(studioFile, 'utf8');
       const parsed = JSON.parse(raw) as { students?: Array<{ userId: string }> };
@@ -334,7 +336,7 @@ test('P0.2: Coach revisa recomendação pontual de carga (aprovar, editar com li
     } catch {
       // ignore
     }
-    await fs.rm(path.join(process.cwd(), '.guto-data', 'duplas', userId), {
+    await fs.rm(path.join(TEST_DATA_DIR, 'duplas', userId), {
       recursive: true,
       force: true,
     });
