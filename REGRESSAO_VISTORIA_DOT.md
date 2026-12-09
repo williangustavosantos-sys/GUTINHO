@@ -11,15 +11,21 @@ oficial; nunca escrever na cópia de controle).
 | P1 Adaptação pós-conclusão | `P1: adaptation never alters a concluded session` (`lib/guto-engine.test.ts`) | Sessão concluída: controle Tempo desabilitado; API `adapt_workout_minutes`/capability recusa sem mutar duração; Percurso e sessão permanecem iguais. |
 | P1 Encurtar dobra a dose | `P1: reducing duration never increases dose...` (`lib/guto-engine.test.ts`) | Sessão com 1×10@24kg/37min: reduzir para 23min mantém 1×10@24kg (nunca 2 séries nem tonelagem maior). |
 | P1 Arena após saída da academia | `P1: leaving the gym reconciles auth, directory and Duo link...` (`lib/guto-dot-audit-p0.test.ts`) | Desvincular → mesma Dupla (Pacto/XP/mensagens) → Arena Semanal/Mensal da conta individual carrega (ou erro visível distinto de vazio); Coach antigo segue 403. Repetir com login novo. |
-| P1 Mídia de sessão persistida | `P1 media:*` (`lib/guto-exercise-media.test.ts`) | Missão retomada: Supino reto com barra resolve `/exercise/visuals/peito/supino_reto.mp4` e reproduz. Exercício sem mídia verificada: início recusado com aviso, nenhum caminho fabricado. |
+| P1 Mídia de sessão persistida | `P1 media:*` (`lib/guto-exercise-media.test.ts`); `M05 media gate:...` (`lib/guto-structural-reconciliation.test.ts`) | Missão retomada: Supino reto com barra resolve `/exercise/visuals/peito/supino_reto.mp4` e reproduz. Exercício sem mídia verificada: início e conclusão de série recusados também via API (gate server-side fail-closed), com aviso distinto de restrição física; histórico e conclusão já registrada permanecem consultáveis. Catálogo ainda carregando: início recusado até verificar. |
 | P1 Estúdio não reflete pausa física | `P1: Studio coach view projects physical eligibility...` (`lib/guto-dot-audit-p0.test.ts`) | Aluna com limitação: Missão pausada/bloqueada; Estúdio exibe selo “Pausada por segurança: <exercícios>” ou “Aguardando confirmação física” ao lado do status de execução, sem chat privado. |
 | P2 Revisar publica direto | Sem teste de componente (validado por `tsc`); suíte verde | Rascunho integral: “Revisar rascunho” abre prévia de dias/exercícios/séries (ou slots/totais) sem publicar; só “Publicar rascunho” dentro da revisão publica. Rascunho de carga mantém edição inline. |
 
 Limites conhecidos nesta revisão:
 
-- Gate de mídia da Missão só atua com o mapa do catálogo carregado; se a
-  API de exercícios falhar, o início não é bloqueado (fail-open sobre a
-  indisponibilidade, nunca sobre mídia fabricada).
+- Gate de mídia fail-closed nas duas camadas (Missão 05): sem mapa do
+  catálogo a UI recusa iniciar/concluir série; o servidor verifica a mídia
+  física real do catálogo independentemente da API de exercícios. Pausar,
+  desmarcar série, consultar histórico e conclusão já registrada seguem
+  permitidos; indisponibilidade de mídia nunca vira restrição física.
+- O teste de interação do P2 não foi automatizado: não há
+  `@testing-library`/`jsdom` disponíveis e instalar é vedado nesta frente;
+  a revisão de rascunho fica para reteste em Chrome pelo Dot (validada por
+  `tsc` e pela suíte).
 - Sintoma sem junta do KB de limitações é recusado como
   `PHYSICAL_CONSTRAINT` (fail-closed registrado na Missão 03).
 - PostgreSQL real (3 skips) e build com fontes: reteste da coordenação

@@ -242,6 +242,16 @@ export default function MissionView({
 
   const handleStartPause = () => {
     const nextActive = !sessionActive;
+    if (nextActive && !mediaMapLoaded) {
+      setFeedback(
+        lang === 'it-IT'
+          ? 'Catalogo delle dimostrazioni non ancora disponibile. Non è possibile iniziare senza verifica.'
+          : lang === 'en-US'
+            ? 'Demonstration catalog not available yet. Cannot start before verification.'
+            : 'Catálogo de demonstrações ainda indisponível. Não é possível iniciar antes da verificação.',
+      );
+      return;
+    }
     if (nextActive && mediaMapLoaded) {
       const unverified = workout.exercises.find((ex) => !hasVerifiedMediaFor(ex));
       if (unverified) {
@@ -262,6 +272,20 @@ export default function MissionView({
   };
 
   const handleToggleSet = (exerciseId: string, setId: string) => {
+    const targetExercise = workout.exercises.find((ex) => ex.id === exerciseId);
+    const targetSet = targetExercise?.sets.find((s) => s.id === setId);
+    if (targetExercise && targetSet && !targetSet.completed) {
+      if (!mediaMapLoaded || !hasVerifiedMediaFor(targetExercise)) {
+        setFeedback(
+          lang === 'it-IT'
+            ? `Dimostrazione ufficiale verificata non disponibile per "${targetExercise.name}".`
+            : lang === 'en-US'
+              ? `Verified official demonstration unavailable for "${targetExercise.name}".`
+              : `Demonstração oficial verificada indisponível para "${targetExercise.name}".`,
+        );
+        return;
+      }
+    }
     let justCompleted = false;
     let restSec = 0;
     const nextExercises = workout.exercises.map((ex) => {

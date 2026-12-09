@@ -24,6 +24,7 @@ import { buildWorkoutSessionForDate } from './guto-plans';
 import {
   getCatalogById,
   isOfficialExercisePrescribable,
+  resolveCatalogMediaForSessionExercise,
 } from './guto-exercise-catalog';
 import { normalizeText } from './guto-training-kb';
 import { hasUnexecutedMutationClaim } from './guto-declaration-semantics';
@@ -795,6 +796,60 @@ export async function executeAuthoritativeDuoCommand(params: {
 
         case 'update_workout_session': {
           const mergedWorkout = mergeSafeWorkoutSessionUpdate(serverState.workout, cmd.workout);
+          // Fail-closed media authority (server-side, no catalog-API dependence):
+          // starting a session or newly completing sets requires the verified
+          // official demonstration for every affected exercise. Historical
+          // reads, already-registered completions and uncompleting sets are
+          // preserved. Media unavailability is never a physical restriction.
+          const mediaRefusal = (exerciseName: string) => ({
+            nextState: serverState,
+            shouldPersist: false,
+            result: {
+              ok: false,
+              xpAwarded: 0,
+              error: `Demonstração oficial verificada indisponível para "${exerciseName}". A execução não foi liberada sem a demonstração obrigatória.`,
+            },
+          });
+          const hasVerifiedMedia = (ex: WorkoutSession['exercises'][number]) =>
+            Boolean(
+              resolveCatalogMediaForSessionExercise({
+                catalogId: ex.catalogId,
+                kbId: ex.kbId,
+                name: ex.name,
+              })?.hasPhysicalMedia,
+            );
+          if (
+            serverState.workout.status === 'concluido' &&
+            JSON.stringify(mergedWorkout.exercises) !== JSON.stringify(serverState.workout.exercises)
+          ) {
+            return {
+              nextState: serverState,
+              shouldPersist: false,
+              result: {
+                ok: false,
+                xpAwarded: 0,
+                error:
+                  'Sessão já concluída: atualizações pelo caminho de sessão não alteram o histórico registrado.',
+              },
+            };
+          }
+          const startsSession =
+            serverState.workout.status !== 'em_andamento' && mergedWorkout.status === 'em_andamento';
+          if (startsSession) {
+            const unverified = mergedWorkout.exercises.find((ex) => !hasVerifiedMedia(ex));
+            if (unverified) return mediaRefusal(unverified.name);
+          }
+          const serverSetCompleted = new Map(
+            serverState.workout.exercises.flatMap((ex) =>
+              ex.sets.map((s) => [`${ex.id}:${s.id}`, s.completed] as const),
+            ),
+          );
+          for (const ex of mergedWorkout.exercises) {
+            const newlyCompleted = ex.sets.some(
+              (s) => s.completed && serverSetCompleted.get(`${ex.id}:${s.id}`) === false,
+            );
+            if (newlyCompleted && !hasVerifiedMedia(ex)) return mediaRefusal(ex.name);
+          }
           const result = { ok: true, xpAwarded: 0, message: 'Sessão de treino sincronizada.' };
           return {
             nextState: stampKey({ ...serverState, workout: mergedWorkout }),

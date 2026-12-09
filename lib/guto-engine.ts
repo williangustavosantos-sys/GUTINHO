@@ -40,6 +40,7 @@ import {
   getCatalogById,
   getExerciseName,
   isOfficialExercisePrescribable,
+  resolveCatalogMediaForSessionExercise,
   ValidatedExerciseCatalog,
 } from './guto-exercise-catalog';
 import {
@@ -1962,17 +1963,15 @@ function isExerciseSafeForOpportunisticSession(
   options?: { requireOfficialCatalogMedia?: boolean },
 ): { safe: boolean; reason?: string } {
   const requireMedia = options?.requireOfficialCatalogMedia ?? true;
-  const catalogId = ex.catalogId ?? ex.kbId;
-  const catalogEntry =
-    (catalogId ? getCatalogById(catalogId) : undefined) ??
-    ValidatedExerciseCatalog.find(
-      (c) =>
-        normalizeText(c.canonicalNamePt) === normalizeText(ex.name) ||
-        Object.values(c.namesByLanguage).some((n) => normalizeText(n) === normalizeText(ex.name)),
-    );
+  const resolvedMedia = resolveCatalogMediaForSessionExercise({
+    catalogId: ex.catalogId,
+    kbId: ex.kbId,
+    name: ex.name,
+  });
+  const catalogEntry = resolvedMedia?.entry;
 
   // Regra P2 de mídia oficial: nenhum exercício entra em sessão oportunista sem vídeo MP4 físico válido
-  if (requireMedia && (!catalogEntry || !isOfficialExercisePrescribable(catalogEntry))) {
+  if (requireMedia && !resolvedMedia?.hasPhysicalMedia) {
     return {
       safe: false,
       reason: `Exercício "${ex.name}" sem mídia oficial verificada no catálogo.`,

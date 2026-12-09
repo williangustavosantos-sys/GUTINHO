@@ -880,3 +880,87 @@ test('Physical preference vs symptom vs durable declaration (PT/IT/EN unseen exa
     assert.equal(scopeOf(r, key), 'profile', msg);
   }
 });
+
+test('M05 media gate: session start and newly completed sets require verified demonstration (server authority)', async () => {
+  const exercise = (patch: Record<string, unknown>) => ({
+    id: 'ex-media-test',
+    name: 'Supino reto com barra',
+    kbId: 'supino_reto_barra',
+    catalogId: undefined,
+    muscleGroup: 'Peitoral',
+    movementPattern: 'horizontal_push',
+    equipment: 'barra',
+    restSeconds: 120,
+    sets: [{ id: 'set-media-1', reps: 10, weightKg: 24, completed: false }],
+    ...patch,
+  });
+  const withWorkout = (patch: Record<string, unknown>) => {
+    const base = buildReconciliationDuo();
+    return {
+      ...base,
+      workout: { ...base.workout, status: 'pendente' as const, exercises: [exercise(patch)] },
+    } as GutoState;
+  };
+  const sendUpdate = async (state: GutoState, workout: GutoState['workout'], key: string) =>
+    executeAuthoritativeDuoCommand({
+      userId: state.access.userId,
+      command: { type: 'update_workout_session', workout },
+      expectedRevision: state.revision,
+      idempotencyKey: key,
+      operationalDate: state.activeDate,
+      repository: createInMemoryRepository(state),
+    });
+
+  // Unknown exercise: start is refused server-side, distinct from physical restriction.
+  const unknownState = withWorkout({ kbId: 'exercicio-inventado-xyz', catalogId: undefined, name: 'Exercício Inventado XYZ' });
+  const blockedStart = await sendUpdate(unknownState, { ...unknownState.workout, status: 'em_andamento' }, 'm05-unknown-start');
+  assert.equal(blockedStart.ok, false);
+  assert.match(blockedStart.error ?? '', /demonstração|mídia/i);
+  assert.doesNotMatch(blockedStart.error ?? '', /dor|limitaç|readiness/i);
+
+  // Legacy resolved exercise (official physical MP4 exists): start allowed.
+  const legacyState = withWorkout({});
+  const allowedStart = await sendUpdate(legacyState, { ...legacyState.workout, status: 'em_andamento' }, 'm05-legacy-start');
+  assert.equal(allowedStart.ok, true, allowedStart.error);
+
+  // Newly completing a set on an unverified exercise is refused; uncompleting stays allowed.
+  const runningUnknown = {
+    ...unknownState,
+    workout: { ...unknownState.workout, status: 'em_andamento' as const },
+  } as GutoState;
+  const completeSet = await sendUpdate(runningUnknown, {
+    ...runningUnknown.workout,
+    exercises: [{ ...runningUnknown.workout.exercises[0], sets: [{ ...runningUnknown.workout.exercises[0].sets[0], completed: true }] }],
+  }, 'm05-unknown-set');
+  assert.equal(completeSet.ok, false);
+  assert.match(completeSet.error ?? '', /demonstração|mídia/i);
+
+  const doneUnknown = {
+    ...runningUnknown,
+    workout: {
+      ...runningUnknown.workout,
+      exercises: [{ ...runningUnknown.workout.exercises[0], sets: [{ ...runningUnknown.workout.exercises[0].sets[0], completed: true }] }],
+    },
+  } as GutoState;
+  const uncomplete = await sendUpdate(doneUnknown, {
+    ...doneUnknown.workout,
+    exercises: [{ ...doneUnknown.workout.exercises[0], sets: [{ ...doneUnknown.workout.exercises[0].sets[0], completed: false }] }],
+  }, 'm05-unknown-unset');
+  assert.equal(uncomplete.ok, true, uncomplete.error);
+
+  // Concluded sessions stay immutable through the update path as well.
+  const concluded = {
+    ...legacyState,
+    validatedWorkoutDates: [legacyState.activeDate],
+    workout: {
+      ...legacyState.workout,
+      status: 'concluido' as const,
+      exercises: [{ ...legacyState.workout.exercises[0], sets: [{ ...legacyState.workout.exercises[0].sets[0], completed: true }] }],
+    },
+  } as GutoState;
+  const mutateConcluded = await sendUpdate(concluded, {
+    ...concluded.workout,
+    exercises: [{ ...concluded.workout.exercises[0], sets: [{ ...concluded.workout.exercises[0].sets[0], completed: false }] }],
+  }, 'm05-concluded-mutate');
+  assert.equal(mutateConcluded.ok, false);
+});
