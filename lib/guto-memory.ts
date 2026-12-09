@@ -1,4 +1,5 @@
 import type { GoogleGenAI } from '@google/genai';
+import type { GutoEmbeddingClient } from './guto-model-provider';
 import { normalizeText } from './guto-training-kb';
 import type {
   FoodAllergenCategory,
@@ -310,6 +311,31 @@ export async function embedTextsWithGemini(
   return results;
 }
 
+/**
+ * Adaptador Google para a interface separada de embeddings. Preserva
+ * modelos, fallback, cache e as 768 dimensões dos vetores existentes —
+ * nenhum vetor é reindexado ou convertido por esta fronteira.
+ */
+export function createGeminiEmbeddingClient(
+  ai: GoogleGenAI | null | undefined,
+): GutoEmbeddingClient {
+  return {
+    async embed(texts: string[]): Promise<number[][]> {
+      const vectors = await embedTextsWithGemini(ai, texts);
+      return vectors.map((v) => v ?? []);
+    },
+  };
+}
+
+export async function embedTextsWithClient(
+  client: GutoEmbeddingClient | null | undefined,
+  texts: string[],
+): Promise<Array<number[] | null>> {
+  if (!client || texts.length === 0) return texts.map(() => null);
+  const vectors = await client.embed(texts);
+  return texts.map((_, i) => (vectors[i]?.length ? vectors[i] : null));
+}
+
 const LEXICAL_STOPWORDS = new Set([
   'como', 'para', 'com', 'sem', 'que', 'uma', 'uns', 'umas', 'meu', 'minha', 'meus', 'minhas',
   'seu', 'sua', 'isso', 'essa', 'esse', 'aqui', 'hoje', 'agora', 'sobre', 'esta', 'este',
@@ -393,11 +419,14 @@ export async function retrieveRelevantMemories(params: {
   activeDate: string;
   queryText: string;
   ai?: GoogleGenAI | null;
+  embeddingClient?: GutoEmbeddingClient | null;
   limit?: number;
 }): Promise<{
   matches: RetrievedMemoryMatch[];
   mode: 'semantic_gemini' | 'lexical_fallback';
 }> {
+  const effectiveEmbeddingClient =
+    params.embeddingClient ?? (params.ai ? createGeminiEmbeddingClient(params.ai) : null);
   const limit = params.limit ?? 8;
   const eligible = params.memories.filter((m) => {
     if (m.status === 'resolved' || m.status === 'superseded' || m.status === 'expired') {
@@ -425,9 +454,9 @@ export async function retrieveRelevantMemories(params: {
 
   // Eficiência de IA: não acionar embeddings remotos para coleções pequenas (<= 6 memórias)
   // onde fatos estruturados já vêm por endereço no dossiê e busca lexical é imediata ($0).
-  const shouldUseRemoteEmbeddings = Boolean(params.ai && query.length >= 3 && eligible.length > 6);
-  if (shouldUseRemoteEmbeddings && params.ai) {
-    const vectors = await embedTextsWithGemini(params.ai, [
+  const shouldUseRemoteEmbeddings = Boolean(effectiveEmbeddingClient && query.length >= 3 && eligible.length > 6);
+  if (shouldUseRemoteEmbeddings && effectiveEmbeddingClient) {
+    const vectors = await embedTextsWithClient(effectiveEmbeddingClient, [
       query,
       ...eligible.map((m) => `[${m.category}] ${m.content}`),
     ]);
@@ -524,6 +553,7 @@ export async function buildReadyContextDossier(params: {
   state: GutoState;
   userMessage: string;
   ai?: GoogleGenAI | null;
+  embeddingClient?: GutoEmbeddingClient | null;
 }): Promise<ReadyContextDossier> {
   const activeFacts = getActiveOperationalFacts(params.state.operationalFacts, params.state.activeDate);
 
@@ -554,6 +584,7 @@ export async function buildReadyContextDossier(params: {
     activeDate: params.state.activeDate,
     queryText: params.userMessage,
     ai: params.ai,
+    embeddingClient: params.embeddingClient,
     limit: 8,
   });
 

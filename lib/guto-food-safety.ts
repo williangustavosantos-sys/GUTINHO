@@ -1,6 +1,11 @@
 import { GoogleGenAI, Type } from '@google/genai';
 import { getGeminiServerClient } from './gemini-server';
 import {
+  createGeminiStructuredRunner,
+  type GutoStructuredAttempt,
+  type GutoStructuredRunner,
+} from './guto-model-provider';
+import {
   ALLERGY_CUE_RE,
   buildFoodRestrictionsFromSemanticDeclarations,
   hasSevereReactionCue,
@@ -606,6 +611,7 @@ export async function interpretFoodDeclarationsSemantically(
     nowIso?: string;
     apiKey?: string;
     ai?: GoogleGenAI | null;
+    structuredRunner?: GutoStructuredRunner | null;
     disableRemoteLlm?: boolean;
   } = {},
 ): Promise<SemanticFoodInterpretationResult> {
@@ -639,70 +645,46 @@ export async function interpretFoodDeclarationsSemantically(
   const attempts: Array<{ model: string; ms: number; ok: boolean; error?: string }> = [];
   const SEMANTIC_FOOD_TIMEOUT_MS = 10_000;
 
-  if (ai) {
-    for (const model of SEMANTIC_FOOD_MODELS) {
-      const t0 = Date.now();
-      try {
-        const response = await new Promise<Awaited<ReturnType<typeof ai.models.generateContent>>>(
-          (resolve, reject) => {
-            const timer = setTimeout(() => {
-              reject(new Error(`FOOD_SEMANTIC_TIMEOUT (${SEMANTIC_FOOD_TIMEOUT_MS}ms) on ${model}`));
-            }, SEMANTIC_FOOD_TIMEOUT_MS);
-            ai.models
-              .generateContent({
-                model,
-                contents: [
-                  {
-                    role: 'user',
-                    parts: [
-                      {
-                        text: `Language hint: ${options.language ?? 'pt-BR'}\nUser food declaration:\n"""${trimmed}"""`,
-                      },
-                    ],
-                  },
-                ],
-                config: {
-                  systemInstruction: SEMANTIC_FOOD_SYSTEM_PROMPT,
-                  temperature: 0,
-                  responseMimeType: 'application/json',
-                  responseSchema: FOOD_INTERPRETATION_SCHEMA,
-                },
-              })
-              .then(
-                (res) => {
-                  clearTimeout(timer);
-                  resolve(res);
-                },
-                (err) => {
-                  clearTimeout(timer);
-                  reject(err);
-                },
-              );
-          },
-        );
+  const structuredRunner = options.disableRemoteLlm
+    ? null
+    : (options.structuredRunner ??
+      (ai
+        ? createGeminiStructuredRunner(ai, {
+            models: SEMANTIC_FOOD_MODELS,
+            timeoutMs: SEMANTIC_FOOD_TIMEOUT_MS,
+          })
+        : null));
 
-        const text = response.text?.trim();
-        if (!text) {
-          attempts.push({ model, ms: Date.now() - t0, ok: false, error: 'empty_response' });
-          continue;
-        }
-        const parsed = JSON.parse(text) as unknown;
-        const rawDeclarations = sanitizeGeminiDeclarations(parsed);
-        const guarded = guardGeminiFoodDeclarations(trimmed, rawDeclarations, source, nowIso);
-        attempts.push({ model, ms: Date.now() - t0, ok: true });
-        return {
-          items: guarded.items,
-          mode: 'gemini_semantic',
-          modelUsed: model,
-          declarations: guarded.groundedDeclarations,
-          rejectedHallucinations: guarded.rejectedHallucinations,
-          completenessRecoveredCount: guarded.completenessRecoveredCount,
-          timingsMs: { totalMs: Date.now() - startedAt, attempts },
-        };
-      } catch (err) {
+  if (structuredRunner) {
+    try {
+      const structured = await structuredRunner.generateStructured({
+        systemInstruction: SEMANTIC_FOOD_SYSTEM_PROMPT,
+        prompt: `Language hint: ${options.language ?? 'pt-BR'}\nUser food declaration:\n"""${trimmed}"""`,
+        jsonSchema: FOOD_INTERPRETATION_SCHEMA as unknown as Record<string, unknown>,
+        temperature: 0,
+        timeoutMs: SEMANTIC_FOOD_TIMEOUT_MS,
+        models: SEMANTIC_FOOD_MODELS,
+      });
+      attempts.push(...structured.attempts.map((a) => ({ model: a.model, ms: a.ms, ok: a.ok, error: a.error })));
+      const rawDeclarations = sanitizeGeminiDeclarations(structured.value);
+      const guarded = guardGeminiFoodDeclarations(trimmed, rawDeclarations, source, nowIso);
+      return {
+        items: guarded.items,
+        mode: 'gemini_semantic',
+        modelUsed: structured.modelUsed,
+        declarations: guarded.groundedDeclarations,
+        rejectedHallucinations: guarded.rejectedHallucinations,
+        completenessRecoveredCount: guarded.completenessRecoveredCount,
+        timingsMs: { totalMs: Date.now() - startedAt, attempts },
+      };
+    } catch (err) {
+      const carried = (err as { attempts?: GutoStructuredAttempt[] }).attempts;
+      if (carried?.length) {
+        attempts.push(...carried.map((a) => ({ model: a.model, ms: a.ms, ok: a.ok, error: a.error })));
+      } else {
         attempts.push({
-          model,
-          ms: Date.now() - t0,
+          model: 'structured-runner',
+          ms: 0,
           ok: false,
           error: err instanceof Error ? err.message.slice(0, 140) : String(err),
         });

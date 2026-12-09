@@ -2,9 +2,14 @@ import { type GoogleGenAI, ThinkingLevel } from '@google/genai';
 import { getActiveMemories, getMemoriesNeedingFollowUp } from './guto-engine';
 import {
   cosineSimilarity,
-  embedTextsWithGemini,
+  createGeminiEmbeddingClient,
+  embedTextsWithClient,
   getActiveOperationalFacts,
 } from './guto-memory';
+import type {
+  GutoEmbeddingClient,
+  GutoStructuredRunner,
+} from './guto-model-provider';
 import {
   buildBm25RankedIds,
   canonicalizeEntity,
@@ -821,6 +826,7 @@ export async function buildSemanticCognitiveContext(params: {
   state: GutoState;
   userMessage: string;
   ai?: GoogleGenAI | null;
+  embeddingClient?: GutoEmbeddingClient | null;
   ftsSearch?: (query: { userId: string; query: string; limit?: number }) => Promise<SqliteFtsMatch[]>;
   hybridSearch?: (query: {
     userId: string;
@@ -855,9 +861,11 @@ export async function buildSemanticCognitiveContext(params: {
 
   // Eficiência de IA: para mapas cognitivos pequenos (< 4 aprendizados + relações),
   // busca lexical + grafo 1-hop resolve com 0 chamadas de embeddings remotos.
+  const resolvedEmbeddingClient =
+    params.embeddingClient ?? (params.ai ? createGeminiEmbeddingClient(params.ai) : null);
   const shouldUseRemoteEmbeddings =
-    Boolean(params.ai) && validLearnings.length + validRelations.length >= 4;
-  const effectiveAi = shouldUseRemoteEmbeddings ? params.ai : null;
+    Boolean(resolvedEmbeddingClient) && validLearnings.length + validRelations.length >= 4;
+  const effectiveAi = shouldUseRemoteEmbeddings ? resolvedEmbeddingClient : null;
 
   const userId = params.state.access?.userId;
 
@@ -865,7 +873,7 @@ export async function buildSemanticCognitiveContext(params: {
   if (params.hybridSearch && userId) {
     let queryVec: number[] | null = null;
     if (effectiveAi) {
-      const [embeddedQuery] = await embedTextsWithGemini(effectiveAi, [params.userMessage.trim()]);
+      const [embeddedQuery] = await embedTextsWithClient(effectiveAi, [params.userMessage.trim()]);
       queryVec = embeddedQuery ?? null;
     }
 
@@ -910,7 +918,7 @@ export async function buildSemanticCognitiveContext(params: {
           ),
           ...missingRelations.map((r) => `${r.subject} ${r.relation} ${r.object}`),
         ];
-        const vectors = await embedTextsWithGemini(effectiveAi, missingTexts);
+        const vectors = await embedTextsWithClient(effectiveAi, missingTexts);
         const learningEmbeddingsToPersist = new Map<string, number[]>();
         const relationEmbeddingsToPersist = new Map<string, number[]>();
 
@@ -977,7 +985,7 @@ export async function buildSemanticCognitiveContext(params: {
   ];
 
   const [vectors, ftsMatches] = await Promise.all([
-    embedTextsWithGemini(effectiveAi, textsToEmbed),
+    embedTextsWithClient(effectiveAi, textsToEmbed),
     ftsPromise,
   ]);
   const queryVec = vectors[0];
@@ -1016,6 +1024,7 @@ export async function buildSemanticCognitiveContext(params: {
  */
 export async function syncCognitiveEmbeddingsForState(params: {
   ai: GoogleGenAI | null | undefined;
+  embeddingClient?: GutoEmbeddingClient | null;
   userId: string;
   state: GutoState;
   persistEmbeddings: (payload: {
@@ -1024,7 +1033,9 @@ export async function syncCognitiveEmbeddingsForState(params: {
     relationEmbeddings?: ReadonlyMap<string, number[]>;
   }) => Promise<{ learningsUpdated: number; relationsUpdated: number }>;
 }): Promise<{ learningsUpdated: number; relationsUpdated: number }> {
-  if (!params.ai || !params.userId) {
+  const resolvedEmbeddingClient =
+    params.embeddingClient ?? (params.ai ? createGeminiEmbeddingClient(params.ai) : null);
+  if (!resolvedEmbeddingClient || !params.userId) {
     return { learningsUpdated: 0, relationsUpdated: 0 };
   }
   const activeLearnings = (params.state.cognitiveMap?.learnings ?? []).filter(
@@ -1044,7 +1055,7 @@ export async function syncCognitiveEmbeddingsForState(params: {
     ...activeRelations.map((r) => `${r.subject} ${r.relation} ${r.object}`),
   ];
 
-  const vectors = await embedTextsWithGemini(params.ai, texts);
+  const vectors = await embedTextsWithClient(resolvedEmbeddingClient, texts);
   const learningEmbeddings = new Map<string, number[]>();
   const relationEmbeddings = new Map<string, number[]>();
 
@@ -1364,6 +1375,7 @@ export function verifyEvidenceGrounding(params: {
 export async function runCognitiveConsolidationWithGemini(params: {
   state: GutoState;
   ai: GoogleGenAI;
+  structuredRunner?: GutoStructuredRunner | null;
   force?: boolean;
   mode?: 'incremental' | 'rem_review';
   maxBatchSize?: number;
@@ -1602,19 +1614,32 @@ export async function runCognitiveConsolidationWithGemini(params: {
 
   let rawText = '';
   let modelUsed = COGNITIVE_MODEL_PRIMARY;
+  const structuredRunner = params.structuredRunner ?? null;
   try {
-    const res = await params.ai.models.generateContent({
-      model: COGNITIVE_MODEL_PRIMARY,
-      contents: [{ role: 'user', parts: [{ text: prompt }] }],
-      config: {
+    if (structuredRunner) {
+      const structured = await structuredRunner.generateStructured({
         systemInstruction,
-        responseMimeType: 'application/json',
-        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-      },
-    });
-    rawText = res.text ?? '';
+        prompt,
+        models: [COGNITIVE_MODEL_PRIMARY, COGNITIVE_MODEL_FALLBACK],
+        thinkingLevel: 'LOW',
+      });
+      rawText = structured.text;
+      modelUsed = structured.modelUsed;
+    } else {
+      const res = await params.ai.models.generateContent({
+        model: COGNITIVE_MODEL_PRIMARY,
+        contents: [{ role: 'user', parts: [{ text: prompt }] }],
+        config: {
+          systemInstruction,
+          responseMimeType: 'application/json',
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        },
+      });
+      rawText = res.text ?? '';
+    }
   } catch {
     try {
+      if (structuredRunner) throw new Error('structured runner exhausted');
       modelUsed = COGNITIVE_MODEL_FALLBACK;
       const res = await params.ai.models.generateContent({
         model: COGNITIVE_MODEL_FALLBACK,

@@ -13,6 +13,12 @@ import {
   type CapabilityDomain,
 } from './guto-capabilities';
 import {
+  gutoContentsFromMessages,
+  gutoDeclarationsFromTools,
+  type GutoEmbeddingClient,
+  type GutoModelRunner,
+} from './guto-model-provider';
+import {
   calculateEvolutionStage,
   calculateNutritionSummary,
   projectOfficialWorkoutStatus,
@@ -26,6 +32,7 @@ import {
 import {
   buildReadyContextDossier,
   collectAllConfirmedFoodExclusions,
+  createGeminiEmbeddingClient,
   getPendingFoodClarifications,
   type ReadyContextDossier,
 } from './guto-memory';
@@ -247,6 +254,38 @@ async function runWithModelFallback<T>(
  * Executor único do CÉREBROGUTO conectado ao SDK @google/genai (server-side).
  * Usado TANTO para conversa quanto para primeiro contato e proatividade unificada.
  */
+/**
+ * Mesmo runner Google de produção exposto pela interface normalizada:
+ * delega integralmente a `createGeminiModelRunner` (fallback, timeout e
+ * tentativas preservados) e apenas traduz mensagens/ferramentas. Um
+ * checkpoint candidato pluga implementando `GutoModelRunner` e sendo
+ * ligado via `asAgentModelRunner` — sem tocar o loop nem os prompts.
+ */
+export function createGoogleGutoModelRunner(ai: GoogleGenAI): GutoModelRunner {
+  const agentRunner = createGeminiModelRunner(ai);
+  return {
+    async generateTurn(request) {
+      const res = await agentRunner.generateTurn({
+        systemInstruction: request.systemInstruction,
+        contents: gutoContentsFromMessages(request.messages),
+        declarations: gutoDeclarationsFromTools(request.tools),
+        allowWebSearch: request.allowWebSearch,
+      });
+      return {
+        text: res.text,
+        toolCalls: (res.functionCalls ?? []).map((c) => ({
+          id: c.id,
+          name: c.name ?? '',
+          args: (c.args ?? {}) as Record<string, unknown>,
+        })),
+        usage: res.usage,
+        modelUsed: res.modelUsed,
+        providerAttempts: res.providerAttempts,
+      };
+    },
+  };
+}
+
 export function createGeminiModelRunner(ai: GoogleGenAI): AgentModelRunner {
   return {
     async generateTurn({ systemInstruction, contents, declarations, allowWebSearch }) {
@@ -717,7 +756,7 @@ export async function runGutoTurn(params: {
   clientTurnId?: string;
   history?: Array<{ role: 'user' | 'guto'; content: string }>;
   modelRunner: AgentModelRunner;
-  embeddingClient?: GoogleGenAI | null;
+  embeddingClient?: GoogleGenAI | GutoEmbeddingClient | null;
   activeTab?: AppTab;
   mode?: 'chat' | 'proactive' | 'first_contact';
   proactiveTriggerKinds?: string[];
@@ -771,12 +810,18 @@ export async function runGutoTurn(params: {
           proactiveTriggerKinds: params.proactiveTriggerKinds,
         });
 
+  const resolvedEmbeddingClient: GutoEmbeddingClient | null = !params.embeddingClient
+    ? null
+    : 'embed' in params.embeddingClient
+      ? (params.embeddingClient as GutoEmbeddingClient)
+      : createGeminiEmbeddingClient(params.embeddingClient as GoogleGenAI);
+
   // Dossiê contextual + fatia cognitiva pré-montados com recuperação semântica gemini-embedding-2
   const dossierStart = Date.now();
   let currentDossier = await buildReadyContextDossier({
     state: workingState,
     userMessage: params.userMessage,
-    ai: params.embeddingClient,
+    embeddingClient: resolvedEmbeddingClient,
   });
   const dossierMs = Date.now() - dossierStart;
 
@@ -784,7 +829,7 @@ export async function runGutoTurn(params: {
   const initialCognitiveSlice = await buildSemanticCognitiveContext({
     state: workingState,
     userMessage: params.userMessage,
-    ai: params.embeddingClient,
+    embeddingClient: resolvedEmbeddingClient,
     ...(isCloudSqlConfigured()
       ? {
           hybridSearch: searchCognitivePostgresHybrid,
