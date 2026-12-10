@@ -299,11 +299,27 @@ export function lookupFoodInTable(query: string): FoodNutritionRecord | null {
   const norm = normalizeText(query);
   if (!norm) return null;
 
+  // 1) Exato na tabela demonstrativa (referencia curada tem prioridade).
   for (const food of DEMONSTRATIVE_NUTRITION_TABLE) {
     if (food.key === norm || normalizeText(food.name) === norm) {
       return food;
     }
   }
+  // 2) Exato na base oficial unificada (curados + importados USDA/OpenNutrition):
+  //    id ou nome em qualquer idioma resolve o alimento importado antes que
+  //    o casamento difuso da tabela demonstrativa capture a consulta.
+  for (const food of UNIFIED_FOOD_CATALOG) {
+    if (!food.id.startsWith('usda_')) continue;
+    if (
+      normalizeText(food.id.replace(/_/g, ' ')) === norm ||
+      normalizeText(food.namesByLanguage['pt-BR']) === norm ||
+      normalizeText(food.namesByLanguage['en-US']) === norm ||
+      normalizeText(food.namesByLanguage['it-IT']) === norm
+    ) {
+      return unifiedFoodToRecord(food);
+    }
+  }
+  // 3) Difuso na tabela demonstrativa.
   for (const food of DEMONSTRATIVE_NUTRITION_TABLE) {
     if (
       normalizeText(food.name).includes(norm) ||
@@ -313,21 +329,10 @@ export function lookupFoodInTable(query: string): FoodNutritionRecord | null {
       return food;
     }
   }
-  // Base oficial unificada (curados + importados USDA/OpenNutrition): a
-  // tabela demonstrativa tem prioridade por ser a referencia curada; o que
-  // ela nao conhece e resolvido no catalogo oficial de 350 alimentos, para
-  // que substituicoes e calculos alcancem tambem os alimentos importados.
+  // 4) Difuso na base unificada (somente importados; os curados ja sao
+  //    cobertos pela tabela demonstrativa).
   for (const food of UNIFIED_FOOD_CATALOG) {
-    if (
-      food.id === norm ||
-      normalizeText(food.namesByLanguage['pt-BR']) === norm ||
-      normalizeText(food.namesByLanguage['en-US']) === norm ||
-      normalizeText(food.namesByLanguage['it-IT']) === norm
-    ) {
-      return unifiedFoodToRecord(food);
-    }
-  }
-  for (const food of UNIFIED_FOOD_CATALOG) {
+    if (!food.id.startsWith('usda_')) continue;
     const names = [
       food.namesByLanguage['pt-BR'],
       food.namesByLanguage['en-US'],
