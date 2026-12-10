@@ -2,8 +2,9 @@
 // Base alimentar completa do OpenNutrition (seed USDA FoodData Central,
 // CC0/domínio público) convertida ao formato UnifiedFoodItem do GUTO.
 // Nomes vêm da fonte em inglês (a fonte não traz PT/IT); os 29 itens
-// curados do GUTO mantêm nomes trilíngues próprios. Propriedades
-// dietéticas inferidas de forma conservadora (categoria + nome); a trava
+// curados do GUTO mantêm nomes trilíngues próprios. Propriedades dietéticas INFERIDAS (categoria + nome), SEM dado de
+// alérgeno na fonte: ausência de informação NÃO é prova de segurança.
+// A trava
 // clínica NÃO COMO (filterUnifiedCatalogByFacts) governa o uso de tudo.
 import type { UnifiedFoodItem } from './guto-highs-nutrition';
 

@@ -61,7 +61,14 @@ test('base alimentar completa do OpenNutrition está no catálogo unificado ofic
 test('NÃO COMO governa os alimentos importados (amendoim PT/IT/EN, glúten)', () => {
   for (const restriction of ['alergia a amendoim', 'allergia alle arachidi', 'peanut allergy']) {
     const admitted = filterUnifiedCatalogByFacts(UNIFIED_FOOD_CATALOG, [restriction]);
-    assert.ok(admitted.length > 200, 'catálogo continua utilizável');
+    // FAIL-CLOSED: a base importada não tem dado de alérgeno na fonte;
+    // ausência de informação não comprova segurança. Com alergia clínica
+    // registrada, importado não é admitido — só o curado verificado.
+    assert.ok(
+      admitted.every((f) => !f.id.startsWith('usda_')),
+      `importado admitido sob alergia: ${restriction}`,
+    );
+    assert.ok(admitted.length >= 20, 'catálogo curado verificado continua utilizável');
     assert.ok(
       admitted.every(
         (f) =>
@@ -71,6 +78,10 @@ test('NÃO COMO governa os alimentos importados (amendoim PT/IT/EN, glúten)', (
       restriction,
     );
   }
+  // Sem alergia registrada, a base importada segue utilizável: a exclusão
+  // nominal de um alimento não bloqueia os demais importados.
+  const nominal = filterUnifiedCatalogByFacts(UNIFIED_FOOD_CATALOG, ['chocolate']);
+  assert.ok(nominal.length > 200, 'catálogo importado utilizável sem alergia');
   const glutenFree = filterUnifiedCatalogByFacts(UNIFIED_FOOD_CATALOG, ['gluten']);
   assert.ok(glutenFree.every((f) => f.dietaryProperties.strictGlutenFreeEligible));
 });
@@ -78,15 +89,15 @@ test('NÃO COMO governa os alimentos importados (amendoim PT/IT/EN, glúten)', (
 test('motor de dieta gera plano válido sobre a base expandida e resolve só com importados', async () => {
   const solved = await generateFullDayPlanWithHighs({
     target: TARGET,
-    restrictionsAndExclusions: ['amendoim'],
+    restrictionsAndExclusions: ['frango'],
     language: 'pt-BR',
   });
   assert.equal(solved.ok, true);
   assert.ok(solved.slots.length > 0);
-  const check = validateDietPlanAgainstRestrictions(solved.slots, ['amendoim']);
+  const check = validateDietPlanAgainstRestrictions(solved.slots, ['frango']);
   assert.equal(check.valid, true, JSON.stringify(check.violations));
 
-  const importedOnly = filterUnifiedCatalogByFacts(IMPORTED_FOOD_CATALOG, ['amendoim']);
+  const importedOnly = filterUnifiedCatalogByFacts(IMPORTED_FOOD_CATALOG, ['frango']);
   const lp = await solveNutritionWithHighs({
     mode: 'INITIAL',
     foods: importedOnly,

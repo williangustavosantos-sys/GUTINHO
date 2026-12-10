@@ -475,6 +475,10 @@ const CURATED_UNIFIED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
  *  alimentar completa importada do OpenNutrition (USDA, CC0) já convertida
  *  por scripts/import-usda-catalog.mjs. Uma única verdade alimentar: todo
  *  consumidor (LP HiGHS, planos, substituições, validações) lê daqui. */
+const IMPORTED_FOOD_IDS: ReadonlySet<string> = new Set(
+  IMPORTED_FOOD_CATALOG.map((f) => f.id),
+);
+
 export const UNIFIED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   ...CURATED_UNIFIED_FOOD_CATALOG,
   ...IMPORTED_FOOD_CATALOG,
@@ -606,9 +610,26 @@ export function filterUnifiedCatalogByFacts(
   const noTreeNuts = /\b(tree_nut|tree nut|oleaginosas|castanha|castanhas|amendoa|amendoas|nozes|almond|almonds|mandorle|walnut|nuts)\b/.test(joined);
   const noShellfish = /\b(shellfish|frutos do mar|camarao|shrimp|crostacei|marisco)\b/.test(joined);
   const noRedMeat = /\b(red_meat|carne vermelha|carne bovina|boi|patinho|manzo|beef|red meat|bresaola)\b/.test(joined);
+
+  // FAIL-CLOSED DE ALÉRGENOS (NÃO COMO): a base importada (USDA via
+  // OpenNutrition) NÃO traz dado de alérgeno na fonte — as propriedades
+  // dietéticas dos importados são inferidas por nome/categoria, ou seja,
+  // AUSÊNCIA DE INFORMAÇÃO, não prova de segurança. Para perfil com
+  // alergia clínica ativa (classes de alto risco amendoim/oleaginosas/
+  // frutos do mar, ou declaração explícita de alergia em qualquer classe),
+  // alimento importado NÃO é admitido: só entra o que tem propriedade
+  // verificada no catálogo curado. Sem alergia registrada, os importados
+  // seguem disponíveis normalmente.
+  const explicitAllergyDeclaration = /\b(alergia|allergia|allergy|allergie)\b/.test(joined);
+  const highRiskAllergenActive = noPeanut || noTreeNuts || noShellfish;
+  const anyAllergenClassActive =
+    highRiskAllergenActive || noEgg || soyFree || milkProteinFree || noFish;
+  const blockImportedForAllergy =
+    highRiskAllergenActive || (explicitAllergyDeclaration && anyAllergenClassActive);
   const noPoultry = /\b(poultry|frango|pollo|chicken|peru|turkey)\b/.test(joined);
 
   return foods.filter((food) => {
+    if (blockImportedForAllergy && IMPORTED_FOOD_IDS.has(food.id)) return false;
     const dp = food.dietaryProperties;
     if (milkProteinFree && (dp.containsMilkProtein || dp.containsLactose)) return false;
     if (lactoseFree && dp.containsLactose) return false;
