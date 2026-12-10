@@ -1,0 +1,64 @@
+{
+  "base_model": "google/gemma-4-E4B-it",
+  "model_class": "Gemma4ForConditionalGeneration",
+  "loader": "transformers",
+  "config_report": {
+    "architectures": [
+      "Gemma4ForConditionalGeneration"
+    ],
+    "model_type": "gemma4",
+    "head_dims": [
+      256
+    ],
+    "distinct_head_dims": [
+      "256"
+    ],
+    "quantization_config_present": false,
+    "loader_decision": "transformers"
+  },
+  "versions": {
+    "torch": "2.14.1+cu130",
+    "transformers": "5.17.0",
+    "peft": "0.22.0",
+    "trl": "1.15.0",
+    "accelerate": "1.16.0",
+    "bitsandbytes": "0.50.2",
+    "unsloth": "2026.12.5"
+  },
+  "split_sha256": {
+    "sft_train81.jsonl": "b276fcbba993e48775bac70db13945d3c268ce751e285f877e5bbba35928ed91",
+    "sft_dev14.jsonl": "db3bc2b99de44292635c9529df067fbeb7c8d7cbf0f4ccc459e963599dea0777",
+    "dpo_train.jsonl": "19493e3406774010e9c9d82ceaa9ceda0c9b59d73db1ba9bd9747c58d18d3ee5",
+    "split_manifest.json": "f8d6eff23a8ac1adf7b0b057818ebc90b07cf1a07d0e46d3afe9c41706d3c204"
+  },
+  "split_counts": {
+    "train81": 81,
+    "dev14": 14,
+    "dpo_train79": 79
+  },
+  "mask_totals": {
+    "train81": {
+      "examples": 81,
+      "assistant_turns": 835,
+      "masked_tokens": 144755,
+      "unmasked_tokens": 21501
+    },
+    "dev14": {
+      "examples": 14,
+      "assistant_turns": 59,
+      "masked_tokens": 23990,
+      "unmasked_tokens": 1666
+    }
+  },
+  "holdout16": "nao enviado nem avaliado neste piloto",
+  "dev_note": "dev14 somente IT/EN; nao e avaliacao equilibrada de PT",
+  "files": {
+    "README.md": "567bf35ec4f291bcefa04debd9a7a16d092fff9306f68f4c5a5d982bdfef08d7",
+    "adapter_config.json": "745035d4cb4a3d98f2fc32ef78fcbb454c0095c629e993079442a374200030d2",
+    "adapter_model.safetensors": "ef70eecf944a9e964cb2d82f9fee9795978d8c5f14d25e343417b1873ed2db43",
+    "chat_template.jinja": "0a2c8073c878ab1da004bee933a998606537bbb62016310352c7285c3f01c5b5",
+    "tokenizer.json": "91d9cf86906f78e197021fda88214d448e5c120665d0243a8e776e046986c6bc",
+    "tokenizer_config.json": "3ab5c7b94dc97d65ca7064496fa69b88ff875378e1cb7ee3e43070c3a8170999"
+  },
+  "wall_min": 19.42
+}

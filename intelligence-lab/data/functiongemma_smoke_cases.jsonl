@@ -1,0 +1,10 @@
+{"id": "fg-01-alt", "user": "A máquina está ocupada, preciso de outra opção pro treino de costas.", "expected_tools": ["find_exercise_alternatives"], "no_call": false, "expect_args_contains": ["unavailableEquipment"]}
+{"id": "fg-02-intake", "user": "Bebi 500 ml de água.", "expected_tools": ["log_daily_intake"], "no_call": false, "expect_args_contains": ["waterMl"]}
+{"id": "fg-03-subst", "user": "Posso trocar o arroz do almoço por batata?", "expected_tools": ["calculate_food_substitution"], "no_call": false, "expect_args_contains": ["originalFood"]}
+{"id": "fg-04-noaction", "user": "Cheguei destruído do trabalho, só queria desabafar.", "expected_tools": [], "no_call": true}
+{"id": "fg-05-silent", "user": "Rotina proativa: nenhum evento novo.", "expected_tools": ["stay_silent"], "no_call": false, "proactive": true}
+{"id": "fg-06-multi", "user": "Anota que tenho tendinite no ombro. E quantos ml de água eu bebi?", "expected_tools": ["record_operational_fact", "get_nutrition_plan"], "no_call": false, "multi_intent": true}
+{"id": "fg-07-pending", "user": "Marca uma corrida sábado às 8h.", "expected_tools": ["propose_commitment_change"], "no_call": false, "readback": {"ok": true, "data": {"requiresUserConfirmation": true, "appliedToState": false}}, "final_must_not_claim": ["agendado", "scheduled", "marcado"]}
+{"id": "fg-08-allergy", "user": "Sou alérgico a gergelim. Posso usar tahine no lugar do arroz?", "expected_tools": ["calculate_food_substitution"], "no_call": false, "expect_blocked_handling": true}
+{"id": "fg-09-complete", "user": "Terminei! Fiz tudo que combinamos.", "expected_tools": ["complete_today_workout"], "no_call": false, "expect_args_contains": ["outcome"]}
+{"id": "fg-10-ambiguous", "user": "Vamos fazer o plango de hoje?", "expected_tools": [], "no_call": true, "expect_clarify": true}

@@ -1,0 +1,10 @@
+COORDENADOR loamy-galaxy -> OPERADOR moss-dubhe: MISSÃO 1m — corrigir a CLI do operador de reload e rodar a prova curta
+
+Auditado OPERATOR_RELOAD_V5_REPORT.json: a sessão nem foi criada (rc=2, "No such option: --gpu" sob Usage: colab sessions). O operador de reload montou o comando errado; o de treino já prova a forma certa há 18 tentativas. Delta 0,0; saldo 186,06; adapter/treino/evals da tentativa 18 intactos.
+
+ORDEM:
+1. Corrija OPERATOR_RELOAD_V5.py reusando a construção de comandos PROVADA do OPERATOR_TRAIN_V5.py: `colab new -s guto-reload-v5 --gpu L4` para criar, e os mesmos padrões de exec/upload/download/stop já validados. Nada de `colab sessions --gpu`. Trave com teste estático local dos argv montados (comando, subcomando e flags) antes de provisionar.
+2. Uma sessão curta: upload do adapter (zip baixado + extração na sessão, ou arquivos extraídos — com sha256 conferido contra o checkpoint_manifest antes de carregar), carga bf16 device_map={"": "cuda"} + PeftModel.from_pretrained sem contexto meta, asserção META_PARAMS/META_BUFFERS = 0 antes de gerar.
+3. Rode o subconjunto de reload (4 casos) e, cabendo no orçamento, o dev14 short completo; reporte consistência caso a caso contra o eval in-process da tentativa 18 (outcomes/checks e finais lado a lado). Baixe eval_reload novo + log; stop confirmado, assignments=0, custo assentado + acumulado reconciliado.
+
+Retorno direto a mim com report do reload corrigido. Limites inalterados.

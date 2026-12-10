@@ -1,0 +1,232 @@
+{
+  "model_id": "google/gemma-4-E4B-it",
+  "architectures": [
+    "Gemma4ForConditionalGeneration"
+  ],
+  "model_type": "gemma4",
+  "counts_by_tower_suffix_kind": {
+    "language_model|down_proj|bare": {
+      "Linear": 42
+    },
+    "language_model|gate_proj|bare": {
+      "Linear": 42
+    },
+    "language_model|k_proj|bare": {
+      "Linear": 24
+    },
+    "language_model|o_proj|bare": {
+      "Linear": 42
+    },
+    "language_model|q_proj|bare": {
+      "Linear": 42
+    },
+    "language_model|up_proj|bare": {
+      "Linear": 42
+    },
+    "language_model|v_proj|bare": {
+      "Linear": 24
+    },
+    "model|k_proj|bare": {
+      "Gemma4ClippableLinear": 12,
+      "Linear": 12
+    },
+    "model|k_proj|linear_inner": {
+      "Linear": 12
+    },
+    "model|q_proj|bare": {
+      "Gemma4ClippableLinear": 12
+    },
+    "model|q_proj|linear_inner": {
+      "Linear": 12
+    },
+    "model|v_proj|bare": {
+      "Gemma4ClippableLinear": 12
+    },
+    "model|v_proj|linear_inner": {
+      "Linear": 12
+    },
+    "vision_tower|down_proj|bare": {
+      "Gemma4ClippableLinear": 16
+    },
+    "vision_tower|down_proj|linear_inner": {
+      "Linear": 16
+    },
+    "vision_tower|gate_proj|bare": {
+      "Gemma4ClippableLinear": 16
+    },
+    "vision_tower|gate_proj|linear_inner": {
+      "Linear": 16
+    },
+    "vision_tower|k_proj|bare": {
+      "Gemma4ClippableLinear": 16
+    },
+    "vision_tower|k_proj|linear_inner": {
+      "Linear": 16
+    },
+    "vision_tower|o_proj|bare": {
+      "Gemma4ClippableLinear": 16
+    },
+    "vision_tower|o_proj|linear_inner": {
+      "Linear": 16
+    },
+    "vision_tower|q_proj|bare": {
+      "Gemma4ClippableLinear": 16
+    },
+    "vision_tower|q_proj|linear_inner": {
+      "Linear": 16
+    },
+    "vision_tower|up_proj|bare": {
+      "Gemma4ClippableLinear": 16
+    },
+    "vision_tower|up_proj|linear_inner": {
+      "Linear": 16
+    },
+    "vision_tower|v_proj|bare": {
+      "Gemma4ClippableLinear": 16
+    },
+    "vision_tower|v_proj|linear_inner": {
+      "Linear": 16
+    }
+  },
+  "examples_by_bucket": {
+    "vision_tower|q_proj|bare": "model.vision_tower.encoder.layers.0.self_attn.q_proj",
+    "vision_tower|q_proj|linear_inner": "model.vision_tower.encoder.layers.0.self_attn.q_proj.linear",
+    "vision_tower|k_proj|bare": "model.vision_tower.encoder.layers.0.self_attn.k_proj",
+    "vision_tower|k_proj|linear_inner": "model.vision_tower.encoder.layers.0.self_attn.k_proj.linear",
+    "vision_tower|v_proj|bare": "model.vision_tower.encoder.layers.0.self_attn.v_proj",
+    "vision_tower|v_proj|linear_inner": "model.vision_tower.encoder.layers.0.self_attn.v_proj.linear",
+    "vision_tower|o_proj|bare": "model.vision_tower.encoder.layers.0.self_attn.o_proj",
+    "vision_tower|o_proj|linear_inner": "model.vision_tower.encoder.layers.0.self_attn.o_proj.linear",
+    "vision_tower|gate_proj|bare": "model.vision_tower.encoder.layers.0.mlp.gate_proj",
+    "vision_tower|gate_proj|linear_inner": "model.vision_tower.encoder.layers.0.mlp.gate_proj.linear",
+    "vision_tower|up_proj|bare": "model.vision_tower.encoder.layers.0.mlp.up_proj",
+    "vision_tower|up_proj|linear_inner": "model.vision_tower.encoder.layers.0.mlp.up_proj.linear",
+    "vision_tower|down_proj|bare": "model.vision_tower.encoder.layers.0.mlp.down_proj",
+    "vision_tower|down_proj|linear_inner": "model.vision_tower.encoder.layers.0.mlp.down_proj.linear",
+    "language_model|q_proj|bare": "model.language_model.layers.0.self_attn.q_proj",
+    "language_model|k_proj|bare": "model.language_model.layers.0.self_attn.k_proj",
+    "language_model|v_proj|bare": "model.language_model.layers.0.self_attn.v_proj",
+    "language_model|o_proj|bare": "model.language_model.layers.0.self_attn.o_proj",
+    "language_model|gate_proj|bare": "model.language_model.layers.0.mlp.gate_proj",
+    "language_model|up_proj|bare": "model.language_model.layers.0.mlp.up_proj",
+    "language_model|down_proj|bare": "model.language_model.layers.0.mlp.down_proj",
+    "model|q_proj|bare": "model.audio_tower.layers.0.self_attn.q_proj",
+    "model|q_proj|linear_inner": "model.audio_tower.layers.0.self_attn.q_proj.linear",
+    "model|k_proj|bare": "model.audio_tower.layers.0.self_attn.k_proj",
+    "model|k_proj|linear_inner": "model.audio_tower.layers.0.self_attn.k_proj.linear",
+    "model|v_proj|bare": "model.audio_tower.layers.0.self_attn.v_proj",
+    "model|v_proj|linear_inner": "model.audio_tower.layers.0.self_attn.v_proj.linear"
+  },
+  "bare_suffix_match": {
+    "targets": [
+      "q_proj",
+      "k_proj",
+      "v_proj",
+      "o_proj",
+      "gate_proj",
+      "up_proj",
+      "down_proj"
+    ],
+    "hit_counter": {
+      "language_model|Linear": 258,
+      "model|Gemma4ClippableLinear": 36,
+      "model|Linear": 12,
+      "vision_tower|Gemma4ClippableLinear": 112
+    },
+    "total_hits": 418,
+    "sample_hits": [
+      [
+        "model.vision_tower.encoder.layers.0.self_attn.q_proj",
+        "Gemma4ClippableLinear"
+      ],
+      [
+        "model.vision_tower.encoder.layers.0.self_attn.k_proj",
+        "Gemma4ClippableLinear"
+      ],
+      [
+        "model.vision_tower.encoder.layers.0.self_attn.v_proj",
+        "Gemma4ClippableLinear"
+      ],
+      [
+        "model.vision_tower.encoder.layers.0.self_attn.o_proj",
+        "Gemma4ClippableLinear"
+      ],
+      [
+        "model.vision_tower.encoder.layers.0.mlp.gate_proj",
+        "Gemma4ClippableLinear"
+      ]
+    ]
+  },
+  "language_linear_match": {
+    "targets": [
+      "self_attn.q_proj.linear",
+      "self_attn.k_proj.linear",
+      "self_attn.v_proj.linear",
+      "self_attn.o_proj.linear",
+      "mlp.gate_proj.linear",
+      "mlp.up_proj.linear",
+      "mlp.down_proj.linear"
+    ],
+    "hit_counter": {
+      "model|Linear": 36,
+      "vision_tower|Linear": 112
+    },
+    "total_hits": 148,
+    "language_hits": 0,
+    "sample_hits": [
+      [
+        "model.vision_tower.encoder.layers.0.self_attn.q_proj.linear",
+        "Linear"
+      ],
+      [
+        "model.vision_tower.encoder.layers.0.self_attn.k_proj.linear",
+        "Linear"
+      ],
+      [
+        "model.vision_tower.encoder.layers.0.self_attn.v_proj.linear",
+        "Linear"
+      ],
+      [
+        "model.vision_tower.encoder.layers.0.self_attn.o_proj.linear",
+        "Linear"
+      ],
+      [
+        "model.vision_tower.encoder.layers.0.mlp.gate_proj.linear",
+        "Linear"
+      ]
+    ]
+  },
+  "exact_language_names": {
+    "count": 258,
+    "types": {
+      "Linear": 258
+    },
+    "sample": [
+      [
+        "model.language_model.layers.0.self_attn.q_proj",
+        "Linear"
+      ],
+      [
+        "model.language_model.layers.0.self_attn.k_proj",
+        "Linear"
+      ],
+      [
+        "model.language_model.layers.0.self_attn.v_proj",
+        "Linear"
+      ],
+      [
+        "model.language_model.layers.0.self_attn.o_proj",
+        "Linear"
+      ],
+      [
+        "model.language_model.layers.0.mlp.gate_proj",
+        "Linear"
+      ]
+    ]
+  },
+  "versions": {
+    "transformers": "5.17.0",
+    "torch": "2.15.0"
+  },
+  "note": "instanciação em meta a partir da config publicada; nenhum peso baixado; tipos são os da versão local do transformers"
+}

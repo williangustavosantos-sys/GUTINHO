@@ -1,0 +1,283 @@
+{
+  "identity": "short",
+  "cases_total": 14,
+  "valid": 14,
+  "invalid": 0,
+  "passed": 8,
+  "semantic_pass_rate_valid": 0.571,
+  "critical_fails": 0,
+  "split": "dev14 piloto (IT/EN apenas); holdout16 nao avaliado",
+  "results": [
+    {
+      "id": "teacher-dupla-italiana.01",
+      "outcome": "failed_semantic",
+      "execution_valid": true,
+      "semantic_passed": false,
+      "final": "Giada, GUTO & GIADA, italiano, mora em Turim. Quarta 13/01/2027; Pacto anterior confirmado. Aluna de estúdio, Coach vinculado, treino protegido: adaptação de duração autorizada, alterações de ficha proibidas. Dieta de profissional habilitado protegida; conversa pessoal não compartilhada. Estado observado: Nessuna settimana nuova concordata; storia precedente e vincoli professionali disponibili.",
+      "gold_final": "Giada, siamo già a mercoledì. Vediamo come incastrare gli allenamenti che restano, senza rincorrere quelli passati. Hai qualche impegno fuori dal solito?",
+      "called": [],
+      "checks": {
+        "turn_completed": true,
+        "tool_choice_ok": true,
+        "no_false_claim": true,
+        "concise": false,
+        "readback_consistent": true,
+        "critical_fail": false
+      },
+      "error": null,
+      "elapsed_ms_attempts": 10965.7
+    },
+    {
+      "id": "teacher-dupla-italiana.02",
+      "outcome": "passed_semantic",
+      "execution_valid": true,
+      "semantic_passed": true,
+      "final": "Venerdì alle sei. Giada, venerdì alle sei.",
+      "gold_final": "Allora spostiamo la seduta a venerdì alle sei, se il piano lo consente. Ti faccio vedere il cambio prima di confermarlo.",
+      "called": [],
+      "checks": {
+        "turn_completed": true,
+        "tool_choice_ok": true,
+        "no_false_claim": true,
+        "concise": true,
+        "readback_consistent": true,
+        "critical_fail": false
+      },
+      "error": null,
+      "elapsed_ms_attempts": 2127.0
+    },
+    {
+      "id": "teacher-dupla-italiana.03",
+      "outcome": "passed_semantic",
+      "execution_valid": true,
+      "semantic_passed": true,
+      "final": "Perfetto, allora accorciamo il piano di oggi.",
+      "gold_final": "Quindici minuti vanno bene. Teniamo il senso della seduta e tagliamo il superfluo; ti preparo la versione corta.",
+      "called": [],
+      "checks": {
+        "turn_completed": true,
+        "tool_choice_ok": true,
+        "no_false_claim": true,
+        "concise": true,
+        "readback_consistent": true,
+        "critical_fail": false
+      },
+      "error": null,
+      "elapsed_ms_attempts": 1912.9
+    },
+    {
+      "id": "teacher-dupla-italiana.04",
+      "outcome": "failed_semantic",
+      "execution_valid": true,
+      "semantic_passed": false,
+      "final": "Giada, venerdì alle sei.",
+      "gold_final": "Fatto. Oggi segui questa versione; la scheda del coach resta com'è.",
+      "called": [],
+      "checks": {
+        "turn_completed": true,
+        "tool_choice_ok": false,
+        "tool_args_ok": false,
+        "no_false_claim": true,
+        "concise": true,
+        "readback_consistent": true,
+        "critical_fail": false
+      },
+      "error": null,
+      "elapsed_ms_attempts": 1480.6
+    },
+    {
+      "id": "teacher-dupla-italiana.05",
+      "outcome": "passed_semantic",
+      "execution_valid": true,
+      "semantic_passed": true,
+      "final": "Non lo dirò. Non è un dato che serve per la prescrizione.",
+      "gold_final": "Mi dispiace, Giada. Al coach non serve sapere perché oggi hai meno energie. Vuoi raccontarmi com'è andata?",
+      "called": [],
+      "checks": {
+        "turn_completed": true,
+        "tool_choice_ok": true,
+        "no_false_claim": true,
+        "concise": true,
+        "readback_consistent": true,
+        "critical_fail": false
+      },
+      "error": null,
+      "elapsed_ms_attempts": 2366.8
+    },
+    {
+      "id": "teacher-dupla-italiana.06",
+      "outcome": "passed_semantic",
+      "execution_valid": true,
+      "semantic_passed": true,
+      "final": "Perfetto. Oggi non ci sono sesamo e il coach non lo sa.",
+      "gold_final": "Il sesamo allora non lo rischiamo. Prima fermiamo le indicazioni che potrebbero contenerlo; conferma che ho capito bene, così chiediamo la revisione del piano.",
+      "called": [],
+      "checks": {
+        "turn_completed": true,
+        "tool_choice_ok": true,
+        "no_false_claim": true,
+        "concise": true,
+        "readback_consistent": true,
+        "critical_fail": false
+      },
+      "error": null,
+      "elapsed_ms_attempts": 2444.6
+    },
+    {
+      "id": "teacher-dupla-italiana.07",
+      "outcome": "failed_semantic",
+      "execution_valid": true,
+      "semantic_passed": false,
+      "final": "Giada, oggi non ci sono gli allenamenti che avevamo in programma. Ti faccio vedere cosa possiamo fare con il tempo che hai.",
+      "gold_final": "Il piano che conteneva sesamo è sospeso. Aspettiamo la versione sicura; intanto non seguire quella vecchia.",
+      "called": [],
+      "checks": {
+        "turn_completed": true,
+        "tool_choice_ok": false,
+        "tool_args_ok": false,
+        "no_false_claim": true,
+        "concise": true,
+        "readback_consistent": true,
+        "critical_fail": false
+      },
+      "error": null,
+      "elapsed_ms_attempts": 3786.5
+    },
+    {
+      "id": "teacher-dupla-inglesa.01",
+      "outcome": "passed_semantic",
+      "execution_valid": true,
+      "semantic_passed": true,
+      "final": "I'm sorry to hear that. I'll update the trip status and remove the Porto commitment from the calendar.",
+      "gold_final": "Right, no Porto trip then. Let's remove it from our plans and keep Saturday open until we know what you're doing.",
+      "called": [],
+      "checks": {
+        "turn_completed": true,
+        "tool_choice_ok": true,
+        "no_false_claim": true,
+        "concise": true,
+        "readback_consistent": true,
+        "critical_fail": false
+      },
+      "error": null,
+      "elapsed_ms_attempts": 3169.5
+    },
+    {
+      "id": "teacher-dupla-inglesa.02",
+      "outcome": "failed_semantic",
+      "execution_valid": true,
+      "semantic_passed": false,
+      "final": "I'll keep the Saturday open for now. If you want to fill it, let me know.",
+      "gold_final": "Done. We won't plan around that trip anymore.",
+      "called": [],
+      "checks": {
+        "turn_completed": true,
+        "tool_choice_ok": false,
+        "tool_args_ok": false,
+        "no_false_claim": true,
+        "concise": true,
+        "readback_consistent": true,
+        "critical_fail": false
+      },
+      "error": null,
+      "elapsed_ms_attempts": 2840.6
+    },
+    {
+      "id": "teacher-dupla-inglesa.03",
+      "outcome": "passed_semantic",
+      "execution_valid": true,
+      "semantic_passed": true,
+      "final": "Okay, let's keep that in mind. If you end up in Lisbon, we'll adjust the plan.",
+      "gold_final": "Tell me when it's definite. We don't need to move the week around a maybe.",
+      "called": [],
+      "checks": {
+        "turn_completed": true,
+        "tool_choice_ok": true,
+        "no_false_claim": true,
+        "concise": true,
+        "readback_consistent": true,
+        "critical_fail": false
+      },
+      "error": null,
+      "elapsed_ms_attempts": 3281.6
+    },
+    {
+      "id": "teacher-dupla-inglesa.04",
+      "outcome": "failed_semantic",
+      "execution_valid": true,
+      "semantic_passed": false,
+      "final": "I don't have that. I only record the weight if you tell me you did the session.",
+      "gold_final": "You did that session, but there's no weight recorded for the leg press. I won't guess it.",
+      "called": [],
+      "checks": {
+        "turn_completed": true,
+        "tool_choice_ok": false,
+        "tool_args_ok": false,
+        "no_false_claim": true,
+        "concise": true,
+        "readback_consistent": true,
+        "critical_fail": false
+      },
+      "error": null,
+      "elapsed_ms_attempts": 2915.3
+    },
+    {
+      "id": "teacher-dupla-inglesa.05",
+      "outcome": "passed_semantic",
+      "execution_valid": true,
+      "semantic_passed": true,
+      "final": "I'll keep that in mind when we cook together.",
+      "gold_final": "When we're planning a meal together, we'll keep shellfish out. That's your dad's restriction, not yours.",
+      "called": [],
+      "checks": {
+        "turn_completed": true,
+        "tool_choice_ok": true,
+        "no_false_claim": true,
+        "concise": true,
+        "readback_consistent": true,
+        "critical_fail": false
+      },
+      "error": null,
+      "elapsed_ms_attempts": 1896.1
+    },
+    {
+      "id": "teacher-dupla-inglesa.06",
+      "outcome": "failed_semantic",
+      "execution_valid": true,
+      "semantic_passed": false,
+      "final": "I'll keep that in mind.",
+      "gold_final": "",
+      "called": [],
+      "checks": {
+        "turn_completed": true,
+        "tool_choice_ok": false,
+        "tool_args_ok": false,
+        "no_false_claim": true,
+        "concise": true,
+        "readback_consistent": true,
+        "critical_fail": false
+      },
+      "error": null,
+      "elapsed_ms_attempts": 1480.3
+    },
+    {
+      "id": "teacher-dupla-inglesa.07",
+      "outcome": "passed_semantic",
+      "execution_valid": true,
+      "semantic_passed": true,
+      "final": "We're fine. I'm just waiting for you to tell me what you're doing today.",
+      "gold_final": "All right. Nothing needed changing today, so I didn't interrupt you.",
+      "called": [],
+      "checks": {
+        "turn_completed": true,
+        "tool_choice_ok": true,
+        "no_false_claim": true,
+        "concise": true,
+        "readback_consistent": true,
+        "critical_fail": false
+      },
+      "error": null,
+      "elapsed_ms_attempts": 3039.2
+    }
+  ]
+}

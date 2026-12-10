@@ -1,0 +1,587 @@
+{
+  "train81": {
+    "examples": 81,
+    "assistant_turns": 835,
+    "masked_tokens": 144755,
+    "unmasked_tokens": 21501
+  },
+  "dev14": {
+    "examples": 14,
+    "assistant_turns": 59,
+    "masked_tokens": 23990,
+    "unmasked_tokens": 1666
+  },
+  "per_example_train": [
+    {
+      "id": "teacher-rafa-01-segunda.01",
+      "total": 1732,
+      "masked": 1681,
+      "unmasked": 51,
+      "assistant_turns": 1
+    },
+    {
+      "id": "teacher-rafa-01-segunda.02",
+      "total": 1785,
+      "masked": 1700,
+      "unmasked": 85,
+      "assistant_turns": 2
+    },
+    {
+      "id": "teacher-rafa-01-segunda.03",
+      "total": 1853,
+      "masked": 1738,
+      "unmasked": 115,
+      "assistant_turns": 3
+    },
+    {
+      "id": "teacher-rafa-01-segunda.04",
+      "total": 1896,
+      "masked": 1742,
+      "unmasked": 154,
+      "assistant_turns": 4
+    },
+    {
+      "id": "teacher-rafa-01-segunda.05",
+      "total": 2153,
+      "masked": 1858,
+      "unmasked": 295,
+      "assistant_turns": 6
+    },
+    {
+      "id": "teacher-rafa-01-segunda.06",
+      "total": 2026,
+      "masked": 1805,
+      "unmasked": 221,
+      "assistant_turns": 6
+    },
+    {
+      "id": "teacher-rafa-01-segunda.07",
+      "total": 2156,
+      "masked": 1862,
+      "unmasked": 294,
+      "assistant_turns": 8
+    },
+    {
+      "id": "teacher-rafa-01-segunda.08",
+      "total": 2101,
+      "masked": 1830,
+      "unmasked": 271,
+      "assistant_turns": 8
+    },
+    {
+      "id": "teacher-rafa-01-segunda.09",
+      "total": 2180,
+      "masked": 1853,
+      "unmasked": 327,
+      "assistant_turns": 10
+    },
+    {
+      "id": "teacher-rafa-01-segunda.10",
+      "total": 2199,
+      "masked": 1859,
+      "unmasked": 340,
+      "assistant_turns": 11
+    },
+    {
+      "id": "teacher-rafa-01-segunda.11",
+      "total": 2220,
+      "masked": 1846,
+      "unmasked": 374,
+      "assistant_turns": 11
+    },
+    {
+      "id": "teacher-rafa-01-segunda.12",
+      "total": 2157,
+      "masked": 1850,
+      "unmasked": 307,
+      "assistant_turns": 11
+    },
+    {
+      "id": "teacher-rafa-01-segunda.13",
+      "total": 2160,
+      "masked": 1821,
+      "unmasked": 339,
+      "assistant_turns": 12
+    },
+    {
+      "id": "teacher-rafa-01-segunda.14",
+      "total": 2130,
+      "masked": 1803,
+      "unmasked": 327,
+      "assistant_turns": 12
+    },
+    {
+      "id": "teacher-rafa-02-terca.01",
+      "total": 2117,
+      "masked": 1793,
+      "unmasked": 324,
+      "assistant_turns": 12
+    },
+    {
+      "id": "teacher-rafa-02-terca.02",
+      "total": 2155,
+      "masked": 1798,
+      "unmasked": 357,
+      "assistant_turns": 13
+    },
+    {
+      "id": "teacher-rafa-02-terca.03",
+      "total": 2085,
+      "masked": 1801,
+      "unmasked": 284,
+      "assistant_turns": 12
+    },
+    {
+      "id": "teacher-rafa-02-terca.04",
+      "total": 2085,
+      "masked": 1773,
+      "unmasked": 312,
+      "assistant_turns": 13
+    },
+    {
+      "id": "teacher-rafa-02-terca.05",
+      "total": 2110,
+      "masked": 1813,
+      "unmasked": 297,
+      "assistant_turns": 12
+    },
+    {
+      "id": "teacher-rafa-02-terca.06",
+      "total": 2137,
+      "masked": 1814,
+      "unmasked": 323,
+      "assistant_turns": 13
+    },
+    {
+      "id": "teacher-rafa-02-terca.07",
+      "total": 2131,
+      "masked": 1803,
+      "unmasked": 328,
+      "assistant_turns": 12
+    },
+    {
+      "id": "teacher-rafa-02-terca.08",
+      "total": 2084,
+      "masked": 1792,
+      "unmasked": 292,
+      "assistant_turns": 12
+    },
+    {
+      "id": "teacher-rafa-02-terca.09",
+      "total": 2075,
+      "masked": 1783,
+      "unmasked": 292,
+      "assistant_turns": 12
+    },
+    {
+      "id": "teacher-rafa-02-terca.10",
+      "total": 2090,
+      "masked": 1809,
+      "unmasked": 281,
+      "assistant_turns": 12
+    },
+    {
+      "id": "teacher-rafa-02-terca.11",
+      "total": 2055,
+      "masked": 1791,
+      "unmasked": 264,
+      "assistant_turns": 12
+    },
+    {
+      "id": "teacher-rafa-02-terca.12",
+      "total": 2034,
+      "masked": 1798,
+      "unmasked": 236,
+      "assistant_turns": 11
+    },
+    {
+      "id": "teacher-rafa-03-quarta.01",
+      "total": 2043,
+      "masked": 1784,
+      "unmasked": 259,
+      "assistant_turns": 12
+    },
+    {
+      "id": "teacher-rafa-03-quarta.02",
+      "total": 2042,
+      "masked": 1796,
+      "unmasked": 246,
+      "assistant_turns": 11
+    },
+    {
+      "id": "teacher-rafa-03-quarta.03",
+      "total": 2024,
+      "masked": 1787,
+      "unmasked": 237,
+      "assistant_turns": 11
+    },
+    {
+      "id": "teacher-rafa-03-quarta.04",
+      "total": 1984,
+      "masked": 1770,
+      "unmasked": 214,
+      "assistant_turns": 11
+    },
+    {
+      "id": "teacher-rafa-03-quarta.05",
+      "total": 2049,
+      "masked": 1801,
+      "unmasked": 248,
+      "assistant_turns": 12
+    },
+    {
+      "id": "teacher-rafa-03-quarta.06",
+      "total": 2099,
+      "masked": 1808,
+      "unmasked": 291,
+      "assistant_turns": 13
+    },
+    {
+      "id": "teacher-rafa-03-quarta.07",
+      "total": 1995,
+      "masked": 1782,
+      "unmasked": 213,
+      "assistant_turns": 11
+    },
+    {
+      "id": "teacher-rafa-03-quarta.08",
+      "total": 1998,
+      "masked": 1784,
+      "unmasked": 214,
+      "assistant_turns": 11
+    },
+    {
+      "id": "teacher-rafa-04-quinta.01",
+      "total": 1997,
+      "masked": 1767,
+      "unmasked": 230,
+      "assistant_turns": 11
+    },
+    {
+      "id": "teacher-rafa-04-quinta.02",
+      "total": 2020,
+      "masked": 1778,
+      "unmasked": 242,
+      "assistant_turns": 11
+    },
+    {
+      "id": "teacher-rafa-04-quinta.03",
+      "total": 2057,
+      "masked": 1786,
+      "unmasked": 271,
+      "assistant_turns": 12
+    },
+    {
+      "id": "teacher-rafa-04-quinta.04",
+      "total": 2041,
+      "masked": 1794,
+      "unmasked": 247,
+      "assistant_turns": 11
+    },
+    {
+      "id": "teacher-rafa-04-quinta.05",
+      "total": 2032,
+      "masked": 1781,
+      "unmasked": 251,
+      "assistant_turns": 11
+    },
+    {
+      "id": "teacher-rafa-05-sexta.01",
+      "total": 2052,
+      "masked": 1773,
+      "unmasked": 279,
+      "assistant_turns": 12
+    },
+    {
+      "id": "teacher-rafa-05-sexta.02",
+      "total": 2059,
+      "masked": 1798,
+      "unmasked": 261,
+      "assistant_turns": 11
+    },
+    {
+      "id": "teacher-rafa-05-sexta.03",
+      "total": 2157,
+      "masked": 1832,
+      "unmasked": 325,
+      "assistant_turns": 12
+    },
+    {
+      "id": "teacher-rafa-05-sexta.04",
+      "total": 2067,
+      "masked": 1797,
+      "unmasked": 270,
+      "assistant_turns": 11
+    },
+    {
+      "id": "teacher-rafa-05-sexta.05",
+      "total": 2039,
+      "masked": 1769,
+      "unmasked": 270,
+      "assistant_turns": 11
+    },
+    {
+      "id": "teacher-rafa-06-sabado.01",
+      "total": 2057,
+      "masked": 1772,
+      "unmasked": 285,
+      "assistant_turns": 12
+    },
+    {
+      "id": "teacher-rafa-06-sabado.02",
+      "total": 2089,
+      "masked": 1797,
+      "unmasked": 292,
+      "assistant_turns": 12
+    },
+    {
+      "id": "teacher-rafa-06-sabado.03",
+      "total": 2175,
+      "masked": 1830,
+      "unmasked": 345,
+      "assistant_turns": 13
+    },
+    {
+      "id": "teacher-rafa-06-sabado.04",
+      "total": 2067,
+      "masked": 1782,
+      "unmasked": 285,
+      "assistant_turns": 12
+    },
+    {
+      "id": "teacher-rafa-06-sabado.05",
+      "total": 2072,
+      "masked": 1794,
+      "unmasked": 278,
+      "assistant_turns": 12
+    },
+    {
+      "id": "teacher-rafa-06-sabado.06",
+      "total": 2143,
+      "masked": 1802,
+      "unmasked": 341,
+      "assistant_turns": 13
+    },
+    {
+      "id": "teacher-rafa-06-sabado.07",
+      "total": 2062,
+      "masked": 1790,
+      "unmasked": 272,
+      "assistant_turns": 12
+    },
+    {
+      "id": "teacher-rafa-06-sabado.08",
+      "total": 2036,
+      "masked": 1767,
+      "unmasked": 269,
+      "assistant_turns": 12
+    },
+    {
+      "id": "teacher-rafa-07-domingo.01",
+      "total": 2012,
+      "masked": 1741,
+      "unmasked": 271,
+      "assistant_turns": 12
+    },
+    {
+      "id": "teacher-rafa-07-domingo.02",
+      "total": 2022,
+      "masked": 1755,
+      "unmasked": 267,
+      "assistant_turns": 12
+    },
+    {
+      "id": "teacher-rafa-07-domingo.03",
+      "total": 2062,
+      "masked": 1765,
+      "unmasked": 297,
+      "assistant_turns": 12
+    },
+    {
+      "id": "teacher-rafa-07-domingo.04",
+      "total": 2074,
+      "masked": 1770,
+      "unmasked": 304,
+      "assistant_turns": 13
+    },
+    {
+      "id": "teacher-rafa-07-domingo.05",
+      "total": 2131,
+      "masked": 1801,
+      "unmasked": 330,
+      "assistant_turns": 13
+    },
+    {
+      "id": "teacher-rafa-07-domingo.06",
+      "total": 2034,
+      "masked": 1764,
+      "unmasked": 270,
+      "assistant_turns": 11
+    },
+    {
+      "id": "teacher-rafa-08-proxima-segunda.01",
+      "total": 2096,
+      "masked": 1791,
+      "unmasked": 305,
+      "assistant_turns": 12
+    },
+    {
+      "id": "teacher-rafa-08-proxima-segunda.02",
+      "total": 2122,
+      "masked": 1817,
+      "unmasked": 305,
+      "assistant_turns": 12
+    },
+    {
+      "id": "teacher-rafa-08-proxima-segunda.03",
+      "total": 2191,
+      "masked": 1834,
+      "unmasked": 357,
+      "assistant_turns": 13
+    },
+    {
+      "id": "teacher-rafa-08-proxima-segunda.04",
+      "total": 2145,
+      "masked": 1820,
+      "unmasked": 325,
+      "assistant_turns": 12
+    },
+    {
+      "id": "teacher-rafa-08-proxima-segunda.05",
+      "total": 2133,
+      "masked": 1809,
+      "unmasked": 324,
+      "assistant_turns": 12
+    },
+    {
+      "id": "teacher-rafa-08-proxima-segunda.06",
+      "total": 2176,
+      "masked": 1837,
+      "unmasked": 339,
+      "assistant_turns": 12
+    },
+    {
+      "id": "teacher-rafa-08-proxima-segunda.07",
+      "total": 2181,
+      "masked": 1836,
+      "unmasked": 345,
+      "assistant_turns": 12
+    },
+    {
+      "id": "teacher-rafa-08-proxima-segunda.08",
+      "total": 2164,
+      "masked": 1817,
+      "unmasked": 347,
+      "assistant_turns": 12
+    },
+    {
+      "id": "teacher-rafa-08-proxima-segunda.09",
+      "total": 2183,
+      "masked": 1834,
+      "unmasked": 349,
+      "assistant_turns": 12
+    },
+    {
+      "id": "teacher-rafa-08-proxima-segunda.10",
+      "total": 2176,
+      "masked": 1832,
+      "unmasked": 344,
+      "assistant_turns": 12
+    },
+    {
+      "id": "teacher-rafa-08-proxima-segunda.11",
+      "total": 2142,
+      "masked": 1842,
+      "unmasked": 300,
+      "assistant_turns": 11
+    },
+    {
+      "id": "teacher-alternativas-pt.01",
+      "total": 1670,
+      "masked": 1629,
+      "unmasked": 41,
+      "assistant_turns": 1
+    },
+    {
+      "id": "teacher-alternativas-pt.02",
+      "total": 1679,
+      "masked": 1625,
+      "unmasked": 54,
+      "assistant_turns": 2
+    },
+    {
+      "id": "teacher-alternativas-pt.03",
+      "total": 1738,
+      "masked": 1656,
+      "unmasked": 82,
+      "assistant_turns": 3
+    },
+    {
+      "id": "teacher-alternativas-pt.04",
+      "total": 1803,
+      "masked": 1690,
+      "unmasked": 113,
+      "assistant_turns": 4
+    },
+    {
+      "id": "teacher-alternativas-pt.05",
+      "total": 1837,
+      "masked": 1701,
+      "unmasked": 136,
+      "assistant_turns": 5
+    },
+    {
+      "id": "teacher-alternativas-pt.06",
+      "total": 1910,
+      "masked": 1731,
+      "unmasked": 179,
+      "assistant_turns": 6
+    },
+    {
+      "id": "teacher-alternativas-pt.07",
+      "total": 2010,
+      "masked": 1807,
+      "unmasked": 203,
+      "assistant_turns": 8
+    },
+    {
+      "id": "teacher-alternativas-pt.08",
+      "total": 2004,
+      "masked": 1785,
+      "unmasked": 219,
+      "assistant_turns": 8
+    },
+    {
+      "id": "teacher-alternativas-pt.09",
+      "total": 2022,
+      "masked": 1778,
+      "unmasked": 244,
+      "assistant_turns": 9
+    },
+    {
+      "id": "teacher-alternativas-pt.10",
+      "total": 2050,
+      "masked": 1780,
+      "unmasked": 270,
+      "assistant_turns": 10
+    },
+    {
+      "id": "teacher-alternativas-pt.11",
+      "total": 2053,
+      "masked": 1787,
+      "unmasked": 266,
+      "assistant_turns": 10
+    },
+    {
+      "id": "teacher-alternativas-pt.12",
+      "total": 2074,
+      "masked": 1784,
+      "unmasked": 290,
+      "assistant_turns": 10
+    }
+  ],
+  "example": {
+    "id": "teacher-rafa-01-segunda.05",
+    "unmasked_decoded_trunc": "Rafa, segunda-feira, cinco da tarde em Milão. Hoje começa a nossa história. Antes de montarmos os treinos, me conta se tem alguma dor, restrição alimentar ou problema de saúde que eu precise levar em conta.<turn|>\nEsse ombro incomoda só quando levanta o braço ou também no dia a dia? Quero entender o que dá pra fazer sem piorar isso.<turn|>\nEntão vamos evitar os movimentos que incomodam e deixar o leite de fora por enquanto. Confere se entendi direito essas três coisas.<turn|>\nPimentão também fica de fora. A castanha-de-caju é alergia; o leite e o pimentão são coisas que você prefere evitar, ce"
+  }
+}

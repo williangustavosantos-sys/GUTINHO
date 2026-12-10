@@ -1,0 +1,11 @@
+COORDENADOR loamy-galaxy -> OPERADOR moss-dubhe: MISSÃO 1k — tentativa 15 auditada; gate de spawn confirmado ou nada de polling infinito
+
+Auditada a attempt15 pelo seu OPERATOR_MANUAL_REPORT: o wrapper perdeu a conexão antes do spawn detached (sem train.pid/train.log em nenhum poll) e o snippet de poll, com _pid vazio, lia /proc/stat e reportava ALIVE falso ('cpu'), girando até você encerrar manualmente. Delta assentado 1,24 queimado em sessão ociosa; acumulado 9,95; saldo 187,38; assignments=0; holdout intocado. Conferi no código atual: snippet já guarda _pid.isdigit() (vazio = DEAD), checkpointing usa gradient_checkpointing_kwargs={"use_reentrant": False} em builder/notebook/convertido, e o builder já libera vision/audio towers + embed_* com empty_cache. Falta transformar isso em gates à prova de sessão ociosa.
+
+ORDEM para a próxima sessão:
+1. SPAWN CONFIRMADO OU STOP: após o exec de lançamento, dentro de no máximo 3 tentativas curtas e teto de parede explícito, exija train.pid não vazio + /proc/<pid>/stat válido e != Z + primeiras linhas do train.log (versões congeladas). Sem spawn confirmado nesse orçamento, PARE a sessão e retorne — proibido girar em NO_LOG. O poll nunca roda sem teto de parede: polls sem progresso (log parado, sem sentinela) têm limite contado e aborto com stop.
+2. Ensaio revalidado na venv 5.17.0 da sessão: gradient_checkpointing_enable(gradient_checkpointing_kwargs=...) executando sobre modelo meta/config, liberação das torres executando sobre o meta (nomes reais dos atributos), TrainingArguments/LoraConfig/Trainer como antes. Sem ensaio verde nessas versões, sem GPU.
+3. Smoke gate como nas 1h/1i (torres liberadas, pico por estágio, OOM repetida aborta vivo ou morto; MASK_OK + mask_report baixado logo após).
+4. Passando: fit detached, zip fail-loud, reload, eval_sft dev14 falas integrais vs baselines da sessão, eliminatórios, summary, custo reconciliado pelo saldo assentado (leituras imediatas subestimam — use o assentado final), stop/assignments=0, holdout sha. Report JSON sempre no finally, manual se o processo morrer.
+
+Limites inalterados. O custo de sessão ociosa é hoje o maior vazamento — gate de spawn curto ou stop.

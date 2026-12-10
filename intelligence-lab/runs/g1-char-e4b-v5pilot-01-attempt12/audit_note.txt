@@ -1,0 +1,13 @@
+Tentativa 12 (detached): processo desacoplado morreu no smoke por CUDA OOM
+no forward (logits batch2/seq~2200/vocab262k + softcap), 0/3 steps.
+Polling: execs de poll intermitentemente perderam conexão e um deles
+estourou o timeout local de 180s; TimeoutExpired não tratado derrubou o
+operador antes de zip/downloads/report. O finally parou a sessão
+("Session terminated"), assignments=0 confirmado em colab usage.
+Saldo: 194.24 -> 192.49 (delta 1.75). Sem report JSON da tentativa 12
+(o report na raiz é o da tentativa 11). Evidência completa do OOM está
+em OPERATOR_TRAIN_V5_LIVE.log (tails de polling). train.log remoto não
+chegou a ser baixado (VM parada).
+Correções para a próxima sessão: batch1/accum8, use_cache=False no treino,
+timeout do poll nunca derruba o operador (rc124 tratado, falhas
+consecutivas com reset em sucesso, limite 4).

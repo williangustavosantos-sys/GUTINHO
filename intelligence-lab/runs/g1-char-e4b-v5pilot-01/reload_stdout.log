@@ -1,0 +1,30 @@
+RELOAD_CONFIG google/gemma-4-E4B-it /content/guto_run/adapter_sft /content/guto_data/dev14_cases.json /content/guto_data/eval_sft_short.json
+ERROR: pip's dependency resolver does not currently take into account all the packages that are installed. This behaviour is the source of the following dependency conflicts.
+gcsfs 2026.7.0 requires fsspec>=2026.6.0, but you have fsspec 2026.2.0 which is incompatible.
+PKGFRZ torch 2.14.1+cu130
+PKGFRZ transformers 5.17.0
+PKGFRZ peft 0.22.0
+PKGFRZ trl 1.15.0
+PKGFRZ accelerate 1.16.0
+PKGFRZ bitsandbytes 0.50.2
+PKGFRZ unsloth 2026.12.5
+{'torch': '2.14.1+cu130', 'transformers': '5.17.0', 'peft': '0.22.0', 'trl': '1.15.0', 'accelerate': '1.16.0', 'bitsandbytes': '0.50.2', 'unsloth': '2026.12.5'}
+RELOAD_MODE_NO_TRAIN
+W1210 05:44:00.507000 1146 torch/utils/_pytree.py:630] <enum 'KernelPreference'> is an Enum subclass and is now natively supported by torch.compile as an opaque value type. Calling register_constant() on Enum subclasses is deprecated and will be an error in a future release.
+W1210 05:44:00.549000 1146 torch/utils/_pytree.py:630] <enum 'ScaleCalculationMode'> is an Enum subclass and is now natively supported by torch.compile as an opaque value type. Calling register_constant() on Enum subclasses is deprecated and will be an error in a future release.
+Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+TOK_OK GemmaTokenizer 262144
+Loading weights:   0%|          | 0/2076 [00:00<?, ?it/s]Loading weights:  15%|█▍        | 303/2076 [00:00<00:00, 3020.82it/s]Loading weights:  29%|██▉       | 606/2076 [00:00<00:00, 2823.49it/s]Loading weights:  43%|████▎     | 890/2076 [00:02<00:04, 274.83it/s] Loading weights:  51%|█████     | 1050/2076 [00:02<00:03, 286.86it/s]Loading weights:  56%|█████▌    | 1160/2076 [00:03<00:03, 298.70it/s]Loading weights:  60%|█████▉    | 1243/2076 [00:03<00:02, 297.25it/s]Loading weights:  63%|██████▎   | 1308/2076 [00:03<00:02, 292.16it/s]Loading weights:  66%|██████▌   | 1361/2076 [00:03<00:02, 299.11it/s]Loading weights:  68%|██████▊   | 1408/2076 [00:04<00:02, 290.77it/s]Loading weights:  81%|████████  | 1683/2076 [00:04<00:00, 614.84it/s]Loading weights:  99%|█████████▉| 2054/2076 [00:04<00:00, 1104.74it/s]Loading weights: 100%|██████████| 2076/2076 [00:04<00:00, 481.88it/s] 
+BASE_LOADED_DEVICES ['cuda:0']
+META_PARAMS 0 META_BUFFERS 0
+PARAM_DEVICES ['cuda:0']
+LOAD_SECONDS 65.3
+WROTE /content/guto_run/eval_reload_smoke4.json 9
+WROTE /content/guto_run/eval_reload_full14.json 9
+Traceback (most recent call last):
+  File "/content/guto_run/reload_script.py", line 474, in <module>
+    _cmp4 = _compare(R4, "SUBSET4")
+  File "/content/guto_run/reload_script.py", line 460, in _compare
+    ref = _ref_by_id.get(r["id"], {})
+                         ~^^^^^^
+TypeError: string indices must be integers, not 'str'

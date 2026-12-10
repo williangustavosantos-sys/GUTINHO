@@ -1,0 +1,82 @@
+{
+  "run_id": "g1-char-e4b-v5pilot-01",
+  "session": "guto-train-v5pilot",
+  "steps": [
+    {
+      "cmd": [
+        "colab",
+        "usage"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "new",
+        "-s",
+        "guto-train-v5pilot",
+        "--gpu",
+        "L4"
+      ],
+      "rc": 1
+    },
+    {
+      "cmd": [
+        "colab",
+        "stop",
+        "-s",
+        "guto-train-v5pilot"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "usage"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "usage"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "usage"
+      ],
+      "rc": 0
+    }
+  ],
+  "usage_before": {
+    "balance": 187.38,
+    "rate_per_hour": 0.0,
+    "assignments": 0
+  },
+  "operator_error": "Traceback (most recent call last):\n  File \"/Users/williandossantos/Projects/guto-intelligence-lab/OPERATOR_TRAIN_V5.py\", line 158, in main\n    assert rc == 0, \"colab new L4 falhou\"\n           ^^^^^^^\nAssertionError: colab new L4 falhou\n",
+  "stop_confirmed": true,
+  "usage_after": {
+    "balance": 187.38,
+    "rate_per_hour": 0.0,
+    "assignments": 0
+  },
+  "usage_settled": {
+    "balance": 187.38,
+    "rate_per_hour": 0.0,
+    "assignments": 0
+  },
+  "wall_min": 4.37,
+  "delta_settled": 0.0,
+  "session_versions": {
+    "torch": "2.14.1+cu130",
+    "transformers": "5.17.0",
+    "peft": "0.22.0",
+    "trl": "1.15.0",
+    "accelerate": "1.16.0",
+    "bitsandbytes": "0.50.2",
+    "unsloth": "2026.12.5"
+  }
+}

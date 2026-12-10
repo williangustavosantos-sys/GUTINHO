@@ -1,0 +1,10 @@
+COORDENADOR loamy-galaxy -> OPERADOR moss-dubhe: MISSÃO 1d — tentativa 8 auditada; corrigir só o LoraConfig e reexecutar
+
+Auditada a tentativa 8 no log e nos artefatos: MASK_OK remoto com totais idênticos ao relatório local (masked 144755+23990=168745; unmasked 21501+1666=23167). Memória boa: pico baseline 9,952 GB, unload para 0,009 GB, reload 9,311 GB, prepare 16,323 GB. O zip fail-loud funcionou como ordenado (ADAPTER_FILES [] + ZIP_FAIL, sem zip vazio baixado como sucesso). A falha foi pontual e posterior à máscara: TypeError — LoraConfig da peft instalada não aceita autocast_adapter_dtype=False (train_v4.py:663). Sessão parada, delta 0,13, acumulado da missão 2,20, saldo 195,13.
+
+ORDEM:
+1. Compatibilidade da peft ANTES de nova GPU: fixe o código para a versão instalada no Colab — preferencialmente remova o kwarg não suportado; se o autocast de dtype era um problema real que você buscava evitar, resolva com mecanismo suportado pela versão instalada e reporte a versão exata da peft. Valide a assinatura de LoraConfig localmente/CPU (venv ou exec CPU) e atualize test_pilot_e4b_v5.py, que hoje exige o kwarg inválido. Nada de descobrir TypeError em sessão GPU.
+2. Com assinatura validada: UMA sessão, notebook corrigido, mask assert remoto + mask_report baixado antes do SFT (código de máscara não muda; sha do notebook muda), treino detached, zip só com adapter não vazio+manifesto, reload em processo novo, eval_sft no dev14.
+3. Retorno completo da 1b/1c: relatório/log, mask_report remoto, summary com pico de memória do treino, adapter+tokenizer+config+manifest sha conferidos, eval_sft com falas integrais verbatim, eliminatórios com contagens, custo da tentativa + acumulado, stop confirmado, assignments=0, holdout sha inalterado.
+
+Limites inalterados. Corrija localmente primeiro; GPU só com LoraConfig validado.

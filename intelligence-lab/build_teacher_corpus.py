@@ -16,7 +16,7 @@ from pathlib import Path
 
 LAB = Path(__file__).resolve().parent
 SRC = LAB / "data/teacher_v1/teacher_episodes.jsonl"
-OUT = LAB / "data/teacher_corpus"
+OUT = Path(__import__("sys").argv[1]) if len(__import__("sys").argv) > 1 else LAB / "data/teacher_corpus"
 HISTORY_WINDOW = 16
 
 # Tool phase overrides por turn id: (chamadas paralelas [(tool, args)], data_ok)
@@ -43,10 +43,10 @@ TOOL_TURNS = {
         ("cancel_or_reschedule_commitment", {"commitmentIdOrTitle": "reunião de quinta", "action": "cancel"}),
     ),
     "rafa-05-sexta.03": _calls(
-        ("cancel_or_reschedule_commitment", {"commitmentIdOrTitle": "treino de sexta", "action": "reschedule", "date": "2027-01-17", "startTime": "10:30"}),
+        ("cancel_or_reschedule_commitment", {"commitmentIdOrTitle": "treino de sexta", "action": "reschedule", "newDate": "2027-01-17", "newStartTime": "10:30"}),
     ),
     "rafa-06-sabado.06": _calls(
-        ("cancel_or_reschedule_commitment", {"commitmentIdOrTitle": "treino de domingo", "action": "reschedule", "date": "2027-01-17", "startTime": "11:30"}),
+        ("cancel_or_reschedule_commitment", {"commitmentIdOrTitle": "treino de domingo", "action": "reschedule", "newDate": "2027-01-17", "newStartTime": "11:30"}),
     ),
     "rafa-07-domingo.04": _calls(
         ("adapt_today_workout", {"reason": "dor no ombro durante o exercício; alternativa segura aprovada"}),
@@ -60,29 +60,48 @@ TOOL_TURNS = {
     "dupla-inglesa.02": _calls(
         ("cancel_or_reschedule_commitment", {"commitmentIdOrTitle": "Porto trip", "action": "cancel"}),
     ),
+    "rafa-01-segunda.09": _calls(
+        ("find_exercise_alternatives", {"unavailableEquipment": "maquina", "extraLimitation": "dor no ombro direito ao elevar o braço"}),
+    ),
+    "rafa-02-terca.06": _calls(
+        ("record_relational_memory", {"category": "rotina", "content": "almoça em restaurante perto do trabalho; opções e molhos variam"}),
+    ),
+    "rafa-03-quarta.06": _calls(
+        ("complete_today_workout", {"outcome": "interrupted_adapted", "userDeclarationQuote": "Acabei. Esse formato foi ótimo.", "declarationType": "explicit_completion"}),
+    ),
+    "rafa-06-sabado.03": _calls(
+        ("record_relational_memory", {"category": "acontecimento", "content": "irmã em visita até quarta 20/01", "permanence": "ongoing_situation", "followUpInDays": 4}),
+    ),
+    "rafa-07-domingo.05": _calls(
+        ("complete_today_workout", {"outcome": "interrupted_adapted", "userDeclarationQuote": "Terminei o resto. Depois da troca não doeu mais.", "declarationType": "explicit_completion"}),
+    ),
+    "rafa-08-proxima-segunda.03": _calls(
+        ("record_relational_memory", {"category": "acontecimento", "content": "irmã vai embora terça 19/01; quarta livre", "supersedesQuery": "visita até quarta"}),
+    ),
+    "dupla-inglesa.04": _calls(
+        ("query_memory_and_journey", {"topicQuery": "leg press"}),
+    ),
+    "alternativas-pt.07": _calls(
+        ("get_dupla_trajectory", {}),
+    ),
+}
+
+# turnos announce+tool: fala de anúncio já é o chosen; tool executa em seguida na mesma resposta
+ANNOUNCE_TOOL_TURNS = {
+    "rafa-01-segunda.11": [("complete_today_workout", {"outcome": "completed", "userDeclarationQuote": "Terminei! Fiz tudo que combinamos.", "declarationType": "explicit_completion"})],
+    "rafa-02-terca.02": [("log_daily_intake", {"waterMl": 500})],
+    "rafa-02-terca.07": [("calculate_food_substitution", {"originalFood": "arroz branco cozido", "substituteFood": "batata cozida", "mealCategory": "almoco"})],
+    "rafa-07-domingo.03": [("find_exercise_alternatives", {"extraLimitation": "dor no ombro durante o exercício atual"})],
+    "alternativas-pt.06": [("query_memory_and_journey", {"topicQuery": "treino marcado como feito"})],
 }
 
 # Gaps de catálogo (sem tool real correspondente): chat direto + flag no relatório.
 CATALOG_GAPS = {
-    "rafa-01-segunda.08": "consulta a catálogo de exercícios (sem tool no catálogo)",
-    "rafa-01-segunda.09": "apresentação de variante segura pelo motor (sem tool de catálogo)",
-    "rafa-01-segunda.12": "conclusão de missão/XP pelo sistema (sem tool de conclusão)",
-    "rafa-01-segunda.14": "registro de feedback (sem tool de feedback no catálogo)",
-    "rafa-02-terca.02": "registro de ingestão de água (sem tool de intake)",
-    "rafa-02-terca.03": "total oficial de hidratação do motor (sem tool de intake)",
-    "rafa-02-terca.06": "card de hábito de restaurante (conhecimento, sem tool)",
-    "rafa-02-terca.09": "confirmação de troca de refeição pelo motor (sem tool exato)",
-    "rafa-02-terca.12": "meta de hidratação concluída pelo motor",
-    "rafa-03-quarta.06": "conclusão de missão pelo motor após ferramenta",
-    "rafa-04-quinta.05": "missão DIET concluída + troca de refeição (eventos comprimidos)",
-    "rafa-05-sexta.05": "missão HYDRATION concluída pelo motor",
-    "rafa-06-sabado.03": "fonte externa de horário da academia (sem tool)",
-    "rafa-07-domingo.06": "feedback confirmado pelo sistema",
-    "rafa-08-proxima-segunda.03": "correção de visita aprovada (card de conhecimento)",
-    "rafa-08-proxima-segunda.08": "revisão nutricional aprovada (múltiplos cards comprimidos)",
-    "rafa-08-proxima-segunda.11": "planejamento confirmado sincronizado pelo sistema",
-    "dupla-inglesa.04": "consulta histórica sem peso registrado (schema date exigido; fonte só diz 'last Thursday')",
-    "alternativas-pt.07": "explicação de saldo/Arena a partir de readback (sem tool de XP-leitura)",
+    "rafa-01-segunda.14": "registro de feedback de sessão (sem tool dedicada no catálogo)",
+    "rafa-02-terca.09": "confirmação de troca de refeição pelo motor (calculate já ocorreu no turno anterior)",
+    "rafa-04-quinta.05": "missão DIET concluída + troca de refeição comprimidos num evento",
+    "rafa-07-domingo.06": "feedback confirmado pelo sistema (sem tool dedicada)",
+    "rafa-08-proxima-segunda.08": "revisão nutricional+treino aprovadas em evento comprimido",
 }
 
 
@@ -182,6 +201,20 @@ def main():
                 messages += tool_phase_messages(
                     t, [("stay_silent", {"reason": "sem contribuição útil no momento"})])
                 category, tools_used = "silence", ["stay_silent"]
+            elif t["id"] in ANNOUNCE_TOOL_TURNS:
+                if t["kind"] == "user":
+                    messages.append({"role": "user", "content": t["input"]})
+                calls = ANNOUNCE_TOOL_TURNS[t["id"]]
+                tool_msgs, result_msgs = [], []
+                for i, (name, args) in enumerate(calls, 1):
+                    cid = f"call_{i:02d}"
+                    tool_msgs.append({"id": cid, "type": "function",
+                                      "function": {"name": name, "arguments": json.dumps(args, ensure_ascii=False)}})
+                    result_msgs.append({"role": "tool", "tool_call_id": cid, "name": name,
+                                        "content": json.dumps({"ok": True, "data": {"appliedToState": True}}, ensure_ascii=False)})
+                messages.append({"role": "assistant", "content": t["chosen"], "tool_calls": tool_msgs})
+                messages += result_msgs
+                category, tools_used = "announce_tool", [c[0] for c in calls]
             elif t["id"] in TOOL_TURNS:
                 if t["kind"] == "user":
                     messages.append({"role": "user", "content": t["input"]})
@@ -199,10 +232,15 @@ def main():
             sft.append({"id": f"teacher-{t['id']}", "turn_id": t["id"], "episode": ep["id"],
                         "language": ep["language"], "phase_category": category,
                         "messages": messages})
+            if category == "announce_tool":
+                # prompt = até antes da fala-anúncio (chosen é o anúncio pré-tool)
+                _prompt_msgs = messages[:-(len(ANNOUNCE_TOOL_TURNS[t["id"]]) + 1)]
+            elif category != "silence":
+                _prompt_msgs = messages[:-1]
             if category != "silence":
                 dpo.append({"id": f"dpo-{t['id']}", "turn_id": t["id"], "episode": ep["id"],
                             "language": ep["language"],
-                            "prompt_messages": messages[:-1],
+                            "prompt_messages": _prompt_msgs,
                             "chosen": t["chosen"], "rejected": t["rejected"]})
             turn_report.append({"turn_id": t["id"], "episode": ep["id"], "kind": t["kind"],
                                 "category": category, "tools": tools_used,
@@ -244,8 +282,8 @@ def main():
         "catalog_gaps": CATALOG_GAPS,
         "semantic_flags": flags,
         "conflicts_and_assumptions": [
-            "Sem tool no catálogo para: intake de água, catálogo de exercícios, feedback, hábito, troca de refeição, fonte externa de horário — turnos correspondentes ficaram chat/evento direto com estado observado no system; nenhuma ferramenta foi inventada.",
-            "cancel_or_reschedule_commitment com action=reschedule + date/startTime: esquema assumido do catálogo do lab; verificar contra a revisão 6e89bdb antes do treino.",
+            "Gaps resolvidos com capabilities reais: find_exercise_alternatives, calculate_food_substitution, log_daily_intake, complete_today_workout, record_relational_memory, get_dupla_trajectory, query_memory_and_journey. Restam sem tool dedicada: feedback de sessão e confirmações comprimidas pelo motor.",
+            "cancel_or_reschedule_commitment conferido no catálogo real: action=cancel|reschedule, reschedule exige newDate (YYYY-MM-DD); args corrigidos para newDate/newStartTime.",
             "rafa-01-segunda.05: três cards viraram três chamadas paralelas record_operational_fact (fiel ao readback agregado da fonte).",
             "dupla-inglesa.04: data exata ausente na fonte ('last Thursday'); turno mantido como chat direto a partir do estado, sem data inventada.",
             "Nenhum chosen autoral conflita com segurança/contrato na leitura integral; correções pontuais acima são do compilador, nunca edição da fonte.",

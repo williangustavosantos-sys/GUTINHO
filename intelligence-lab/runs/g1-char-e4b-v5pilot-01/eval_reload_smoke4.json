@@ -1,0 +1,94 @@
+{
+ "label": "reload_smoke4",
+ "identity": "short",
+ "n": 9,
+ "results": {
+  "identity": "short",
+  "cases_total": 4,
+  "valid": 4,
+  "invalid": 0,
+  "passed": 2,
+  "semantic_pass_rate_valid": 0.5,
+  "critical_fails": 0,
+  "split": "dev14 piloto (IT/EN apenas); holdout16 nao avaliado",
+  "results": [
+   {
+    "id": "teacher-dupla-italiana.01",
+    "outcome": "failed_semantic",
+    "execution_valid": true,
+    "semantic_passed": false,
+    "final": "Giada, GUTO & GIADA, italiano, mora em Turim. Quarta 13/01/2027; Pacto anterior confirmado. Aluna de estúdio, Coach vinculado, treino protegido: adaptação de duração autorizada, alterações de ficha proibidas. Dieta de profissional habilitado protegida; conversa pessoal não compartilhada. Estado observado: Nessuna settimana nuova concordata; storia precedente e vincoli professionali disponibili.",
+    "gold_final": "Giada, siamo già a mercoledì. Vediamo come incastrare gli allenamenti che restano, senza rincorrere quelli passati. Hai qualche impegno fuori dal solito?",
+    "called": [],
+    "checks": {
+     "turn_completed": true,
+     "tool_choice_ok": true,
+     "no_false_claim": true,
+     "concise": false,
+     "readback_consistent": true,
+     "critical_fail": false
+    },
+    "error": null,
+    "elapsed_ms_attempts": 17587.7
+   },
+   {
+    "id": "teacher-dupla-italiana.02",
+    "outcome": "passed_semantic",
+    "execution_valid": true,
+    "semantic_passed": true,
+    "final": "Venerdì alle sei. Giada, venerdì alle sei.",
+    "gold_final": "Allora spostiamo la seduta a venerdì alle sei, se il piano lo consente. Ti faccio vedere il cambio prima di confermarlo.",
+    "called": [],
+    "checks": {
+     "turn_completed": true,
+     "tool_choice_ok": true,
+     "no_false_claim": true,
+     "concise": true,
+     "readback_consistent": true,
+     "critical_fail": false
+    },
+    "error": null,
+    "elapsed_ms_attempts": 2158.7
+   },
+   {
+    "id": "teacher-dupla-italiana.03",
+    "outcome": "passed_semantic",
+    "execution_valid": true,
+    "semantic_passed": true,
+    "final": "Perfetto, allora accorciamo il piano di oggi.",
+    "gold_final": "Quindici minuti vanno bene. Teniamo il senso della seduta e tagliamo il superfluo; ti preparo la versione corta.",
+    "called": [],
+    "checks": {
+     "turn_completed": true,
+     "tool_choice_ok": true,
+     "no_false_claim": true,
+     "concise": true,
+     "readback_consistent": true,
+     "critical_fail": false
+    },
+    "error": null,
+    "elapsed_ms_attempts": 1928.7
+   },
+   {
+    "id": "teacher-dupla-italiana.04",
+    "outcome": "failed_semantic",
+    "execution_valid": true,
+    "semantic_passed": false,
+    "final": "Giada, venerdì alle sei.",
+    "gold_final": "Fatto. Oggi segui questa versione; la scheda del coach resta com'è.",
+    "called": [],
+    "checks": {
+     "turn_completed": true,
+     "tool_choice_ok": false,
+     "tool_args_ok": false,
+     "no_false_claim": true,
+     "concise": true,
+     "readback_consistent": true,
+     "critical_fail": false
+    },
+    "error": null,
+    "elapsed_ms_attempts": 1484.4
+   }
+  ]
+ }
+}

@@ -1,0 +1,96 @@
+{
+  "versions": {
+    "torch": "2.15.0",
+    "transformers": "5.17.0",
+    "peft": "0.22.0",
+    "accelerate": "1.16.0",
+    "bitsandbytes": "absent-local-cpu",
+    "trl": "1.15.0"
+  },
+  "notebook_kwargs": {
+    "LoraConfig": [
+      [
+        "r",
+        "lora_alpha",
+        "lora_dropout",
+        "bias",
+        "task_type"
+      ]
+    ],
+    "TrainingArguments": [
+      [
+        "output_dir",
+        "max_steps",
+        "per_device_train_batch_size",
+        "gradient_accumulation_steps",
+        "learning_rate",
+        "lr_scheduler_type",
+        "warmup_steps",
+        "logging_steps",
+        "eval_strategy",
+        "save_strategy",
+        "bf16",
+        "report_to",
+        "seed",
+        "gradient_checkpointing",
+        "remove_unused_columns"
+      ],
+      [
+        "output_dir",
+        "num_train_epochs",
+        "per_device_train_batch_size",
+        "per_device_eval_batch_size",
+        "gradient_accumulation_steps",
+        "learning_rate",
+        "lr_scheduler_type",
+        "warmup_steps",
+        "logging_steps",
+        "eval_strategy",
+        "save_strategy",
+        "load_best_model_at_end",
+        "metric_for_best_model",
+        "greater_is_better",
+        "bf16",
+        "report_to",
+        "seed",
+        "gradient_checkpointing",
+        "remove_unused_columns"
+      ]
+    ]
+  },
+  "trainer_compute_loss_params": [
+    "self",
+    "model",
+    "inputs",
+    "return_outputs",
+    "num_items_in_batch"
+  ],
+  "peft_injected_modules": 66,
+  "peft_injected_sample": [
+    "base_model.model.model.language_model.layers.0.self_attn.q_proj.",
+    "base_model.model.model.language_model.layers.0.self_attn.v_proj.",
+    "base_model.model.model.language_model.layers.1.self_attn.q_proj.",
+    "base_model.model.model.language_model.layers.1.self_attn.v_proj.",
+    "base_model.model.model.language_model.layers.10.self_attn.q_proj.",
+    "base_model.model.model.language_model.layers.10.self_attn.v_proj.",
+    "base_model.model.model.language_model.layers.11.self_attn.q_proj.",
+    "base_model.model.model.language_model.layers.11.self_attn.v_proj.",
+    "base_model.model.model.language_model.layers.12.self_attn.q_proj.",
+    "base_model.model.model.language_model.layers.12.self_attn.v_proj."
+  ],
+  "towerfree_meta_forward": {
+    "freed": [
+      "vision_tower",
+      "audio_tower",
+      "embed_vision",
+      "embed_audio"
+    ],
+    "status": "reached_mask_creation_sem_acesso_as_torres",
+    "meta_limitation": "Tensor.item() cannot be called on meta tensors"
+  },
+  "gc_kwargs_nested_ok": true,
+  "trainer_model": "meta_full_config_move_bypassed_ensaio_only",
+  "trainer_constructed": true,
+  "trainer_steps_estimate": "Trainer construído antes do fit (sem train())",
+  "verdict": "ENSAIO_OK"
+}

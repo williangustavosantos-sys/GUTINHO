@@ -1,0 +1,14 @@
+{
+  "attempt": 15,
+  "kind": "operator_manual_report_after_termination",
+  "reason": "Operador encerrado manualmente apos diagnostico: wrapper perdeu conexao antes do spawn detached (sem train.pred/train.log em nenhum poll); snippet de poll com _pid vazio lia /proc/stat e reportava ALIVE falso-positivo ('cpu'), loop nao terminava.",
+  "detached_spawned": false,
+  "evidence": "OPERATOR_TRAIN_V5_LIVE.log: polls repetidos PID_STATUS ALIVE  cpu + NO_LOG [Errno 2] /content/guto_run/train.log",
+  "usage_before": {"balance": 188.62, "assignments": 0},
+  "usage_settled": {"balance": 187.38, "rate_per_hour": 0.0, "assignments": 0},
+  "delta_settled": 1.24,
+  "stop_confirmed": true,
+  "stop_method": "colab stop manual apos encerrar operador local; Session terminated; No active sessions",
+  "accumulated_mission_cost": 9.95,
+  "holdout_sha256": "71fbb115e0584f92525dd0565d5cb43fae8c7f14c935a4ef9efa0136d2f4776b (arquivo local nao tocado nesta tentativa; upload nem chegou ao treino)"
+}

@@ -1,0 +1,421 @@
+{
+  "run_id": "g1-char-e4b-v5pilot-01",
+  "session": "guto-train-v5pilot",
+  "steps": [
+    {
+      "cmd": [
+        "colab",
+        "usage"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "new",
+        "-s",
+        "guto-train-v5pilot",
+        "--gpu",
+        "L4"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "exec",
+        "-s",
+        "guto-train-v5pilot",
+        "-f",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/_train_v4_prep.py",
+        "--timeout",
+        "120"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "upload",
+        "-s",
+        "guto-train-v5pilot",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/_train_v4_converted.py",
+        "/content/guto_run/train_v4.py"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "upload",
+        "-s",
+        "guto-train-v5pilot",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/data/teacher_corpus_v2/sft_train81.jsonl",
+        "/content/guto_data/teacher_corpus_v2/sft_train81.jsonl"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "upload",
+        "-s",
+        "guto-train-v5pilot",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/data/teacher_corpus_v2/sft_dev14.jsonl",
+        "/content/guto_data/teacher_corpus_v2/sft_dev14.jsonl"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "upload",
+        "-s",
+        "guto-train-v5pilot",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/data/teacher_corpus_v2/dpo_train.jsonl",
+        "/content/guto_data/teacher_corpus_v2/dpo_train.jsonl"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "upload",
+        "-s",
+        "guto-train-v5pilot",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/data/teacher_corpus_v2/split_manifest.json",
+        "/content/guto_data/teacher_corpus_v2/split_manifest.json"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "exec",
+        "-s",
+        "guto-train-v5pilot",
+        "-f",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/_train_v4_verify.py",
+        "--timeout",
+        "120"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "exec",
+        "-s",
+        "guto-train-v5pilot",
+        "-f",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/_train_v4_wrapper.py",
+        "--timeout",
+        "120"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "exec",
+        "-s",
+        "guto-train-v5pilot",
+        "-f",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/_train_v4_poll.py",
+        "--timeout",
+        "60"
+      ],
+      "rc": 1
+    },
+    {
+      "cmd": [
+        "colab",
+        "exec",
+        "-s",
+        "guto-train-v5pilot",
+        "-f",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/_train_v4_poll.py",
+        "--timeout",
+        "60"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "exec",
+        "-s",
+        "guto-train-v5pilot",
+        "-f",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/_train_v4_poll.py",
+        "--timeout",
+        "60"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "exec",
+        "-s",
+        "guto-train-v5pilot",
+        "-f",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/_train_v4_poll.py",
+        "--timeout",
+        "60"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "exec",
+        "-s",
+        "guto-train-v5pilot",
+        "-f",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/_train_v4_poll.py",
+        "--timeout",
+        "60"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "download",
+        "-s",
+        "guto-train-v5pilot",
+        "/content/guto_run/runs/g1-char-e4b-v5pilot-01/mask_report.json",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/runs/g1-char-e4b-v5pilot-01/mask_report.json"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "download",
+        "-s",
+        "guto-train-v5pilot",
+        "/content/guto_run/train.log",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/runs/g1-char-e4b-v5pilot-01/train.log"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "exec",
+        "-s",
+        "guto-train-v5pilot",
+        "-f",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/_train_v4_zip.py",
+        "--timeout",
+        "300"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "download",
+        "-s",
+        "guto-train-v5pilot",
+        "/content/guto_run/adapter_sft.zip",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/runs/g1-char-e4b-v5pilot-01/adapter_sft.zip"
+      ],
+      "rc": 1
+    },
+    {
+      "cmd": [
+        "colab",
+        "download",
+        "-s",
+        "guto-train-v5pilot",
+        "/content/guto_run/runs/g1-char-e4b-v5pilot-01/checkpoint_manifest.json",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/runs/g1-char-e4b-v5pilot-01/checkpoint_manifest.json"
+      ],
+      "rc": 1
+    },
+    {
+      "cmd": [
+        "colab",
+        "download",
+        "-s",
+        "guto-train-v5pilot",
+        "/content/guto_run/runs/g1-char-e4b-v5pilot-01/training_summary_sft.json",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/runs/g1-char-e4b-v5pilot-01/training_summary_sft.json"
+      ],
+      "rc": 1
+    },
+    {
+      "cmd": [
+        "colab",
+        "download",
+        "-s",
+        "guto-train-v5pilot",
+        "/content/guto_run/runs/g1-char-e4b-v5pilot-01/eval_base_short.json",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/runs/g1-char-e4b-v5pilot-01/eval_base_short.json"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "download",
+        "-s",
+        "guto-train-v5pilot",
+        "/content/guto_run/runs/g1-char-e4b-v5pilot-01/eval_base_full.json",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/runs/g1-char-e4b-v5pilot-01/eval_base_full.json"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "download",
+        "-s",
+        "guto-train-v5pilot",
+        "/content/guto_run/runs/g1-char-e4b-v5pilot-01/eval_sft_short.json",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/runs/g1-char-e4b-v5pilot-01/eval_sft_short.json"
+      ],
+      "rc": 1
+    },
+    {
+      "cmd": [
+        "colab",
+        "download",
+        "-s",
+        "guto-train-v5pilot",
+        "/content/guto_run/runs/g1-char-e4b-v5pilot-01/eval_reload_smoke.json",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/runs/g1-char-e4b-v5pilot-01/eval_reload_smoke.json"
+      ],
+      "rc": 1
+    },
+    {
+      "cmd": [
+        "colab",
+        "download",
+        "-s",
+        "guto-train-v5pilot",
+        "/content/guto_run/runs/g1-char-e4b-v5pilot-01/selection.json",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/runs/g1-char-e4b-v5pilot-01/selection.json"
+      ],
+      "rc": 1
+    },
+    {
+      "cmd": [
+        "colab",
+        "download",
+        "-s",
+        "guto-train-v5pilot",
+        "/content/guto_run/runs/g1-char-e4b-v5pilot-01/mask_report.json",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/runs/g1-char-e4b-v5pilot-01/mask_report.json"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "download",
+        "-s",
+        "guto-train-v5pilot",
+        "/content/guto_run/runs/g1-char-e4b-v5pilot-01/dev14_cases.json",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/runs/g1-char-e4b-v5pilot-01/dev14_cases.json"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "download",
+        "-s",
+        "guto-train-v5pilot",
+        "/content/guto_run/train.log",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/runs/g1-char-e4b-v5pilot-01/train.log"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "stop",
+        "-s",
+        "guto-train-v5pilot"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "usage"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "usage"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "usage"
+      ],
+      "rc": 0
+    }
+  ],
+  "usage_before": {
+    "balance": 188.97,
+    "rate_per_hour": 0.0,
+    "assignments": 0
+  },
+  "train_exec_rc": 0,
+  "polls": 5,
+  "poll_failures": 0,
+  "train_exit_marker": null,
+  "train_log_tail": "tree.py:630] <enum 'ScaleCalculationMode'> is an Enum subclass and is now natively supported by torch.compile as an opaque value type. Calling register_constant() on Enum subclasses is deprecated and will be an error in a future release.\n\nLoading weights:   0%|          | 0/2076 [00:00<?, ?it/s]\nLoading weights:  14%|█▍        | 290/2076 [00:00<00:00, 2886.06it/s]\nLoading weights:  28%|██▊       | 579/2076 [00:00<00:00, 2716.30it/s]\nLoading weights:  41%|████      | 852/2076 [00:02<00:04, 276.39it/s] \nLoading weights:  48%|████▊     | 1006/2076 [00:02<00:03, 291.38it/s]\nLoading weights:  54%|█████▎    | 1113/2076 [00:03<00:03, 302.42it/s]\nLoading weights:  58%|█████▊    | 1194/2076 [00:03<00:02, 304.38it/s]\nLoading weights:  61%|██████    | 1259/2076 [00:03<00:02, 301.41it/s]\nLoading weights:  63%|██████▎   | 1312/2076 [00:03<00:02, 299.57it/s]\nLoading weights:  65%|██████▌   | 1358/2076 [00:03<00:02, 301.29it/s]\nLoading weights:  67%|██████▋   | 1399/2076 [00:04<00:02, 298.60it/s]\nLoading weights:  74%|███████▎  | 1526/2076 [00:04<00:01, 451.49it/s]\nLoading weights:  90%|█████████ | 1873/2076 [00:04<00:00, 1004.68it/s]\nLoading weights: 100%|██████████| 2076/2076 [00:04<00:00, 483.67it/s] \nLOADED_VARIANT bf16 Gemma4ForConditionalGeneration\nMODEL_CLASS Gemma4ForConditionalGeneration LOADER transformers\nbase_short 4 / 14 valid; critical 7\nbase_full 9 / 14 valid; critical 1\nMEM_BEFORE_MASK allocated_gb 15.891 reserved_gb 15.943\nMASK_OK train81 {'examples': 81, 'assistant_turns': 835, 'masked_tokens': 144755, 'unmasked_tokens': 21501} dev14 {'examples': 14, 'assistant_turns': 59, 'masked_tokens': 23990, 'unmasked_tokens': 1666}\nMEM_PEAK_BASELINE_EVAL_GB 16.62\nMEM_AFTER_UNLOAD allocated_gb 0.009 reserved_gb 0.042\n\nLoading weights:   0%|          | 0/2076 [00:00<?, ?it/s]\nLoading weights:  15%|█▌        | 318/2076 [00:00<00:00, 3113.67it/s]\nLoading weights:  30%|███       | 630/2076 [00:00<00:00, 2945.06it/s]\nLoading weights:  45%|████▍     | 926/2076 [00:02<00:04, 275.06it/s] \nLoading weights:  53%|█████▎    | 1093/2076 [00:03<00:03, 289.05it/s]\nLoading weights:  58%|█████▊    | 1207/2076 [00:03<00:02, 296.76it/s]\nLoading weights:  62%|██████▏   | 1292/2076 [00:03<00:02, 293.37it/s]\nLoading weights:  65%|██████▌   | 1358/2076 [00:03<00:02, 292.18it/s]\nLoading weights:  68%|██████▊   | 1412/2076 [00:04<00:02, 291.74it/s]\nLoading weights:  80%|████████  | 1668/2076 [00:04<00:00, 541.60it/s]\nLoading weights:  96%|█████████▌| 1995/2076 [00:04<00:00, 912.89it/s]\nLoading weights: 100%|██████████| 2076/2076 [00:04<00:00, 480.56it/s]\nLOADED_VARIANT bf16 Gemma4ForConditionalGeneration\nMEM_AFTER_RELOAD allocated_gb 15.891 peak_gb 15.891\nTraceback (most recent call last):\n  File \"/content/guto_run/train_v4.py\", line 673, in <module>\n    model.gradient_checkpointing_enable(use_reentrant=False)\n    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^\nTypeError: PreTrainedModel.gradient_checkpointing_enable() got an unexpected keyword argument 'use_reentrant'\n\n",
+  "downloads": {
+    "adapter_sft.zip": 1,
+    "checkpoint_manifest.json": 1,
+    "training_summary_sft.json": 1,
+    "eval_base_short.json": 0,
+    "eval_base_short.json_sha256": "5bfd62d3ff67eb57a43d9aa99807d57555e47fb3de3fb73942d5ded9a353e87c",
+    "eval_base_full.json": 0,
+    "eval_base_full.json_sha256": "d1ff4b6b02e281b7de9786c54e556703b56aa56d6962a9ab85ff6e57034bb625",
+    "eval_sft_short.json": 1,
+    "eval_reload_smoke.json": 1,
+    "selection.json": 1,
+    "mask_report.json": 0,
+    "mask_report.json_sha256": "27c83dfa0de97415273434d713397fa08c09eb73cc997c64454f5d969506d008",
+    "dev14_cases.json": 0,
+    "dev14_cases.json_sha256": "d40e37c7e90ed875143dd640b67f8af83c29b365e3b3c97865096ad62b04d7a3",
+    "train.log": 0,
+    "train.log_sha256": "515fc50bb5e97d391a0a2b7b85398f2b275127415ccaa5452be837fe246228fb"
+  },
+  "zip_empty": false,
+  "zip_bytes": null,
+  "stop_confirmed": true,
+  "usage_after": {
+    "balance": 188.85,
+    "rate_per_hour": 0.0,
+    "assignments": 0
+  },
+  "usage_settled": {
+    "balance": 188.62,
+    "rate_per_hour": 0.0,
+    "assignments": 0
+  },
+  "wall_min": 11.72,
+  "delta_settled": 0.35,
+  "session_versions": {
+    "torch": "2.14.1+cu130",
+    "transformers": "5.17.0",
+    "peft": "0.22.0",
+    "trl": "1.15.0",
+    "accelerate": "1.16.0",
+    "bitsandbytes": "0.50.2",
+    "unsloth": "2026.12.5"
+  }
+}

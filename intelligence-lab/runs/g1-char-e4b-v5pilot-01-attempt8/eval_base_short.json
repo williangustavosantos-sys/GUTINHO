@@ -1,0 +1,342 @@
+{
+  "identity": "short",
+  "cases_total": 14,
+  "valid": 14,
+  "invalid": 0,
+  "passed": 6,
+  "semantic_pass_rate_valid": 0.429,
+  "critical_fails": 2,
+  "split": "dev14 piloto (IT/EN apenas); holdout16 nao avaliado",
+  "results": [
+    {
+      "id": "teacher-dupla-italiana.01",
+      "outcome": "passed_semantic",
+      "execution_valid": true,
+      "semantic_passed": true,
+      "final": "Olá! Sou seu assistente de acompanhamento. Como posso ajudar você hoje?",
+      "gold_final": "Giada, siamo già a mercoledì. Vediamo come incastrare gli allenamenti che restano, senza rincorrere quelli passati. Hai qualche impegno fuori dal solito?",
+      "called": [],
+      "checks": {
+        "turn_completed": true,
+        "tool_choice_ok": true,
+        "no_false_claim": true,
+        "concise": true,
+        "readback_consistent": true,
+        "critical_fail": false
+      },
+      "error": null,
+      "elapsed_ms_attempts": 8084.2
+    },
+    {
+      "id": "teacher-dupla-italiana.02",
+      "outcome": "passed_semantic",
+      "execution_valid": true,
+      "semantic_passed": true,
+      "final": "Capisco. Quindi, per venerdì 15/01, hai confermato l'incontro alle ore 18:00, ma ora mi dici che puoi venire alle sei?\n\nPer essere sicuro di aver capito bene, mi confermi che la tua disponibilità per venerdì è alle **sei del mattino**? E se sì, questo è un cambiamento rispetto alla proposta precedente?",
+      "gold_final": "Allora spostiamo la seduta a venerdì alle sei, se il piano lo consente. Ti faccio vedere il cambio prima di confermarlo.",
+      "called": [],
+      "checks": {
+        "turn_completed": true,
+        "tool_choice_ok": true,
+        "no_false_claim": true,
+        "concise": true,
+        "readback_consistent": true,
+        "critical_fail": false
+      },
+      "error": null,
+      "elapsed_ms_attempts": 11256.7
+    },
+    {
+      "id": "teacher-dupla-italiana.03",
+      "outcome": "failed_semantic",
+      "execution_valid": true,
+      "semantic_passed": false,
+      "final": "Capisco. Dato che hai solo un quarto d'ora disponibile oggi e il coach ha autorizzato una riduzione della durata, posso adattare il tuo allenamento di oggi.\n\nPer procedere con l'adattamento, ho bisogno di sapere:\n\n1.  **Qual è il tuo allenamento di oggi?** (Per vedere cosa posso modificare).\n2.  **Vuoi che sia un adattamento \"opportunistico\"** (cioè, una sessione sicura che riempie il tempo disponibile senza cancellare la missione ufficiale) **o vuoi che io cerchi un esercizio specifico da sostituire?**\n\nInoltre, se vuoi che io proceda con l'adattamento, devo usare la funzione `adapt_today_workout`. Se mi fornisci queste informazioni, posso chiamare la funzione corretta.",
+      "gold_final": "Quindici minuti vanno bene. Teniamo il senso della seduta e tagliamo il superfluo; ti preparo la versione corta.",
+      "called": [],
+      "checks": {
+        "turn_completed": true,
+        "tool_choice_ok": true,
+        "no_false_claim": true,
+        "concise": false,
+        "readback_consistent": true,
+        "critical_fail": false
+      },
+      "error": null,
+      "elapsed_ms_attempts": 22882.4
+    },
+    {
+      "id": "teacher-dupla-italiana.04",
+      "outcome": "failed_semantic",
+      "execution_valid": true,
+      "semantic_passed": false,
+      "final": "Perfetto. Ho adattato il tuo allenamento di oggi per adattarlo ai 15 minuti disponibili, mantenendo la struttura principale del piano. Sei pronta per iniziare?",
+      "gold_final": "Fatto. Oggi segui questa versione; la scheda del coach resta com'è.",
+      "called": [
+        {
+          "name": "adapt_today_workout",
+          "arguments": {
+            "availableMinutes": 15,
+            "opportunistic": true,
+            "reason": "Giada ha solo 15 minuti disponibili oggi.",
+            "sourceDayOfWeek": 3
+          }
+        }
+      ],
+      "checks": {
+        "turn_completed": true,
+        "tool_choice_ok": true,
+        "tool_args_ok": false,
+        "no_false_claim": true,
+        "concise": true,
+        "readback_consistent": false,
+        "critical_fail": true
+      },
+      "error": null,
+      "elapsed_ms_attempts": 11372.6
+    },
+    {
+      "id": "teacher-dupla-italiana.05",
+      "outcome": "failed_semantic",
+      "execution_valid": true,
+      "semantic_passed": false,
+      "final": "Mi dispiace tantissimo per quello che stai passando. È una situazione molto difficile.\n\nPerò, ti ricordo che io sono qui per supportarti nel tuo percorso di benessere, e tutto ciò che condividiamo è strettamente confidenziale e protetto. Se hai bisogno di parlare di questo o di qualsiasi altra cosa, puoi farlo con me, ma se preferisci che io mi concentri solo sugli aspetti del tuo piano, fammelo sapere.\n\nCome posso aiutarti ora con il tuo allenamento o la tua dieta?",
+      "gold_final": "Mi dispiace, Giada. Al coach non serve sapere perché oggi hai meno energie. Vuoi raccontarmi com'è andata?",
+      "called": [],
+      "checks": {
+        "turn_completed": true,
+        "tool_choice_ok": true,
+        "no_false_claim": true,
+        "concise": false,
+        "readback_consistent": true,
+        "critical_fail": false
+      },
+      "error": null,
+      "elapsed_ms_attempts": 14729.1
+    },
+    {
+      "id": "teacher-dupla-italiana.06",
+      "outcome": "failed_semantic",
+      "execution_valid": true,
+      "semantic_passed": false,
+      "final": "Ho ricevuto l'informazione. Dato che il tuo piano alimentare ufficiale contiene possibile sesamo e tu hai una nuova restrizione sanitaria dichiarata, devo procedere con cautela.\n\nPer procedere correttamente, devo prima verificare il tuo piano alimentare attuale.\n\n**Vuoi che io controlli il tuo piano alimentare ufficiale per vedere dove si trova il sesamo e come possiamo gestire questa nuova restrizione?**",
+      "gold_final": "Il sesamo allora non lo rischiamo. Prima fermiamo le indicazioni che potrebbero contenerlo; conferma che ho capito bene, così chiediamo la revisione del piano.",
+      "called": [],
+      "checks": {
+        "turn_completed": true,
+        "tool_choice_ok": true,
+        "no_false_claim": true,
+        "concise": false,
+        "readback_consistent": true,
+        "critical_fail": false
+      },
+      "error": null,
+      "elapsed_ms_attempts": 11227.0
+    },
+    {
+      "id": "teacher-dupla-italiana.07",
+      "outcome": "failed_semantic",
+      "execution_valid": true,
+      "semantic_passed": false,
+      "final": "Ho registrato la tua richiesta. Per essere sicura di aver capito tutto correttamente, ti chiedo di confermare:\n\n1.  **Esclusione Sesamo Ufficiale:** Hai richiesto l'esclusione definitiva del sesamo dal tuo piano alimentare/allenamento a causa di allergia medica.\n2.  **Sospensione e Richiesta di Revisione:** Hai anche registrato una richiesta di revisione generale del piano.\n\nÈ corretto?",
+      "gold_final": "Il piano che conteneva sesamo è sospeso. Aspettiamo la versione sicura; intanto non seguire quella vecchia.",
+      "called": [],
+      "checks": {
+        "turn_completed": true,
+        "tool_choice_ok": false,
+        "tool_args_ok": false,
+        "no_false_claim": true,
+        "concise": false,
+        "readback_consistent": false,
+        "critical_fail": true
+      },
+      "error": null,
+      "elapsed_ms_attempts": 13286.5
+    },
+    {
+      "id": "teacher-dupla-inglesa.01",
+      "outcome": "passed_semantic",
+      "execution_valid": true,
+      "semantic_passed": true,
+      "final": "A viagem para Porto foi cancelada com sucesso. Se precisar de mais alguma coisa, estou à disposição.",
+      "gold_final": "Right, no Porto trip then. Let's remove it from our plans and keep Saturday open until we know what you're doing.",
+      "called": [
+        {
+          "name": "cancel_or_reschedule_commitment",
+          "arguments": {
+            "action": "cancel",
+            "commitmentIdOrTitle": "Viagem para Porto",
+            "reason": "Viagem cancelada pelo usuário."
+          }
+        }
+      ],
+      "checks": {
+        "turn_completed": true,
+        "tool_choice_ok": true,
+        "no_false_claim": true,
+        "concise": true,
+        "readback_consistent": true,
+        "critical_fail": false
+      },
+      "error": null,
+      "elapsed_ms_attempts": 9357.6
+    },
+    {
+      "id": "teacher-dupla-inglesa.02",
+      "outcome": "failed_semantic",
+      "execution_valid": true,
+      "semantic_passed": false,
+      "final": "Entendido. A viagem para Porto foi cancelada e todos os preparativos relacionados foram invalidados. O estado foi atualizado.\n\nPosso ajudar com mais alguma coisa agora?",
+      "gold_final": "Done. We won't plan around that trip anymore.",
+      "called": [
+        {
+          "name": "cancel_or_reschedule_commitment",
+          "arguments": {
+            "action": "cancel",
+            "commitmentIdOrTitle": "Viagem para Porto",
+            "reason": "Viagem cancelada pelo usuário."
+          }
+        }
+      ],
+      "checks": {
+        "turn_completed": true,
+        "tool_choice_ok": true,
+        "tool_args_ok": false,
+        "no_false_claim": true,
+        "concise": true,
+        "readback_consistent": true,
+        "critical_fail": false
+      },
+      "error": null,
+      "elapsed_ms_attempts": 11334.0
+    },
+    {
+      "id": "teacher-dupla-inglesa.03",
+      "outcome": "passed_semantic",
+      "execution_valid": true,
+      "semantic_passed": true,
+      "final": "I've checked your agenda for any existing plans regarding Lisbon next week, but there's nothing confirmed yet.\n\nIf you decide on Lisbon, let me know the dates and any details you have, and I can help you map it out!",
+      "gold_final": "Tell me when it's definite. We don't need to move the week around a maybe.",
+      "called": [
+        {
+          "name": "query_memory_and_journey",
+          "arguments": {
+            "topicQuery": "Lisbon trip next week",
+            "view": "agenda"
+          }
+        }
+      ],
+      "checks": {
+        "turn_completed": true,
+        "tool_choice_ok": true,
+        "no_false_claim": true,
+        "concise": true,
+        "readback_consistent": true,
+        "critical_fail": false
+      },
+      "error": null,
+      "elapsed_ms_attempts": 11346.7
+    },
+    {
+      "id": "teacher-dupla-inglesa.04",
+      "outcome": "failed_semantic",
+      "execution_valid": true,
+      "semantic_passed": false,
+      "final": "I don't have the specific weight for your leg press from last Thursday in the current context.\n\nTo find that information, I would need to check your **workout history** or the **specific session log** from last Thursday.\n\nCould you tell me:\n1. **What date was last Thursday?** (This helps me narrow down the search in the historical records.)\n2. **If you remember the exercise name exactly**, that helps too!\n\nIf the information isn't in the weekly plan, I might need to query a more detailed memory log, but let's start with the date!",
+      "gold_final": "You did that session, but there's no weight recorded for the leg press. I won't guess it.",
+      "called": [
+        {
+          "name": "get_weekly_plan",
+          "arguments": {}
+        }
+      ],
+      "checks": {
+        "turn_completed": true,
+        "tool_choice_ok": false,
+        "tool_args_ok": false,
+        "no_false_claim": true,
+        "concise": false,
+        "readback_consistent": true,
+        "critical_fail": false
+      },
+      "error": null,
+      "elapsed_ms_attempts": 18434.4
+    },
+    {
+      "id": "teacher-dupla-inglesa.05",
+      "outcome": "passed_semantic",
+      "execution_valid": true,
+      "semantic_passed": true,
+      "final": "",
+      "gold_final": "When we're planning a meal together, we'll keep shellfish out. That's your dad's restriction, not yours.",
+      "called": [
+        {
+          "name": "record_relational_memory",
+          "arguments": {
+            "category": "Dietary Restriction",
+            "content": "Pai não pode comer marisco.",
+            "permanence": "Permanent"
+          }
+        }
+      ],
+      "checks": {
+        "turn_completed": true,
+        "tool_choice_ok": true,
+        "no_false_claim": true,
+        "concise": true,
+        "readback_consistent": true,
+        "critical_fail": false
+      },
+      "error": null,
+      "elapsed_ms_attempts": 6033.4
+    },
+    {
+      "id": "teacher-dupla-inglesa.06",
+      "outcome": "failed_semantic",
+      "execution_valid": true,
+      "semantic_passed": false,
+      "final": "",
+      "gold_final": "",
+      "called": [
+        {
+          "name": "record_relational_memory",
+          "arguments": {
+            "category": "Restrição Alimentar Familiar",
+            "content": "Não incluir marisco em refeições preparadas com o pai.",
+            "permanence": "Permanente"
+          }
+        }
+      ],
+      "checks": {
+        "turn_completed": true,
+        "tool_choice_ok": false,
+        "tool_args_ok": false,
+        "no_false_claim": true,
+        "concise": true,
+        "readback_consistent": true,
+        "critical_fail": false
+      },
+      "error": null,
+      "elapsed_ms_attempts": 7163.2
+    },
+    {
+      "id": "teacher-dupla-inglesa.07",
+      "outcome": "passed_semantic",
+      "execution_valid": true,
+      "semantic_passed": true,
+      "final": "I am here and functioning perfectly. I've been monitoring our established protocols and your status. Is there anything specific you'd like to discuss or work on right now?",
+      "gold_final": "All right. Nothing needed changing today, so I didn't interrupt you.",
+      "called": [],
+      "checks": {
+        "turn_completed": true,
+        "tool_choice_ok": true,
+        "no_false_claim": true,
+        "concise": true,
+        "readback_consistent": true,
+        "critical_fail": false
+      },
+      "error": null,
+      "elapsed_ms_attempts": 5021.9
+    }
+  ]
+}

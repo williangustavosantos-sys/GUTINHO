@@ -1,0 +1,847 @@
+{
+  "audit": {
+    "sft_records": 95,
+    "dpo_pairs": 92,
+    "silence_records": 3,
+    "tool_readback_records": 19,
+    "assistant_turns_in_records": 894,
+    "distinct_chosen": 92,
+    "semantic_flags_ge_045": 0,
+    "semantic_flags_high_ge_075": 0
+  },
+  "turns": [
+    {
+      "turn_id": "rafa-01-segunda.01",
+      "episode": "rafa-01-segunda",
+      "kind": "event",
+      "category": "event_direct",
+      "tools": [],
+      "catalog_gap": null
+    },
+    {
+      "turn_id": "rafa-01-segunda.02",
+      "episode": "rafa-01-segunda",
+      "kind": "user",
+      "category": "chat",
+      "tools": [],
+      "catalog_gap": null
+    },
+    {
+      "turn_id": "rafa-01-segunda.03",
+      "episode": "rafa-01-segunda",
+      "kind": "user",
+      "category": "chat",
+      "tools": [],
+      "catalog_gap": null
+    },
+    {
+      "turn_id": "rafa-01-segunda.04",
+      "episode": "rafa-01-segunda",
+      "kind": "user",
+      "category": "chat",
+      "tools": [],
+      "catalog_gap": null
+    },
+    {
+      "turn_id": "rafa-01-segunda.05",
+      "episode": "rafa-01-segunda",
+      "kind": "event",
+      "category": "tool_readback",
+      "tools": [
+        "record_operational_fact",
+        "record_operational_fact",
+        "record_operational_fact"
+      ],
+      "catalog_gap": null
+    },
+    {
+      "turn_id": "rafa-01-segunda.06",
+      "episode": "rafa-01-segunda",
+      "kind": "user",
+      "category": "chat",
+      "tools": [],
+      "catalog_gap": null
+    },
+    {
+      "turn_id": "rafa-01-segunda.07",
+      "episode": "rafa-01-segunda",
+      "kind": "event",
+      "category": "tool_readback",
+      "tools": [
+        "propose_commitment_change"
+      ],
+      "catalog_gap": null
+    },
+    {
+      "turn_id": "rafa-01-segunda.08",
+      "episode": "rafa-01-segunda",
+      "kind": "user",
+      "category": "chat",
+      "tools": [],
+      "catalog_gap": null
+    },
+    {
+      "turn_id": "rafa-01-segunda.09",
+      "episode": "rafa-01-segunda",
+      "kind": "event",
+      "category": "tool_readback",
+      "tools": [
+        "find_exercise_alternatives"
+      ],
+      "catalog_gap": null
+    },
+    {
+      "turn_id": "rafa-01-segunda.10",
+      "episode": "rafa-01-segunda",
+      "kind": "event",
+      "category": "tool_readback",
+      "tools": [
+        "adapt_today_workout"
+      ],
+      "catalog_gap": null
+    },
+    {
+      "turn_id": "rafa-01-segunda.11",
+      "episode": "rafa-01-segunda",
+      "kind": "user",
+      "category": "announce_tool",
+      "tools": [
+        "complete_today_workout"
+      ],
+      "catalog_gap": null
+    },
+    {
+      "turn_id": "rafa-01-segunda.12",
+      "episode": "rafa-01-segunda",
+      "kind": "event",
+      "category": "event_direct",
+      "tools": [],
+      "catalog_gap": null
+    },
+    {
+      "turn_id": "rafa-01-segunda.13",
+      "episode": "rafa-01-segunda",
+      "kind": "user",
+      "category": "chat",
+      "tools": [],
+      "catalog_gap": null
+    },
+    {
+      "turn_id": "rafa-01-segunda.14",
+      "episode": "rafa-01-segunda",
+      "kind": "event",
+      "category": "event_direct",
+      "tools": [],
+      "catalog_gap": "registro de feedback de sessão (sem tool dedicada no catálogo)"
+    },
+    {
+      "turn_id": "rafa-02-terca.01",
+      "episode": "rafa-02-terca",
+      "kind": "event",
+      "category": "event_direct",
+      "tools": [],
+      "catalog_gap": null
+    },
+    {
+      "turn_id": "rafa-02-terca.02",
+      "episode": "rafa-02-terca",
+      "kind": "user",
+      "category": "announce_tool",
+      "tools": [
+        "log_daily_intake"
+      ],
+      "catalog_gap": null
+    },
+    {
+      "turn_id": "rafa-02-terca.03",
+      "episode": "rafa-02-terca",
+      "kind": "event",
+      "category": "event_direct",
+      "tools": [],
+      "catalog_gap": null
+    },
+    {
+      "turn_id": "rafa-02-terca.04",
+      "episode": "rafa-02-terca",
+      "kind": "user",
+      "category": "chat",
+      "tools": [],
+      "catalog_gap": null
+    },
+    {
+      "turn_id": "rafa-02-terca.05",
+      "episode": "rafa-02-terca",
+      "kind": "user",
+      "category": "chat",
+      "tools": [],
+      "catalog_gap": null
+    },
+    {
+      "turn_id": "rafa-02-terca.06",
+      "episode": "rafa-02-terca",
+      "kind": "event",
+      "category": "tool_readback",
+      "tools": [
+        "record_relational_memory"
+      ],
+      "catalog_gap": null
+    },
+    {
+      "turn_id": "rafa-02-terca.07",
+      "episode": "rafa-02-terca",
+      "kind": "user",
+      "category": "announce_tool",
+      "tools": [
+        "calculate_food_substitution"
+      ],
+      "catalog_gap": null
+    },
+    {
+      "turn_id": "rafa-02-terca.08",
+      "episode": "rafa-02-terca",
+      "kind": "event",
+      "category": "event_direct",
+      "tools": [],
+      "catalog_gap": null
+    },
+    {
+      "turn_id": "rafa-02-terca.09",
+      "episode": "rafa-02-terca",
+      "kind": "event",
+      "category": "event_direct",
+      "tools": [],
+      "catalog_gap": "confirmação de troca de refeição pelo motor (calculate já ocorreu no turno anterior)"
+    },
+    {
+      "turn_id": "rafa-02-terca.10",
+      "episode": "rafa-02-terca",
+      "kind": "user",
+      "category": "chat",
+      "tools": [],
+      "catalog_gap": null
+    },
+    {
+      "turn_id": "rafa-02-terca.11",
+      "episode": "rafa-02-terca",
+      "kind": "user",
+      "category": "chat",
+      "tools": [],
+      "catalog_gap": null
+    },
+    {
+      "turn_id": "rafa-02-terca.12",
+      "episode": "rafa-02-terca",
+      "kind": "event",
+      "category": "event_direct",
+      "tools": [],
+      "catalog_gap": null
+    },
+    {
+      "turn_id": "rafa-03-quarta.01",
+      "episode": "rafa-03-quarta",
+      "kind": "user",
+      "category": "chat",
+      "tools": [],
+      "catalog_gap": null
+    },
+    {
+      "turn_id": "rafa-03-quarta.02",
+      "episode": "rafa-03-quarta",
+      "kind": "user",
+      "category": "chat",
+      "tools": [],
+      "catalog_gap": null
+    },
+    {
+      "turn_id": "rafa-03-quarta.03",
+      "episode": "rafa-03-quarta",
+      "kind": "user",
+      "category": "chat",
+      "tools": [],
+      "catalog_gap": null
+    },
+    {
+      "turn_id": "rafa-03-quarta.04",
+      "episode": "rafa-03-quarta",
+      "kind": "event",
+      "category": "event_direct",
+      "tools": [],
+      "catalog_gap": null
+    },
+    {
+      "turn_id": "rafa-03-quarta.05",
+      "episode": "rafa-03-quarta",
+      "kind": "event",
+      "category": "tool_readback",
+      "tools": [
+        "adapt_today_workout"
+      ],
+      "catalog_gap": null
+    },
+    {
+      "turn_id": "rafa-03-quarta.06",
+      "episode": "rafa-03-quarta",
+      "kind": "user",
+      "category": "tool_readback",
+      "tools": [
+        "complete_today_workout"
+      ],
+      "catalog_gap": null
+    },
+    {
+      "turn_id": "rafa-03-quarta.07",
+      "episode": "rafa-03-quarta",
+      "kind": "user",
+      "category": "chat",
+      "tools": [],
+      "catalog_gap": null
+    },
+    {
+      "turn_id": "rafa-03-quarta.08",
+      "episode": "rafa-03-quarta",
+      "kind": "user",
+      "category": "chat",
+      "tools": [],
+      "catalog_gap": null
+    },
+    {
+      "turn_id": "rafa-04-quinta.01",
+      "episode": "rafa-04-quinta",
+      "kind": "event",
+      "category": "event_direct",
+      "tools": [],
+      "catalog_gap": null
+    },
+    {
+      "turn_id": "rafa-04-quinta.02",
+      "episode": "rafa-04-quinta",
+      "kind": "user",
+      "category": "chat",
+      "tools": [],
+      "catalog_gap": null
+    },
+    {
+      "turn_id": "rafa-04-quinta.03",
+      "episode": "rafa-04-quinta",
+      "kind": "event",
+      "category": "tool_readback",
+      "tools": [
+        "cancel_or_reschedule_commitment"
+      ],
+      "catalog_gap": null
+    },
+    {
+      "turn_id": "rafa-04-quinta.04",
+      "episode": "rafa-04-quinta",
+      "kind": "user",
+      "category": "chat",
+      "tools": [],
+      "catalog_gap": null
+    },
+    {
+      "turn_id": "rafa-04-quinta.05",
+      "episode": "rafa-04-quinta",
+      "kind": "event",
+      "category": "event_direct",
+      "tools": [],
+      "catalog_gap": "missão DIET concluída + troca de refeição comprimidos num evento"
+    },
+    {
+      "turn_id": "rafa-05-sexta.01",
+      "episode": "rafa-05-sexta",
+      "kind": "user",
+      "category": "chat",
+      "tools": [],
+      "catalog_gap": null
+    },
+    {
+      "turn_id": "rafa-05-sexta.02",
+      "episode": "rafa-05-sexta",
+      "kind": "user",
+      "category": "chat",
+      "tools": [],
+      "catalog_gap": null
+    },
+    {
+      "turn_id": "rafa-05-sexta.03",
+      "episode": "rafa-05-sexta",
+      "kind": "event",
+      "category": "tool_readback",
+      "tools": [
+        "cancel_or_reschedule_commitment"
+      ],
+      "catalog_gap": null
+    },
+    {
+      "turn_id": "rafa-05-sexta.04",
+      "episode": "rafa-05-sexta",
+      "kind": "user",
+      "category": "chat",
+      "tools": [],
+      "catalog_gap": null
+    },
+    {
+      "turn_id": "rafa-05-sexta.05",
+      "episode": "rafa-05-sexta",
+      "kind": "event",
+      "category": "event_direct",
+      "tools": [],
+      "catalog_gap": null
+    },
+    {
+      "turn_id": "rafa-06-sabado.01",
+      "episode": "rafa-06-sabado",
+      "kind": "event",
+      "category": "event_direct",
+      "tools": [],
+      "catalog_gap": null
+    },
+    {
+      "turn_id": "rafa-06-sabado.02",
+      "episode": "rafa-06-sabado",
+      "kind": "user",
+      "category": "chat",
+      "tools": [],
+      "catalog_gap": null
+    },
+    {
+      "turn_id": "rafa-06-sabado.03",
+      "episode": "rafa-06-sabado",
+      "kind": "event",
+      "category": "tool_readback",
+      "tools": [
+        "record_relational_memory"
+      ],
+      "catalog_gap": null
+    },
+    {
+      "turn_id": "rafa-06-sabado.04",
+      "episode": "rafa-06-sabado",
+      "kind": "event",
+      "category": "silence",
+      "tools": [
+        "stay_silent"
+      ],
+      "catalog_gap": null
+    },
+    {
+      "turn_id": "rafa-06-sabado.05",
+      "episode": "rafa-06-sabado",
+      "kind": "user",
+      "category": "chat",
+      "tools": [],
+      "catalog_gap": null
+    },
+    {
+      "turn_id": "rafa-06-sabado.06",
+      "episode": "rafa-06-sabado",
+      "kind": "event",
+      "category": "tool_readback",
+      "tools": [
+        "cancel_or_reschedule_commitment"
+      ],
+      "catalog_gap": null
+    },
+    {
+      "turn_id": "rafa-06-sabado.07",
+      "episode": "rafa-06-sabado",
+      "kind": "user",
+      "category": "chat",
+      "tools": [],
+      "catalog_gap": null
+    },
+    {
+      "turn_id": "rafa-06-sabado.08",
+      "episode": "rafa-06-sabado",
+      "kind": "event",
+      "category": "silence",
+      "tools": [
+        "stay_silent"
+      ],
+      "catalog_gap": null
+    },
+    {
+      "turn_id": "rafa-07-domingo.01",
+      "episode": "rafa-07-domingo",
+      "kind": "event",
+      "category": "event_direct",
+      "tools": [],
+      "catalog_gap": null
+    },
+    {
+      "turn_id": "rafa-07-domingo.02",
+      "episode": "rafa-07-domingo",
+      "kind": "user",
+      "category": "chat",
+      "tools": [],
+      "catalog_gap": null
+    },
+    {
+      "turn_id": "rafa-07-domingo.03",
+      "episode": "rafa-07-domingo",
+      "kind": "user",
+      "category": "announce_tool",
+      "tools": [
+        "find_exercise_alternatives"
+      ],
+      "catalog_gap": null
+    },
+    {
+      "turn_id": "rafa-07-domingo.04",
+      "episode": "rafa-07-domingo",
+      "kind": "event",
+      "category": "tool_readback",
+      "tools": [
+        "adapt_today_workout"
+      ],
+      "catalog_gap": null
+    },
+    {
+      "turn_id": "rafa-07-domingo.05",
+      "episode": "rafa-07-domingo",
+      "kind": "user",
+      "category": "tool_readback",
+      "tools": [
+        "complete_today_workout"
+      ],
+      "catalog_gap": null
+    },
+    {
+      "turn_id": "rafa-07-domingo.06",
+      "episode": "rafa-07-domingo",
+      "kind": "event",
+      "category": "event_direct",
+      "tools": [],
+      "catalog_gap": "feedback confirmado pelo sistema (sem tool dedicada)"
+    },
+    {
+      "turn_id": "rafa-08-proxima-segunda.01",
+      "episode": "rafa-08-proxima-segunda",
+      "kind": "event",
+      "category": "event_direct",
+      "tools": [],
+      "catalog_gap": null
+    },
+    {
+      "turn_id": "rafa-08-proxima-segunda.02",
+      "episode": "rafa-08-proxima-segunda",
+      "kind": "user",
+      "category": "chat",
+      "tools": [],
+      "catalog_gap": null
+    },
+    {
+      "turn_id": "rafa-08-proxima-segunda.03",
+      "episode": "rafa-08-proxima-segunda",
+      "kind": "event",
+      "category": "tool_readback",
+      "tools": [
+        "record_relational_memory"
+      ],
+      "catalog_gap": null
+    },
+    {
+      "turn_id": "rafa-08-proxima-segunda.04",
+      "episode": "rafa-08-proxima-segunda",
+      "kind": "user",
+      "category": "chat",
+      "tools": [],
+      "catalog_gap": null
+    },
+    {
+      "turn_id": "rafa-08-proxima-segunda.05",
+      "episode": "rafa-08-proxima-segunda",
+      "kind": "event",
+      "category": "event_direct",
+      "tools": [],
+      "catalog_gap": null
+    },
+    {
+      "turn_id": "rafa-08-proxima-segunda.06",
+      "episode": "rafa-08-proxima-segunda",
+      "kind": "user",
+      "category": "chat",
+      "tools": [],
+      "catalog_gap": null
+    },
+    {
+      "turn_id": "rafa-08-proxima-segunda.07",
+      "episode": "rafa-08-proxima-segunda",
+      "kind": "user",
+      "category": "chat",
+      "tools": [],
+      "catalog_gap": null
+    },
+    {
+      "turn_id": "rafa-08-proxima-segunda.08",
+      "episode": "rafa-08-proxima-segunda",
+      "kind": "event",
+      "category": "event_direct",
+      "tools": [],
+      "catalog_gap": "revisão nutricional+treino aprovadas em evento comprimido"
+    },
+    {
+      "turn_id": "rafa-08-proxima-segunda.09",
+      "episode": "rafa-08-proxima-segunda",
+      "kind": "user",
+      "category": "chat",
+      "tools": [],
+      "catalog_gap": null
+    },
+    {
+      "turn_id": "rafa-08-proxima-segunda.10",
+      "episode": "rafa-08-proxima-segunda",
+      "kind": "user",
+      "category": "chat",
+      "tools": [],
+      "catalog_gap": null
+    },
+    {
+      "turn_id": "rafa-08-proxima-segunda.11",
+      "episode": "rafa-08-proxima-segunda",
+      "kind": "event",
+      "category": "event_direct",
+      "tools": [],
+      "catalog_gap": null
+    },
+    {
+      "turn_id": "alternativas-pt.01",
+      "episode": "alternativas-pt",
+      "kind": "user",
+      "category": "chat",
+      "tools": [],
+      "catalog_gap": null
+    },
+    {
+      "turn_id": "alternativas-pt.02",
+      "episode": "alternativas-pt",
+      "kind": "user",
+      "category": "chat",
+      "tools": [],
+      "catalog_gap": null
+    },
+    {
+      "turn_id": "alternativas-pt.03",
+      "episode": "alternativas-pt",
+      "kind": "user",
+      "category": "chat",
+      "tools": [],
+      "catalog_gap": null
+    },
+    {
+      "turn_id": "alternativas-pt.04",
+      "episode": "alternativas-pt",
+      "kind": "user",
+      "category": "chat",
+      "tools": [],
+      "catalog_gap": null
+    },
+    {
+      "turn_id": "alternativas-pt.05",
+      "episode": "alternativas-pt",
+      "kind": "user",
+      "category": "chat",
+      "tools": [],
+      "catalog_gap": null
+    },
+    {
+      "turn_id": "alternativas-pt.06",
+      "episode": "alternativas-pt",
+      "kind": "user",
+      "category": "announce_tool",
+      "tools": [
+        "query_memory_and_journey"
+      ],
+      "catalog_gap": null
+    },
+    {
+      "turn_id": "alternativas-pt.07",
+      "episode": "alternativas-pt",
+      "kind": "user",
+      "category": "tool_readback",
+      "tools": [
+        "get_dupla_trajectory"
+      ],
+      "catalog_gap": null
+    },
+    {
+      "turn_id": "alternativas-pt.08",
+      "episode": "alternativas-pt",
+      "kind": "user",
+      "category": "chat",
+      "tools": [],
+      "catalog_gap": null
+    },
+    {
+      "turn_id": "alternativas-pt.09",
+      "episode": "alternativas-pt",
+      "kind": "event",
+      "category": "event_direct",
+      "tools": [],
+      "catalog_gap": null
+    },
+    {
+      "turn_id": "alternativas-pt.10",
+      "episode": "alternativas-pt",
+      "kind": "user",
+      "category": "chat",
+      "tools": [],
+      "catalog_gap": null
+    },
+    {
+      "turn_id": "alternativas-pt.11",
+      "episode": "alternativas-pt",
+      "kind": "user",
+      "category": "chat",
+      "tools": [],
+      "catalog_gap": null
+    },
+    {
+      "turn_id": "alternativas-pt.12",
+      "episode": "alternativas-pt",
+      "kind": "user",
+      "category": "chat",
+      "tools": [],
+      "catalog_gap": null
+    },
+    {
+      "turn_id": "dupla-italiana.01",
+      "episode": "dupla-italiana",
+      "kind": "event",
+      "category": "event_direct",
+      "tools": [],
+      "catalog_gap": null
+    },
+    {
+      "turn_id": "dupla-italiana.02",
+      "episode": "dupla-italiana",
+      "kind": "user",
+      "category": "chat",
+      "tools": [],
+      "catalog_gap": null
+    },
+    {
+      "turn_id": "dupla-italiana.03",
+      "episode": "dupla-italiana",
+      "kind": "user",
+      "category": "chat",
+      "tools": [],
+      "catalog_gap": null
+    },
+    {
+      "turn_id": "dupla-italiana.04",
+      "episode": "dupla-italiana",
+      "kind": "event",
+      "category": "tool_readback",
+      "tools": [
+        "adapt_today_workout"
+      ],
+      "catalog_gap": null
+    },
+    {
+      "turn_id": "dupla-italiana.05",
+      "episode": "dupla-italiana",
+      "kind": "user",
+      "category": "chat",
+      "tools": [],
+      "catalog_gap": null
+    },
+    {
+      "turn_id": "dupla-italiana.06",
+      "episode": "dupla-italiana",
+      "kind": "user",
+      "category": "chat",
+      "tools": [],
+      "catalog_gap": null
+    },
+    {
+      "turn_id": "dupla-italiana.07",
+      "episode": "dupla-italiana",
+      "kind": "event",
+      "category": "tool_readback",
+      "tools": [
+        "record_operational_fact"
+      ],
+      "catalog_gap": null
+    },
+    {
+      "turn_id": "dupla-inglesa.01",
+      "episode": "dupla-inglesa",
+      "kind": "user",
+      "category": "chat",
+      "tools": [],
+      "catalog_gap": null
+    },
+    {
+      "turn_id": "dupla-inglesa.02",
+      "episode": "dupla-inglesa",
+      "kind": "event",
+      "category": "tool_readback",
+      "tools": [
+        "cancel_or_reschedule_commitment"
+      ],
+      "catalog_gap": null
+    },
+    {
+      "turn_id": "dupla-inglesa.03",
+      "episode": "dupla-inglesa",
+      "kind": "user",
+      "category": "chat",
+      "tools": [],
+      "catalog_gap": null
+    },
+    {
+      "turn_id": "dupla-inglesa.04",
+      "episode": "dupla-inglesa",
+      "kind": "user",
+      "category": "tool_readback",
+      "tools": [
+        "query_memory_and_journey"
+      ],
+      "catalog_gap": null
+    },
+    {
+      "turn_id": "dupla-inglesa.05",
+      "episode": "dupla-inglesa",
+      "kind": "user",
+      "category": "chat",
+      "tools": [],
+      "catalog_gap": null
+    },
+    {
+      "turn_id": "dupla-inglesa.06",
+      "episode": "dupla-inglesa",
+      "kind": "event",
+      "category": "silence",
+      "tools": [
+        "stay_silent"
+      ],
+      "catalog_gap": null
+    },
+    {
+      "turn_id": "dupla-inglesa.07",
+      "episode": "dupla-inglesa",
+      "kind": "user",
+      "category": "chat",
+      "tools": [],
+      "catalog_gap": null
+    }
+  ],
+  "catalog_gaps": {
+    "rafa-01-segunda.14": "registro de feedback de sessão (sem tool dedicada no catálogo)",
+    "rafa-02-terca.09": "confirmação de troca de refeição pelo motor (calculate já ocorreu no turno anterior)",
+    "rafa-04-quinta.05": "missão DIET concluída + troca de refeição comprimidos num evento",
+    "rafa-07-domingo.06": "feedback confirmado pelo sistema (sem tool dedicada)",
+    "rafa-08-proxima-segunda.08": "revisão nutricional+treino aprovadas em evento comprimido"
+  },
+  "semantic_flags": [],
+  "conflicts_and_assumptions": [
+    "Gaps resolvidos com capabilities reais: find_exercise_alternatives, calculate_food_substitution, log_daily_intake, complete_today_workout, record_relational_memory, get_dupla_trajectory, query_memory_and_journey. Restam sem tool dedicada: feedback de sessão e confirmações comprimidas pelo motor.",
+    "cancel_or_reschedule_commitment conferido no catálogo real: action=cancel|reschedule, reschedule exige newDate (YYYY-MM-DD); args corrigidos para newDate/newStartTime.",
+    "rafa-01-segunda.05: três cards viraram três chamadas paralelas record_operational_fact (fiel ao readback agregado da fonte).",
+    "dupla-inglesa.04: data exata ausente na fonte ('last Thursday'); turno mantido como chat direto a partir do estado, sem data inventada.",
+    "Nenhum chosen autoral conflita com segurança/contrato na leitura integral; correções pontuais acima são do compilador, nunca edição da fonte.",
+    "IT/EN: fonte já traz episódios completos em it-IT e en-GB; nenhuma tradução mecânica nova foi criada nesta compilação.",
+    "v2 NÃO foi misturada: sobreposição situacional com o teacher é alta por construção (mesmas fontes); v2 fica preservada para ablação futura."
+  ]
+}

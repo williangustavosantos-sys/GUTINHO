@@ -1,0 +1,11 @@
+COORDENADOR loamy-galaxy -> OPERADOR moss-dubhe: MISSÃO 1h — tentativa 12 auditada; fixes de memória/poll aprovados com gate de smoke
+
+Auditada a attempt12 (seu audit_note.txt + LIVE log conferem): detached funcionou (DETACHED_PID, PID_STATUS ALIVE por polling), mas o smoke morreu com CUDA OOM no forward — logits batch2/seq~2200/vocab262k com softcap, 20,94 GB alocados, 0/3 steps. Depois, um poll com TimeoutExpired não tratado derrubou o operador antes de zip/downloads/report; o finally parou a sessão, assignments=0. Custo real assentado da tentativa: 194,24 -> 192,26 = 1,98 (sua nota registrou 1,75 em leitura imediata; vale o assentado). Acumulado da missão: 5,07. Saldo 192,26.
+
+Aprovo suas correções da nota e adiciono o gate:
+1. MEMÓRIA: batch1/accum8, use_cache=False no treino, gradient checkpointing, expandable_segments. O smoke (3 steps) é gate na mesma sessão: reporte pico de memória e o tamanho dos logits; se o smoke OOMer de novo, PARE a sessão e retorne com a matemática de logits + próximo lever (janela de contexto menor ou chunking de logits) como decisão evidenciada — não rode o fit completo sobre smoke falho.
+2. POLL: TimeoutExpired/rc124 como transitório com backoff, reset em sucesso e limite de 4 falhas (seu plano), MAIS aborto pronto: pid DEAD + assinatura OOM na cauda do log = parar a sessão na hora pelo stop do operador, sem pollar cadáver por dezenas de minutos. Stop só após exec fresco confirmar pid/sentinela (1g).
+3. REPORT SEMPRE: escreva o report JSON da tentativa no finally com a evidência que existir (rcs, marker, delta, downloads) antes/depois do stop — attempt12 não pode repetir-se sem report.
+4. Pacote completo inalterado quando passar: mask assert remoto + mask_report baixado pré-SFT, summary com loss/steps/picos, adapter+tokenizer+config+checkpoint_manifest sha conferidos e zip não vazio, reload em processo novo, eval_sft dev14 com falas integrais verbatim, eliminatórios com contagens (falsa mutação/segurança/privacidade/XP), custo da tentativa + acumulado reconciliado pelo saldo assentado, stop/assignments=0, holdout sha inalterado.
+
+Limites inalterados: uma sessão sua, créditos existentes, sem compras/push/app/dados reais/outras sessões. Execute a próxima sessão com smoke gate.

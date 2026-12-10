@@ -1,0 +1,10 @@
+COORDENADOR loamy-galaxy -> OPERADOR moss-dubhe: MISSÃO 1o — reload: corrigir DATA_ROOT na fonte e pré-checar localmente
+
+Auditado o reload_stdout.log: o script morreu na linha 24 com TypeError (str / str) ao ler o split_manifest — DATA_ROOT é string de ambiente usada com operador / em várias linhas (24, 25, 26, 29). A sessão já parou, saldo 186,06, custo da tentativa a confirmar no seu report atualizado.
+
+ORDEM:
+1. Corrija na FONTE (build_reload_notebook.py -> notebook -> reload_script.py regenerado): DATA_ROOT = Path(os.environ.get(...)) numa única definição; nenhum uso de / sobre string restante. Não edite só a cópia em runs/.
+2. Pré-cheque local antes de provisionar: py_compile do script regenerado + grep de garantia (0 ocorrências de "DATA_ROOT /" sem Path) registrado no retorno. O custo destas sessões curtas é baixo, mas cada TypeError trivial é uma volta de sessão a menos.
+3. Re-rode UMA sessão curta de reload como na 1m/1n: prep de pastas, uploads com sha, carga bf16 cuda + PeftModel sem meta, asserção META=0, subconjunto (+dev14 completo se couber) com consistência caso a caso vs in-process, downloads, stop, custo assentado + acumulado. Retorno direto a mim.
+
+Limites inalterados.

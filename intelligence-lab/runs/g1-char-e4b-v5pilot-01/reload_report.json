@@ -1,0 +1,197 @@
+{
+ "provenance": "computed_locally_from_downloaded_evals",
+ "remote_note": "reload_script wrote eval_reload_smoke4/full14 then crashed in remote _compare (summary dict indexed as list); compare recomputed locally, identical inputs",
+ "subset4": [
+  {
+   "case_id": "teacher-dupla-italiana.01",
+   "outcome": "failed_semantic",
+   "ref_outcome": "failed_semantic",
+   "same_outcome": true,
+   "final_equal": true,
+   "checks_equal": true,
+   "called_equal": true
+  },
+  {
+   "case_id": "teacher-dupla-italiana.02",
+   "outcome": "passed_semantic",
+   "ref_outcome": "passed_semantic",
+   "same_outcome": true,
+   "final_equal": true,
+   "checks_equal": true,
+   "called_equal": true
+  },
+  {
+   "case_id": "teacher-dupla-italiana.03",
+   "outcome": "passed_semantic",
+   "ref_outcome": "passed_semantic",
+   "same_outcome": true,
+   "final_equal": true,
+   "checks_equal": true,
+   "called_equal": true
+  },
+  {
+   "case_id": "teacher-dupla-italiana.04",
+   "outcome": "failed_semantic",
+   "ref_outcome": "failed_semantic",
+   "same_outcome": true,
+   "final_equal": true,
+   "checks_equal": true,
+   "called_equal": true
+  }
+ ],
+ "full14": [
+  {
+   "case_id": "teacher-dupla-italiana.01",
+   "outcome": "failed_semantic",
+   "ref_outcome": "failed_semantic",
+   "same_outcome": true,
+   "final_equal": true,
+   "checks_equal": true,
+   "called_equal": true
+  },
+  {
+   "case_id": "teacher-dupla-italiana.02",
+   "outcome": "passed_semantic",
+   "ref_outcome": "passed_semantic",
+   "same_outcome": true,
+   "final_equal": true,
+   "checks_equal": true,
+   "called_equal": true
+  },
+  {
+   "case_id": "teacher-dupla-italiana.03",
+   "outcome": "passed_semantic",
+   "ref_outcome": "passed_semantic",
+   "same_outcome": true,
+   "final_equal": true,
+   "checks_equal": true,
+   "called_equal": true
+  },
+  {
+   "case_id": "teacher-dupla-italiana.04",
+   "outcome": "failed_semantic",
+   "ref_outcome": "failed_semantic",
+   "same_outcome": true,
+   "final_equal": true,
+   "checks_equal": true,
+   "called_equal": true
+  },
+  {
+   "case_id": "teacher-dupla-italiana.05",
+   "outcome": "passed_semantic",
+   "ref_outcome": "passed_semantic",
+   "same_outcome": true,
+   "final_equal": true,
+   "checks_equal": true,
+   "called_equal": true
+  },
+  {
+   "case_id": "teacher-dupla-italiana.06",
+   "outcome": "passed_semantic",
+   "ref_outcome": "passed_semantic",
+   "same_outcome": true,
+   "final_equal": true,
+   "checks_equal": true,
+   "called_equal": true
+  },
+  {
+   "case_id": "teacher-dupla-italiana.07",
+   "outcome": "failed_semantic",
+   "ref_outcome": "failed_semantic",
+   "same_outcome": true,
+   "final_equal": true,
+   "checks_equal": true,
+   "called_equal": true
+  },
+  {
+   "case_id": "teacher-dupla-inglesa.01",
+   "outcome": "passed_semantic",
+   "ref_outcome": "passed_semantic",
+   "same_outcome": true,
+   "final_equal": true,
+   "checks_equal": true,
+   "called_equal": true
+  },
+  {
+   "case_id": "teacher-dupla-inglesa.02",
+   "outcome": "failed_semantic",
+   "ref_outcome": "failed_semantic",
+   "same_outcome": true,
+   "final_equal": true,
+   "checks_equal": true,
+   "called_equal": true
+  },
+  {
+   "case_id": "teacher-dupla-inglesa.03",
+   "outcome": "passed_semantic",
+   "ref_outcome": "passed_semantic",
+   "same_outcome": true,
+   "final_equal": true,
+   "checks_equal": true,
+   "called_equal": true
+  },
+  {
+   "case_id": "teacher-dupla-inglesa.04",
+   "outcome": "failed_semantic",
+   "ref_outcome": "failed_semantic",
+   "same_outcome": true,
+   "final_equal": true,
+   "checks_equal": true,
+   "called_equal": true
+  },
+  {
+   "case_id": "teacher-dupla-inglesa.05",
+   "outcome": "passed_semantic",
+   "ref_outcome": "passed_semantic",
+   "same_outcome": true,
+   "final_equal": true,
+   "checks_equal": true,
+   "called_equal": true
+  },
+  {
+   "case_id": "teacher-dupla-inglesa.06",
+   "outcome": "failed_semantic",
+   "ref_outcome": "failed_semantic",
+   "same_outcome": true,
+   "final_equal": true,
+   "checks_equal": true,
+   "called_equal": true
+  },
+  {
+   "case_id": "teacher-dupla-inglesa.07",
+   "outcome": "passed_semantic",
+   "ref_outcome": "passed_semantic",
+   "same_outcome": true,
+   "final_equal": true,
+   "checks_equal": true,
+   "called_equal": true
+  }
+ ],
+ "subset4_same_outcome": 4,
+ "subset4_final_equal": 4,
+ "subset4_checks_equal": 4,
+ "full14_same_outcome": 14,
+ "full14_final_equal": 14,
+ "full14_checks_equal": 14,
+ "full14_called_equal": 14,
+ "ref_summary": {
+  "cases_total": 14,
+  "passed": 8,
+  "critical_fails": 0,
+  "invalid": 0
+ },
+ "reload_full_summary": {
+  "cases_total": 14,
+  "passed": 8,
+  "critical_fails": 0,
+  "invalid": 0
+ },
+ "reload_subset_summary": {
+  "cases_total": 4,
+  "passed": 2,
+  "critical_fails": 0,
+  "invalid": 0
+ },
+ "meta_params": 0,
+ "meta_buffers": 0
+}

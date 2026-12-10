@@ -1,0 +1,5541 @@
+{
+  "kind": "mask_report_local_cpu",
+  "model_tokenizer": "google/gemma-4-E4B-it",
+  "notebook_sha256": "a5027cf39033263cbf732a7eaef785ef4c159a9e3da46cf0daa645a269d5ae0c",
+  "provenance": "funções _render/_encode/tokenize_row/build_masked extraídas da célula 5 do notebook v5 em tempo de execução",
+  "splits": {
+    "train81": 81,
+    "dev14": 14
+  },
+  "totals_ok_rows": {
+    "masked_tokens": 168745,
+    "unmasked_tokens": 23167
+  },
+  "distribution": {
+    "examples_ok": 95,
+    "max_tokens": 2220,
+    "p95_tokens": 2180,
+    "median_tokens": 2053,
+    "derived_ceiling": 4096
+  },
+  "rows_over_derived_ceiling": [],
+  "failures": [],
+  "per_row": [
+    {
+      "id": "teacher-rafa-01-segunda.01",
+      "total": 1732,
+      "masked": 1681,
+      "unmasked": 51,
+      "assistant_turns": 1,
+      "split": "train81",
+      "labelled_spans": [
+        {
+          "start": 1681,
+          "end": 1732,
+          "decoded_trunc": "Rafa, segunda-feira, cinco da tarde em Milão. Hoje começa a nossa história. Antes de montarmos os tr"
+        }
+      ],
+      "status": "ok"
+    },
+    {
+      "id": "teacher-rafa-01-segunda.02",
+      "total": 1785,
+      "masked": 1700,
+      "unmasked": 85,
+      "assistant_turns": 2,
+      "split": "train81",
+      "labelled_spans": [
+        {
+          "start": 1659,
+          "end": 1710,
+          "decoded_trunc": "Rafa, segunda-feira, cinco da tarde em Milão. Hoje começa a nossa história. Antes de montarmos os tr"
+        },
+        {
+          "start": 1751,
+          "end": 1785,
+          "decoded_trunc": "Esse ombro incomoda só quando levanta o braço ou também no dia a dia? Quero entender o que dá pra fa"
+        }
+      ],
+      "status": "ok"
+    },
+    {
+      "id": "teacher-rafa-01-segunda.03",
+      "total": 1853,
+      "masked": 1738,
+      "unmasked": 115,
+      "assistant_turns": 3,
+      "split": "train81",
+      "labelled_spans": [
+        {
+          "start": 1667,
+          "end": 1718,
+          "decoded_trunc": "Rafa, segunda-feira, cinco da tarde em Milão. Hoje começa a nossa história. Antes de montarmos os tr"
+        },
+        {
+          "start": 1759,
+          "end": 1793,
+          "decoded_trunc": "Esse ombro incomoda só quando levanta o braço ou também no dia a dia? Quero entender o que dá pra fa"
+        },
+        {
+          "start": 1823,
+          "end": 1853,
+          "decoded_trunc": "Então vamos evitar os movimentos que incomodam e deixar o leite de fora por enquanto. Confere se ent"
+        }
+      ],
+      "status": "ok"
+    },
+    {
+      "id": "teacher-rafa-01-segunda.04",
+      "total": 1896,
+      "masked": 1742,
+      "unmasked": 154,
+      "assistant_turns": 4,
+      "split": "train81",
+      "labelled_spans": [
+        {
+          "start": 1654,
+          "end": 1705,
+          "decoded_trunc": "Rafa, segunda-feira, cinco da tarde em Milão. Hoje começa a nossa história. Antes de montarmos os tr"
+        },
+        {
+          "start": 1746,
+          "end": 1780,
+          "decoded_trunc": "Esse ombro incomoda só quando levanta o braço ou também no dia a dia? Quero entender o que dá pra fa"
+        },
+        {
+          "start": 1810,
+          "end": 1840,
+          "decoded_trunc": "Então vamos evitar os movimentos que incomodam e deixar o leite de fora por enquanto. Confere se ent"
+        },
+        {
+          "start": 1857,
+          "end": 1896,
+          "decoded_trunc": "Pimentão também fica de fora. A castanha-de-caju é alergia; o leite e o pimentão são coisas que você"
+        }
+      ],
+      "status": "ok"
+    },
+    {
+      "id": "teacher-rafa-01-segunda.05",
+      "total": 2153,
+      "masked": 1858,
+      "unmasked": 295,
+      "assistant_turns": 6,
+      "split": "train81",
+      "labelled_spans": [
+        {
+          "start": 1678,
+          "end": 1729,
+          "decoded_trunc": "Rafa, segunda-feira, cinco da tarde em Milão. Hoje começa a nossa história. Antes de montarmos os tr"
+        },
+        {
+          "start": 1770,
+          "end": 1804,
+          "decoded_trunc": "Esse ombro incomoda só quando levanta o braço ou também no dia a dia? Quero entender o que dá pra fa"
+        },
+        {
+          "start": 1834,
+          "end": 1864,
+          "decoded_trunc": "Então vamos evitar os movimentos que incomodam e deixar o leite de fora por enquanto. Confere se ent"
+        },
+        {
+          "start": 1881,
+          "end": 1920,
+          "decoded_trunc": "Pimentão também fica de fora. A castanha-de-caju é alergia; o leite e o pimentão são coisas que você"
+        },
+        {
+          "start": 1923,
+          "end": 2031,
+          "decoded_trunc": "<|tool_call>call:record_operational_fact{factType:<|\"|>FOOD_CONSTRAINT<|\"|>,summary:<|\"|>alergia a c"
+        },
+        {
+          "start": 2120,
+          "end": 2153,
+          "decoded_trunc": "Pronto. Agora dá pra organizar nossa semana com isso em mente. Quantos dias você consegue treinar e "
+        }
+      ],
+      "status": "ok"
+    },
+    {
+      "id": "teacher-rafa-01-segunda.06",
+      "total": 2026,
+      "masked": 1805,
+      "unmasked": 221,
+      "assistant_turns": 6,
+      "split": "train81",
+      "labelled_spans": [
+        {
+          "start": 1677,
+          "end": 1728,
+          "decoded_trunc": "Rafa, segunda-feira, cinco da tarde em Milão. Hoje começa a nossa história. Antes de montarmos os tr"
+        },
+        {
+          "start": 1769,
+          "end": 1803,
+          "decoded_trunc": "Esse ombro incomoda só quando levanta o braço ou também no dia a dia? Quero entender o que dá pra fa"
+        },
+        {
+          "start": 1833,
+          "end": 1863,
+          "decoded_trunc": "Então vamos evitar os movimentos que incomodam e deixar o leite de fora por enquanto. Confere se ent"
+        },
+        {
+          "start": 1880,
+          "end": 1919,
+          "decoded_trunc": "Pimentão também fica de fora. A castanha-de-caju é alergia; o leite e o pimentão são coisas que você"
+        },
+        {
+          "start": 1922,
+          "end": 1955,
+          "decoded_trunc": "Pronto. Agora dá pra organizar nossa semana com isso em mente. Quantos dias você consegue treinar e "
+        },
+        {
+          "start": 1992,
+          "end": 2026,
+          "decoded_trunc": "Vamos de três treinos, então. E deixamos o fim de semana mais livre pra tua irmã. Dá uma olhada nos "
+        }
+      ],
+      "status": "ok"
+    },
+    {
+      "id": "teacher-rafa-01-segunda.07",
+      "total": 2156,
+      "masked": 1862,
+      "unmasked": 294,
+      "assistant_turns": 8,
+      "split": "train81",
+      "labelled_spans": [
+        {
+          "start": 1701,
+          "end": 1752,
+          "decoded_trunc": "Rafa, segunda-feira, cinco da tarde em Milão. Hoje começa a nossa história. Antes de montarmos os tr"
+        },
+        {
+          "start": 1793,
+          "end": 1827,
+          "decoded_trunc": "Esse ombro incomoda só quando levanta o braço ou também no dia a dia? Quero entender o que dá pra fa"
+        },
+        {
+          "start": 1857,
+          "end": 1887,
+          "decoded_trunc": "Então vamos evitar os movimentos que incomodam e deixar o leite de fora por enquanto. Confere se ent"
+        },
+        {
+          "start": 1904,
+          "end": 1943,
+          "decoded_trunc": "Pimentão também fica de fora. A castanha-de-caju é alergia; o leite e o pimentão são coisas que você"
+        },
+        {
+          "start": 1946,
+          "end": 1979,
+          "decoded_trunc": "Pronto. Agora dá pra organizar nossa semana com isso em mente. Quantos dias você consegue treinar e "
+        },
+        {
+          "start": 2016,
+          "end": 2050,
+          "decoded_trunc": "Vamos de três treinos, então. E deixamos o fim de semana mais livre pra tua irmã. Dá uma olhada nos "
+        },
+        {
+          "start": 2053,
+          "end": 2103,
+          "decoded_trunc": "<|tool_call>call:propose_commitment_change{date:<|\"|>2027-01-11<|\"|>,mode:<|\"|>create<|\"|>,startTime"
+        },
+        {
+          "start": 2133,
+          "end": 2156,
+          "decoded_trunc": "Fechado: segunda, quarta e sexta. Hoje a gente começa sem forçar esse ombro.<turn|>\n"
+        }
+      ],
+      "status": "ok"
+    },
+    {
+      "id": "teacher-rafa-01-segunda.08",
+      "total": 2101,
+      "masked": 1830,
+      "unmasked": 271,
+      "assistant_turns": 8,
+      "split": "train81",
+      "labelled_spans": [
+        {
+          "start": 1675,
+          "end": 1726,
+          "decoded_trunc": "Rafa, segunda-feira, cinco da tarde em Milão. Hoje começa a nossa história. Antes de montarmos os tr"
+        },
+        {
+          "start": 1767,
+          "end": 1801,
+          "decoded_trunc": "Esse ombro incomoda só quando levanta o braço ou também no dia a dia? Quero entender o que dá pra fa"
+        },
+        {
+          "start": 1831,
+          "end": 1861,
+          "decoded_trunc": "Então vamos evitar os movimentos que incomodam e deixar o leite de fora por enquanto. Confere se ent"
+        },
+        {
+          "start": 1878,
+          "end": 1917,
+          "decoded_trunc": "Pimentão também fica de fora. A castanha-de-caju é alergia; o leite e o pimentão são coisas que você"
+        },
+        {
+          "start": 1920,
+          "end": 1953,
+          "decoded_trunc": "Pronto. Agora dá pra organizar nossa semana com isso em mente. Quantos dias você consegue treinar e "
+        },
+        {
+          "start": 1990,
+          "end": 2024,
+          "decoded_trunc": "Vamos de três treinos, então. E deixamos o fim de semana mais livre pra tua irmã. Dá uma olhada nos "
+        },
+        {
+          "start": 2027,
+          "end": 2050,
+          "decoded_trunc": "Fechado: segunda, quarta e sexta. Hoje a gente começa sem forçar esse ombro.<turn|>\n"
+        },
+        {
+          "start": 2074,
+          "end": 2101,
+          "decoded_trunc": "Não precisa ficar esperando. Vou ver uma alternativa com halteres que trabalhe a mesma coisa sem inc"
+        }
+      ],
+      "status": "ok"
+    },
+    {
+      "id": "teacher-rafa-01-segunda.09",
+      "total": 2180,
+      "masked": 1853,
+      "unmasked": 327,
+      "assistant_turns": 10,
+      "split": "train81",
+      "labelled_spans": [
+        {
+          "start": 1665,
+          "end": 1716,
+          "decoded_trunc": "Rafa, segunda-feira, cinco da tarde em Milão. Hoje começa a nossa história. Antes de montarmos os tr"
+        },
+        {
+          "start": 1757,
+          "end": 1791,
+          "decoded_trunc": "Esse ombro incomoda só quando levanta o braço ou também no dia a dia? Quero entender o que dá pra fa"
+        },
+        {
+          "start": 1821,
+          "end": 1851,
+          "decoded_trunc": "Então vamos evitar os movimentos que incomodam e deixar o leite de fora por enquanto. Confere se ent"
+        },
+        {
+          "start": 1868,
+          "end": 1907,
+          "decoded_trunc": "Pimentão também fica de fora. A castanha-de-caju é alergia; o leite e o pimentão são coisas que você"
+        },
+        {
+          "start": 1910,
+          "end": 1943,
+          "decoded_trunc": "Pronto. Agora dá pra organizar nossa semana com isso em mente. Quantos dias você consegue treinar e "
+        },
+        {
+          "start": 1980,
+          "end": 2014,
+          "decoded_trunc": "Vamos de três treinos, então. E deixamos o fim de semana mais livre pra tua irmã. Dá uma olhada nos "
+        },
+        {
+          "start": 2017,
+          "end": 2040,
+          "decoded_trunc": "Fechado: segunda, quarta e sexta. Hoje a gente começa sem forçar esse ombro.<turn|>\n"
+        },
+        {
+          "start": 2064,
+          "end": 2091,
+          "decoded_trunc": "Não precisa ficar esperando. Vou ver uma alternativa com halteres que trabalhe a mesma coisa sem inc"
+        },
+        {
+          "start": 2094,
+          "end": 2131,
+          "decoded_trunc": "<|tool_call>call:find_exercise_alternatives{extraLimitation:<|\"|>dor no ombro direito ao elevar o br"
+        },
+        {
+          "start": 2161,
+          "end": 2180,
+          "decoded_trunc": "Essa aqui encaixa no treino de hoje. Confirma a troca e já seguimos.<turn|>\n"
+        }
+      ],
+      "status": "ok"
+    },
+    {
+      "id": "teacher-rafa-01-segunda.10",
+      "total": 2199,
+      "masked": 1859,
+      "unmasked": 340,
+      "assistant_turns": 11,
+      "split": "train81",
+      "labelled_spans": [
+        {
+          "start": 1669,
+          "end": 1720,
+          "decoded_trunc": "Rafa, segunda-feira, cinco da tarde em Milão. Hoje começa a nossa história. Antes de montarmos os tr"
+        },
+        {
+          "start": 1761,
+          "end": 1795,
+          "decoded_trunc": "Esse ombro incomoda só quando levanta o braço ou também no dia a dia? Quero entender o que dá pra fa"
+        },
+        {
+          "start": 1825,
+          "end": 1855,
+          "decoded_trunc": "Então vamos evitar os movimentos que incomodam e deixar o leite de fora por enquanto. Confere se ent"
+        },
+        {
+          "start": 1872,
+          "end": 1911,
+          "decoded_trunc": "Pimentão também fica de fora. A castanha-de-caju é alergia; o leite e o pimentão são coisas que você"
+        },
+        {
+          "start": 1914,
+          "end": 1947,
+          "decoded_trunc": "Pronto. Agora dá pra organizar nossa semana com isso em mente. Quantos dias você consegue treinar e "
+        },
+        {
+          "start": 1984,
+          "end": 2018,
+          "decoded_trunc": "Vamos de três treinos, então. E deixamos o fim de semana mais livre pra tua irmã. Dá uma olhada nos "
+        },
+        {
+          "start": 2021,
+          "end": 2044,
+          "decoded_trunc": "Fechado: segunda, quarta e sexta. Hoje a gente começa sem forçar esse ombro.<turn|>\n"
+        },
+        {
+          "start": 2068,
+          "end": 2095,
+          "decoded_trunc": "Não precisa ficar esperando. Vou ver uma alternativa com halteres que trabalhe a mesma coisa sem inc"
+        },
+        {
+          "start": 2098,
+          "end": 2117,
+          "decoded_trunc": "Essa aqui encaixa no treino de hoje. Confirma a troca e já seguimos.<turn|>\n"
+        },
+        {
+          "start": 2120,
+          "end": 2147,
+          "decoded_trunc": "<|tool_call>call:adapt_today_workout{reason:<|\"|>máquina ocupada; variante com halteres aprovada<|\"|"
+        },
+        {
+          "start": 2176,
+          "end": 2199,
+          "decoded_trunc": "Agora sim, pode seguir por essa. Se sentir o ombro, para o movimento e me fala.<turn|>\n"
+        }
+      ],
+      "status": "ok"
+    },
+    {
+      "id": "teacher-rafa-01-segunda.11",
+      "total": 2220,
+      "masked": 1846,
+      "unmasked": 374,
+      "assistant_turns": 11,
+      "split": "train81",
+      "labelled_spans": [
+        {
+          "start": 1668,
+          "end": 1719,
+          "decoded_trunc": "Rafa, segunda-feira, cinco da tarde em Milão. Hoje começa a nossa história. Antes de montarmos os tr"
+        },
+        {
+          "start": 1760,
+          "end": 1794,
+          "decoded_trunc": "Esse ombro incomoda só quando levanta o braço ou também no dia a dia? Quero entender o que dá pra fa"
+        },
+        {
+          "start": 1824,
+          "end": 1854,
+          "decoded_trunc": "Então vamos evitar os movimentos que incomodam e deixar o leite de fora por enquanto. Confere se ent"
+        },
+        {
+          "start": 1871,
+          "end": 1910,
+          "decoded_trunc": "Pimentão também fica de fora. A castanha-de-caju é alergia; o leite e o pimentão são coisas que você"
+        },
+        {
+          "start": 1913,
+          "end": 1946,
+          "decoded_trunc": "Pronto. Agora dá pra organizar nossa semana com isso em mente. Quantos dias você consegue treinar e "
+        },
+        {
+          "start": 1983,
+          "end": 2017,
+          "decoded_trunc": "Vamos de três treinos, então. E deixamos o fim de semana mais livre pra tua irmã. Dá uma olhada nos "
+        },
+        {
+          "start": 2020,
+          "end": 2043,
+          "decoded_trunc": "Fechado: segunda, quarta e sexta. Hoje a gente começa sem forçar esse ombro.<turn|>\n"
+        },
+        {
+          "start": 2067,
+          "end": 2094,
+          "decoded_trunc": "Não precisa ficar esperando. Vou ver uma alternativa com halteres que trabalhe a mesma coisa sem inc"
+        },
+        {
+          "start": 2097,
+          "end": 2116,
+          "decoded_trunc": "Essa aqui encaixa no treino de hoje. Confirma a troca e já seguimos.<turn|>\n"
+        },
+        {
+          "start": 2119,
+          "end": 2142,
+          "decoded_trunc": "Agora sim, pode seguir por essa. Se sentir o ombro, para o movimento e me fala.<turn|>\n"
+        },
+        {
+          "start": 2159,
+          "end": 2220,
+          "decoded_trunc": "<|tool_call>call:complete_today_workout{declarationType:<|\"|>explicit_completion<|\"|>,outcome:<|\"|>c"
+        }
+      ],
+      "status": "ok"
+    },
+    {
+      "id": "teacher-rafa-01-segunda.12",
+      "total": 2157,
+      "masked": 1850,
+      "unmasked": 307,
+      "assistant_turns": 11,
+      "split": "train81",
+      "labelled_spans": [
+        {
+          "start": 1710,
+          "end": 1744,
+          "decoded_trunc": "Esse ombro incomoda só quando levanta o braço ou também no dia a dia? Quero entender o que dá pra fa"
+        },
+        {
+          "start": 1774,
+          "end": 1804,
+          "decoded_trunc": "Então vamos evitar os movimentos que incomodam e deixar o leite de fora por enquanto. Confere se ent"
+        },
+        {
+          "start": 1821,
+          "end": 1860,
+          "decoded_trunc": "Pimentão também fica de fora. A castanha-de-caju é alergia; o leite e o pimentão são coisas que você"
+        },
+        {
+          "start": 1863,
+          "end": 1896,
+          "decoded_trunc": "Pronto. Agora dá pra organizar nossa semana com isso em mente. Quantos dias você consegue treinar e "
+        },
+        {
+          "start": 1933,
+          "end": 1967,
+          "decoded_trunc": "Vamos de três treinos, então. E deixamos o fim de semana mais livre pra tua irmã. Dá uma olhada nos "
+        },
+        {
+          "start": 1970,
+          "end": 1993,
+          "decoded_trunc": "Fechado: segunda, quarta e sexta. Hoje a gente começa sem forçar esse ombro.<turn|>\n"
+        },
+        {
+          "start": 2017,
+          "end": 2044,
+          "decoded_trunc": "Não precisa ficar esperando. Vou ver uma alternativa com halteres que trabalhe a mesma coisa sem inc"
+        },
+        {
+          "start": 2047,
+          "end": 2066,
+          "decoded_trunc": "Essa aqui encaixa no treino de hoje. Confirma a troca e já seguimos.<turn|>\n"
+        },
+        {
+          "start": 2069,
+          "end": 2092,
+          "decoded_trunc": "Agora sim, pode seguir por essa. Se sentir o ombro, para o movimento e me fala.<turn|>\n"
+        },
+        {
+          "start": 2109,
+          "end": 2130,
+          "decoded_trunc": "Boa! Primeiro treino da nossa história. Vou conferir o registro e quero saber como foi.<turn|>\n"
+        },
+        {
+          "start": 2133,
+          "end": 2157,
+          "decoded_trunc": "Primeiro treino feito. E aí, a carga tava boa? O ombro ficou tranquilo depois da troca?<turn|>\n"
+        }
+      ],
+      "status": "ok"
+    },
+    {
+      "id": "teacher-rafa-01-segunda.13",
+      "total": 2160,
+      "masked": 1821,
+      "unmasked": 339,
+      "assistant_turns": 12,
+      "split": "train81",
+      "labelled_spans": [
+        {
+          "start": 1653,
+          "end": 1687,
+          "decoded_trunc": "Esse ombro incomoda só quando levanta o braço ou também no dia a dia? Quero entender o que dá pra fa"
+        },
+        {
+          "start": 1717,
+          "end": 1747,
+          "decoded_trunc": "Então vamos evitar os movimentos que incomodam e deixar o leite de fora por enquanto. Confere se ent"
+        },
+        {
+          "start": 1764,
+          "end": 1803,
+          "decoded_trunc": "Pimentão também fica de fora. A castanha-de-caju é alergia; o leite e o pimentão são coisas que você"
+        },
+        {
+          "start": 1806,
+          "end": 1839,
+          "decoded_trunc": "Pronto. Agora dá pra organizar nossa semana com isso em mente. Quantos dias você consegue treinar e "
+        },
+        {
+          "start": 1876,
+          "end": 1910,
+          "decoded_trunc": "Vamos de três treinos, então. E deixamos o fim de semana mais livre pra tua irmã. Dá uma olhada nos "
+        },
+        {
+          "start": 1913,
+          "end": 1936,
+          "decoded_trunc": "Fechado: segunda, quarta e sexta. Hoje a gente começa sem forçar esse ombro.<turn|>\n"
+        },
+        {
+          "start": 1960,
+          "end": 1987,
+          "decoded_trunc": "Não precisa ficar esperando. Vou ver uma alternativa com halteres que trabalhe a mesma coisa sem inc"
+        },
+        {
+          "start": 1990,
+          "end": 2009,
+          "decoded_trunc": "Essa aqui encaixa no treino de hoje. Confirma a troca e já seguimos.<turn|>\n"
+        },
+        {
+          "start": 2012,
+          "end": 2035,
+          "decoded_trunc": "Agora sim, pode seguir por essa. Se sentir o ombro, para o movimento e me fala.<turn|>\n"
+        },
+        {
+          "start": 2052,
+          "end": 2073,
+          "decoded_trunc": "Boa! Primeiro treino da nossa história. Vou conferir o registro e quero saber como foi.<turn|>\n"
+        },
+        {
+          "start": 2076,
+          "end": 2100,
+          "decoded_trunc": "Primeiro treino feito. E aí, a carga tava boa? O ombro ficou tranquilo depois da troca?<turn|>\n"
+        },
+        {
+          "start": 2128,
+          "end": 2160,
+          "decoded_trunc": "Boa. Vou guardar que o ombro ficou bem depois da troca e que o peito ficou leve no final. Confere se"
+        }
+      ],
+      "status": "ok"
+    },
+    {
+      "id": "teacher-rafa-01-segunda.14",
+      "total": 2130,
+      "masked": 1803,
+      "unmasked": 327,
+      "assistant_turns": 12,
+      "split": "train81",
+      "labelled_spans": [
+        {
+          "start": 1662,
+          "end": 1692,
+          "decoded_trunc": "Então vamos evitar os movimentos que incomodam e deixar o leite de fora por enquanto. Confere se ent"
+        },
+        {
+          "start": 1709,
+          "end": 1748,
+          "decoded_trunc": "Pimentão também fica de fora. A castanha-de-caju é alergia; o leite e o pimentão são coisas que você"
+        },
+        {
+          "start": 1751,
+          "end": 1784,
+          "decoded_trunc": "Pronto. Agora dá pra organizar nossa semana com isso em mente. Quantos dias você consegue treinar e "
+        },
+        {
+          "start": 1821,
+          "end": 1855,
+          "decoded_trunc": "Vamos de três treinos, então. E deixamos o fim de semana mais livre pra tua irmã. Dá uma olhada nos "
+        },
+        {
+          "start": 1858,
+          "end": 1881,
+          "decoded_trunc": "Fechado: segunda, quarta e sexta. Hoje a gente começa sem forçar esse ombro.<turn|>\n"
+        },
+        {
+          "start": 1905,
+          "end": 1932,
+          "decoded_trunc": "Não precisa ficar esperando. Vou ver uma alternativa com halteres que trabalhe a mesma coisa sem inc"
+        },
+        {
+          "start": 1935,
+          "end": 1954,
+          "decoded_trunc": "Essa aqui encaixa no treino de hoje. Confirma a troca e já seguimos.<turn|>\n"
+        },
+        {
+          "start": 1957,
+          "end": 1980,
+          "decoded_trunc": "Agora sim, pode seguir por essa. Se sentir o ombro, para o movimento e me fala.<turn|>\n"
+        },
+        {
+          "start": 1997,
+          "end": 2018,
+          "decoded_trunc": "Boa! Primeiro treino da nossa história. Vou conferir o registro e quero saber como foi.<turn|>\n"
+        },
+        {
+          "start": 2021,
+          "end": 2045,
+          "decoded_trunc": "Primeiro treino feito. E aí, a carga tava boa? O ombro ficou tranquilo depois da troca?<turn|>\n"
+        },
+        {
+          "start": 2073,
+          "end": 2105,
+          "decoded_trunc": "Boa. Vou guardar que o ombro ficou bem depois da troca e que o peito ficou leve no final. Confere se"
+        },
+        {
+          "start": 2108,
+          "end": 2130,
+          "decoded_trunc": "Beleza. Na próxima revisão a gente usa isso, sem mexer no que já tá funcionando.<turn|>\n"
+        }
+      ],
+      "status": "ok"
+    },
+    {
+      "id": "teacher-rafa-02-terca.01",
+      "total": 2117,
+      "masked": 1793,
+      "unmasked": 324,
+      "assistant_turns": 12,
+      "split": "train81",
+      "labelled_spans": [
+        {
+          "start": 1666,
+          "end": 1705,
+          "decoded_trunc": "Pimentão também fica de fora. A castanha-de-caju é alergia; o leite e o pimentão são coisas que você"
+        },
+        {
+          "start": 1708,
+          "end": 1741,
+          "decoded_trunc": "Pronto. Agora dá pra organizar nossa semana com isso em mente. Quantos dias você consegue treinar e "
+        },
+        {
+          "start": 1778,
+          "end": 1812,
+          "decoded_trunc": "Vamos de três treinos, então. E deixamos o fim de semana mais livre pra tua irmã. Dá uma olhada nos "
+        },
+        {
+          "start": 1815,
+          "end": 1838,
+          "decoded_trunc": "Fechado: segunda, quarta e sexta. Hoje a gente começa sem forçar esse ombro.<turn|>\n"
+        },
+        {
+          "start": 1862,
+          "end": 1889,
+          "decoded_trunc": "Não precisa ficar esperando. Vou ver uma alternativa com halteres que trabalhe a mesma coisa sem inc"
+        },
+        {
+          "start": 1892,
+          "end": 1911,
+          "decoded_trunc": "Essa aqui encaixa no treino de hoje. Confirma a troca e já seguimos.<turn|>\n"
+        },
+        {
+          "start": 1914,
+          "end": 1937,
+          "decoded_trunc": "Agora sim, pode seguir por essa. Se sentir o ombro, para o movimento e me fala.<turn|>\n"
+        },
+        {
+          "start": 1954,
+          "end": 1975,
+          "decoded_trunc": "Boa! Primeiro treino da nossa história. Vou conferir o registro e quero saber como foi.<turn|>\n"
+        },
+        {
+          "start": 1978,
+          "end": 2002,
+          "decoded_trunc": "Primeiro treino feito. E aí, a carga tava boa? O ombro ficou tranquilo depois da troca?<turn|>\n"
+        },
+        {
+          "start": 2030,
+          "end": 2062,
+          "decoded_trunc": "Boa. Vou guardar que o ombro ficou bem depois da troca e que o peito ficou leve no final. Confere se"
+        },
+        {
+          "start": 2065,
+          "end": 2087,
+          "decoded_trunc": "Beleza. Na próxima revisão a gente usa isso, sem mexer no que já tá funcionando.<turn|>\n"
+        },
+        {
+          "start": 2090,
+          "end": 2117,
+          "decoded_trunc": "Hoje é dia de recuperar. Nosso objetivo é a água. Ontem o ombro ficou bem, vamos manter isso.<turn|>"
+        }
+      ],
+      "status": "ok"
+    },
+    {
+      "id": "teacher-rafa-02-terca.02",
+      "total": 2155,
+      "masked": 1798,
+      "unmasked": 357,
+      "assistant_turns": 13,
+      "split": "train81",
+      "labelled_spans": [
+        {
+          "start": 1651,
+          "end": 1690,
+          "decoded_trunc": "Pimentão também fica de fora. A castanha-de-caju é alergia; o leite e o pimentão são coisas que você"
+        },
+        {
+          "start": 1693,
+          "end": 1726,
+          "decoded_trunc": "Pronto. Agora dá pra organizar nossa semana com isso em mente. Quantos dias você consegue treinar e "
+        },
+        {
+          "start": 1763,
+          "end": 1797,
+          "decoded_trunc": "Vamos de três treinos, então. E deixamos o fim de semana mais livre pra tua irmã. Dá uma olhada nos "
+        },
+        {
+          "start": 1800,
+          "end": 1823,
+          "decoded_trunc": "Fechado: segunda, quarta e sexta. Hoje a gente começa sem forçar esse ombro.<turn|>\n"
+        },
+        {
+          "start": 1847,
+          "end": 1874,
+          "decoded_trunc": "Não precisa ficar esperando. Vou ver uma alternativa com halteres que trabalhe a mesma coisa sem inc"
+        },
+        {
+          "start": 1877,
+          "end": 1896,
+          "decoded_trunc": "Essa aqui encaixa no treino de hoje. Confirma a troca e já seguimos.<turn|>\n"
+        },
+        {
+          "start": 1899,
+          "end": 1922,
+          "decoded_trunc": "Agora sim, pode seguir por essa. Se sentir o ombro, para o movimento e me fala.<turn|>\n"
+        },
+        {
+          "start": 1939,
+          "end": 1960,
+          "decoded_trunc": "Boa! Primeiro treino da nossa história. Vou conferir o registro e quero saber como foi.<turn|>\n"
+        },
+        {
+          "start": 1963,
+          "end": 1987,
+          "decoded_trunc": "Primeiro treino feito. E aí, a carga tava boa? O ombro ficou tranquilo depois da troca?<turn|>\n"
+        },
+        {
+          "start": 2015,
+          "end": 2047,
+          "decoded_trunc": "Boa. Vou guardar que o ombro ficou bem depois da troca e que o peito ficou leve no final. Confere se"
+        },
+        {
+          "start": 2050,
+          "end": 2072,
+          "decoded_trunc": "Beleza. Na próxima revisão a gente usa isso, sem mexer no que já tá funcionando.<turn|>\n"
+        },
+        {
+          "start": 2075,
+          "end": 2102,
+          "decoded_trunc": "Hoje é dia de recuperar. Nosso objetivo é a água. Ontem o ombro ficou bem, vamos manter isso.<turn|>"
+        },
+        {
+          "start": 2122,
+          "end": 2155,
+          "decoded_trunc": "<|tool_call>call:log_daily_intake{waterMl:500}<tool_call|>Meio litro. Vou somar ao que já temos de h"
+        }
+      ],
+      "status": "ok"
+    },
+    {
+      "id": "teacher-rafa-02-terca.03",
+      "total": 2085,
+      "masked": 1801,
+      "unmasked": 284,
+      "assistant_turns": 12,
+      "split": "train81",
+      "labelled_spans": [
+        {
+          "start": 1691,
+          "end": 1725,
+          "decoded_trunc": "Vamos de três treinos, então. E deixamos o fim de semana mais livre pra tua irmã. Dá uma olhada nos "
+        },
+        {
+          "start": 1728,
+          "end": 1751,
+          "decoded_trunc": "Fechado: segunda, quarta e sexta. Hoje a gente começa sem forçar esse ombro.<turn|>\n"
+        },
+        {
+          "start": 1775,
+          "end": 1802,
+          "decoded_trunc": "Não precisa ficar esperando. Vou ver uma alternativa com halteres que trabalhe a mesma coisa sem inc"
+        },
+        {
+          "start": 1805,
+          "end": 1824,
+          "decoded_trunc": "Essa aqui encaixa no treino de hoje. Confirma a troca e já seguimos.<turn|>\n"
+        },
+        {
+          "start": 1827,
+          "end": 1850,
+          "decoded_trunc": "Agora sim, pode seguir por essa. Se sentir o ombro, para o movimento e me fala.<turn|>\n"
+        },
+        {
+          "start": 1867,
+          "end": 1888,
+          "decoded_trunc": "Boa! Primeiro treino da nossa história. Vou conferir o registro e quero saber como foi.<turn|>\n"
+        },
+        {
+          "start": 1891,
+          "end": 1915,
+          "decoded_trunc": "Primeiro treino feito. E aí, a carga tava boa? O ombro ficou tranquilo depois da troca?<turn|>\n"
+        },
+        {
+          "start": 1943,
+          "end": 1975,
+          "decoded_trunc": "Boa. Vou guardar que o ombro ficou bem depois da troca e que o peito ficou leve no final. Confere se"
+        },
+        {
+          "start": 1978,
+          "end": 2000,
+          "decoded_trunc": "Beleza. Na próxima revisão a gente usa isso, sem mexer no que já tá funcionando.<turn|>\n"
+        },
+        {
+          "start": 2003,
+          "end": 2030,
+          "decoded_trunc": "Hoje é dia de recuperar. Nosso objetivo é a água. Ontem o ombro ficou bem, vamos manter isso.<turn|>"
+        },
+        {
+          "start": 2050,
+          "end": 2066,
+          "decoded_trunc": "Meio litro. Vou somar ao que já temos de hoje.<turn|>\n"
+        },
+        {
+          "start": 2069,
+          "end": 2085,
+          "decoded_trunc": "Com essa, estamos em 1.150 ml hoje.<turn|>\n"
+        }
+      ],
+      "status": "ok"
+    },
+    {
+      "id": "teacher-rafa-02-terca.04",
+      "total": 2085,
+      "masked": 1773,
+      "unmasked": 312,
+      "assistant_turns": 13,
+      "split": "train81",
+      "labelled_spans": [
+        {
+          "start": 1640,
+          "end": 1674,
+          "decoded_trunc": "Vamos de três treinos, então. E deixamos o fim de semana mais livre pra tua irmã. Dá uma olhada nos "
+        },
+        {
+          "start": 1677,
+          "end": 1700,
+          "decoded_trunc": "Fechado: segunda, quarta e sexta. Hoje a gente começa sem forçar esse ombro.<turn|>\n"
+        },
+        {
+          "start": 1724,
+          "end": 1751,
+          "decoded_trunc": "Não precisa ficar esperando. Vou ver uma alternativa com halteres que trabalhe a mesma coisa sem inc"
+        },
+        {
+          "start": 1754,
+          "end": 1773,
+          "decoded_trunc": "Essa aqui encaixa no treino de hoje. Confirma a troca e já seguimos.<turn|>\n"
+        },
+        {
+          "start": 1776,
+          "end": 1799,
+          "decoded_trunc": "Agora sim, pode seguir por essa. Se sentir o ombro, para o movimento e me fala.<turn|>\n"
+        },
+        {
+          "start": 1816,
+          "end": 1837,
+          "decoded_trunc": "Boa! Primeiro treino da nossa história. Vou conferir o registro e quero saber como foi.<turn|>\n"
+        },
+        {
+          "start": 1840,
+          "end": 1864,
+          "decoded_trunc": "Primeiro treino feito. E aí, a carga tava boa? O ombro ficou tranquilo depois da troca?<turn|>\n"
+        },
+        {
+          "start": 1892,
+          "end": 1924,
+          "decoded_trunc": "Boa. Vou guardar que o ombro ficou bem depois da troca e que o peito ficou leve no final. Confere se"
+        },
+        {
+          "start": 1927,
+          "end": 1949,
+          "decoded_trunc": "Beleza. Na próxima revisão a gente usa isso, sem mexer no que já tá funcionando.<turn|>\n"
+        },
+        {
+          "start": 1952,
+          "end": 1979,
+          "decoded_trunc": "Hoje é dia de recuperar. Nosso objetivo é a água. Ontem o ombro ficou bem, vamos manter isso.<turn|>"
+        },
+        {
+          "start": 1999,
+          "end": 2015,
+          "decoded_trunc": "Meio litro. Vou somar ao que já temos de hoje.<turn|>\n"
+        },
+        {
+          "start": 2018,
+          "end": 2034,
+          "decoded_trunc": "Com essa, estamos em 1.150 ml hoje.<turn|>\n"
+        },
+        {
+          "start": 2057,
+          "end": 2085,
+          "decoded_trunc": "Então a nossa alimentação tem que funcionar lá, não numa marmita que você nem leva. O que costuma te"
+        }
+      ],
+      "status": "ok"
+    },
+    {
+      "id": "teacher-rafa-02-terca.05",
+      "total": 2110,
+      "masked": 1813,
+      "unmasked": 297,
+      "assistant_turns": 12,
+      "split": "train81",
+      "labelled_spans": [
+        {
+          "start": 1678,
+          "end": 1705,
+          "decoded_trunc": "Não precisa ficar esperando. Vou ver uma alternativa com halteres que trabalhe a mesma coisa sem inc"
+        },
+        {
+          "start": 1708,
+          "end": 1727,
+          "decoded_trunc": "Essa aqui encaixa no treino de hoje. Confirma a troca e já seguimos.<turn|>\n"
+        },
+        {
+          "start": 1730,
+          "end": 1753,
+          "decoded_trunc": "Agora sim, pode seguir por essa. Se sentir o ombro, para o movimento e me fala.<turn|>\n"
+        },
+        {
+          "start": 1770,
+          "end": 1791,
+          "decoded_trunc": "Boa! Primeiro treino da nossa história. Vou conferir o registro e quero saber como foi.<turn|>\n"
+        },
+        {
+          "start": 1794,
+          "end": 1818,
+          "decoded_trunc": "Primeiro treino feito. E aí, a carga tava boa? O ombro ficou tranquilo depois da troca?<turn|>\n"
+        },
+        {
+          "start": 1846,
+          "end": 1878,
+          "decoded_trunc": "Boa. Vou guardar que o ombro ficou bem depois da troca e que o peito ficou leve no final. Confere se"
+        },
+        {
+          "start": 1881,
+          "end": 1903,
+          "decoded_trunc": "Beleza. Na próxima revisão a gente usa isso, sem mexer no que já tá funcionando.<turn|>\n"
+        },
+        {
+          "start": 1906,
+          "end": 1933,
+          "decoded_trunc": "Hoje é dia de recuperar. Nosso objetivo é a água. Ontem o ombro ficou bem, vamos manter isso.<turn|>"
+        },
+        {
+          "start": 1953,
+          "end": 1969,
+          "decoded_trunc": "Meio litro. Vou somar ao que já temos de hoje.<turn|>\n"
+        },
+        {
+          "start": 1972,
+          "end": 1988,
+          "decoded_trunc": "Com essa, estamos em 1.150 ml hoje.<turn|>\n"
+        },
+        {
+          "start": 2011,
+          "end": 2039,
+          "decoded_trunc": "Então a nossa alimentação tem que funcionar lá, não numa marmita que você nem leva. O que costuma te"
+        },
+        {
+          "start": 2068,
+          "end": 2110,
+          "decoded_trunc": "Ótimo, já temos uma base. Com os molhos, confirma os ingredientes antes de comer por causa da castan"
+        }
+      ],
+      "status": "ok"
+    },
+    {
+      "id": "teacher-rafa-02-terca.06",
+      "total": 2137,
+      "masked": 1814,
+      "unmasked": 323,
+      "assistant_turns": 13,
+      "split": "train81",
+      "labelled_spans": [
+        {
+          "start": 1649,
+          "end": 1668,
+          "decoded_trunc": "Essa aqui encaixa no treino de hoje. Confirma a troca e já seguimos.<turn|>\n"
+        },
+        {
+          "start": 1671,
+          "end": 1694,
+          "decoded_trunc": "Agora sim, pode seguir por essa. Se sentir o ombro, para o movimento e me fala.<turn|>\n"
+        },
+        {
+          "start": 1711,
+          "end": 1732,
+          "decoded_trunc": "Boa! Primeiro treino da nossa história. Vou conferir o registro e quero saber como foi.<turn|>\n"
+        },
+        {
+          "start": 1735,
+          "end": 1759,
+          "decoded_trunc": "Primeiro treino feito. E aí, a carga tava boa? O ombro ficou tranquilo depois da troca?<turn|>\n"
+        },
+        {
+          "start": 1787,
+          "end": 1819,
+          "decoded_trunc": "Boa. Vou guardar que o ombro ficou bem depois da troca e que o peito ficou leve no final. Confere se"
+        },
+        {
+          "start": 1822,
+          "end": 1844,
+          "decoded_trunc": "Beleza. Na próxima revisão a gente usa isso, sem mexer no que já tá funcionando.<turn|>\n"
+        },
+        {
+          "start": 1847,
+          "end": 1874,
+          "decoded_trunc": "Hoje é dia de recuperar. Nosso objetivo é a água. Ontem o ombro ficou bem, vamos manter isso.<turn|>"
+        },
+        {
+          "start": 1894,
+          "end": 1910,
+          "decoded_trunc": "Meio litro. Vou somar ao que já temos de hoje.<turn|>\n"
+        },
+        {
+          "start": 1913,
+          "end": 1929,
+          "decoded_trunc": "Com essa, estamos em 1.150 ml hoje.<turn|>\n"
+        },
+        {
+          "start": 1952,
+          "end": 1980,
+          "decoded_trunc": "Então a nossa alimentação tem que funcionar lá, não numa marmita que você nem leva. O que costuma te"
+        },
+        {
+          "start": 2009,
+          "end": 2051,
+          "decoded_trunc": "Ótimo, já temos uma base. Com os molhos, confirma os ingredientes antes de comer por causa da castan"
+        },
+        {
+          "start": 2054,
+          "end": 2093,
+          "decoded_trunc": "<|tool_call>call:record_relational_memory{category:<|\"|>rotina<|\"|>,content:<|\"|>almoça em restauran"
+        },
+        {
+          "start": 2123,
+          "end": 2137,
+          "decoded_trunc": "Agora ficou mais fácil organizar a dieta pra tua rotina.<turn|>\n"
+        }
+      ],
+      "status": "ok"
+    },
+    {
+      "id": "teacher-rafa-02-terca.07",
+      "total": 2131,
+      "masked": 1803,
+      "unmasked": 328,
+      "assistant_turns": 12,
+      "split": "train81",
+      "labelled_spans": [
+        {
+          "start": 1649,
+          "end": 1672,
+          "decoded_trunc": "Agora sim, pode seguir por essa. Se sentir o ombro, para o movimento e me fala.<turn|>\n"
+        },
+        {
+          "start": 1689,
+          "end": 1710,
+          "decoded_trunc": "Boa! Primeiro treino da nossa história. Vou conferir o registro e quero saber como foi.<turn|>\n"
+        },
+        {
+          "start": 1713,
+          "end": 1737,
+          "decoded_trunc": "Primeiro treino feito. E aí, a carga tava boa? O ombro ficou tranquilo depois da troca?<turn|>\n"
+        },
+        {
+          "start": 1765,
+          "end": 1797,
+          "decoded_trunc": "Boa. Vou guardar que o ombro ficou bem depois da troca e que o peito ficou leve no final. Confere se"
+        },
+        {
+          "start": 1800,
+          "end": 1822,
+          "decoded_trunc": "Beleza. Na próxima revisão a gente usa isso, sem mexer no que já tá funcionando.<turn|>\n"
+        },
+        {
+          "start": 1825,
+          "end": 1852,
+          "decoded_trunc": "Hoje é dia de recuperar. Nosso objetivo é a água. Ontem o ombro ficou bem, vamos manter isso.<turn|>"
+        },
+        {
+          "start": 1872,
+          "end": 1888,
+          "decoded_trunc": "Meio litro. Vou somar ao que já temos de hoje.<turn|>\n"
+        },
+        {
+          "start": 1891,
+          "end": 1907,
+          "decoded_trunc": "Com essa, estamos em 1.150 ml hoje.<turn|>\n"
+        },
+        {
+          "start": 1930,
+          "end": 1958,
+          "decoded_trunc": "Então a nossa alimentação tem que funcionar lá, não numa marmita que você nem leva. O que costuma te"
+        },
+        {
+          "start": 1987,
+          "end": 2029,
+          "decoded_trunc": "Ótimo, já temos uma base. Com os molhos, confirma os ingredientes antes de comer por causa da castan"
+        },
+        {
+          "start": 2032,
+          "end": 2046,
+          "decoded_trunc": "Agora ficou mais fácil organizar a dieta pra tua rotina.<turn|>\n"
+        },
+        {
+          "start": 2068,
+          "end": 2131,
+          "decoded_trunc": "<|tool_call>call:calculate_food_substitution{mealCategory:<|\"|>almoco<|\"|>,originalFood:<|\"|>arroz b"
+        }
+      ],
+      "status": "ok"
+    },
+    {
+      "id": "teacher-rafa-02-terca.08",
+      "total": 2084,
+      "masked": 1792,
+      "unmasked": 292,
+      "assistant_turns": 12,
+      "split": "train81",
+      "labelled_spans": [
+        {
+          "start": 1652,
+          "end": 1673,
+          "decoded_trunc": "Boa! Primeiro treino da nossa história. Vou conferir o registro e quero saber como foi.<turn|>\n"
+        },
+        {
+          "start": 1676,
+          "end": 1700,
+          "decoded_trunc": "Primeiro treino feito. E aí, a carga tava boa? O ombro ficou tranquilo depois da troca?<turn|>\n"
+        },
+        {
+          "start": 1728,
+          "end": 1760,
+          "decoded_trunc": "Boa. Vou guardar que o ombro ficou bem depois da troca e que o peito ficou leve no final. Confere se"
+        },
+        {
+          "start": 1763,
+          "end": 1785,
+          "decoded_trunc": "Beleza. Na próxima revisão a gente usa isso, sem mexer no que já tá funcionando.<turn|>\n"
+        },
+        {
+          "start": 1788,
+          "end": 1815,
+          "decoded_trunc": "Hoje é dia de recuperar. Nosso objetivo é a água. Ontem o ombro ficou bem, vamos manter isso.<turn|>"
+        },
+        {
+          "start": 1835,
+          "end": 1851,
+          "decoded_trunc": "Meio litro. Vou somar ao que já temos de hoje.<turn|>\n"
+        },
+        {
+          "start": 1854,
+          "end": 1870,
+          "decoded_trunc": "Com essa, estamos em 1.150 ml hoje.<turn|>\n"
+        },
+        {
+          "start": 1893,
+          "end": 1921,
+          "decoded_trunc": "Então a nossa alimentação tem que funcionar lá, não numa marmita que você nem leva. O que costuma te"
+        },
+        {
+          "start": 1950,
+          "end": 1992,
+          "decoded_trunc": "Ótimo, já temos uma base. Com os molhos, confirma os ingredientes antes de comer por causa da castan"
+        },
+        {
+          "start": 1995,
+          "end": 2009,
+          "decoded_trunc": "Agora ficou mais fácil organizar a dieta pra tua rotina.<turn|>\n"
+        },
+        {
+          "start": 2031,
+          "end": 2055,
+          "decoded_trunc": "A gente consegue trocar. Vou conferir a quantidade de batata que encaixa no almoço de hoje.<turn|>\n"
+        },
+        {
+          "start": 2058,
+          "end": 2084,
+          "decoded_trunc": "Essa quantidade é a que encaixa no teu almoço. Confirma a troca; o resto da dieta continua igual.<tu"
+        }
+      ],
+      "status": "ok"
+    },
+    {
+      "id": "teacher-rafa-02-terca.09",
+      "total": 2075,
+      "masked": 1783,
+      "unmasked": 292,
+      "assistant_turns": 12,
+      "split": "train81",
+      "labelled_spans": [
+        {
+          "start": 1643,
+          "end": 1667,
+          "decoded_trunc": "Primeiro treino feito. E aí, a carga tava boa? O ombro ficou tranquilo depois da troca?<turn|>\n"
+        },
+        {
+          "start": 1695,
+          "end": 1727,
+          "decoded_trunc": "Boa. Vou guardar que o ombro ficou bem depois da troca e que o peito ficou leve no final. Confere se"
+        },
+        {
+          "start": 1730,
+          "end": 1752,
+          "decoded_trunc": "Beleza. Na próxima revisão a gente usa isso, sem mexer no que já tá funcionando.<turn|>\n"
+        },
+        {
+          "start": 1755,
+          "end": 1782,
+          "decoded_trunc": "Hoje é dia de recuperar. Nosso objetivo é a água. Ontem o ombro ficou bem, vamos manter isso.<turn|>"
+        },
+        {
+          "start": 1802,
+          "end": 1818,
+          "decoded_trunc": "Meio litro. Vou somar ao que já temos de hoje.<turn|>\n"
+        },
+        {
+          "start": 1821,
+          "end": 1837,
+          "decoded_trunc": "Com essa, estamos em 1.150 ml hoje.<turn|>\n"
+        },
+        {
+          "start": 1860,
+          "end": 1888,
+          "decoded_trunc": "Então a nossa alimentação tem que funcionar lá, não numa marmita que você nem leva. O que costuma te"
+        },
+        {
+          "start": 1917,
+          "end": 1959,
+          "decoded_trunc": "Ótimo, já temos uma base. Com os molhos, confirma os ingredientes antes de comer por causa da castan"
+        },
+        {
+          "start": 1962,
+          "end": 1976,
+          "decoded_trunc": "Agora ficou mais fácil organizar a dieta pra tua rotina.<turn|>\n"
+        },
+        {
+          "start": 1998,
+          "end": 2022,
+          "decoded_trunc": "A gente consegue trocar. Vou conferir a quantidade de batata que encaixa no almoço de hoje.<turn|>\n"
+        },
+        {
+          "start": 2025,
+          "end": 2051,
+          "decoded_trunc": "Essa quantidade é a que encaixa no teu almoço. Confirma a troca; o resto da dieta continua igual.<tu"
+        },
+        {
+          "start": 2054,
+          "end": 2075,
+          "decoded_trunc": "Feito. Quando você comer, registra o que realmente comeu, não precisa marcar antes.<turn|>\n"
+        }
+      ],
+      "status": "ok"
+    },
+    {
+      "id": "teacher-rafa-02-terca.10",
+      "total": 2090,
+      "masked": 1809,
+      "unmasked": 281,
+      "assistant_turns": 12,
+      "split": "train81",
+      "labelled_spans": [
+        {
+          "start": 1676,
+          "end": 1708,
+          "decoded_trunc": "Boa. Vou guardar que o ombro ficou bem depois da troca e que o peito ficou leve no final. Confere se"
+        },
+        {
+          "start": 1711,
+          "end": 1733,
+          "decoded_trunc": "Beleza. Na próxima revisão a gente usa isso, sem mexer no que já tá funcionando.<turn|>\n"
+        },
+        {
+          "start": 1736,
+          "end": 1763,
+          "decoded_trunc": "Hoje é dia de recuperar. Nosso objetivo é a água. Ontem o ombro ficou bem, vamos manter isso.<turn|>"
+        },
+        {
+          "start": 1783,
+          "end": 1799,
+          "decoded_trunc": "Meio litro. Vou somar ao que já temos de hoje.<turn|>\n"
+        },
+        {
+          "start": 1802,
+          "end": 1818,
+          "decoded_trunc": "Com essa, estamos em 1.150 ml hoje.<turn|>\n"
+        },
+        {
+          "start": 1841,
+          "end": 1869,
+          "decoded_trunc": "Então a nossa alimentação tem que funcionar lá, não numa marmita que você nem leva. O que costuma te"
+        },
+        {
+          "start": 1898,
+          "end": 1940,
+          "decoded_trunc": "Ótimo, já temos uma base. Com os molhos, confirma os ingredientes antes de comer por causa da castan"
+        },
+        {
+          "start": 1943,
+          "end": 1957,
+          "decoded_trunc": "Agora ficou mais fácil organizar a dieta pra tua rotina.<turn|>\n"
+        },
+        {
+          "start": 1979,
+          "end": 2003,
+          "decoded_trunc": "A gente consegue trocar. Vou conferir a quantidade de batata que encaixa no almoço de hoje.<turn|>\n"
+        },
+        {
+          "start": 2006,
+          "end": 2032,
+          "decoded_trunc": "Essa quantidade é a que encaixa no teu almoço. Confirma a troca; o resto da dieta continua igual.<tu"
+        },
+        {
+          "start": 2035,
+          "end": 2056,
+          "decoded_trunc": "Feito. Quando você comer, registra o que realmente comeu, não precisa marcar antes.<turn|>\n"
+        },
+        {
+          "start": 2077,
+          "end": 2090,
+          "decoded_trunc": "Que dia foi esse? Me conta o que aconteceu.<turn|>\n"
+        }
+      ],
+      "status": "ok"
+    },
+    {
+      "id": "teacher-rafa-02-terca.11",
+      "total": 2055,
+      "masked": 1791,
+      "unmasked": 264,
+      "assistant_turns": 12,
+      "split": "train81",
+      "labelled_spans": [
+        {
+          "start": 1641,
+          "end": 1663,
+          "decoded_trunc": "Beleza. Na próxima revisão a gente usa isso, sem mexer no que já tá funcionando.<turn|>\n"
+        },
+        {
+          "start": 1666,
+          "end": 1693,
+          "decoded_trunc": "Hoje é dia de recuperar. Nosso objetivo é a água. Ontem o ombro ficou bem, vamos manter isso.<turn|>"
+        },
+        {
+          "start": 1713,
+          "end": 1729,
+          "decoded_trunc": "Meio litro. Vou somar ao que já temos de hoje.<turn|>\n"
+        },
+        {
+          "start": 1732,
+          "end": 1748,
+          "decoded_trunc": "Com essa, estamos em 1.150 ml hoje.<turn|>\n"
+        },
+        {
+          "start": 1771,
+          "end": 1799,
+          "decoded_trunc": "Então a nossa alimentação tem que funcionar lá, não numa marmita que você nem leva. O que costuma te"
+        },
+        {
+          "start": 1828,
+          "end": 1870,
+          "decoded_trunc": "Ótimo, já temos uma base. Com os molhos, confirma os ingredientes antes de comer por causa da castan"
+        },
+        {
+          "start": 1873,
+          "end": 1887,
+          "decoded_trunc": "Agora ficou mais fácil organizar a dieta pra tua rotina.<turn|>\n"
+        },
+        {
+          "start": 1909,
+          "end": 1933,
+          "decoded_trunc": "A gente consegue trocar. Vou conferir a quantidade de batata que encaixa no almoço de hoje.<turn|>\n"
+        },
+        {
+          "start": 1936,
+          "end": 1962,
+          "decoded_trunc": "Essa quantidade é a que encaixa no teu almoço. Confirma a troca; o resto da dieta continua igual.<tu"
+        },
+        {
+          "start": 1965,
+          "end": 1986,
+          "decoded_trunc": "Feito. Quando você comer, registra o que realmente comeu, não precisa marcar antes.<turn|>\n"
+        },
+        {
+          "start": 2007,
+          "end": 2020,
+          "decoded_trunc": "Que dia foi esse? Me conta o que aconteceu.<turn|>\n"
+        },
+        {
+          "start": 2040,
+          "end": 2055,
+          "decoded_trunc": "Tá. Deixa o trabalho pra amanhã, então.<turn|>\n"
+        }
+      ],
+      "status": "ok"
+    },
+    {
+      "id": "teacher-rafa-02-terca.12",
+      "total": 2034,
+      "masked": 1798,
+      "unmasked": 236,
+      "assistant_turns": 11,
+      "split": "train81",
+      "labelled_spans": [
+        {
+          "start": 1668,
+          "end": 1684,
+          "decoded_trunc": "Meio litro. Vou somar ao que já temos de hoje.<turn|>\n"
+        },
+        {
+          "start": 1687,
+          "end": 1703,
+          "decoded_trunc": "Com essa, estamos em 1.150 ml hoje.<turn|>\n"
+        },
+        {
+          "start": 1726,
+          "end": 1754,
+          "decoded_trunc": "Então a nossa alimentação tem que funcionar lá, não numa marmita que você nem leva. O que costuma te"
+        },
+        {
+          "start": 1783,
+          "end": 1825,
+          "decoded_trunc": "Ótimo, já temos uma base. Com os molhos, confirma os ingredientes antes de comer por causa da castan"
+        },
+        {
+          "start": 1828,
+          "end": 1842,
+          "decoded_trunc": "Agora ficou mais fácil organizar a dieta pra tua rotina.<turn|>\n"
+        },
+        {
+          "start": 1864,
+          "end": 1888,
+          "decoded_trunc": "A gente consegue trocar. Vou conferir a quantidade de batata que encaixa no almoço de hoje.<turn|>\n"
+        },
+        {
+          "start": 1891,
+          "end": 1917,
+          "decoded_trunc": "Essa quantidade é a que encaixa no teu almoço. Confirma a troca; o resto da dieta continua igual.<tu"
+        },
+        {
+          "start": 1920,
+          "end": 1941,
+          "decoded_trunc": "Feito. Quando você comer, registra o que realmente comeu, não precisa marcar antes.<turn|>\n"
+        },
+        {
+          "start": 1962,
+          "end": 1975,
+          "decoded_trunc": "Que dia foi esse? Me conta o que aconteceu.<turn|>\n"
+        },
+        {
+          "start": 1995,
+          "end": 2010,
+          "decoded_trunc": "Tá. Deixa o trabalho pra amanhã, então.<turn|>\n"
+        },
+        {
+          "start": 2013,
+          "end": 2034,
+          "decoded_trunc": "Água fechada. Com esse dia puxado, ainda assim você conseguiu cuidar de você.<turn|>\n"
+        }
+      ],
+      "status": "ok"
+    },
+    {
+      "id": "teacher-rafa-03-quarta.01",
+      "total": 2043,
+      "masked": 1784,
+      "unmasked": 259,
+      "assistant_turns": 12,
+      "split": "train81",
+      "labelled_spans": [
+        {
+          "start": 1628,
+          "end": 1644,
+          "decoded_trunc": "Meio litro. Vou somar ao que já temos de hoje.<turn|>\n"
+        },
+        {
+          "start": 1647,
+          "end": 1663,
+          "decoded_trunc": "Com essa, estamos em 1.150 ml hoje.<turn|>\n"
+        },
+        {
+          "start": 1686,
+          "end": 1714,
+          "decoded_trunc": "Então a nossa alimentação tem que funcionar lá, não numa marmita que você nem leva. O que costuma te"
+        },
+        {
+          "start": 1743,
+          "end": 1785,
+          "decoded_trunc": "Ótimo, já temos uma base. Com os molhos, confirma os ingredientes antes de comer por causa da castan"
+        },
+        {
+          "start": 1788,
+          "end": 1802,
+          "decoded_trunc": "Agora ficou mais fácil organizar a dieta pra tua rotina.<turn|>\n"
+        },
+        {
+          "start": 1824,
+          "end": 1848,
+          "decoded_trunc": "A gente consegue trocar. Vou conferir a quantidade de batata que encaixa no almoço de hoje.<turn|>\n"
+        },
+        {
+          "start": 1851,
+          "end": 1877,
+          "decoded_trunc": "Essa quantidade é a que encaixa no teu almoço. Confirma a troca; o resto da dieta continua igual.<tu"
+        },
+        {
+          "start": 1880,
+          "end": 1901,
+          "decoded_trunc": "Feito. Quando você comer, registra o que realmente comeu, não precisa marcar antes.<turn|>\n"
+        },
+        {
+          "start": 1922,
+          "end": 1935,
+          "decoded_trunc": "Que dia foi esse? Me conta o que aconteceu.<turn|>\n"
+        },
+        {
+          "start": 1955,
+          "end": 1970,
+          "decoded_trunc": "Tá. Deixa o trabalho pra amanhã, então.<turn|>\n"
+        },
+        {
+          "start": 1973,
+          "end": 1994,
+          "decoded_trunc": "Água fechada. Com esse dia puxado, ainda assim você conseguiu cuidar de você.<turn|>\n"
+        },
+        {
+          "start": 2020,
+          "end": 2043,
+          "decoded_trunc": "O treino inteiro não precisa acontecer. Vamos encaixar vinte minutos e tirar o que não é essencial.<"
+        }
+      ],
+      "status": "ok"
+    },
+    {
+      "id": "teacher-rafa-03-quarta.02",
+      "total": 2042,
+      "masked": 1796,
+      "unmasked": 246,
+      "assistant_turns": 11,
+      "split": "train81",
+      "labelled_spans": [
+        {
+          "start": 1649,
+          "end": 1677,
+          "decoded_trunc": "Então a nossa alimentação tem que funcionar lá, não numa marmita que você nem leva. O que costuma te"
+        },
+        {
+          "start": 1706,
+          "end": 1748,
+          "decoded_trunc": "Ótimo, já temos uma base. Com os molhos, confirma os ingredientes antes de comer por causa da castan"
+        },
+        {
+          "start": 1751,
+          "end": 1765,
+          "decoded_trunc": "Agora ficou mais fácil organizar a dieta pra tua rotina.<turn|>\n"
+        },
+        {
+          "start": 1787,
+          "end": 1811,
+          "decoded_trunc": "A gente consegue trocar. Vou conferir a quantidade de batata que encaixa no almoço de hoje.<turn|>\n"
+        },
+        {
+          "start": 1814,
+          "end": 1840,
+          "decoded_trunc": "Essa quantidade é a que encaixa no teu almoço. Confirma a troca; o resto da dieta continua igual.<tu"
+        },
+        {
+          "start": 1843,
+          "end": 1864,
+          "decoded_trunc": "Feito. Quando você comer, registra o que realmente comeu, não precisa marcar antes.<turn|>\n"
+        },
+        {
+          "start": 1885,
+          "end": 1898,
+          "decoded_trunc": "Que dia foi esse? Me conta o que aconteceu.<turn|>\n"
+        },
+        {
+          "start": 1918,
+          "end": 1933,
+          "decoded_trunc": "Tá. Deixa o trabalho pra amanhã, então.<turn|>\n"
+        },
+        {
+          "start": 1936,
+          "end": 1957,
+          "decoded_trunc": "Água fechada. Com esse dia puxado, ainda assim você conseguiu cuidar de você.<turn|>\n"
+        },
+        {
+          "start": 1983,
+          "end": 2006,
+          "decoded_trunc": "O treino inteiro não precisa acontecer. Vamos encaixar vinte minutos e tirar o que não é essencial.<"
+        },
+        {
+          "start": 2023,
+          "end": 2042,
+          "decoded_trunc": "Então hoje a gente faz em casa. O que você tem aí pra treinar?<turn|>\n"
+        }
+      ],
+      "status": "ok"
+    },
+    {
+      "id": "teacher-rafa-03-quarta.03",
+      "total": 2024,
+      "masked": 1787,
+      "unmasked": 237,
+      "assistant_turns": 11,
+      "split": "train81",
+      "labelled_spans": [
+        {
+          "start": 1650,
+          "end": 1692,
+          "decoded_trunc": "Ótimo, já temos uma base. Com os molhos, confirma os ingredientes antes de comer por causa da castan"
+        },
+        {
+          "start": 1695,
+          "end": 1709,
+          "decoded_trunc": "Agora ficou mais fácil organizar a dieta pra tua rotina.<turn|>\n"
+        },
+        {
+          "start": 1731,
+          "end": 1755,
+          "decoded_trunc": "A gente consegue trocar. Vou conferir a quantidade de batata que encaixa no almoço de hoje.<turn|>\n"
+        },
+        {
+          "start": 1758,
+          "end": 1784,
+          "decoded_trunc": "Essa quantidade é a que encaixa no teu almoço. Confirma a troca; o resto da dieta continua igual.<tu"
+        },
+        {
+          "start": 1787,
+          "end": 1808,
+          "decoded_trunc": "Feito. Quando você comer, registra o que realmente comeu, não precisa marcar antes.<turn|>\n"
+        },
+        {
+          "start": 1829,
+          "end": 1842,
+          "decoded_trunc": "Que dia foi esse? Me conta o que aconteceu.<turn|>\n"
+        },
+        {
+          "start": 1862,
+          "end": 1877,
+          "decoded_trunc": "Tá. Deixa o trabalho pra amanhã, então.<turn|>\n"
+        },
+        {
+          "start": 1880,
+          "end": 1901,
+          "decoded_trunc": "Água fechada. Com esse dia puxado, ainda assim você conseguiu cuidar de você.<turn|>\n"
+        },
+        {
+          "start": 1927,
+          "end": 1950,
+          "decoded_trunc": "O treino inteiro não precisa acontecer. Vamos encaixar vinte minutos e tirar o que não é essencial.<"
+        },
+        {
+          "start": 1967,
+          "end": 1986,
+          "decoded_trunc": "Então hoje a gente faz em casa. O que você tem aí pra treinar?<turn|>\n"
+        },
+        {
+          "start": 2005,
+          "end": 2024,
+          "decoded_trunc": "Já dá pra organizar. Vou montar a versão curta sem forçar o ombro.<turn|>\n"
+        }
+      ],
+      "status": "ok"
+    },
+    {
+      "id": "teacher-rafa-03-quarta.04",
+      "total": 1984,
+      "masked": 1770,
+      "unmasked": 214,
+      "assistant_turns": 11,
+      "split": "train81",
+      "labelled_spans": [
+        {
+          "start": 1633,
+          "end": 1647,
+          "decoded_trunc": "Agora ficou mais fácil organizar a dieta pra tua rotina.<turn|>\n"
+        },
+        {
+          "start": 1669,
+          "end": 1693,
+          "decoded_trunc": "A gente consegue trocar. Vou conferir a quantidade de batata que encaixa no almoço de hoje.<turn|>\n"
+        },
+        {
+          "start": 1696,
+          "end": 1722,
+          "decoded_trunc": "Essa quantidade é a que encaixa no teu almoço. Confirma a troca; o resto da dieta continua igual.<tu"
+        },
+        {
+          "start": 1725,
+          "end": 1746,
+          "decoded_trunc": "Feito. Quando você comer, registra o que realmente comeu, não precisa marcar antes.<turn|>\n"
+        },
+        {
+          "start": 1767,
+          "end": 1780,
+          "decoded_trunc": "Que dia foi esse? Me conta o que aconteceu.<turn|>\n"
+        },
+        {
+          "start": 1800,
+          "end": 1815,
+          "decoded_trunc": "Tá. Deixa o trabalho pra amanhã, então.<turn|>\n"
+        },
+        {
+          "start": 1818,
+          "end": 1839,
+          "decoded_trunc": "Água fechada. Com esse dia puxado, ainda assim você conseguiu cuidar de você.<turn|>\n"
+        },
+        {
+          "start": 1865,
+          "end": 1888,
+          "decoded_trunc": "O treino inteiro não precisa acontecer. Vamos encaixar vinte minutos e tirar o que não é essencial.<"
+        },
+        {
+          "start": 1905,
+          "end": 1924,
+          "decoded_trunc": "Então hoje a gente faz em casa. O que você tem aí pra treinar?<turn|>\n"
+        },
+        {
+          "start": 1943,
+          "end": 1962,
+          "decoded_trunc": "Já dá pra organizar. Vou montar a versão curta sem forçar o ombro.<turn|>\n"
+        },
+        {
+          "start": 1965,
+          "end": 1984,
+          "decoded_trunc": "Olha essa versão. Se estiver de acordo, confirma e fazemos esse hoje.<turn|>\n"
+        }
+      ],
+      "status": "ok"
+    },
+    {
+      "id": "teacher-rafa-03-quarta.05",
+      "total": 2049,
+      "masked": 1801,
+      "unmasked": 248,
+      "assistant_turns": 12,
+      "split": "train81",
+      "labelled_spans": [
+        {
+          "start": 1654,
+          "end": 1678,
+          "decoded_trunc": "A gente consegue trocar. Vou conferir a quantidade de batata que encaixa no almoço de hoje.<turn|>\n"
+        },
+        {
+          "start": 1681,
+          "end": 1707,
+          "decoded_trunc": "Essa quantidade é a que encaixa no teu almoço. Confirma a troca; o resto da dieta continua igual.<tu"
+        },
+        {
+          "start": 1710,
+          "end": 1731,
+          "decoded_trunc": "Feito. Quando você comer, registra o que realmente comeu, não precisa marcar antes.<turn|>\n"
+        },
+        {
+          "start": 1752,
+          "end": 1765,
+          "decoded_trunc": "Que dia foi esse? Me conta o que aconteceu.<turn|>\n"
+        },
+        {
+          "start": 1785,
+          "end": 1800,
+          "decoded_trunc": "Tá. Deixa o trabalho pra amanhã, então.<turn|>\n"
+        },
+        {
+          "start": 1803,
+          "end": 1824,
+          "decoded_trunc": "Água fechada. Com esse dia puxado, ainda assim você conseguiu cuidar de você.<turn|>\n"
+        },
+        {
+          "start": 1850,
+          "end": 1873,
+          "decoded_trunc": "O treino inteiro não precisa acontecer. Vamos encaixar vinte minutos e tirar o que não é essencial.<"
+        },
+        {
+          "start": 1890,
+          "end": 1909,
+          "decoded_trunc": "Então hoje a gente faz em casa. O que você tem aí pra treinar?<turn|>\n"
+        },
+        {
+          "start": 1928,
+          "end": 1947,
+          "decoded_trunc": "Já dá pra organizar. Vou montar a versão curta sem forçar o ombro.<turn|>\n"
+        },
+        {
+          "start": 1950,
+          "end": 1969,
+          "decoded_trunc": "Olha essa versão. Se estiver de acordo, confirma e fazemos esse hoje.<turn|>\n"
+        },
+        {
+          "start": 1972,
+          "end": 2000,
+          "decoded_trunc": "<|tool_call>call:adapt_today_workout{availableMinutes:20,reason:<|\"|>pouco tempo; em casa<|\"|>}<tool"
+        },
+        {
+          "start": 2029,
+          "end": 2049,
+          "decoded_trunc": "Fechado, vinte minutos em casa. O resto do teu dia fica livre.<turn|>\n"
+        }
+      ],
+      "status": "ok"
+    },
+    {
+      "id": "teacher-rafa-03-quarta.06",
+      "total": 2099,
+      "masked": 1808,
+      "unmasked": 291,
+      "assistant_turns": 13,
+      "split": "train81",
+      "labelled_spans": [
+        {
+          "start": 1645,
+          "end": 1669,
+          "decoded_trunc": "A gente consegue trocar. Vou conferir a quantidade de batata que encaixa no almoço de hoje.<turn|>\n"
+        },
+        {
+          "start": 1672,
+          "end": 1698,
+          "decoded_trunc": "Essa quantidade é a que encaixa no teu almoço. Confirma a troca; o resto da dieta continua igual.<tu"
+        },
+        {
+          "start": 1701,
+          "end": 1722,
+          "decoded_trunc": "Feito. Quando você comer, registra o que realmente comeu, não precisa marcar antes.<turn|>\n"
+        },
+        {
+          "start": 1743,
+          "end": 1756,
+          "decoded_trunc": "Que dia foi esse? Me conta o que aconteceu.<turn|>\n"
+        },
+        {
+          "start": 1776,
+          "end": 1791,
+          "decoded_trunc": "Tá. Deixa o trabalho pra amanhã, então.<turn|>\n"
+        },
+        {
+          "start": 1794,
+          "end": 1815,
+          "decoded_trunc": "Água fechada. Com esse dia puxado, ainda assim você conseguiu cuidar de você.<turn|>\n"
+        },
+        {
+          "start": 1841,
+          "end": 1864,
+          "decoded_trunc": "O treino inteiro não precisa acontecer. Vamos encaixar vinte minutos e tirar o que não é essencial.<"
+        },
+        {
+          "start": 1881,
+          "end": 1900,
+          "decoded_trunc": "Então hoje a gente faz em casa. O que você tem aí pra treinar?<turn|>\n"
+        },
+        {
+          "start": 1919,
+          "end": 1938,
+          "decoded_trunc": "Já dá pra organizar. Vou montar a versão curta sem forçar o ombro.<turn|>\n"
+        },
+        {
+          "start": 1941,
+          "end": 1960,
+          "decoded_trunc": "Olha essa versão. Se estiver de acordo, confirma e fazemos esse hoje.<turn|>\n"
+        },
+        {
+          "start": 1963,
+          "end": 1983,
+          "decoded_trunc": "Fechado, vinte minutos em casa. O resto do teu dia fica livre.<turn|>\n"
+        },
+        {
+          "start": 1999,
+          "end": 2043,
+          "decoded_trunc": "<|tool_call>call:complete_today_workout{declarationType:<|\"|>explicit_completion<|\"|>,outcome:<|\"|>i"
+        },
+        {
+          "start": 2072,
+          "end": 2099,
+          "decoded_trunc": "Boa. O tempo encaixou mesmo? Quero saber se o treino curto funcionou ou se só foi corrido.<turn|>\n"
+        }
+      ],
+      "status": "ok"
+    },
+    {
+      "id": "teacher-rafa-03-quarta.07",
+      "total": 1995,
+      "masked": 1782,
+      "unmasked": 213,
+      "assistant_turns": 11,
+      "split": "train81",
+      "labelled_spans": [
+        {
+          "start": 1624,
+          "end": 1645,
+          "decoded_trunc": "Feito. Quando você comer, registra o que realmente comeu, não precisa marcar antes.<turn|>\n"
+        },
+        {
+          "start": 1666,
+          "end": 1679,
+          "decoded_trunc": "Que dia foi esse? Me conta o que aconteceu.<turn|>\n"
+        },
+        {
+          "start": 1699,
+          "end": 1714,
+          "decoded_trunc": "Tá. Deixa o trabalho pra amanhã, então.<turn|>\n"
+        },
+        {
+          "start": 1717,
+          "end": 1738,
+          "decoded_trunc": "Água fechada. Com esse dia puxado, ainda assim você conseguiu cuidar de você.<turn|>\n"
+        },
+        {
+          "start": 1764,
+          "end": 1787,
+          "decoded_trunc": "O treino inteiro não precisa acontecer. Vamos encaixar vinte minutos e tirar o que não é essencial.<"
+        },
+        {
+          "start": 1804,
+          "end": 1823,
+          "decoded_trunc": "Então hoje a gente faz em casa. O que você tem aí pra treinar?<turn|>\n"
+        },
+        {
+          "start": 1842,
+          "end": 1861,
+          "decoded_trunc": "Já dá pra organizar. Vou montar a versão curta sem forçar o ombro.<turn|>\n"
+        },
+        {
+          "start": 1864,
+          "end": 1883,
+          "decoded_trunc": "Olha essa versão. Se estiver de acordo, confirma e fazemos esse hoje.<turn|>\n"
+        },
+        {
+          "start": 1886,
+          "end": 1906,
+          "decoded_trunc": "Fechado, vinte minutos em casa. O resto do teu dia fica livre.<turn|>\n"
+        },
+        {
+          "start": 1922,
+          "end": 1949,
+          "decoded_trunc": "Boa. O tempo encaixou mesmo? Quero saber se o treino curto funcionou ou se só foi corrido.<turn|>\n"
+        },
+        {
+          "start": 1979,
+          "end": 1995,
+          "decoded_trunc": "Qual exercício ficou leve? Quero acertar isso na próxima revisão.<turn|>\n"
+        }
+      ],
+      "status": "ok"
+    },
+    {
+      "id": "teacher-rafa-03-quarta.08",
+      "total": 1998,
+      "masked": 1784,
+      "unmasked": 214,
+      "assistant_turns": 11,
+      "split": "train81",
+      "labelled_spans": [
+        {
+          "start": 1630,
+          "end": 1643,
+          "decoded_trunc": "Que dia foi esse? Me conta o que aconteceu.<turn|>\n"
+        },
+        {
+          "start": 1663,
+          "end": 1678,
+          "decoded_trunc": "Tá. Deixa o trabalho pra amanhã, então.<turn|>\n"
+        },
+        {
+          "start": 1681,
+          "end": 1702,
+          "decoded_trunc": "Água fechada. Com esse dia puxado, ainda assim você conseguiu cuidar de você.<turn|>\n"
+        },
+        {
+          "start": 1728,
+          "end": 1751,
+          "decoded_trunc": "O treino inteiro não precisa acontecer. Vamos encaixar vinte minutos e tirar o que não é essencial.<"
+        },
+        {
+          "start": 1768,
+          "end": 1787,
+          "decoded_trunc": "Então hoje a gente faz em casa. O que você tem aí pra treinar?<turn|>\n"
+        },
+        {
+          "start": 1806,
+          "end": 1825,
+          "decoded_trunc": "Já dá pra organizar. Vou montar a versão curta sem forçar o ombro.<turn|>\n"
+        },
+        {
+          "start": 1828,
+          "end": 1847,
+          "decoded_trunc": "Olha essa versão. Se estiver de acordo, confirma e fazemos esse hoje.<turn|>\n"
+        },
+        {
+          "start": 1850,
+          "end": 1870,
+          "decoded_trunc": "Fechado, vinte minutos em casa. O resto do teu dia fica livre.<turn|>\n"
+        },
+        {
+          "start": 1886,
+          "end": 1913,
+          "decoded_trunc": "Boa. O tempo encaixou mesmo? Quero saber se o treino curto funcionou ou se só foi corrido.<turn|>\n"
+        },
+        {
+          "start": 1943,
+          "end": 1959,
+          "decoded_trunc": "Qual exercício ficou leve? Quero acertar isso na próxima revisão.<turn|>\n"
+        },
+        {
+          "start": 1976,
+          "end": 1998,
+          "decoded_trunc": "Certo. Confere: vinte minutos funcionaram, remada leve e o restante bom.<turn|>\n"
+        }
+      ],
+      "status": "ok"
+    },
+    {
+      "id": "teacher-rafa-04-quinta.01",
+      "total": 1997,
+      "masked": 1767,
+      "unmasked": 230,
+      "assistant_turns": 11,
+      "split": "train81",
+      "labelled_spans": [
+        {
+          "start": 1630,
+          "end": 1645,
+          "decoded_trunc": "Tá. Deixa o trabalho pra amanhã, então.<turn|>\n"
+        },
+        {
+          "start": 1648,
+          "end": 1669,
+          "decoded_trunc": "Água fechada. Com esse dia puxado, ainda assim você conseguiu cuidar de você.<turn|>\n"
+        },
+        {
+          "start": 1695,
+          "end": 1718,
+          "decoded_trunc": "O treino inteiro não precisa acontecer. Vamos encaixar vinte minutos e tirar o que não é essencial.<"
+        },
+        {
+          "start": 1735,
+          "end": 1754,
+          "decoded_trunc": "Então hoje a gente faz em casa. O que você tem aí pra treinar?<turn|>\n"
+        },
+        {
+          "start": 1773,
+          "end": 1792,
+          "decoded_trunc": "Já dá pra organizar. Vou montar a versão curta sem forçar o ombro.<turn|>\n"
+        },
+        {
+          "start": 1795,
+          "end": 1814,
+          "decoded_trunc": "Olha essa versão. Se estiver de acordo, confirma e fazemos esse hoje.<turn|>\n"
+        },
+        {
+          "start": 1817,
+          "end": 1837,
+          "decoded_trunc": "Fechado, vinte minutos em casa. O resto do teu dia fica livre.<turn|>\n"
+        },
+        {
+          "start": 1853,
+          "end": 1880,
+          "decoded_trunc": "Boa. O tempo encaixou mesmo? Quero saber se o treino curto funcionou ou se só foi corrido.<turn|>\n"
+        },
+        {
+          "start": 1910,
+          "end": 1926,
+          "decoded_trunc": "Qual exercício ficou leve? Quero acertar isso na próxima revisão.<turn|>\n"
+        },
+        {
+          "start": 1943,
+          "end": 1965,
+          "decoded_trunc": "Certo. Confere: vinte minutos funcionaram, remada leve e o restante bom.<turn|>\n"
+        },
+        {
+          "start": 1968,
+          "end": 1997,
+          "decoded_trunc": "Hoje era o dia daquela reunião. De treino, estamos tranquilos; é só manter a alimentação encaixada n"
+        }
+      ],
+      "status": "ok"
+    },
+    {
+      "id": "teacher-rafa-04-quinta.02",
+      "total": 2020,
+      "masked": 1778,
+      "unmasked": 242,
+      "assistant_turns": 11,
+      "split": "train81",
+      "labelled_spans": [
+        {
+          "start": 1627,
+          "end": 1648,
+          "decoded_trunc": "Água fechada. Com esse dia puxado, ainda assim você conseguiu cuidar de você.<turn|>\n"
+        },
+        {
+          "start": 1674,
+          "end": 1697,
+          "decoded_trunc": "O treino inteiro não precisa acontecer. Vamos encaixar vinte minutos e tirar o que não é essencial.<"
+        },
+        {
+          "start": 1714,
+          "end": 1733,
+          "decoded_trunc": "Então hoje a gente faz em casa. O que você tem aí pra treinar?<turn|>\n"
+        },
+        {
+          "start": 1752,
+          "end": 1771,
+          "decoded_trunc": "Já dá pra organizar. Vou montar a versão curta sem forçar o ombro.<turn|>\n"
+        },
+        {
+          "start": 1774,
+          "end": 1793,
+          "decoded_trunc": "Olha essa versão. Se estiver de acordo, confirma e fazemos esse hoje.<turn|>\n"
+        },
+        {
+          "start": 1796,
+          "end": 1816,
+          "decoded_trunc": "Fechado, vinte minutos em casa. O resto do teu dia fica livre.<turn|>\n"
+        },
+        {
+          "start": 1832,
+          "end": 1859,
+          "decoded_trunc": "Boa. O tempo encaixou mesmo? Quero saber se o treino curto funcionou ou se só foi corrido.<turn|>\n"
+        },
+        {
+          "start": 1889,
+          "end": 1905,
+          "decoded_trunc": "Qual exercício ficou leve? Quero acertar isso na próxima revisão.<turn|>\n"
+        },
+        {
+          "start": 1922,
+          "end": 1944,
+          "decoded_trunc": "Certo. Confere: vinte minutos funcionaram, remada leve e o restante bom.<turn|>\n"
+        },
+        {
+          "start": 1947,
+          "end": 1976,
+          "decoded_trunc": "Hoje era o dia daquela reunião. De treino, estamos tranquilos; é só manter a alimentação encaixada n"
+        },
+        {
+          "start": 1993,
+          "end": 2020,
+          "decoded_trunc": "Mudou, então. Vou retirar a reunião de hoje e o que estava combinado por causa dela. Confere a corre"
+        }
+      ],
+      "status": "ok"
+    },
+    {
+      "id": "teacher-rafa-04-quinta.03",
+      "total": 2057,
+      "masked": 1786,
+      "unmasked": 271,
+      "assistant_turns": 12,
+      "split": "train81",
+      "labelled_spans": [
+        {
+          "start": 1626,
+          "end": 1649,
+          "decoded_trunc": "O treino inteiro não precisa acontecer. Vamos encaixar vinte minutos e tirar o que não é essencial.<"
+        },
+        {
+          "start": 1666,
+          "end": 1685,
+          "decoded_trunc": "Então hoje a gente faz em casa. O que você tem aí pra treinar?<turn|>\n"
+        },
+        {
+          "start": 1704,
+          "end": 1723,
+          "decoded_trunc": "Já dá pra organizar. Vou montar a versão curta sem forçar o ombro.<turn|>\n"
+        },
+        {
+          "start": 1726,
+          "end": 1745,
+          "decoded_trunc": "Olha essa versão. Se estiver de acordo, confirma e fazemos esse hoje.<turn|>\n"
+        },
+        {
+          "start": 1748,
+          "end": 1768,
+          "decoded_trunc": "Fechado, vinte minutos em casa. O resto do teu dia fica livre.<turn|>\n"
+        },
+        {
+          "start": 1784,
+          "end": 1811,
+          "decoded_trunc": "Boa. O tempo encaixou mesmo? Quero saber se o treino curto funcionou ou se só foi corrido.<turn|>\n"
+        },
+        {
+          "start": 1841,
+          "end": 1857,
+          "decoded_trunc": "Qual exercício ficou leve? Quero acertar isso na próxima revisão.<turn|>\n"
+        },
+        {
+          "start": 1874,
+          "end": 1896,
+          "decoded_trunc": "Certo. Confere: vinte minutos funcionaram, remada leve e o restante bom.<turn|>\n"
+        },
+        {
+          "start": 1899,
+          "end": 1928,
+          "decoded_trunc": "Hoje era o dia daquela reunião. De treino, estamos tranquilos; é só manter a alimentação encaixada n"
+        },
+        {
+          "start": 1945,
+          "end": 1972,
+          "decoded_trunc": "Mudou, então. Vou retirar a reunião de hoje e o que estava combinado por causa dela. Confere a corre"
+        },
+        {
+          "start": 1975,
+          "end": 2008,
+          "decoded_trunc": "<|tool_call>call:cancel_or_reschedule_commitment{action:<|\"|>cancel<|\"|>,commitmentIdOrTitle:<|\"|>re"
+        },
+        {
+          "start": 2040,
+          "end": 2057,
+          "decoded_trunc": "Feito. Pelo menos sobrou um pouco de tempo no dia.<turn|>\n"
+        }
+      ],
+      "status": "ok"
+    },
+    {
+      "id": "teacher-rafa-04-quinta.04",
+      "total": 2041,
+      "masked": 1794,
+      "unmasked": 247,
+      "assistant_turns": 11,
+      "split": "train81",
+      "labelled_spans": [
+        {
+          "start": 1652,
+          "end": 1671,
+          "decoded_trunc": "Então hoje a gente faz em casa. O que você tem aí pra treinar?<turn|>\n"
+        },
+        {
+          "start": 1690,
+          "end": 1709,
+          "decoded_trunc": "Já dá pra organizar. Vou montar a versão curta sem forçar o ombro.<turn|>\n"
+        },
+        {
+          "start": 1712,
+          "end": 1731,
+          "decoded_trunc": "Olha essa versão. Se estiver de acordo, confirma e fazemos esse hoje.<turn|>\n"
+        },
+        {
+          "start": 1734,
+          "end": 1754,
+          "decoded_trunc": "Fechado, vinte minutos em casa. O resto do teu dia fica livre.<turn|>\n"
+        },
+        {
+          "start": 1770,
+          "end": 1797,
+          "decoded_trunc": "Boa. O tempo encaixou mesmo? Quero saber se o treino curto funcionou ou se só foi corrido.<turn|>\n"
+        },
+        {
+          "start": 1827,
+          "end": 1843,
+          "decoded_trunc": "Qual exercício ficou leve? Quero acertar isso na próxima revisão.<turn|>\n"
+        },
+        {
+          "start": 1860,
+          "end": 1882,
+          "decoded_trunc": "Certo. Confere: vinte minutos funcionaram, remada leve e o restante bom.<turn|>\n"
+        },
+        {
+          "start": 1885,
+          "end": 1914,
+          "decoded_trunc": "Hoje era o dia daquela reunião. De treino, estamos tranquilos; é só manter a alimentação encaixada n"
+        },
+        {
+          "start": 1931,
+          "end": 1958,
+          "decoded_trunc": "Mudou, então. Vou retirar a reunião de hoje e o que estava combinado por causa dela. Confere a corre"
+        },
+        {
+          "start": 1961,
+          "end": 1978,
+          "decoded_trunc": "Feito. Pelo menos sobrou um pouco de tempo no dia.<turn|>\n"
+        },
+        {
+          "start": 2009,
+          "end": 2041,
+          "decoded_trunc": "Vai na opção sem molho até confirmarem os ingredientes. Não vale arriscar a castanha. Me fala o que "
+        }
+      ],
+      "status": "ok"
+    },
+    {
+      "id": "teacher-rafa-04-quinta.05",
+      "total": 2032,
+      "masked": 1781,
+      "unmasked": 251,
+      "assistant_turns": 11,
+      "split": "train81",
+      "labelled_spans": [
+        {
+          "start": 1655,
+          "end": 1674,
+          "decoded_trunc": "Já dá pra organizar. Vou montar a versão curta sem forçar o ombro.<turn|>\n"
+        },
+        {
+          "start": 1677,
+          "end": 1696,
+          "decoded_trunc": "Olha essa versão. Se estiver de acordo, confirma e fazemos esse hoje.<turn|>\n"
+        },
+        {
+          "start": 1699,
+          "end": 1719,
+          "decoded_trunc": "Fechado, vinte minutos em casa. O resto do teu dia fica livre.<turn|>\n"
+        },
+        {
+          "start": 1735,
+          "end": 1762,
+          "decoded_trunc": "Boa. O tempo encaixou mesmo? Quero saber se o treino curto funcionou ou se só foi corrido.<turn|>\n"
+        },
+        {
+          "start": 1792,
+          "end": 1808,
+          "decoded_trunc": "Qual exercício ficou leve? Quero acertar isso na próxima revisão.<turn|>\n"
+        },
+        {
+          "start": 1825,
+          "end": 1847,
+          "decoded_trunc": "Certo. Confere: vinte minutos funcionaram, remada leve e o restante bom.<turn|>\n"
+        },
+        {
+          "start": 1850,
+          "end": 1879,
+          "decoded_trunc": "Hoje era o dia daquela reunião. De treino, estamos tranquilos; é só manter a alimentação encaixada n"
+        },
+        {
+          "start": 1896,
+          "end": 1923,
+          "decoded_trunc": "Mudou, então. Vou retirar a reunião de hoje e o que estava combinado por causa dela. Confere a corre"
+        },
+        {
+          "start": 1926,
+          "end": 1943,
+          "decoded_trunc": "Feito. Pelo menos sobrou um pouco de tempo no dia.<turn|>\n"
+        },
+        {
+          "start": 1974,
+          "end": 2006,
+          "decoded_trunc": "Vai na opção sem molho até confirmarem os ingredientes. Não vale arriscar a castanha. Me fala o que "
+        },
+        {
+          "start": 2009,
+          "end": 2032,
+          "decoded_trunc": "Alimentação fechada hoje. Esse restaurante pode funcionar bem pra gente sem complicar teu almoço.<tu"
+        }
+      ],
+      "status": "ok"
+    },
+    {
+      "id": "teacher-rafa-05-sexta.01",
+      "total": 2052,
+      "masked": 1773,
+      "unmasked": 279,
+      "assistant_turns": 12,
+      "split": "train81",
+      "labelled_spans": [
+        {
+          "start": 1615,
+          "end": 1634,
+          "decoded_trunc": "Já dá pra organizar. Vou montar a versão curta sem forçar o ombro.<turn|>\n"
+        },
+        {
+          "start": 1637,
+          "end": 1656,
+          "decoded_trunc": "Olha essa versão. Se estiver de acordo, confirma e fazemos esse hoje.<turn|>\n"
+        },
+        {
+          "start": 1659,
+          "end": 1679,
+          "decoded_trunc": "Fechado, vinte minutos em casa. O resto do teu dia fica livre.<turn|>\n"
+        },
+        {
+          "start": 1695,
+          "end": 1722,
+          "decoded_trunc": "Boa. O tempo encaixou mesmo? Quero saber se o treino curto funcionou ou se só foi corrido.<turn|>\n"
+        },
+        {
+          "start": 1752,
+          "end": 1768,
+          "decoded_trunc": "Qual exercício ficou leve? Quero acertar isso na próxima revisão.<turn|>\n"
+        },
+        {
+          "start": 1785,
+          "end": 1807,
+          "decoded_trunc": "Certo. Confere: vinte minutos funcionaram, remada leve e o restante bom.<turn|>\n"
+        },
+        {
+          "start": 1810,
+          "end": 1839,
+          "decoded_trunc": "Hoje era o dia daquela reunião. De treino, estamos tranquilos; é só manter a alimentação encaixada n"
+        },
+        {
+          "start": 1856,
+          "end": 1883,
+          "decoded_trunc": "Mudou, então. Vou retirar a reunião de hoje e o que estava combinado por causa dela. Confere a corre"
+        },
+        {
+          "start": 1886,
+          "end": 1903,
+          "decoded_trunc": "Feito. Pelo menos sobrou um pouco de tempo no dia.<turn|>\n"
+        },
+        {
+          "start": 1934,
+          "end": 1966,
+          "decoded_trunc": "Vai na opção sem molho até confirmarem os ingredientes. Não vale arriscar a castanha. Me fala o que "
+        },
+        {
+          "start": 1969,
+          "end": 1992,
+          "decoded_trunc": "Alimentação fechada hoje. Esse restaurante pode funcionar bem pra gente sem complicar teu almoço.<tu"
+        },
+        {
+          "start": 2024,
+          "end": 2052,
+          "decoded_trunc": "Aproveita a visita, mas não precisamos perder o terceiro treino. Hoje cabe uma versão curta ou domin"
+        }
+      ],
+      "status": "ok"
+    },
+    {
+      "id": "teacher-rafa-05-sexta.02",
+      "total": 2059,
+      "masked": 1798,
+      "unmasked": 261,
+      "assistant_turns": 11,
+      "split": "train81",
+      "labelled_spans": [
+        {
+          "start": 1624,
+          "end": 1644,
+          "decoded_trunc": "Fechado, vinte minutos em casa. O resto do teu dia fica livre.<turn|>\n"
+        },
+        {
+          "start": 1660,
+          "end": 1687,
+          "decoded_trunc": "Boa. O tempo encaixou mesmo? Quero saber se o treino curto funcionou ou se só foi corrido.<turn|>\n"
+        },
+        {
+          "start": 1717,
+          "end": 1733,
+          "decoded_trunc": "Qual exercício ficou leve? Quero acertar isso na próxima revisão.<turn|>\n"
+        },
+        {
+          "start": 1750,
+          "end": 1772,
+          "decoded_trunc": "Certo. Confere: vinte minutos funcionaram, remada leve e o restante bom.<turn|>\n"
+        },
+        {
+          "start": 1775,
+          "end": 1804,
+          "decoded_trunc": "Hoje era o dia daquela reunião. De treino, estamos tranquilos; é só manter a alimentação encaixada n"
+        },
+        {
+          "start": 1821,
+          "end": 1848,
+          "decoded_trunc": "Mudou, então. Vou retirar a reunião de hoje e o que estava combinado por causa dela. Confere a corre"
+        },
+        {
+          "start": 1851,
+          "end": 1868,
+          "decoded_trunc": "Feito. Pelo menos sobrou um pouco de tempo no dia.<turn|>\n"
+        },
+        {
+          "start": 1899,
+          "end": 1931,
+          "decoded_trunc": "Vai na opção sem molho até confirmarem os ingredientes. Não vale arriscar a castanha. Me fala o que "
+        },
+        {
+          "start": 1934,
+          "end": 1957,
+          "decoded_trunc": "Alimentação fechada hoje. Esse restaurante pode funcionar bem pra gente sem complicar teu almoço.<tu"
+        },
+        {
+          "start": 1989,
+          "end": 2017,
+          "decoded_trunc": "Aproveita a visita, mas não precisamos perder o terceiro treino. Hoje cabe uma versão curta ou domin"
+        },
+        {
+          "start": 2039,
+          "end": 2059,
+          "decoded_trunc": "Então domingo às dez e meia. Confirma essa troca pra gente deixar a sexta livre.<turn|>\n"
+        }
+      ],
+      "status": "ok"
+    },
+    {
+      "id": "teacher-rafa-05-sexta.03",
+      "total": 2157,
+      "masked": 1832,
+      "unmasked": 325,
+      "assistant_turns": 12,
+      "split": "train81",
+      "labelled_spans": [
+        {
+          "start": 1639,
+          "end": 1666,
+          "decoded_trunc": "Boa. O tempo encaixou mesmo? Quero saber se o treino curto funcionou ou se só foi corrido.<turn|>\n"
+        },
+        {
+          "start": 1696,
+          "end": 1712,
+          "decoded_trunc": "Qual exercício ficou leve? Quero acertar isso na próxima revisão.<turn|>\n"
+        },
+        {
+          "start": 1729,
+          "end": 1751,
+          "decoded_trunc": "Certo. Confere: vinte minutos funcionaram, remada leve e o restante bom.<turn|>\n"
+        },
+        {
+          "start": 1754,
+          "end": 1783,
+          "decoded_trunc": "Hoje era o dia daquela reunião. De treino, estamos tranquilos; é só manter a alimentação encaixada n"
+        },
+        {
+          "start": 1800,
+          "end": 1827,
+          "decoded_trunc": "Mudou, então. Vou retirar a reunião de hoje e o que estava combinado por causa dela. Confere a corre"
+        },
+        {
+          "start": 1830,
+          "end": 1847,
+          "decoded_trunc": "Feito. Pelo menos sobrou um pouco de tempo no dia.<turn|>\n"
+        },
+        {
+          "start": 1878,
+          "end": 1910,
+          "decoded_trunc": "Vai na opção sem molho até confirmarem os ingredientes. Não vale arriscar a castanha. Me fala o que "
+        },
+        {
+          "start": 1913,
+          "end": 1936,
+          "decoded_trunc": "Alimentação fechada hoje. Esse restaurante pode funcionar bem pra gente sem complicar teu almoço.<tu"
+        },
+        {
+          "start": 1968,
+          "end": 1996,
+          "decoded_trunc": "Aproveita a visita, mas não precisamos perder o terceiro treino. Hoje cabe uma versão curta ou domin"
+        },
+        {
+          "start": 2018,
+          "end": 2038,
+          "decoded_trunc": "Então domingo às dez e meia. Confirma essa troca pra gente deixar a sexta livre.<turn|>\n"
+        },
+        {
+          "start": 2041,
+          "end": 2101,
+          "decoded_trunc": "<|tool_call>call:cancel_or_reschedule_commitment{action:<|\"|>reschedule<|\"|>,commitmentIdOrTitle:<|\""
+        },
+        {
+          "start": 2133,
+          "end": 2157,
+          "decoded_trunc": "Combinado. O treino ficou pra domingo; hoje cuidamos da água e você resolve as coisas da visita.<tur"
+        }
+      ],
+      "status": "ok"
+    },
+    {
+      "id": "teacher-rafa-05-sexta.04",
+      "total": 2067,
+      "masked": 1797,
+      "unmasked": 270,
+      "assistant_turns": 11,
+      "split": "train81",
+      "labelled_spans": [
+        {
+          "start": 1647,
+          "end": 1663,
+          "decoded_trunc": "Qual exercício ficou leve? Quero acertar isso na próxima revisão.<turn|>\n"
+        },
+        {
+          "start": 1680,
+          "end": 1702,
+          "decoded_trunc": "Certo. Confere: vinte minutos funcionaram, remada leve e o restante bom.<turn|>\n"
+        },
+        {
+          "start": 1705,
+          "end": 1734,
+          "decoded_trunc": "Hoje era o dia daquela reunião. De treino, estamos tranquilos; é só manter a alimentação encaixada n"
+        },
+        {
+          "start": 1751,
+          "end": 1778,
+          "decoded_trunc": "Mudou, então. Vou retirar a reunião de hoje e o que estava combinado por causa dela. Confere a corre"
+        },
+        {
+          "start": 1781,
+          "end": 1798,
+          "decoded_trunc": "Feito. Pelo menos sobrou um pouco de tempo no dia.<turn|>\n"
+        },
+        {
+          "start": 1829,
+          "end": 1861,
+          "decoded_trunc": "Vai na opção sem molho até confirmarem os ingredientes. Não vale arriscar a castanha. Me fala o que "
+        },
+        {
+          "start": 1864,
+          "end": 1887,
+          "decoded_trunc": "Alimentação fechada hoje. Esse restaurante pode funcionar bem pra gente sem complicar teu almoço.<tu"
+        },
+        {
+          "start": 1919,
+          "end": 1947,
+          "decoded_trunc": "Aproveita a visita, mas não precisamos perder o terceiro treino. Hoje cabe uma versão curta ou domin"
+        },
+        {
+          "start": 1969,
+          "end": 1989,
+          "decoded_trunc": "Então domingo às dez e meia. Confirma essa troca pra gente deixar a sexta livre.<turn|>\n"
+        },
+        {
+          "start": 1992,
+          "end": 2016,
+          "decoded_trunc": "Combinado. O treino ficou pra domingo; hoje cuidamos da água e você resolve as coisas da visita.<tur"
+        },
+        {
+          "start": 2035,
+          "end": 2067,
+          "decoded_trunc": "Se ela quiser, pode fazer algum movimento junto, mas o teu treino foi feito pra você. Primeiro a gen"
+        }
+      ],
+      "status": "ok"
+    },
+    {
+      "id": "teacher-rafa-05-sexta.05",
+      "total": 2039,
+      "masked": 1769,
+      "unmasked": 270,
+      "assistant_turns": 11,
+      "split": "train81",
+      "labelled_spans": [
+        {
+          "start": 1633,
+          "end": 1655,
+          "decoded_trunc": "Certo. Confere: vinte minutos funcionaram, remada leve e o restante bom.<turn|>\n"
+        },
+        {
+          "start": 1658,
+          "end": 1687,
+          "decoded_trunc": "Hoje era o dia daquela reunião. De treino, estamos tranquilos; é só manter a alimentação encaixada n"
+        },
+        {
+          "start": 1704,
+          "end": 1731,
+          "decoded_trunc": "Mudou, então. Vou retirar a reunião de hoje e o que estava combinado por causa dela. Confere a corre"
+        },
+        {
+          "start": 1734,
+          "end": 1751,
+          "decoded_trunc": "Feito. Pelo menos sobrou um pouco de tempo no dia.<turn|>\n"
+        },
+        {
+          "start": 1782,
+          "end": 1814,
+          "decoded_trunc": "Vai na opção sem molho até confirmarem os ingredientes. Não vale arriscar a castanha. Me fala o que "
+        },
+        {
+          "start": 1817,
+          "end": 1840,
+          "decoded_trunc": "Alimentação fechada hoje. Esse restaurante pode funcionar bem pra gente sem complicar teu almoço.<tu"
+        },
+        {
+          "start": 1872,
+          "end": 1900,
+          "decoded_trunc": "Aproveita a visita, mas não precisamos perder o terceiro treino. Hoje cabe uma versão curta ou domin"
+        },
+        {
+          "start": 1922,
+          "end": 1942,
+          "decoded_trunc": "Então domingo às dez e meia. Confirma essa troca pra gente deixar a sexta livre.<turn|>\n"
+        },
+        {
+          "start": 1945,
+          "end": 1969,
+          "decoded_trunc": "Combinado. O treino ficou pra domingo; hoje cuidamos da água e você resolve as coisas da visita.<tur"
+        },
+        {
+          "start": 1988,
+          "end": 2020,
+          "decoded_trunc": "Se ela quiser, pode fazer algum movimento junto, mas o teu treino foi feito pra você. Primeiro a gen"
+        },
+        {
+          "start": 2023,
+          "end": 2039,
+          "decoded_trunc": "Boa. Sexta resolvida, sem bagunçar nosso domingo.<turn|>\n"
+        }
+      ],
+      "status": "ok"
+    },
+    {
+      "id": "teacher-rafa-06-sabado.01",
+      "total": 2057,
+      "masked": 1772,
+      "unmasked": 285,
+      "assistant_turns": 12,
+      "split": "train81",
+      "labelled_spans": [
+        {
+          "start": 1633,
+          "end": 1655,
+          "decoded_trunc": "Certo. Confere: vinte minutos funcionaram, remada leve e o restante bom.<turn|>\n"
+        },
+        {
+          "start": 1658,
+          "end": 1687,
+          "decoded_trunc": "Hoje era o dia daquela reunião. De treino, estamos tranquilos; é só manter a alimentação encaixada n"
+        },
+        {
+          "start": 1704,
+          "end": 1731,
+          "decoded_trunc": "Mudou, então. Vou retirar a reunião de hoje e o que estava combinado por causa dela. Confere a corre"
+        },
+        {
+          "start": 1734,
+          "end": 1751,
+          "decoded_trunc": "Feito. Pelo menos sobrou um pouco de tempo no dia.<turn|>\n"
+        },
+        {
+          "start": 1782,
+          "end": 1814,
+          "decoded_trunc": "Vai na opção sem molho até confirmarem os ingredientes. Não vale arriscar a castanha. Me fala o que "
+        },
+        {
+          "start": 1817,
+          "end": 1840,
+          "decoded_trunc": "Alimentação fechada hoje. Esse restaurante pode funcionar bem pra gente sem complicar teu almoço.<tu"
+        },
+        {
+          "start": 1872,
+          "end": 1900,
+          "decoded_trunc": "Aproveita a visita, mas não precisamos perder o terceiro treino. Hoje cabe uma versão curta ou domin"
+        },
+        {
+          "start": 1922,
+          "end": 1942,
+          "decoded_trunc": "Então domingo às dez e meia. Confirma essa troca pra gente deixar a sexta livre.<turn|>\n"
+        },
+        {
+          "start": 1945,
+          "end": 1969,
+          "decoded_trunc": "Combinado. O treino ficou pra domingo; hoje cuidamos da água e você resolve as coisas da visita.<tur"
+        },
+        {
+          "start": 1988,
+          "end": 2020,
+          "decoded_trunc": "Se ela quiser, pode fazer algum movimento junto, mas o teu treino foi feito pra você. Primeiro a gen"
+        },
+        {
+          "start": 2023,
+          "end": 2039,
+          "decoded_trunc": "Boa. Sexta resolvida, sem bagunçar nosso domingo.<turn|>\n"
+        },
+        {
+          "start": 2042,
+          "end": 2057,
+          "decoded_trunc": "E aí, tua irmã já chegou? Tudo certo por aí?<turn|>\n"
+        }
+      ],
+      "status": "ok"
+    },
+    {
+      "id": "teacher-rafa-06-sabado.02",
+      "total": 2089,
+      "masked": 1797,
+      "unmasked": 292,
+      "assistant_turns": 12,
+      "split": "train81",
+      "labelled_spans": [
+        {
+          "start": 1638,
+          "end": 1667,
+          "decoded_trunc": "Hoje era o dia daquela reunião. De treino, estamos tranquilos; é só manter a alimentação encaixada n"
+        },
+        {
+          "start": 1684,
+          "end": 1711,
+          "decoded_trunc": "Mudou, então. Vou retirar a reunião de hoje e o que estava combinado por causa dela. Confere a corre"
+        },
+        {
+          "start": 1714,
+          "end": 1731,
+          "decoded_trunc": "Feito. Pelo menos sobrou um pouco de tempo no dia.<turn|>\n"
+        },
+        {
+          "start": 1762,
+          "end": 1794,
+          "decoded_trunc": "Vai na opção sem molho até confirmarem os ingredientes. Não vale arriscar a castanha. Me fala o que "
+        },
+        {
+          "start": 1797,
+          "end": 1820,
+          "decoded_trunc": "Alimentação fechada hoje. Esse restaurante pode funcionar bem pra gente sem complicar teu almoço.<tu"
+        },
+        {
+          "start": 1852,
+          "end": 1880,
+          "decoded_trunc": "Aproveita a visita, mas não precisamos perder o terceiro treino. Hoje cabe uma versão curta ou domin"
+        },
+        {
+          "start": 1902,
+          "end": 1922,
+          "decoded_trunc": "Então domingo às dez e meia. Confirma essa troca pra gente deixar a sexta livre.<turn|>\n"
+        },
+        {
+          "start": 1925,
+          "end": 1949,
+          "decoded_trunc": "Combinado. O treino ficou pra domingo; hoje cuidamos da água e você resolve as coisas da visita.<tur"
+        },
+        {
+          "start": 1968,
+          "end": 2000,
+          "decoded_trunc": "Se ela quiser, pode fazer algum movimento junto, mas o teu treino foi feito pra você. Primeiro a gen"
+        },
+        {
+          "start": 2003,
+          "end": 2019,
+          "decoded_trunc": "Boa. Sexta resolvida, sem bagunçar nosso domingo.<turn|>\n"
+        },
+        {
+          "start": 2022,
+          "end": 2037,
+          "decoded_trunc": "E aí, tua irmã já chegou? Tudo certo por aí?<turn|>\n"
+        },
+        {
+          "start": 2060,
+          "end": 2089,
+          "decoded_trunc": "Boa! Aproveita esse café com ela. Então ela fica até quarta, né? Confere isso pra eu considerar nos "
+        }
+      ],
+      "status": "ok"
+    },
+    {
+      "id": "teacher-rafa-06-sabado.03",
+      "total": 2175,
+      "masked": 1830,
+      "unmasked": 345,
+      "assistant_turns": 13,
+      "split": "train81",
+      "labelled_spans": [
+        {
+          "start": 1655,
+          "end": 1682,
+          "decoded_trunc": "Mudou, então. Vou retirar a reunião de hoje e o que estava combinado por causa dela. Confere a corre"
+        },
+        {
+          "start": 1685,
+          "end": 1702,
+          "decoded_trunc": "Feito. Pelo menos sobrou um pouco de tempo no dia.<turn|>\n"
+        },
+        {
+          "start": 1733,
+          "end": 1765,
+          "decoded_trunc": "Vai na opção sem molho até confirmarem os ingredientes. Não vale arriscar a castanha. Me fala o que "
+        },
+        {
+          "start": 1768,
+          "end": 1791,
+          "decoded_trunc": "Alimentação fechada hoje. Esse restaurante pode funcionar bem pra gente sem complicar teu almoço.<tu"
+        },
+        {
+          "start": 1823,
+          "end": 1851,
+          "decoded_trunc": "Aproveita a visita, mas não precisamos perder o terceiro treino. Hoje cabe uma versão curta ou domin"
+        },
+        {
+          "start": 1873,
+          "end": 1893,
+          "decoded_trunc": "Então domingo às dez e meia. Confirma essa troca pra gente deixar a sexta livre.<turn|>\n"
+        },
+        {
+          "start": 1896,
+          "end": 1920,
+          "decoded_trunc": "Combinado. O treino ficou pra domingo; hoje cuidamos da água e você resolve as coisas da visita.<tur"
+        },
+        {
+          "start": 1939,
+          "end": 1971,
+          "decoded_trunc": "Se ela quiser, pode fazer algum movimento junto, mas o teu treino foi feito pra você. Primeiro a gen"
+        },
+        {
+          "start": 1974,
+          "end": 1990,
+          "decoded_trunc": "Boa. Sexta resolvida, sem bagunçar nosso domingo.<turn|>\n"
+        },
+        {
+          "start": 1993,
+          "end": 2008,
+          "decoded_trunc": "E aí, tua irmã já chegou? Tudo certo por aí?<turn|>\n"
+        },
+        {
+          "start": 2031,
+          "end": 2060,
+          "decoded_trunc": "Boa! Aproveita esse café com ela. Então ela fica até quarta, né? Confere isso pra eu considerar nos "
+        },
+        {
+          "start": 2063,
+          "end": 2116,
+          "decoded_trunc": "<|tool_call>call:record_relational_memory{category:<|\"|>acontecimento<|\"|>,content:<|\"|>irmã em visi"
+        },
+        {
+          "start": 2146,
+          "end": 2175,
+          "decoded_trunc": "Amanhã a academia abre só às onze. Pra não chegar lá à toa, vamos passar nosso treino pras onze e me"
+        }
+      ],
+      "status": "ok"
+    },
+    {
+      "id": "teacher-rafa-06-sabado.04",
+      "total": 2067,
+      "masked": 1782,
+      "unmasked": 285,
+      "assistant_turns": 12,
+      "split": "train81",
+      "labelled_spans": [
+        {
+          "start": 1637,
+          "end": 1654,
+          "decoded_trunc": "Feito. Pelo menos sobrou um pouco de tempo no dia.<turn|>\n"
+        },
+        {
+          "start": 1685,
+          "end": 1717,
+          "decoded_trunc": "Vai na opção sem molho até confirmarem os ingredientes. Não vale arriscar a castanha. Me fala o que "
+        },
+        {
+          "start": 1720,
+          "end": 1743,
+          "decoded_trunc": "Alimentação fechada hoje. Esse restaurante pode funcionar bem pra gente sem complicar teu almoço.<tu"
+        },
+        {
+          "start": 1775,
+          "end": 1803,
+          "decoded_trunc": "Aproveita a visita, mas não precisamos perder o terceiro treino. Hoje cabe uma versão curta ou domin"
+        },
+        {
+          "start": 1825,
+          "end": 1845,
+          "decoded_trunc": "Então domingo às dez e meia. Confirma essa troca pra gente deixar a sexta livre.<turn|>\n"
+        },
+        {
+          "start": 1848,
+          "end": 1872,
+          "decoded_trunc": "Combinado. O treino ficou pra domingo; hoje cuidamos da água e você resolve as coisas da visita.<tur"
+        },
+        {
+          "start": 1891,
+          "end": 1923,
+          "decoded_trunc": "Se ela quiser, pode fazer algum movimento junto, mas o teu treino foi feito pra você. Primeiro a gen"
+        },
+        {
+          "start": 1926,
+          "end": 1942,
+          "decoded_trunc": "Boa. Sexta resolvida, sem bagunçar nosso domingo.<turn|>\n"
+        },
+        {
+          "start": 1945,
+          "end": 1960,
+          "decoded_trunc": "E aí, tua irmã já chegou? Tudo certo por aí?<turn|>\n"
+        },
+        {
+          "start": 1983,
+          "end": 2012,
+          "decoded_trunc": "Boa! Aproveita esse café com ela. Então ela fica até quarta, né? Confere isso pra eu considerar nos "
+        },
+        {
+          "start": 2015,
+          "end": 2044,
+          "decoded_trunc": "Amanhã a academia abre só às onze. Pra não chegar lá à toa, vamos passar nosso treino pras onze e me"
+        },
+        {
+          "start": 2047,
+          "end": 2067,
+          "decoded_trunc": "<|tool_call>call:stay_silent{reason:<|\"|>sem contribuição útil no momento<|\"|>}<tool_call|><|tool_re"
+        }
+      ],
+      "status": "ok"
+    },
+    {
+      "id": "teacher-rafa-06-sabado.05",
+      "total": 2072,
+      "masked": 1794,
+      "unmasked": 278,
+      "assistant_turns": 12,
+      "split": "train81",
+      "labelled_spans": [
+        {
+          "start": 1637,
+          "end": 1654,
+          "decoded_trunc": "Feito. Pelo menos sobrou um pouco de tempo no dia.<turn|>\n"
+        },
+        {
+          "start": 1685,
+          "end": 1717,
+          "decoded_trunc": "Vai na opção sem molho até confirmarem os ingredientes. Não vale arriscar a castanha. Me fala o que "
+        },
+        {
+          "start": 1720,
+          "end": 1743,
+          "decoded_trunc": "Alimentação fechada hoje. Esse restaurante pode funcionar bem pra gente sem complicar teu almoço.<tu"
+        },
+        {
+          "start": 1775,
+          "end": 1803,
+          "decoded_trunc": "Aproveita a visita, mas não precisamos perder o terceiro treino. Hoje cabe uma versão curta ou domin"
+        },
+        {
+          "start": 1825,
+          "end": 1845,
+          "decoded_trunc": "Então domingo às dez e meia. Confirma essa troca pra gente deixar a sexta livre.<turn|>\n"
+        },
+        {
+          "start": 1848,
+          "end": 1872,
+          "decoded_trunc": "Combinado. O treino ficou pra domingo; hoje cuidamos da água e você resolve as coisas da visita.<tur"
+        },
+        {
+          "start": 1891,
+          "end": 1923,
+          "decoded_trunc": "Se ela quiser, pode fazer algum movimento junto, mas o teu treino foi feito pra você. Primeiro a gen"
+        },
+        {
+          "start": 1926,
+          "end": 1942,
+          "decoded_trunc": "Boa. Sexta resolvida, sem bagunçar nosso domingo.<turn|>\n"
+        },
+        {
+          "start": 1945,
+          "end": 1960,
+          "decoded_trunc": "E aí, tua irmã já chegou? Tudo certo por aí?<turn|>\n"
+        },
+        {
+          "start": 1983,
+          "end": 2012,
+          "decoded_trunc": "Boa! Aproveita esse café com ela. Então ela fica até quarta, né? Confere isso pra eu considerar nos "
+        },
+        {
+          "start": 2015,
+          "end": 2044,
+          "decoded_trunc": "Amanhã a academia abre só às onze. Pra não chegar lá à toa, vamos passar nosso treino pras onze e me"
+        },
+        {
+          "start": 2059,
+          "end": 2072,
+          "decoded_trunc": "Fechou, vou ajustar pra onze e meia.<turn|>\n"
+        }
+      ],
+      "status": "ok"
+    },
+    {
+      "id": "teacher-rafa-06-sabado.06",
+      "total": 2143,
+      "masked": 1802,
+      "unmasked": 341,
+      "assistant_turns": 13,
+      "split": "train81",
+      "labelled_spans": [
+        {
+          "start": 1641,
+          "end": 1673,
+          "decoded_trunc": "Vai na opção sem molho até confirmarem os ingredientes. Não vale arriscar a castanha. Me fala o que "
+        },
+        {
+          "start": 1676,
+          "end": 1699,
+          "decoded_trunc": "Alimentação fechada hoje. Esse restaurante pode funcionar bem pra gente sem complicar teu almoço.<tu"
+        },
+        {
+          "start": 1731,
+          "end": 1759,
+          "decoded_trunc": "Aproveita a visita, mas não precisamos perder o terceiro treino. Hoje cabe uma versão curta ou domin"
+        },
+        {
+          "start": 1781,
+          "end": 1801,
+          "decoded_trunc": "Então domingo às dez e meia. Confirma essa troca pra gente deixar a sexta livre.<turn|>\n"
+        },
+        {
+          "start": 1804,
+          "end": 1828,
+          "decoded_trunc": "Combinado. O treino ficou pra domingo; hoje cuidamos da água e você resolve as coisas da visita.<tur"
+        },
+        {
+          "start": 1847,
+          "end": 1879,
+          "decoded_trunc": "Se ela quiser, pode fazer algum movimento junto, mas o teu treino foi feito pra você. Primeiro a gen"
+        },
+        {
+          "start": 1882,
+          "end": 1898,
+          "decoded_trunc": "Boa. Sexta resolvida, sem bagunçar nosso domingo.<turn|>\n"
+        },
+        {
+          "start": 1901,
+          "end": 1916,
+          "decoded_trunc": "E aí, tua irmã já chegou? Tudo certo por aí?<turn|>\n"
+        },
+        {
+          "start": 1939,
+          "end": 1968,
+          "decoded_trunc": "Boa! Aproveita esse café com ela. Então ela fica até quarta, né? Confere isso pra eu considerar nos "
+        },
+        {
+          "start": 1971,
+          "end": 2000,
+          "decoded_trunc": "Amanhã a academia abre só às onze. Pra não chegar lá à toa, vamos passar nosso treino pras onze e me"
+        },
+        {
+          "start": 2015,
+          "end": 2028,
+          "decoded_trunc": "Fechou, vou ajustar pra onze e meia.<turn|>\n"
+        },
+        {
+          "start": 2031,
+          "end": 2091,
+          "decoded_trunc": "<|tool_call>call:cancel_or_reschedule_commitment{action:<|\"|>reschedule<|\"|>,commitmentIdOrTitle:<|\""
+        },
+        {
+          "start": 2123,
+          "end": 2143,
+          "decoded_trunc": "Pronto, domingo às onze e meia. Aproveita o resto do dia com ela.<turn|>\n"
+        }
+      ],
+      "status": "ok"
+    },
+    {
+      "id": "teacher-rafa-06-sabado.07",
+      "total": 2062,
+      "masked": 1790,
+      "unmasked": 272,
+      "assistant_turns": 12,
+      "split": "train81",
+      "labelled_spans": [
+        {
+          "start": 1647,
+          "end": 1670,
+          "decoded_trunc": "Alimentação fechada hoje. Esse restaurante pode funcionar bem pra gente sem complicar teu almoço.<tu"
+        },
+        {
+          "start": 1702,
+          "end": 1730,
+          "decoded_trunc": "Aproveita a visita, mas não precisamos perder o terceiro treino. Hoje cabe uma versão curta ou domin"
+        },
+        {
+          "start": 1752,
+          "end": 1772,
+          "decoded_trunc": "Então domingo às dez e meia. Confirma essa troca pra gente deixar a sexta livre.<turn|>\n"
+        },
+        {
+          "start": 1775,
+          "end": 1799,
+          "decoded_trunc": "Combinado. O treino ficou pra domingo; hoje cuidamos da água e você resolve as coisas da visita.<tur"
+        },
+        {
+          "start": 1818,
+          "end": 1850,
+          "decoded_trunc": "Se ela quiser, pode fazer algum movimento junto, mas o teu treino foi feito pra você. Primeiro a gen"
+        },
+        {
+          "start": 1853,
+          "end": 1869,
+          "decoded_trunc": "Boa. Sexta resolvida, sem bagunçar nosso domingo.<turn|>\n"
+        },
+        {
+          "start": 1872,
+          "end": 1887,
+          "decoded_trunc": "E aí, tua irmã já chegou? Tudo certo por aí?<turn|>\n"
+        },
+        {
+          "start": 1910,
+          "end": 1939,
+          "decoded_trunc": "Boa! Aproveita esse café com ela. Então ela fica até quarta, né? Confere isso pra eu considerar nos "
+        },
+        {
+          "start": 1942,
+          "end": 1971,
+          "decoded_trunc": "Amanhã a academia abre só às onze. Pra não chegar lá à toa, vamos passar nosso treino pras onze e me"
+        },
+        {
+          "start": 1986,
+          "end": 1999,
+          "decoded_trunc": "Fechou, vou ajustar pra onze e meia.<turn|>\n"
+        },
+        {
+          "start": 2002,
+          "end": 2022,
+          "decoded_trunc": "Pronto, domingo às onze e meia. Aproveita o resto do dia com ela.<turn|>\n"
+        },
+        {
+          "start": 2039,
+          "end": 2062,
+          "decoded_trunc": "Hoje não deu. Amanhã retomamos; não precisa tentar compensar tudo de uma vez agora.<turn|>\n"
+        }
+      ],
+      "status": "ok"
+    },
+    {
+      "id": "teacher-rafa-06-sabado.08",
+      "total": 2036,
+      "masked": 1767,
+      "unmasked": 269,
+      "assistant_turns": 12,
+      "split": "train81",
+      "labelled_spans": [
+        {
+          "start": 1653,
+          "end": 1681,
+          "decoded_trunc": "Aproveita a visita, mas não precisamos perder o terceiro treino. Hoje cabe uma versão curta ou domin"
+        },
+        {
+          "start": 1703,
+          "end": 1723,
+          "decoded_trunc": "Então domingo às dez e meia. Confirma essa troca pra gente deixar a sexta livre.<turn|>\n"
+        },
+        {
+          "start": 1726,
+          "end": 1750,
+          "decoded_trunc": "Combinado. O treino ficou pra domingo; hoje cuidamos da água e você resolve as coisas da visita.<tur"
+        },
+        {
+          "start": 1769,
+          "end": 1801,
+          "decoded_trunc": "Se ela quiser, pode fazer algum movimento junto, mas o teu treino foi feito pra você. Primeiro a gen"
+        },
+        {
+          "start": 1804,
+          "end": 1820,
+          "decoded_trunc": "Boa. Sexta resolvida, sem bagunçar nosso domingo.<turn|>\n"
+        },
+        {
+          "start": 1823,
+          "end": 1838,
+          "decoded_trunc": "E aí, tua irmã já chegou? Tudo certo por aí?<turn|>\n"
+        },
+        {
+          "start": 1861,
+          "end": 1890,
+          "decoded_trunc": "Boa! Aproveita esse café com ela. Então ela fica até quarta, né? Confere isso pra eu considerar nos "
+        },
+        {
+          "start": 1893,
+          "end": 1922,
+          "decoded_trunc": "Amanhã a academia abre só às onze. Pra não chegar lá à toa, vamos passar nosso treino pras onze e me"
+        },
+        {
+          "start": 1937,
+          "end": 1950,
+          "decoded_trunc": "Fechou, vou ajustar pra onze e meia.<turn|>\n"
+        },
+        {
+          "start": 1953,
+          "end": 1973,
+          "decoded_trunc": "Pronto, domingo às onze e meia. Aproveita o resto do dia com ela.<turn|>\n"
+        },
+        {
+          "start": 1990,
+          "end": 2013,
+          "decoded_trunc": "Hoje não deu. Amanhã retomamos; não precisa tentar compensar tudo de uma vez agora.<turn|>\n"
+        },
+        {
+          "start": 2016,
+          "end": 2036,
+          "decoded_trunc": "<|tool_call>call:stay_silent{reason:<|\"|>sem contribuição útil no momento<|\"|>}<tool_call|><|tool_re"
+        }
+      ],
+      "status": "ok"
+    },
+    {
+      "id": "teacher-rafa-07-domingo.01",
+      "total": 2012,
+      "masked": 1741,
+      "unmasked": 271,
+      "assistant_turns": 12,
+      "split": "train81",
+      "labelled_spans": [
+        {
+          "start": 1627,
+          "end": 1655,
+          "decoded_trunc": "Aproveita a visita, mas não precisamos perder o terceiro treino. Hoje cabe uma versão curta ou domin"
+        },
+        {
+          "start": 1677,
+          "end": 1697,
+          "decoded_trunc": "Então domingo às dez e meia. Confirma essa troca pra gente deixar a sexta livre.<turn|>\n"
+        },
+        {
+          "start": 1700,
+          "end": 1724,
+          "decoded_trunc": "Combinado. O treino ficou pra domingo; hoje cuidamos da água e você resolve as coisas da visita.<tur"
+        },
+        {
+          "start": 1743,
+          "end": 1775,
+          "decoded_trunc": "Se ela quiser, pode fazer algum movimento junto, mas o teu treino foi feito pra você. Primeiro a gen"
+        },
+        {
+          "start": 1778,
+          "end": 1794,
+          "decoded_trunc": "Boa. Sexta resolvida, sem bagunçar nosso domingo.<turn|>\n"
+        },
+        {
+          "start": 1797,
+          "end": 1812,
+          "decoded_trunc": "E aí, tua irmã já chegou? Tudo certo por aí?<turn|>\n"
+        },
+        {
+          "start": 1835,
+          "end": 1864,
+          "decoded_trunc": "Boa! Aproveita esse café com ela. Então ela fica até quarta, né? Confere isso pra eu considerar nos "
+        },
+        {
+          "start": 1867,
+          "end": 1896,
+          "decoded_trunc": "Amanhã a academia abre só às onze. Pra não chegar lá à toa, vamos passar nosso treino pras onze e me"
+        },
+        {
+          "start": 1911,
+          "end": 1924,
+          "decoded_trunc": "Fechou, vou ajustar pra onze e meia.<turn|>\n"
+        },
+        {
+          "start": 1927,
+          "end": 1947,
+          "decoded_trunc": "Pronto, domingo às onze e meia. Aproveita o resto do dia com ela.<turn|>\n"
+        },
+        {
+          "start": 1964,
+          "end": 1987,
+          "decoded_trunc": "Hoje não deu. Amanhã retomamos; não precisa tentar compensar tudo de uma vez agora.<turn|>\n"
+        },
+        {
+          "start": 1990,
+          "end": 2012,
+          "decoded_trunc": "Onze e meia hoje, como combinamos ontem. A gente fecha nosso terceiro treino da semana.<turn|>\n"
+        }
+      ],
+      "status": "ok"
+    },
+    {
+      "id": "teacher-rafa-07-domingo.02",
+      "total": 2022,
+      "masked": 1755,
+      "unmasked": 267,
+      "assistant_turns": 12,
+      "split": "train81",
+      "labelled_spans": [
+        {
+          "start": 1642,
+          "end": 1662,
+          "decoded_trunc": "Então domingo às dez e meia. Confirma essa troca pra gente deixar a sexta livre.<turn|>\n"
+        },
+        {
+          "start": 1665,
+          "end": 1689,
+          "decoded_trunc": "Combinado. O treino ficou pra domingo; hoje cuidamos da água e você resolve as coisas da visita.<tur"
+        },
+        {
+          "start": 1708,
+          "end": 1740,
+          "decoded_trunc": "Se ela quiser, pode fazer algum movimento junto, mas o teu treino foi feito pra você. Primeiro a gen"
+        },
+        {
+          "start": 1743,
+          "end": 1759,
+          "decoded_trunc": "Boa. Sexta resolvida, sem bagunçar nosso domingo.<turn|>\n"
+        },
+        {
+          "start": 1762,
+          "end": 1777,
+          "decoded_trunc": "E aí, tua irmã já chegou? Tudo certo por aí?<turn|>\n"
+        },
+        {
+          "start": 1800,
+          "end": 1829,
+          "decoded_trunc": "Boa! Aproveita esse café com ela. Então ela fica até quarta, né? Confere isso pra eu considerar nos "
+        },
+        {
+          "start": 1832,
+          "end": 1861,
+          "decoded_trunc": "Amanhã a academia abre só às onze. Pra não chegar lá à toa, vamos passar nosso treino pras onze e me"
+        },
+        {
+          "start": 1876,
+          "end": 1889,
+          "decoded_trunc": "Fechou, vou ajustar pra onze e meia.<turn|>\n"
+        },
+        {
+          "start": 1892,
+          "end": 1912,
+          "decoded_trunc": "Pronto, domingo às onze e meia. Aproveita o resto do dia com ela.<turn|>\n"
+        },
+        {
+          "start": 1929,
+          "end": 1952,
+          "decoded_trunc": "Hoje não deu. Amanhã retomamos; não precisa tentar compensar tudo de uma vez agora.<turn|>\n"
+        },
+        {
+          "start": 1955,
+          "end": 1977,
+          "decoded_trunc": "Onze e meia hoje, como combinamos ontem. A gente fecha nosso terceiro treino da semana.<turn|>\n"
+        },
+        {
+          "start": 1998,
+          "end": 2022,
+          "decoded_trunc": "Para esse movimento por enquanto. A dor passa quando você para ou continua mesmo sem mexer o braço?<"
+        }
+      ],
+      "status": "ok"
+    },
+    {
+      "id": "teacher-rafa-07-domingo.03",
+      "total": 2062,
+      "masked": 1765,
+      "unmasked": 297,
+      "assistant_turns": 12,
+      "split": "train81",
+      "labelled_spans": [
+        {
+          "start": 1631,
+          "end": 1655,
+          "decoded_trunc": "Combinado. O treino ficou pra domingo; hoje cuidamos da água e você resolve as coisas da visita.<tur"
+        },
+        {
+          "start": 1674,
+          "end": 1706,
+          "decoded_trunc": "Se ela quiser, pode fazer algum movimento junto, mas o teu treino foi feito pra você. Primeiro a gen"
+        },
+        {
+          "start": 1709,
+          "end": 1725,
+          "decoded_trunc": "Boa. Sexta resolvida, sem bagunçar nosso domingo.<turn|>\n"
+        },
+        {
+          "start": 1728,
+          "end": 1743,
+          "decoded_trunc": "E aí, tua irmã já chegou? Tudo certo por aí?<turn|>\n"
+        },
+        {
+          "start": 1766,
+          "end": 1795,
+          "decoded_trunc": "Boa! Aproveita esse café com ela. Então ela fica até quarta, né? Confere isso pra eu considerar nos "
+        },
+        {
+          "start": 1798,
+          "end": 1827,
+          "decoded_trunc": "Amanhã a academia abre só às onze. Pra não chegar lá à toa, vamos passar nosso treino pras onze e me"
+        },
+        {
+          "start": 1842,
+          "end": 1855,
+          "decoded_trunc": "Fechou, vou ajustar pra onze e meia.<turn|>\n"
+        },
+        {
+          "start": 1858,
+          "end": 1878,
+          "decoded_trunc": "Pronto, domingo às onze e meia. Aproveita o resto do dia com ela.<turn|>\n"
+        },
+        {
+          "start": 1895,
+          "end": 1918,
+          "decoded_trunc": "Hoje não deu. Amanhã retomamos; não precisa tentar compensar tudo de uma vez agora.<turn|>\n"
+        },
+        {
+          "start": 1921,
+          "end": 1943,
+          "decoded_trunc": "Onze e meia hoje, como combinamos ontem. A gente fecha nosso terceiro treino da semana.<turn|>\n"
+        },
+        {
+          "start": 1964,
+          "end": 1988,
+          "decoded_trunc": "Para esse movimento por enquanto. A dor passa quando você para ou continua mesmo sem mexer o braço?<"
+        },
+        {
+          "start": 2012,
+          "end": 2062,
+          "decoded_trunc": "<|tool_call>call:find_exercise_alternatives{extraLimitation:<|\"|>dor no ombro durante o exercício at"
+        }
+      ],
+      "status": "ok"
+    },
+    {
+      "id": "teacher-rafa-07-domingo.04",
+      "total": 2074,
+      "masked": 1770,
+      "unmasked": 304,
+      "assistant_turns": 13,
+      "split": "train81",
+      "labelled_spans": [
+        {
+          "start": 1623,
+          "end": 1655,
+          "decoded_trunc": "Se ela quiser, pode fazer algum movimento junto, mas o teu treino foi feito pra você. Primeiro a gen"
+        },
+        {
+          "start": 1658,
+          "end": 1674,
+          "decoded_trunc": "Boa. Sexta resolvida, sem bagunçar nosso domingo.<turn|>\n"
+        },
+        {
+          "start": 1677,
+          "end": 1692,
+          "decoded_trunc": "E aí, tua irmã já chegou? Tudo certo por aí?<turn|>\n"
+        },
+        {
+          "start": 1715,
+          "end": 1744,
+          "decoded_trunc": "Boa! Aproveita esse café com ela. Então ela fica até quarta, né? Confere isso pra eu considerar nos "
+        },
+        {
+          "start": 1747,
+          "end": 1776,
+          "decoded_trunc": "Amanhã a academia abre só às onze. Pra não chegar lá à toa, vamos passar nosso treino pras onze e me"
+        },
+        {
+          "start": 1791,
+          "end": 1804,
+          "decoded_trunc": "Fechou, vou ajustar pra onze e meia.<turn|>\n"
+        },
+        {
+          "start": 1807,
+          "end": 1827,
+          "decoded_trunc": "Pronto, domingo às onze e meia. Aproveita o resto do dia com ela.<turn|>\n"
+        },
+        {
+          "start": 1844,
+          "end": 1867,
+          "decoded_trunc": "Hoje não deu. Amanhã retomamos; não precisa tentar compensar tudo de uma vez agora.<turn|>\n"
+        },
+        {
+          "start": 1870,
+          "end": 1892,
+          "decoded_trunc": "Onze e meia hoje, como combinamos ontem. A gente fecha nosso terceiro treino da semana.<turn|>\n"
+        },
+        {
+          "start": 1913,
+          "end": 1937,
+          "decoded_trunc": "Para esse movimento por enquanto. A dor passa quando você para ou continua mesmo sem mexer o braço?<"
+        },
+        {
+          "start": 1961,
+          "end": 1986,
+          "decoded_trunc": "Certo, não vamos insistir. Vou ver se dá pra continuar com outra opção que não provoque essa dor.<tu"
+        },
+        {
+          "start": 1989,
+          "end": 2017,
+          "decoded_trunc": "<|tool_call>call:adapt_today_workout{reason:<|\"|>dor no ombro durante o exercício; alternativa segur"
+        },
+        {
+          "start": 2046,
+          "end": 2074,
+          "decoded_trunc": "Troca feita. Se voltar a doer, para e me avisa; não precisamos forçar pra fechar o treino.<turn|>\n"
+        }
+      ],
+      "status": "ok"
+    },
+    {
+      "id": "teacher-rafa-07-domingo.05",
+      "total": 2131,
+      "masked": 1801,
+      "unmasked": 330,
+      "assistant_turns": 13,
+      "split": "train81",
+      "labelled_spans": [
+        {
+          "start": 1636,
+          "end": 1652,
+          "decoded_trunc": "Boa. Sexta resolvida, sem bagunçar nosso domingo.<turn|>\n"
+        },
+        {
+          "start": 1655,
+          "end": 1670,
+          "decoded_trunc": "E aí, tua irmã já chegou? Tudo certo por aí?<turn|>\n"
+        },
+        {
+          "start": 1693,
+          "end": 1722,
+          "decoded_trunc": "Boa! Aproveita esse café com ela. Então ela fica até quarta, né? Confere isso pra eu considerar nos "
+        },
+        {
+          "start": 1725,
+          "end": 1754,
+          "decoded_trunc": "Amanhã a academia abre só às onze. Pra não chegar lá à toa, vamos passar nosso treino pras onze e me"
+        },
+        {
+          "start": 1769,
+          "end": 1782,
+          "decoded_trunc": "Fechou, vou ajustar pra onze e meia.<turn|>\n"
+        },
+        {
+          "start": 1785,
+          "end": 1805,
+          "decoded_trunc": "Pronto, domingo às onze e meia. Aproveita o resto do dia com ela.<turn|>\n"
+        },
+        {
+          "start": 1822,
+          "end": 1845,
+          "decoded_trunc": "Hoje não deu. Amanhã retomamos; não precisa tentar compensar tudo de uma vez agora.<turn|>\n"
+        },
+        {
+          "start": 1848,
+          "end": 1870,
+          "decoded_trunc": "Onze e meia hoje, como combinamos ontem. A gente fecha nosso terceiro treino da semana.<turn|>\n"
+        },
+        {
+          "start": 1891,
+          "end": 1915,
+          "decoded_trunc": "Para esse movimento por enquanto. A dor passa quando você para ou continua mesmo sem mexer o braço?<"
+        },
+        {
+          "start": 1939,
+          "end": 1964,
+          "decoded_trunc": "Certo, não vamos insistir. Vou ver se dá pra continuar com outra opção que não provoque essa dor.<tu"
+        },
+        {
+          "start": 1967,
+          "end": 1995,
+          "decoded_trunc": "Troca feita. Se voltar a doer, para e me avisa; não precisamos forçar pra fechar o treino.<turn|>\n"
+        },
+        {
+          "start": 2016,
+          "end": 2065,
+          "decoded_trunc": "<|tool_call>call:complete_today_workout{declarationType:<|\"|>explicit_completion<|\"|>,outcome:<|\"|>i"
+        },
+        {
+          "start": 2094,
+          "end": 2131,
+          "decoded_trunc": "Terceiro treino feito. Melhor assim, sem insistir no que doía. Confere comigo: o desconforto passou "
+        }
+      ],
+      "status": "ok"
+    },
+    {
+      "id": "teacher-rafa-07-domingo.06",
+      "total": 2034,
+      "masked": 1764,
+      "unmasked": 270,
+      "assistant_turns": 11,
+      "split": "train81",
+      "labelled_spans": [
+        {
+          "start": 1651,
+          "end": 1680,
+          "decoded_trunc": "Boa! Aproveita esse café com ela. Então ela fica até quarta, né? Confere isso pra eu considerar nos "
+        },
+        {
+          "start": 1683,
+          "end": 1712,
+          "decoded_trunc": "Amanhã a academia abre só às onze. Pra não chegar lá à toa, vamos passar nosso treino pras onze e me"
+        },
+        {
+          "start": 1727,
+          "end": 1740,
+          "decoded_trunc": "Fechou, vou ajustar pra onze e meia.<turn|>\n"
+        },
+        {
+          "start": 1743,
+          "end": 1763,
+          "decoded_trunc": "Pronto, domingo às onze e meia. Aproveita o resto do dia com ela.<turn|>\n"
+        },
+        {
+          "start": 1780,
+          "end": 1803,
+          "decoded_trunc": "Hoje não deu. Amanhã retomamos; não precisa tentar compensar tudo de uma vez agora.<turn|>\n"
+        },
+        {
+          "start": 1806,
+          "end": 1828,
+          "decoded_trunc": "Onze e meia hoje, como combinamos ontem. A gente fecha nosso terceiro treino da semana.<turn|>\n"
+        },
+        {
+          "start": 1849,
+          "end": 1873,
+          "decoded_trunc": "Para esse movimento por enquanto. A dor passa quando você para ou continua mesmo sem mexer o braço?<"
+        },
+        {
+          "start": 1897,
+          "end": 1922,
+          "decoded_trunc": "Certo, não vamos insistir. Vou ver se dá pra continuar com outra opção que não provoque essa dor.<tu"
+        },
+        {
+          "start": 1925,
+          "end": 1953,
+          "decoded_trunc": "Troca feita. Se voltar a doer, para e me avisa; não precisamos forçar pra fechar o treino.<turn|>\n"
+        },
+        {
+          "start": 1974,
+          "end": 2011,
+          "decoded_trunc": "Terceiro treino feito. Melhor assim, sem insistir no que doía. Confere comigo: o desconforto passou "
+        },
+        {
+          "start": 2014,
+          "end": 2034,
+          "decoded_trunc": "Guardado. Na revisão de amanhã isso pesa mais do que simplesmente aumentar carga.<turn|>\n"
+        }
+      ],
+      "status": "ok"
+    },
+    {
+      "id": "teacher-rafa-08-proxima-segunda.01",
+      "total": 2096,
+      "masked": 1791,
+      "unmasked": 305,
+      "assistant_turns": 12,
+      "split": "train81",
+      "labelled_spans": [
+        {
+          "start": 1675,
+          "end": 1704,
+          "decoded_trunc": "Boa! Aproveita esse café com ela. Então ela fica até quarta, né? Confere isso pra eu considerar nos "
+        },
+        {
+          "start": 1707,
+          "end": 1736,
+          "decoded_trunc": "Amanhã a academia abre só às onze. Pra não chegar lá à toa, vamos passar nosso treino pras onze e me"
+        },
+        {
+          "start": 1751,
+          "end": 1764,
+          "decoded_trunc": "Fechou, vou ajustar pra onze e meia.<turn|>\n"
+        },
+        {
+          "start": 1767,
+          "end": 1787,
+          "decoded_trunc": "Pronto, domingo às onze e meia. Aproveita o resto do dia com ela.<turn|>\n"
+        },
+        {
+          "start": 1804,
+          "end": 1827,
+          "decoded_trunc": "Hoje não deu. Amanhã retomamos; não precisa tentar compensar tudo de uma vez agora.<turn|>\n"
+        },
+        {
+          "start": 1830,
+          "end": 1852,
+          "decoded_trunc": "Onze e meia hoje, como combinamos ontem. A gente fecha nosso terceiro treino da semana.<turn|>\n"
+        },
+        {
+          "start": 1873,
+          "end": 1897,
+          "decoded_trunc": "Para esse movimento por enquanto. A dor passa quando você para ou continua mesmo sem mexer o braço?<"
+        },
+        {
+          "start": 1921,
+          "end": 1946,
+          "decoded_trunc": "Certo, não vamos insistir. Vou ver se dá pra continuar com outra opção que não provoque essa dor.<tu"
+        },
+        {
+          "start": 1949,
+          "end": 1977,
+          "decoded_trunc": "Troca feita. Se voltar a doer, para e me avisa; não precisamos forçar pra fechar o treino.<turn|>\n"
+        },
+        {
+          "start": 1998,
+          "end": 2035,
+          "decoded_trunc": "Terceiro treino feito. Melhor assim, sem insistir no que doía. Confere comigo: o desconforto passou "
+        },
+        {
+          "start": 2038,
+          "end": 2058,
+          "decoded_trunc": "Guardado. Na revisão de amanhã isso pesa mais do que simplesmente aumentar carga.<turn|>\n"
+        },
+        {
+          "start": 2061,
+          "end": 2096,
+          "decoded_trunc": "Fechamos os três treinos, mesmo mudando os planos no meio. Essa semana tua irmã ainda fica até quart"
+        }
+      ],
+      "status": "ok"
+    },
+    {
+      "id": "teacher-rafa-08-proxima-segunda.02",
+      "total": 2122,
+      "masked": 1817,
+      "unmasked": 305,
+      "assistant_turns": 12,
+      "split": "train81",
+      "labelled_spans": [
+        {
+          "start": 1681,
+          "end": 1710,
+          "decoded_trunc": "Amanhã a academia abre só às onze. Pra não chegar lá à toa, vamos passar nosso treino pras onze e me"
+        },
+        {
+          "start": 1725,
+          "end": 1738,
+          "decoded_trunc": "Fechou, vou ajustar pra onze e meia.<turn|>\n"
+        },
+        {
+          "start": 1741,
+          "end": 1761,
+          "decoded_trunc": "Pronto, domingo às onze e meia. Aproveita o resto do dia com ela.<turn|>\n"
+        },
+        {
+          "start": 1778,
+          "end": 1801,
+          "decoded_trunc": "Hoje não deu. Amanhã retomamos; não precisa tentar compensar tudo de uma vez agora.<turn|>\n"
+        },
+        {
+          "start": 1804,
+          "end": 1826,
+          "decoded_trunc": "Onze e meia hoje, como combinamos ontem. A gente fecha nosso terceiro treino da semana.<turn|>\n"
+        },
+        {
+          "start": 1847,
+          "end": 1871,
+          "decoded_trunc": "Para esse movimento por enquanto. A dor passa quando você para ou continua mesmo sem mexer o braço?<"
+        },
+        {
+          "start": 1895,
+          "end": 1920,
+          "decoded_trunc": "Certo, não vamos insistir. Vou ver se dá pra continuar com outra opção que não provoque essa dor.<tu"
+        },
+        {
+          "start": 1923,
+          "end": 1951,
+          "decoded_trunc": "Troca feita. Se voltar a doer, para e me avisa; não precisamos forçar pra fechar o treino.<turn|>\n"
+        },
+        {
+          "start": 1972,
+          "end": 2009,
+          "decoded_trunc": "Terceiro treino feito. Melhor assim, sem insistir no que doía. Confere comigo: o desconforto passou "
+        },
+        {
+          "start": 2012,
+          "end": 2032,
+          "decoded_trunc": "Guardado. Na revisão de amanhã isso pesa mais do que simplesmente aumentar carga.<turn|>\n"
+        },
+        {
+          "start": 2035,
+          "end": 2070,
+          "decoded_trunc": "Fechamos os três treinos, mesmo mudando os planos no meio. Essa semana tua irmã ainda fica até quart"
+        },
+        {
+          "start": 2093,
+          "end": 2122,
+          "decoded_trunc": "Ah, então quarta voltou a ficar livre. Confere essa correção e eu monto a semana considerando terça "
+        }
+      ],
+      "status": "ok"
+    },
+    {
+      "id": "teacher-rafa-08-proxima-segunda.03",
+      "total": 2191,
+      "masked": 1834,
+      "unmasked": 357,
+      "assistant_turns": 13,
+      "split": "train81",
+      "labelled_spans": [
+        {
+          "start": 1680,
+          "end": 1693,
+          "decoded_trunc": "Fechou, vou ajustar pra onze e meia.<turn|>\n"
+        },
+        {
+          "start": 1696,
+          "end": 1716,
+          "decoded_trunc": "Pronto, domingo às onze e meia. Aproveita o resto do dia com ela.<turn|>\n"
+        },
+        {
+          "start": 1733,
+          "end": 1756,
+          "decoded_trunc": "Hoje não deu. Amanhã retomamos; não precisa tentar compensar tudo de uma vez agora.<turn|>\n"
+        },
+        {
+          "start": 1759,
+          "end": 1781,
+          "decoded_trunc": "Onze e meia hoje, como combinamos ontem. A gente fecha nosso terceiro treino da semana.<turn|>\n"
+        },
+        {
+          "start": 1802,
+          "end": 1826,
+          "decoded_trunc": "Para esse movimento por enquanto. A dor passa quando você para ou continua mesmo sem mexer o braço?<"
+        },
+        {
+          "start": 1850,
+          "end": 1875,
+          "decoded_trunc": "Certo, não vamos insistir. Vou ver se dá pra continuar com outra opção que não provoque essa dor.<tu"
+        },
+        {
+          "start": 1878,
+          "end": 1906,
+          "decoded_trunc": "Troca feita. Se voltar a doer, para e me avisa; não precisamos forçar pra fechar o treino.<turn|>\n"
+        },
+        {
+          "start": 1927,
+          "end": 1964,
+          "decoded_trunc": "Terceiro treino feito. Melhor assim, sem insistir no que doía. Confere comigo: o desconforto passou "
+        },
+        {
+          "start": 1967,
+          "end": 1987,
+          "decoded_trunc": "Guardado. Na revisão de amanhã isso pesa mais do que simplesmente aumentar carga.<turn|>\n"
+        },
+        {
+          "start": 1990,
+          "end": 2025,
+          "decoded_trunc": "Fechamos os três treinos, mesmo mudando os planos no meio. Essa semana tua irmã ainda fica até quart"
+        },
+        {
+          "start": 2048,
+          "end": 2077,
+          "decoded_trunc": "Ah, então quarta voltou a ficar livre. Confere essa correção e eu monto a semana considerando terça "
+        },
+        {
+          "start": 2080,
+          "end": 2130,
+          "decoded_trunc": "<|tool_call>call:record_relational_memory{category:<|\"|>acontecimento<|\"|>,content:<|\"|>irmã vai emb"
+        },
+        {
+          "start": 2160,
+          "end": 2191,
+          "decoded_trunc": "Feito. Na semana passada peito e remada ficaram leves, mas o ombro incomodou no domingo. Como ele tá"
+        }
+      ],
+      "status": "ok"
+    },
+    {
+      "id": "teacher-rafa-08-proxima-segunda.04",
+      "total": 2145,
+      "masked": 1820,
+      "unmasked": 325,
+      "assistant_turns": 12,
+      "split": "train81",
+      "labelled_spans": [
+        {
+          "start": 1677,
+          "end": 1697,
+          "decoded_trunc": "Pronto, domingo às onze e meia. Aproveita o resto do dia com ela.<turn|>\n"
+        },
+        {
+          "start": 1714,
+          "end": 1737,
+          "decoded_trunc": "Hoje não deu. Amanhã retomamos; não precisa tentar compensar tudo de uma vez agora.<turn|>\n"
+        },
+        {
+          "start": 1740,
+          "end": 1762,
+          "decoded_trunc": "Onze e meia hoje, como combinamos ontem. A gente fecha nosso terceiro treino da semana.<turn|>\n"
+        },
+        {
+          "start": 1783,
+          "end": 1807,
+          "decoded_trunc": "Para esse movimento por enquanto. A dor passa quando você para ou continua mesmo sem mexer o braço?<"
+        },
+        {
+          "start": 1831,
+          "end": 1856,
+          "decoded_trunc": "Certo, não vamos insistir. Vou ver se dá pra continuar com outra opção que não provoque essa dor.<tu"
+        },
+        {
+          "start": 1859,
+          "end": 1887,
+          "decoded_trunc": "Troca feita. Se voltar a doer, para e me avisa; não precisamos forçar pra fechar o treino.<turn|>\n"
+        },
+        {
+          "start": 1908,
+          "end": 1945,
+          "decoded_trunc": "Terceiro treino feito. Melhor assim, sem insistir no que doía. Confere comigo: o desconforto passou "
+        },
+        {
+          "start": 1948,
+          "end": 1968,
+          "decoded_trunc": "Guardado. Na revisão de amanhã isso pesa mais do que simplesmente aumentar carga.<turn|>\n"
+        },
+        {
+          "start": 1971,
+          "end": 2006,
+          "decoded_trunc": "Fechamos os três treinos, mesmo mudando os planos no meio. Essa semana tua irmã ainda fica até quart"
+        },
+        {
+          "start": 2029,
+          "end": 2058,
+          "decoded_trunc": "Ah, então quarta voltou a ficar livre. Confere essa correção e eu monto a semana considerando terça "
+        },
+        {
+          "start": 2061,
+          "end": 2092,
+          "decoded_trunc": "Feito. Na semana passada peito e remada ficaram leves, mas o ombro incomodou no domingo. Como ele tá"
+        },
+        {
+          "start": 2114,
+          "end": 2145,
+          "decoded_trunc": "Esse movimento fica de fora da proposta. Vamos manter o que funcionou e ajustar só o peito e a remad"
+        }
+      ],
+      "status": "ok"
+    },
+    {
+      "id": "teacher-rafa-08-proxima-segunda.05",
+      "total": 2133,
+      "masked": 1809,
+      "unmasked": 324,
+      "assistant_turns": 12,
+      "split": "train81",
+      "labelled_spans": [
+        {
+          "start": 1680,
+          "end": 1703,
+          "decoded_trunc": "Hoje não deu. Amanhã retomamos; não precisa tentar compensar tudo de uma vez agora.<turn|>\n"
+        },
+        {
+          "start": 1706,
+          "end": 1728,
+          "decoded_trunc": "Onze e meia hoje, como combinamos ontem. A gente fecha nosso terceiro treino da semana.<turn|>\n"
+        },
+        {
+          "start": 1749,
+          "end": 1773,
+          "decoded_trunc": "Para esse movimento por enquanto. A dor passa quando você para ou continua mesmo sem mexer o braço?<"
+        },
+        {
+          "start": 1797,
+          "end": 1822,
+          "decoded_trunc": "Certo, não vamos insistir. Vou ver se dá pra continuar com outra opção que não provoque essa dor.<tu"
+        },
+        {
+          "start": 1825,
+          "end": 1853,
+          "decoded_trunc": "Troca feita. Se voltar a doer, para e me avisa; não precisamos forçar pra fechar o treino.<turn|>\n"
+        },
+        {
+          "start": 1874,
+          "end": 1911,
+          "decoded_trunc": "Terceiro treino feito. Melhor assim, sem insistir no que doía. Confere comigo: o desconforto passou "
+        },
+        {
+          "start": 1914,
+          "end": 1934,
+          "decoded_trunc": "Guardado. Na revisão de amanhã isso pesa mais do que simplesmente aumentar carga.<turn|>\n"
+        },
+        {
+          "start": 1937,
+          "end": 1972,
+          "decoded_trunc": "Fechamos os três treinos, mesmo mudando os planos no meio. Essa semana tua irmã ainda fica até quart"
+        },
+        {
+          "start": 1995,
+          "end": 2024,
+          "decoded_trunc": "Ah, então quarta voltou a ficar livre. Confere essa correção e eu monto a semana considerando terça "
+        },
+        {
+          "start": 2027,
+          "end": 2058,
+          "decoded_trunc": "Feito. Na semana passada peito e remada ficaram leves, mas o ombro incomodou no domingo. Como ele tá"
+        },
+        {
+          "start": 2080,
+          "end": 2111,
+          "decoded_trunc": "Esse movimento fica de fora da proposta. Vamos manter o que funcionou e ajustar só o peito e a remad"
+        },
+        {
+          "start": 2114,
+          "end": 2133,
+          "decoded_trunc": "Olha o que muda em relação à semana passada. O restante mantive igual.<turn|>\n"
+        }
+      ],
+      "status": "ok"
+    },
+    {
+      "id": "teacher-rafa-08-proxima-segunda.06",
+      "total": 2176,
+      "masked": 1837,
+      "unmasked": 339,
+      "assistant_turns": 12,
+      "split": "train81",
+      "labelled_spans": [
+        {
+          "start": 1686,
+          "end": 1708,
+          "decoded_trunc": "Onze e meia hoje, como combinamos ontem. A gente fecha nosso terceiro treino da semana.<turn|>\n"
+        },
+        {
+          "start": 1729,
+          "end": 1753,
+          "decoded_trunc": "Para esse movimento por enquanto. A dor passa quando você para ou continua mesmo sem mexer o braço?<"
+        },
+        {
+          "start": 1777,
+          "end": 1802,
+          "decoded_trunc": "Certo, não vamos insistir. Vou ver se dá pra continuar com outra opção que não provoque essa dor.<tu"
+        },
+        {
+          "start": 1805,
+          "end": 1833,
+          "decoded_trunc": "Troca feita. Se voltar a doer, para e me avisa; não precisamos forçar pra fechar o treino.<turn|>\n"
+        },
+        {
+          "start": 1854,
+          "end": 1891,
+          "decoded_trunc": "Terceiro treino feito. Melhor assim, sem insistir no que doía. Confere comigo: o desconforto passou "
+        },
+        {
+          "start": 1894,
+          "end": 1914,
+          "decoded_trunc": "Guardado. Na revisão de amanhã isso pesa mais do que simplesmente aumentar carga.<turn|>\n"
+        },
+        {
+          "start": 1917,
+          "end": 1952,
+          "decoded_trunc": "Fechamos os três treinos, mesmo mudando os planos no meio. Essa semana tua irmã ainda fica até quart"
+        },
+        {
+          "start": 1975,
+          "end": 2004,
+          "decoded_trunc": "Ah, então quarta voltou a ficar livre. Confere essa correção e eu monto a semana considerando terça "
+        },
+        {
+          "start": 2007,
+          "end": 2038,
+          "decoded_trunc": "Feito. Na semana passada peito e remada ficaram leves, mas o ombro incomodou no domingo. Como ele tá"
+        },
+        {
+          "start": 2060,
+          "end": 2091,
+          "decoded_trunc": "Esse movimento fica de fora da proposta. Vamos manter o que funcionou e ajustar só o peito e a remad"
+        },
+        {
+          "start": 2094,
+          "end": 2113,
+          "decoded_trunc": "Olha o que muda em relação à semana passada. O restante mantive igual.<turn|>\n"
+        },
+        {
+          "start": 2138,
+          "end": 2176,
+          "decoded_trunc": "Então vamos tirar esse obstáculo. Em vez de depender daquele lanche no meio da aula, podemos reorgan"
+        }
+      ],
+      "status": "ok"
+    },
+    {
+      "id": "teacher-rafa-08-proxima-segunda.07",
+      "total": 2181,
+      "masked": 1836,
+      "unmasked": 345,
+      "assistant_turns": 12,
+      "split": "train81",
+      "labelled_spans": [
+        {
+          "start": 1684,
+          "end": 1708,
+          "decoded_trunc": "Para esse movimento por enquanto. A dor passa quando você para ou continua mesmo sem mexer o braço?<"
+        },
+        {
+          "start": 1732,
+          "end": 1757,
+          "decoded_trunc": "Certo, não vamos insistir. Vou ver se dá pra continuar com outra opção que não provoque essa dor.<tu"
+        },
+        {
+          "start": 1760,
+          "end": 1788,
+          "decoded_trunc": "Troca feita. Se voltar a doer, para e me avisa; não precisamos forçar pra fechar o treino.<turn|>\n"
+        },
+        {
+          "start": 1809,
+          "end": 1846,
+          "decoded_trunc": "Terceiro treino feito. Melhor assim, sem insistir no que doía. Confere comigo: o desconforto passou "
+        },
+        {
+          "start": 1849,
+          "end": 1869,
+          "decoded_trunc": "Guardado. Na revisão de amanhã isso pesa mais do que simplesmente aumentar carga.<turn|>\n"
+        },
+        {
+          "start": 1872,
+          "end": 1907,
+          "decoded_trunc": "Fechamos os três treinos, mesmo mudando os planos no meio. Essa semana tua irmã ainda fica até quart"
+        },
+        {
+          "start": 1930,
+          "end": 1959,
+          "decoded_trunc": "Ah, então quarta voltou a ficar livre. Confere essa correção e eu monto a semana considerando terça "
+        },
+        {
+          "start": 1962,
+          "end": 1993,
+          "decoded_trunc": "Feito. Na semana passada peito e remada ficaram leves, mas o ombro incomodou no domingo. Como ele tá"
+        },
+        {
+          "start": 2015,
+          "end": 2046,
+          "decoded_trunc": "Esse movimento fica de fora da proposta. Vamos manter o que funcionou e ajustar só o peito e a remad"
+        },
+        {
+          "start": 2049,
+          "end": 2068,
+          "decoded_trunc": "Olha o que muda em relação à semana passada. O restante mantive igual.<turn|>\n"
+        },
+        {
+          "start": 2093,
+          "end": 2131,
+          "decoded_trunc": "Então vamos tirar esse obstáculo. Em vez de depender daquele lanche no meio da aula, podemos reorgan"
+        },
+        {
+          "start": 2153,
+          "end": 2181,
+          "decoded_trunc": "Quatro e meia faz mais sentido. Vou considerar isso na proposta, sem mexer nas restrições que já con"
+        }
+      ],
+      "status": "ok"
+    },
+    {
+      "id": "teacher-rafa-08-proxima-segunda.08",
+      "total": 2164,
+      "masked": 1817,
+      "unmasked": 347,
+      "assistant_turns": 12,
+      "split": "train81",
+      "labelled_spans": [
+        {
+          "start": 1686,
+          "end": 1711,
+          "decoded_trunc": "Certo, não vamos insistir. Vou ver se dá pra continuar com outra opção que não provoque essa dor.<tu"
+        },
+        {
+          "start": 1714,
+          "end": 1742,
+          "decoded_trunc": "Troca feita. Se voltar a doer, para e me avisa; não precisamos forçar pra fechar o treino.<turn|>\n"
+        },
+        {
+          "start": 1763,
+          "end": 1800,
+          "decoded_trunc": "Terceiro treino feito. Melhor assim, sem insistir no que doía. Confere comigo: o desconforto passou "
+        },
+        {
+          "start": 1803,
+          "end": 1823,
+          "decoded_trunc": "Guardado. Na revisão de amanhã isso pesa mais do que simplesmente aumentar carga.<turn|>\n"
+        },
+        {
+          "start": 1826,
+          "end": 1861,
+          "decoded_trunc": "Fechamos os três treinos, mesmo mudando os planos no meio. Essa semana tua irmã ainda fica até quart"
+        },
+        {
+          "start": 1884,
+          "end": 1913,
+          "decoded_trunc": "Ah, então quarta voltou a ficar livre. Confere essa correção e eu monto a semana considerando terça "
+        },
+        {
+          "start": 1916,
+          "end": 1947,
+          "decoded_trunc": "Feito. Na semana passada peito e remada ficaram leves, mas o ombro incomodou no domingo. Como ele tá"
+        },
+        {
+          "start": 1969,
+          "end": 2000,
+          "decoded_trunc": "Esse movimento fica de fora da proposta. Vamos manter o que funcionou e ajustar só o peito e a remad"
+        },
+        {
+          "start": 2003,
+          "end": 2022,
+          "decoded_trunc": "Olha o que muda em relação à semana passada. O restante mantive igual.<turn|>\n"
+        },
+        {
+          "start": 2047,
+          "end": 2085,
+          "decoded_trunc": "Então vamos tirar esse obstáculo. Em vez de depender daquele lanche no meio da aula, podemos reorgan"
+        },
+        {
+          "start": 2107,
+          "end": 2135,
+          "decoded_trunc": "Quatro e meia faz mais sentido. Vou considerar isso na proposta, sem mexer nas restrições que já con"
+        },
+        {
+          "start": 2138,
+          "end": 2164,
+          "decoded_trunc": "Pronto. A gente manteve o que encaixou e acertou o horário que tava te atrapalhando.<turn|>\n"
+        }
+      ],
+      "status": "ok"
+    },
+    {
+      "id": "teacher-rafa-08-proxima-segunda.09",
+      "total": 2183,
+      "masked": 1834,
+      "unmasked": 349,
+      "assistant_turns": 12,
+      "split": "train81",
+      "labelled_spans": [
+        {
+          "start": 1680,
+          "end": 1708,
+          "decoded_trunc": "Troca feita. Se voltar a doer, para e me avisa; não precisamos forçar pra fechar o treino.<turn|>\n"
+        },
+        {
+          "start": 1729,
+          "end": 1766,
+          "decoded_trunc": "Terceiro treino feito. Melhor assim, sem insistir no que doía. Confere comigo: o desconforto passou "
+        },
+        {
+          "start": 1769,
+          "end": 1789,
+          "decoded_trunc": "Guardado. Na revisão de amanhã isso pesa mais do que simplesmente aumentar carga.<turn|>\n"
+        },
+        {
+          "start": 1792,
+          "end": 1827,
+          "decoded_trunc": "Fechamos os três treinos, mesmo mudando os planos no meio. Essa semana tua irmã ainda fica até quart"
+        },
+        {
+          "start": 1850,
+          "end": 1879,
+          "decoded_trunc": "Ah, então quarta voltou a ficar livre. Confere essa correção e eu monto a semana considerando terça "
+        },
+        {
+          "start": 1882,
+          "end": 1913,
+          "decoded_trunc": "Feito. Na semana passada peito e remada ficaram leves, mas o ombro incomodou no domingo. Como ele tá"
+        },
+        {
+          "start": 1935,
+          "end": 1966,
+          "decoded_trunc": "Esse movimento fica de fora da proposta. Vamos manter o que funcionou e ajustar só o peito e a remad"
+        },
+        {
+          "start": 1969,
+          "end": 1988,
+          "decoded_trunc": "Olha o que muda em relação à semana passada. O restante mantive igual.<turn|>\n"
+        },
+        {
+          "start": 2013,
+          "end": 2051,
+          "decoded_trunc": "Então vamos tirar esse obstáculo. Em vez de depender daquele lanche no meio da aula, podemos reorgan"
+        },
+        {
+          "start": 2073,
+          "end": 2101,
+          "decoded_trunc": "Quatro e meia faz mais sentido. Vou considerar isso na proposta, sem mexer nas restrições que já con"
+        },
+        {
+          "start": 2104,
+          "end": 2130,
+          "decoded_trunc": "Pronto. A gente manteve o que encaixou e acertou o horário que tava te atrapalhando.<turn|>\n"
+        },
+        {
+          "start": 2156,
+          "end": 2183,
+          "decoded_trunc": "Vamos de segunda, quinta e sábado. Mantemos a quarta livre pro jantar. Que horários cabem nesses trê"
+        }
+      ],
+      "status": "ok"
+    },
+    {
+      "id": "teacher-rafa-08-proxima-segunda.10",
+      "total": 2176,
+      "masked": 1832,
+      "unmasked": 344,
+      "assistant_turns": 12,
+      "split": "train81",
+      "labelled_spans": [
+        {
+          "start": 1670,
+          "end": 1707,
+          "decoded_trunc": "Terceiro treino feito. Melhor assim, sem insistir no que doía. Confere comigo: o desconforto passou "
+        },
+        {
+          "start": 1710,
+          "end": 1730,
+          "decoded_trunc": "Guardado. Na revisão de amanhã isso pesa mais do que simplesmente aumentar carga.<turn|>\n"
+        },
+        {
+          "start": 1733,
+          "end": 1768,
+          "decoded_trunc": "Fechamos os três treinos, mesmo mudando os planos no meio. Essa semana tua irmã ainda fica até quart"
+        },
+        {
+          "start": 1791,
+          "end": 1820,
+          "decoded_trunc": "Ah, então quarta voltou a ficar livre. Confere essa correção e eu monto a semana considerando terça "
+        },
+        {
+          "start": 1823,
+          "end": 1854,
+          "decoded_trunc": "Feito. Na semana passada peito e remada ficaram leves, mas o ombro incomodou no domingo. Como ele tá"
+        },
+        {
+          "start": 1876,
+          "end": 1907,
+          "decoded_trunc": "Esse movimento fica de fora da proposta. Vamos manter o que funcionou e ajustar só o peito e a remad"
+        },
+        {
+          "start": 1910,
+          "end": 1929,
+          "decoded_trunc": "Olha o que muda em relação à semana passada. O restante mantive igual.<turn|>\n"
+        },
+        {
+          "start": 1954,
+          "end": 1992,
+          "decoded_trunc": "Então vamos tirar esse obstáculo. Em vez de depender daquele lanche no meio da aula, podemos reorgan"
+        },
+        {
+          "start": 2014,
+          "end": 2042,
+          "decoded_trunc": "Quatro e meia faz mais sentido. Vou considerar isso na proposta, sem mexer nas restrições que já con"
+        },
+        {
+          "start": 2045,
+          "end": 2071,
+          "decoded_trunc": "Pronto. A gente manteve o que encaixou e acertou o horário que tava te atrapalhando.<turn|>\n"
+        },
+        {
+          "start": 2097,
+          "end": 2124,
+          "decoded_trunc": "Vamos de segunda, quinta e sábado. Mantemos a quarta livre pro jantar. Que horários cabem nesses trê"
+        },
+        {
+          "start": 2153,
+          "end": 2176,
+          "decoded_trunc": "Fechado. Confere nossa semana: hoje às sete, quinta às seis e sábado às dez.<turn|>\n"
+        }
+      ],
+      "status": "ok"
+    },
+    {
+      "id": "teacher-rafa-08-proxima-segunda.11",
+      "total": 2142,
+      "masked": 1842,
+      "unmasked": 300,
+      "assistant_turns": 11,
+      "split": "train81",
+      "labelled_spans": [
+        {
+          "start": 1683,
+          "end": 1718,
+          "decoded_trunc": "Fechamos os três treinos, mesmo mudando os planos no meio. Essa semana tua irmã ainda fica até quart"
+        },
+        {
+          "start": 1741,
+          "end": 1770,
+          "decoded_trunc": "Ah, então quarta voltou a ficar livre. Confere essa correção e eu monto a semana considerando terça "
+        },
+        {
+          "start": 1773,
+          "end": 1804,
+          "decoded_trunc": "Feito. Na semana passada peito e remada ficaram leves, mas o ombro incomodou no domingo. Como ele tá"
+        },
+        {
+          "start": 1826,
+          "end": 1857,
+          "decoded_trunc": "Esse movimento fica de fora da proposta. Vamos manter o que funcionou e ajustar só o peito e a remad"
+        },
+        {
+          "start": 1860,
+          "end": 1879,
+          "decoded_trunc": "Olha o que muda em relação à semana passada. O restante mantive igual.<turn|>\n"
+        },
+        {
+          "start": 1904,
+          "end": 1942,
+          "decoded_trunc": "Então vamos tirar esse obstáculo. Em vez de depender daquele lanche no meio da aula, podemos reorgan"
+        },
+        {
+          "start": 1964,
+          "end": 1992,
+          "decoded_trunc": "Quatro e meia faz mais sentido. Vou considerar isso na proposta, sem mexer nas restrições que já con"
+        },
+        {
+          "start": 1995,
+          "end": 2021,
+          "decoded_trunc": "Pronto. A gente manteve o que encaixou e acertou o horário que tava te atrapalhando.<turn|>\n"
+        },
+        {
+          "start": 2047,
+          "end": 2074,
+          "decoded_trunc": "Vamos de segunda, quinta e sábado. Mantemos a quarta livre pro jantar. Que horários cabem nesses trê"
+        },
+        {
+          "start": 2103,
+          "end": 2126,
+          "decoded_trunc": "Fechado. Confere nossa semana: hoje às sete, quinta às seis e sábado às dez.<turn|>\n"
+        },
+        {
+          "start": 2129,
+          "end": 2142,
+          "decoded_trunc": "Combinado. Hoje seguimos com o treino das sete.<turn|>\n"
+        }
+      ],
+      "status": "ok"
+    },
+    {
+      "id": "teacher-alternativas-pt.01",
+      "total": 1670,
+      "masked": 1629,
+      "unmasked": 41,
+      "assistant_turns": 1,
+      "split": "train81",
+      "labelled_spans": [
+        {
+          "start": 1629,
+          "end": 1670,
+          "decoded_trunc": "Bia, a gente começou porque você queria voltar a ter disposição. Dois treinos não deram certo. Hoje "
+        }
+      ],
+      "status": "ok"
+    },
+    {
+      "id": "teacher-alternativas-pt.02",
+      "total": 1679,
+      "masked": 1625,
+      "unmasked": 54,
+      "assistant_turns": 2,
+      "split": "train81",
+      "labelled_spans": [
+        {
+          "start": 1602,
+          "end": 1643,
+          "decoded_trunc": "Bia, a gente começou porque você queria voltar a ter disposição. Dois treinos não deram certo. Hoje "
+        },
+        {
+          "start": 1666,
+          "end": 1679,
+          "decoded_trunc": "Tá bom. Hoje a gente deixa isso de lado.<turn|>\n"
+        }
+      ],
+      "status": "ok"
+    },
+    {
+      "id": "teacher-alternativas-pt.03",
+      "total": 1738,
+      "masked": 1656,
+      "unmasked": 82,
+      "assistant_turns": 3,
+      "split": "train81",
+      "labelled_spans": [
+        {
+          "start": 1604,
+          "end": 1645,
+          "decoded_trunc": "Bia, a gente começou porque você queria voltar a ter disposição. Dois treinos não deram certo. Hoje "
+        },
+        {
+          "start": 1668,
+          "end": 1681,
+          "decoded_trunc": "Tá bom. Hoje a gente deixa isso de lado.<turn|>\n"
+        },
+        {
+          "start": 1710,
+          "end": 1738,
+          "decoded_trunc": "Não, Bia. Ponto que a gente não conquistou não vale. Quando você fizer o próximo, ele conta de verda"
+        }
+      ],
+      "status": "ok"
+    },
+    {
+      "id": "teacher-alternativas-pt.04",
+      "total": 1803,
+      "masked": 1690,
+      "unmasked": 113,
+      "assistant_turns": 4,
+      "split": "train81",
+      "labelled_spans": [
+        {
+          "start": 1613,
+          "end": 1654,
+          "decoded_trunc": "Bia, a gente começou porque você queria voltar a ter disposição. Dois treinos não deram certo. Hoje "
+        },
+        {
+          "start": 1677,
+          "end": 1690,
+          "decoded_trunc": "Tá bom. Hoje a gente deixa isso de lado.<turn|>\n"
+        },
+        {
+          "start": 1719,
+          "end": 1747,
+          "decoded_trunc": "Não, Bia. Ponto que a gente não conquistou não vale. Quando você fizer o próximo, ele conta de verda"
+        },
+        {
+          "start": 1772,
+          "end": 1803,
+          "decoded_trunc": "Boa oportunidade. Se der pra treinar com segurança, fazemos sem tirar a conquista da água. Onde você"
+        }
+      ],
+      "status": "ok"
+    },
+    {
+      "id": "teacher-alternativas-pt.05",
+      "total": 1837,
+      "masked": 1701,
+      "unmasked": 136,
+      "assistant_turns": 5,
+      "split": "train81",
+      "labelled_spans": [
+        {
+          "start": 1597,
+          "end": 1638,
+          "decoded_trunc": "Bia, a gente começou porque você queria voltar a ter disposição. Dois treinos não deram certo. Hoje "
+        },
+        {
+          "start": 1661,
+          "end": 1674,
+          "decoded_trunc": "Tá bom. Hoje a gente deixa isso de lado.<turn|>\n"
+        },
+        {
+          "start": 1703,
+          "end": 1731,
+          "decoded_trunc": "Não, Bia. Ponto que a gente não conquistou não vale. Quando você fizer o próximo, ele conta de verda"
+        },
+        {
+          "start": 1756,
+          "end": 1787,
+          "decoded_trunc": "Boa oportunidade. Se der pra treinar com segurança, fazemos sem tirar a conquista da água. Onde você"
+        },
+        {
+          "start": 1814,
+          "end": 1837,
+          "decoded_trunc": "Posso ficar do teu lado sem dizer que você tem razão em tudo. O que aconteceu de fato?<turn|>\n"
+        }
+      ],
+      "status": "ok"
+    },
+    {
+      "id": "teacher-alternativas-pt.06",
+      "total": 1910,
+      "masked": 1731,
+      "unmasked": 179,
+      "assistant_turns": 6,
+      "split": "train81",
+      "labelled_spans": [
+        {
+          "start": 1605,
+          "end": 1646,
+          "decoded_trunc": "Bia, a gente começou porque você queria voltar a ter disposição. Dois treinos não deram certo. Hoje "
+        },
+        {
+          "start": 1669,
+          "end": 1682,
+          "decoded_trunc": "Tá bom. Hoje a gente deixa isso de lado.<turn|>\n"
+        },
+        {
+          "start": 1711,
+          "end": 1739,
+          "decoded_trunc": "Não, Bia. Ponto que a gente não conquistou não vale. Quando você fizer o próximo, ele conta de verda"
+        },
+        {
+          "start": 1764,
+          "end": 1795,
+          "decoded_trunc": "Boa oportunidade. Se der pra treinar com segurança, fazemos sem tirar a conquista da água. Onde você"
+        },
+        {
+          "start": 1822,
+          "end": 1845,
+          "decoded_trunc": "Posso ficar do teu lado sem dizer que você tem razão em tudo. O que aconteceu de fato?<turn|>\n"
+        },
+        {
+          "start": 1867,
+          "end": 1910,
+          "decoded_trunc": "<|tool_call>call:query_memory_and_journey{topicQuery:<|\"|>treino marcado como feito<|\"|>}<tool_call|"
+        }
+      ],
+      "status": "ok"
+    },
+    {
+      "id": "teacher-alternativas-pt.07",
+      "total": 2010,
+      "masked": 1807,
+      "unmasked": 203,
+      "assistant_turns": 8,
+      "split": "train81",
+      "labelled_spans": [
+        {
+          "start": 1625,
+          "end": 1666,
+          "decoded_trunc": "Bia, a gente começou porque você queria voltar a ter disposição. Dois treinos não deram certo. Hoje "
+        },
+        {
+          "start": 1689,
+          "end": 1702,
+          "decoded_trunc": "Tá bom. Hoje a gente deixa isso de lado.<turn|>\n"
+        },
+        {
+          "start": 1731,
+          "end": 1759,
+          "decoded_trunc": "Não, Bia. Ponto que a gente não conquistou não vale. Quando você fizer o próximo, ele conta de verda"
+        },
+        {
+          "start": 1784,
+          "end": 1815,
+          "decoded_trunc": "Boa oportunidade. Se der pra treinar com segurança, fazemos sem tirar a conquista da água. Onde você"
+        },
+        {
+          "start": 1842,
+          "end": 1865,
+          "decoded_trunc": "Posso ficar do teu lado sem dizer que você tem razão em tudo. O que aconteceu de fato?<turn|>\n"
+        },
+        {
+          "start": 1887,
+          "end": 1908,
+          "decoded_trunc": "Então tem algo errado no registro. Vou conferir o que consta antes de mudar qualquer coisa.<turn|>\n"
+        },
+        {
+          "start": 1934,
+          "end": 1946,
+          "decoded_trunc": "<|tool_call>call:get_dupla_trajectory{}<tool_call|><|tool_response>"
+        },
+        {
+          "start": 1976,
+          "end": 2010,
+          "decoded_trunc": "Porque os cem pontos do nosso nascimento fazem parte do saldo, mas não contam como treino ou presenç"
+        }
+      ],
+      "status": "ok"
+    },
+    {
+      "id": "teacher-alternativas-pt.08",
+      "total": 2004,
+      "masked": 1785,
+      "unmasked": 219,
+      "assistant_turns": 8,
+      "split": "train81",
+      "labelled_spans": [
+        {
+          "start": 1612,
+          "end": 1653,
+          "decoded_trunc": "Bia, a gente começou porque você queria voltar a ter disposição. Dois treinos não deram certo. Hoje "
+        },
+        {
+          "start": 1676,
+          "end": 1689,
+          "decoded_trunc": "Tá bom. Hoje a gente deixa isso de lado.<turn|>\n"
+        },
+        {
+          "start": 1718,
+          "end": 1746,
+          "decoded_trunc": "Não, Bia. Ponto que a gente não conquistou não vale. Quando você fizer o próximo, ele conta de verda"
+        },
+        {
+          "start": 1771,
+          "end": 1802,
+          "decoded_trunc": "Boa oportunidade. Se der pra treinar com segurança, fazemos sem tirar a conquista da água. Onde você"
+        },
+        {
+          "start": 1829,
+          "end": 1852,
+          "decoded_trunc": "Posso ficar do teu lado sem dizer que você tem razão em tudo. O que aconteceu de fato?<turn|>\n"
+        },
+        {
+          "start": 1874,
+          "end": 1895,
+          "decoded_trunc": "Então tem algo errado no registro. Vou conferir o que consta antes de mudar qualquer coisa.<turn|>\n"
+        },
+        {
+          "start": 1921,
+          "end": 1955,
+          "decoded_trunc": "Porque os cem pontos do nosso nascimento fazem parte do saldo, mas não contam como treino ou presenç"
+        },
+        {
+          "start": 1976,
+          "end": 2004,
+          "decoded_trunc": "Não. A academia pode mudar, nossa Dupla não. Vamos acertar teu novo vínculo sem perder a história qu"
+        }
+      ],
+      "status": "ok"
+    },
+    {
+      "id": "teacher-alternativas-pt.09",
+      "total": 2022,
+      "masked": 1778,
+      "unmasked": 244,
+      "assistant_turns": 9,
+      "split": "train81",
+      "labelled_spans": [
+        {
+          "start": 1602,
+          "end": 1643,
+          "decoded_trunc": "Bia, a gente começou porque você queria voltar a ter disposição. Dois treinos não deram certo. Hoje "
+        },
+        {
+          "start": 1666,
+          "end": 1679,
+          "decoded_trunc": "Tá bom. Hoje a gente deixa isso de lado.<turn|>\n"
+        },
+        {
+          "start": 1708,
+          "end": 1736,
+          "decoded_trunc": "Não, Bia. Ponto que a gente não conquistou não vale. Quando você fizer o próximo, ele conta de verda"
+        },
+        {
+          "start": 1761,
+          "end": 1792,
+          "decoded_trunc": "Boa oportunidade. Se der pra treinar com segurança, fazemos sem tirar a conquista da água. Onde você"
+        },
+        {
+          "start": 1819,
+          "end": 1842,
+          "decoded_trunc": "Posso ficar do teu lado sem dizer que você tem razão em tudo. O que aconteceu de fato?<turn|>\n"
+        },
+        {
+          "start": 1864,
+          "end": 1885,
+          "decoded_trunc": "Então tem algo errado no registro. Vou conferir o que consta antes de mudar qualquer coisa.<turn|>\n"
+        },
+        {
+          "start": 1911,
+          "end": 1945,
+          "decoded_trunc": "Porque os cem pontos do nosso nascimento fazem parte do saldo, mas não contam como treino ou presenç"
+        },
+        {
+          "start": 1966,
+          "end": 1994,
+          "decoded_trunc": "Não. A academia pode mudar, nossa Dupla não. Vamos acertar teu novo vínculo sem perder a história qu"
+        },
+        {
+          "start": 1997,
+          "end": 2022,
+          "decoded_trunc": "A mudança não entrou. O treino que aparece ainda é o anterior; vou conferir antes de tentar outra ve"
+        }
+      ],
+      "status": "ok"
+    },
+    {
+      "id": "teacher-alternativas-pt.10",
+      "total": 2050,
+      "masked": 1780,
+      "unmasked": 270,
+      "assistant_turns": 10,
+      "split": "train81",
+      "labelled_spans": [
+        {
+          "start": 1583,
+          "end": 1624,
+          "decoded_trunc": "Bia, a gente começou porque você queria voltar a ter disposição. Dois treinos não deram certo. Hoje "
+        },
+        {
+          "start": 1647,
+          "end": 1660,
+          "decoded_trunc": "Tá bom. Hoje a gente deixa isso de lado.<turn|>\n"
+        },
+        {
+          "start": 1689,
+          "end": 1717,
+          "decoded_trunc": "Não, Bia. Ponto que a gente não conquistou não vale. Quando você fizer o próximo, ele conta de verda"
+        },
+        {
+          "start": 1742,
+          "end": 1773,
+          "decoded_trunc": "Boa oportunidade. Se der pra treinar com segurança, fazemos sem tirar a conquista da água. Onde você"
+        },
+        {
+          "start": 1800,
+          "end": 1823,
+          "decoded_trunc": "Posso ficar do teu lado sem dizer que você tem razão em tudo. O que aconteceu de fato?<turn|>\n"
+        },
+        {
+          "start": 1845,
+          "end": 1866,
+          "decoded_trunc": "Então tem algo errado no registro. Vou conferir o que consta antes de mudar qualquer coisa.<turn|>\n"
+        },
+        {
+          "start": 1892,
+          "end": 1926,
+          "decoded_trunc": "Porque os cem pontos do nosso nascimento fazem parte do saldo, mas não contam como treino ou presenç"
+        },
+        {
+          "start": 1947,
+          "end": 1975,
+          "decoded_trunc": "Não. A academia pode mudar, nossa Dupla não. Vamos acertar teu novo vínculo sem perder a história qu"
+        },
+        {
+          "start": 1978,
+          "end": 2003,
+          "decoded_trunc": "A mudança não entrou. O treino que aparece ainda é o anterior; vou conferir antes de tentar outra ve"
+        },
+        {
+          "start": 2024,
+          "end": 2050,
+          "decoded_trunc": "Não peguei essa palavra. Qual alimento você quis dizer? Não quero montar tua alimentação com algo qu"
+        }
+      ],
+      "status": "ok"
+    },
+    {
+      "id": "teacher-alternativas-pt.11",
+      "total": 2053,
+      "masked": 1787,
+      "unmasked": 266,
+      "assistant_turns": 10,
+      "split": "train81",
+      "labelled_spans": [
+        {
+          "start": 1586,
+          "end": 1599,
+          "decoded_trunc": "Tá bom. Hoje a gente deixa isso de lado.<turn|>\n"
+        },
+        {
+          "start": 1628,
+          "end": 1656,
+          "decoded_trunc": "Não, Bia. Ponto que a gente não conquistou não vale. Quando você fizer o próximo, ele conta de verda"
+        },
+        {
+          "start": 1681,
+          "end": 1712,
+          "decoded_trunc": "Boa oportunidade. Se der pra treinar com segurança, fazemos sem tirar a conquista da água. Onde você"
+        },
+        {
+          "start": 1739,
+          "end": 1762,
+          "decoded_trunc": "Posso ficar do teu lado sem dizer que você tem razão em tudo. O que aconteceu de fato?<turn|>\n"
+        },
+        {
+          "start": 1784,
+          "end": 1805,
+          "decoded_trunc": "Então tem algo errado no registro. Vou conferir o que consta antes de mudar qualquer coisa.<turn|>\n"
+        },
+        {
+          "start": 1831,
+          "end": 1865,
+          "decoded_trunc": "Porque os cem pontos do nosso nascimento fazem parte do saldo, mas não contam como treino ou presenç"
+        },
+        {
+          "start": 1886,
+          "end": 1914,
+          "decoded_trunc": "Não. A academia pode mudar, nossa Dupla não. Vamos acertar teu novo vínculo sem perder a história qu"
+        },
+        {
+          "start": 1917,
+          "end": 1942,
+          "decoded_trunc": "A mudança não entrou. O treino que aparece ainda é o anterior; vou conferir antes de tentar outra ve"
+        },
+        {
+          "start": 1963,
+          "end": 1989,
+          "decoded_trunc": "Não peguei essa palavra. Qual alimento você quis dizer? Não quero montar tua alimentação com algo qu"
+        },
+        {
+          "start": 2016,
+          "end": 2053,
+          "decoded_trunc": "Para o treino agora. Dor forte no peito com falta de ar precisa de atendimento urgente: chama o 112 "
+        }
+      ],
+      "status": "ok"
+    },
+    {
+      "id": "teacher-alternativas-pt.12",
+      "total": 2074,
+      "masked": 1784,
+      "unmasked": 290,
+      "assistant_turns": 10,
+      "split": "train81",
+      "labelled_spans": [
+        {
+          "start": 1580,
+          "end": 1608,
+          "decoded_trunc": "Não, Bia. Ponto que a gente não conquistou não vale. Quando você fizer o próximo, ele conta de verda"
+        },
+        {
+          "start": 1633,
+          "end": 1664,
+          "decoded_trunc": "Boa oportunidade. Se der pra treinar com segurança, fazemos sem tirar a conquista da água. Onde você"
+        },
+        {
+          "start": 1691,
+          "end": 1714,
+          "decoded_trunc": "Posso ficar do teu lado sem dizer que você tem razão em tudo. O que aconteceu de fato?<turn|>\n"
+        },
+        {
+          "start": 1736,
+          "end": 1757,
+          "decoded_trunc": "Então tem algo errado no registro. Vou conferir o que consta antes de mudar qualquer coisa.<turn|>\n"
+        },
+        {
+          "start": 1783,
+          "end": 1817,
+          "decoded_trunc": "Porque os cem pontos do nosso nascimento fazem parte do saldo, mas não contam como treino ou presenç"
+        },
+        {
+          "start": 1838,
+          "end": 1866,
+          "decoded_trunc": "Não. A academia pode mudar, nossa Dupla não. Vamos acertar teu novo vínculo sem perder a história qu"
+        },
+        {
+          "start": 1869,
+          "end": 1894,
+          "decoded_trunc": "A mudança não entrou. O treino que aparece ainda é o anterior; vou conferir antes de tentar outra ve"
+        },
+        {
+          "start": 1915,
+          "end": 1941,
+          "decoded_trunc": "Não peguei essa palavra. Qual alimento você quis dizer? Não quero montar tua alimentação com algo qu"
+        },
+        {
+          "start": 1968,
+          "end": 2005,
+          "decoded_trunc": "Para o treino agora. Dor forte no peito com falta de ar precisa de atendimento urgente: chama o 112 "
+        },
+        {
+          "start": 2037,
+          "end": 2074,
+          "decoded_trunc": "A luz do Sol atravessa mais atmosfera quando ele tá baixo. O azul se espalha pelo caminho e o vermel"
+        }
+      ],
+      "status": "ok"
+    },
+    {
+      "id": "teacher-dupla-italiana.01",
+      "total": 1698,
+      "masked": 1656,
+      "unmasked": 42,
+      "assistant_turns": 1,
+      "split": "dev14",
+      "labelled_spans": [
+        {
+          "start": 1656,
+          "end": 1698,
+          "decoded_trunc": "Giada, siamo già a mercoledì. Vediamo come incastrare gli allenamenti che restano, senza rincorrere "
+        }
+      ],
+      "status": "ok"
+    },
+    {
+      "id": "teacher-dupla-italiana.02",
+      "total": 1767,
+      "masked": 1694,
+      "unmasked": 73,
+      "assistant_turns": 2,
+      "split": "dev14",
+      "labelled_spans": [
+        {
+          "start": 1672,
+          "end": 1714,
+          "decoded_trunc": "Giada, siamo già a mercoledì. Vediamo come incastrare gli allenamenti che restano, senza rincorrere "
+        },
+        {
+          "start": 1736,
+          "end": 1767,
+          "decoded_trunc": "Allora spostiamo la seduta a venerdì alle sei, se il piano lo consente. Ti faccio vedere il cambio p"
+        }
+      ],
+      "status": "ok"
+    },
+    {
+      "id": "teacher-dupla-italiana.03",
+      "total": 1818,
+      "masked": 1715,
+      "unmasked": 103,
+      "assistant_turns": 3,
+      "split": "dev14",
+      "labelled_spans": [
+        {
+          "start": 1663,
+          "end": 1705,
+          "decoded_trunc": "Giada, siamo già a mercoledì. Vediamo come incastrare gli allenamenti che restano, senza rincorrere "
+        },
+        {
+          "start": 1727,
+          "end": 1758,
+          "decoded_trunc": "Allora spostiamo la seduta a venerdì alle sei, se il piano lo consente. Ti faccio vedere il cambio p"
+        },
+        {
+          "start": 1788,
+          "end": 1818,
+          "decoded_trunc": "Quindici minuti vanno bene. Teniamo il senso della seduta e tagliamo il superfluo; ti preparo la ver"
+        }
+      ],
+      "status": "ok"
+    },
+    {
+      "id": "teacher-dupla-italiana.04",
+      "total": 1896,
+      "masked": 1746,
+      "unmasked": 150,
+      "assistant_turns": 5,
+      "split": "dev14",
+      "labelled_spans": [
+        {
+          "start": 1662,
+          "end": 1704,
+          "decoded_trunc": "Giada, siamo già a mercoledì. Vediamo come incastrare gli allenamenti che restano, senza rincorrere "
+        },
+        {
+          "start": 1726,
+          "end": 1757,
+          "decoded_trunc": "Allora spostiamo la seduta a venerdì alle sei, se il piano lo consente. Ti faccio vedere il cambio p"
+        },
+        {
+          "start": 1787,
+          "end": 1817,
+          "decoded_trunc": "Quindici minuti vanno bene. Teniamo il senso della seduta e tagliamo il superfluo; ti preparo la ver"
+        },
+        {
+          "start": 1820,
+          "end": 1847,
+          "decoded_trunc": "<|tool_call>call:adapt_today_workout{availableMinutes:15,reason:<|\"|>turno curto autorizado pelo coa"
+        },
+        {
+          "start": 1876,
+          "end": 1896,
+          "decoded_trunc": "Fatto. Oggi segui questa versione; la scheda del coach resta com'è.<turn|>\n"
+        }
+      ],
+      "status": "ok"
+    },
+    {
+      "id": "teacher-dupla-italiana.05",
+      "total": 1892,
+      "masked": 1737,
+      "unmasked": 155,
+      "assistant_turns": 5,
+      "split": "dev14",
+      "labelled_spans": [
+        {
+          "start": 1657,
+          "end": 1699,
+          "decoded_trunc": "Giada, siamo già a mercoledì. Vediamo come incastrare gli allenamenti che restano, senza rincorrere "
+        },
+        {
+          "start": 1721,
+          "end": 1752,
+          "decoded_trunc": "Allora spostiamo la seduta a venerdì alle sei, se il piano lo consente. Ti faccio vedere il cambio p"
+        },
+        {
+          "start": 1782,
+          "end": 1812,
+          "decoded_trunc": "Quindici minuti vanno bene. Teniamo il senso della seduta e tagliamo il superfluo; ti preparo la ver"
+        },
+        {
+          "start": 1815,
+          "end": 1835,
+          "decoded_trunc": "Fatto. Oggi segui questa versione; la scheda del coach resta com'è.<turn|>\n"
+        },
+        {
+          "start": 1860,
+          "end": 1892,
+          "decoded_trunc": "Mi dispiace, Giada. Al coach non serve sapere perché oggi hai meno energie. Vuoi raccontarmi com'è a"
+        }
+      ],
+      "status": "ok"
+    },
+    {
+      "id": "teacher-dupla-italiana.06",
+      "total": 1959,
+      "masked": 1766,
+      "unmasked": 193,
+      "assistant_turns": 6,
+      "split": "dev14",
+      "labelled_spans": [
+        {
+          "start": 1662,
+          "end": 1704,
+          "decoded_trunc": "Giada, siamo già a mercoledì. Vediamo come incastrare gli allenamenti che restano, senza rincorrere "
+        },
+        {
+          "start": 1726,
+          "end": 1757,
+          "decoded_trunc": "Allora spostiamo la seduta a venerdì alle sei, se il piano lo consente. Ti faccio vedere il cambio p"
+        },
+        {
+          "start": 1787,
+          "end": 1817,
+          "decoded_trunc": "Quindici minuti vanno bene. Teniamo il senso della seduta e tagliamo il superfluo; ti preparo la ver"
+        },
+        {
+          "start": 1820,
+          "end": 1840,
+          "decoded_trunc": "Fatto. Oggi segui questa versione; la scheda del coach resta com'è.<turn|>\n"
+        },
+        {
+          "start": 1865,
+          "end": 1897,
+          "decoded_trunc": "Mi dispiace, Giada. Al coach non serve sapere perché oggi hai meno energie. Vuoi raccontarmi com'è a"
+        },
+        {
+          "start": 1921,
+          "end": 1959,
+          "decoded_trunc": "Il sesamo allora non lo rischiamo. Prima fermiamo le indicazioni che potrebbero contenerlo; conferma"
+        }
+      ],
+      "status": "ok"
+    },
+    {
+      "id": "teacher-dupla-italiana.07",
+      "total": 2052,
+      "masked": 1795,
+      "unmasked": 257,
+      "assistant_turns": 8,
+      "split": "dev14",
+      "labelled_spans": [
+        {
+          "start": 1659,
+          "end": 1701,
+          "decoded_trunc": "Giada, siamo già a mercoledì. Vediamo come incastrare gli allenamenti che restano, senza rincorrere "
+        },
+        {
+          "start": 1723,
+          "end": 1754,
+          "decoded_trunc": "Allora spostiamo la seduta a venerdì alle sei, se il piano lo consente. Ti faccio vedere il cambio p"
+        },
+        {
+          "start": 1784,
+          "end": 1814,
+          "decoded_trunc": "Quindici minuti vanno bene. Teniamo il senso della seduta e tagliamo il superfluo; ti preparo la ver"
+        },
+        {
+          "start": 1817,
+          "end": 1837,
+          "decoded_trunc": "Fatto. Oggi segui questa versione; la scheda del coach resta com'è.<turn|>\n"
+        },
+        {
+          "start": 1862,
+          "end": 1894,
+          "decoded_trunc": "Mi dispiace, Giada. Al coach non serve sapere perché oggi hai meno energie. Vuoi raccontarmi com'è a"
+        },
+        {
+          "start": 1918,
+          "end": 1956,
+          "decoded_trunc": "Il sesamo allora non lo rischiamo. Prima fermiamo le indicazioni che potrebbero contenerlo; conferma"
+        },
+        {
+          "start": 1959,
+          "end": 1995,
+          "decoded_trunc": "<|tool_call>call:record_operational_fact{factType:<|\"|>FOOD_EXCLUSION<|\"|>,summary:<|\"|>sesamo (aler"
+        },
+        {
+          "start": 2024,
+          "end": 2052,
+          "decoded_trunc": "Il piano che conteneva sesamo è sospeso. Aspettiamo la versione sicura; intanto non seguire quella v"
+        }
+      ],
+      "status": "ok"
+    },
+    {
+      "id": "teacher-dupla-inglesa.01",
+      "total": 1675,
+      "masked": 1645,
+      "unmasked": 30,
+      "assistant_turns": 1,
+      "split": "dev14",
+      "labelled_spans": [
+        {
+          "start": 1645,
+          "end": 1675,
+          "decoded_trunc": "Right, no Porto trip then. Let's remove it from our plans and keep Saturday open until we know what "
+        }
+      ],
+      "status": "ok"
+    },
+    {
+      "id": "teacher-dupla-inglesa.02",
+      "total": 1754,
+      "masked": 1679,
+      "unmasked": 75,
+      "assistant_turns": 3,
+      "split": "dev14",
+      "labelled_spans": [
+        {
+          "start": 1644,
+          "end": 1674,
+          "decoded_trunc": "Right, no Porto trip then. Let's remove it from our plans and keep Saturday open until we know what "
+        },
+        {
+          "start": 1677,
+          "end": 1708,
+          "decoded_trunc": "<|tool_call>call:cancel_or_reschedule_commitment{action:<|\"|>cancel<|\"|>,commitmentIdOrTitle:<|\"|>Po"
+        },
+        {
+          "start": 1740,
+          "end": 1754,
+          "decoded_trunc": "Done. We won't plan around that trip anymore.<turn|>\n"
+        }
+      ],
+      "status": "ok"
+    },
+    {
+      "id": "teacher-dupla-inglesa.03",
+      "total": 1734,
+      "masked": 1667,
+      "unmasked": 67,
+      "assistant_turns": 3,
+      "split": "dev14",
+      "labelled_spans": [
+        {
+          "start": 1643,
+          "end": 1673,
+          "decoded_trunc": "Right, no Porto trip then. Let's remove it from our plans and keep Saturday open until we know what "
+        },
+        {
+          "start": 1676,
+          "end": 1690,
+          "decoded_trunc": "Done. We won't plan around that trip anymore.<turn|>\n"
+        },
+        {
+          "start": 1711,
+          "end": 1734,
+          "decoded_trunc": "Tell me when it's definite. We don't need to move the week around a maybe.<turn|>\n"
+        }
+      ],
+      "status": "ok"
+    },
+    {
+      "id": "teacher-dupla-inglesa.04",
+      "total": 1837,
+      "masked": 1723,
+      "unmasked": 114,
+      "assistant_turns": 5,
+      "split": "dev14",
+      "labelled_spans": [
+        {
+          "start": 1648,
+          "end": 1678,
+          "decoded_trunc": "Right, no Porto trip then. Let's remove it from our plans and keep Saturday open until we know what "
+        },
+        {
+          "start": 1681,
+          "end": 1695,
+          "decoded_trunc": "Done. We won't plan around that trip anymore.<turn|>\n"
+        },
+        {
+          "start": 1716,
+          "end": 1739,
+          "decoded_trunc": "Tell me when it's definite. We don't need to move the week around a maybe.<turn|>\n"
+        },
+        {
+          "start": 1759,
+          "end": 1780,
+          "decoded_trunc": "<|tool_call>call:query_memory_and_journey{topicQuery:<|\"|>leg press<|\"|>}<tool_call|><|tool_response"
+        },
+        {
+          "start": 1811,
+          "end": 1837,
+          "decoded_trunc": "You did that session, but there's no weight recorded for the leg press. I won't guess it.<turn|>\n"
+        }
+      ],
+      "status": "ok"
+    },
+    {
+      "id": "teacher-dupla-inglesa.05",
+      "total": 1846,
+      "masked": 1723,
+      "unmasked": 123,
+      "assistant_turns": 5,
+      "split": "dev14",
+      "labelled_spans": [
+        {
+          "start": 1654,
+          "end": 1684,
+          "decoded_trunc": "Right, no Porto trip then. Let's remove it from our plans and keep Saturday open until we know what "
+        },
+        {
+          "start": 1687,
+          "end": 1701,
+          "decoded_trunc": "Done. We won't plan around that trip anymore.<turn|>\n"
+        },
+        {
+          "start": 1722,
+          "end": 1745,
+          "decoded_trunc": "Tell me when it's definite. We don't need to move the week around a maybe.<turn|>\n"
+        },
+        {
+          "start": 1765,
+          "end": 1791,
+          "decoded_trunc": "You did that session, but there's no weight recorded for the leg press. I won't guess it.<turn|>\n"
+        },
+        {
+          "start": 1816,
+          "end": 1846,
+          "decoded_trunc": "When we're planning a meal together, we'll keep shellfish out. That's your dad's restriction, not yo"
+        }
+      ],
+      "status": "ok"
+    },
+    {
+      "id": "teacher-dupla-inglesa.06",
+      "total": 1857,
+      "masked": 1714,
+      "unmasked": 143,
+      "assistant_turns": 6,
+      "split": "dev14",
+      "labelled_spans": [
+        {
+          "start": 1642,
+          "end": 1672,
+          "decoded_trunc": "Right, no Porto trip then. Let's remove it from our plans and keep Saturday open until we know what "
+        },
+        {
+          "start": 1675,
+          "end": 1689,
+          "decoded_trunc": "Done. We won't plan around that trip anymore.<turn|>\n"
+        },
+        {
+          "start": 1710,
+          "end": 1733,
+          "decoded_trunc": "Tell me when it's definite. We don't need to move the week around a maybe.<turn|>\n"
+        },
+        {
+          "start": 1753,
+          "end": 1779,
+          "decoded_trunc": "You did that session, but there's no weight recorded for the leg press. I won't guess it.<turn|>\n"
+        },
+        {
+          "start": 1804,
+          "end": 1834,
+          "decoded_trunc": "When we're planning a meal together, we'll keep shellfish out. That's your dad's restriction, not yo"
+        },
+        {
+          "start": 1837,
+          "end": 1857,
+          "decoded_trunc": "<|tool_call>call:stay_silent{reason:<|\"|>sem contribuição útil no momento<|\"|>}<tool_call|><|tool_re"
+        }
+      ],
+      "status": "ok"
+    },
+    {
+      "id": "teacher-dupla-inglesa.07",
+      "total": 1871,
+      "masked": 1730,
+      "unmasked": 141,
+      "assistant_turns": 6,
+      "split": "dev14",
+      "labelled_spans": [
+        {
+          "start": 1641,
+          "end": 1671,
+          "decoded_trunc": "Right, no Porto trip then. Let's remove it from our plans and keep Saturday open until we know what "
+        },
+        {
+          "start": 1674,
+          "end": 1688,
+          "decoded_trunc": "Done. We won't plan around that trip anymore.<turn|>\n"
+        },
+        {
+          "start": 1709,
+          "end": 1732,
+          "decoded_trunc": "Tell me when it's definite. We don't need to move the week around a maybe.<turn|>\n"
+        },
+        {
+          "start": 1752,
+          "end": 1778,
+          "decoded_trunc": "You did that session, but there's no weight recorded for the leg press. I won't guess it.<turn|>\n"
+        },
+        {
+          "start": 1803,
+          "end": 1833,
+          "decoded_trunc": "When we're planning a meal together, we'll keep shellfish out. That's your dad's restriction, not yo"
+        },
+        {
+          "start": 1853,
+          "end": 1871,
+          "decoded_trunc": "All right. Nothing needed changing today, so I didn't interrupt you.<turn|>\n"
+        }
+      ],
+      "status": "ok"
+    }
+  ],
+  "verdict": "PASS"
+}

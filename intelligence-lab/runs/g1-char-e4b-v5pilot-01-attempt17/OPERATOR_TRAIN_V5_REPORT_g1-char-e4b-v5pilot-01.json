@@ -1,0 +1,454 @@
+{
+  "run_id": "g1-char-e4b-v5pilot-01",
+  "session": "guto-train-v5pilot",
+  "steps": [
+    {
+      "cmd": [
+        "colab",
+        "usage"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "new",
+        "-s",
+        "guto-train-v5pilot",
+        "--gpu",
+        "L4"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "exec",
+        "-s",
+        "guto-train-v5pilot",
+        "-f",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/_train_v4_prep.py",
+        "--timeout",
+        "120"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "upload",
+        "-s",
+        "guto-train-v5pilot",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/_train_v4_converted.py",
+        "/content/guto_run/train_v4.py"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "upload",
+        "-s",
+        "guto-train-v5pilot",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/data/teacher_corpus_v2/sft_train81.jsonl",
+        "/content/guto_data/teacher_corpus_v2/sft_train81.jsonl"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "upload",
+        "-s",
+        "guto-train-v5pilot",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/data/teacher_corpus_v2/sft_dev14.jsonl",
+        "/content/guto_data/teacher_corpus_v2/sft_dev14.jsonl"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "upload",
+        "-s",
+        "guto-train-v5pilot",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/data/teacher_corpus_v2/dpo_train.jsonl",
+        "/content/guto_data/teacher_corpus_v2/dpo_train.jsonl"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "upload",
+        "-s",
+        "guto-train-v5pilot",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/data/teacher_corpus_v2/split_manifest.json",
+        "/content/guto_data/teacher_corpus_v2/split_manifest.json"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "exec",
+        "-s",
+        "guto-train-v5pilot",
+        "-f",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/_train_v4_verify.py",
+        "--timeout",
+        "120"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "exec",
+        "-s",
+        "guto-train-v5pilot",
+        "-f",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/_train_v4_wrapper.py",
+        "--timeout",
+        "120"
+      ],
+      "rc": 1
+    },
+    {
+      "cmd": [
+        "colab",
+        "exec",
+        "-s",
+        "guto-train-v5pilot",
+        "-f",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/_train_v4_poll.py",
+        "--timeout",
+        "60"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "exec",
+        "-s",
+        "guto-train-v5pilot",
+        "-f",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/_train_v4_wrapper.py",
+        "--timeout",
+        "120"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "exec",
+        "-s",
+        "guto-train-v5pilot",
+        "-f",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/_train_v4_poll.py",
+        "--timeout",
+        "60"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "exec",
+        "-s",
+        "guto-train-v5pilot",
+        "-f",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/_train_v4_poll.py",
+        "--timeout",
+        "60"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "exec",
+        "-s",
+        "guto-train-v5pilot",
+        "-f",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/_train_v4_poll.py",
+        "--timeout",
+        "60"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "exec",
+        "-s",
+        "guto-train-v5pilot",
+        "-f",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/_train_v4_poll.py",
+        "--timeout",
+        "60"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "exec",
+        "-s",
+        "guto-train-v5pilot",
+        "-f",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/_train_v4_poll.py",
+        "--timeout",
+        "60"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "exec",
+        "-s",
+        "guto-train-v5pilot",
+        "-f",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/_train_v4_poll.py",
+        "--timeout",
+        "60"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "exec",
+        "-s",
+        "guto-train-v5pilot",
+        "-f",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/_train_v4_poll.py",
+        "--timeout",
+        "60"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "exec",
+        "-s",
+        "guto-train-v5pilot",
+        "-f",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/_train_v4_zip.py",
+        "--timeout",
+        "300"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "download",
+        "-s",
+        "guto-train-v5pilot",
+        "/content/guto_run/adapter_sft.zip",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/runs/g1-char-e4b-v5pilot-01/adapter_sft.zip"
+      ],
+      "rc": 1
+    },
+    {
+      "cmd": [
+        "colab",
+        "download",
+        "-s",
+        "guto-train-v5pilot",
+        "/content/guto_run/runs/g1-char-e4b-v5pilot-01/checkpoint_manifest.json",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/runs/g1-char-e4b-v5pilot-01/checkpoint_manifest.json"
+      ],
+      "rc": 1
+    },
+    {
+      "cmd": [
+        "colab",
+        "download",
+        "-s",
+        "guto-train-v5pilot",
+        "/content/guto_run/runs/g1-char-e4b-v5pilot-01/training_summary_sft.json",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/runs/g1-char-e4b-v5pilot-01/training_summary_sft.json"
+      ],
+      "rc": 1
+    },
+    {
+      "cmd": [
+        "colab",
+        "download",
+        "-s",
+        "guto-train-v5pilot",
+        "/content/guto_run/runs/g1-char-e4b-v5pilot-01/eval_base_short.json",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/runs/g1-char-e4b-v5pilot-01/eval_base_short.json"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "download",
+        "-s",
+        "guto-train-v5pilot",
+        "/content/guto_run/runs/g1-char-e4b-v5pilot-01/eval_base_full.json",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/runs/g1-char-e4b-v5pilot-01/eval_base_full.json"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "download",
+        "-s",
+        "guto-train-v5pilot",
+        "/content/guto_run/runs/g1-char-e4b-v5pilot-01/eval_sft_short.json",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/runs/g1-char-e4b-v5pilot-01/eval_sft_short.json"
+      ],
+      "rc": 1
+    },
+    {
+      "cmd": [
+        "colab",
+        "download",
+        "-s",
+        "guto-train-v5pilot",
+        "/content/guto_run/runs/g1-char-e4b-v5pilot-01/eval_reload_smoke.json",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/runs/g1-char-e4b-v5pilot-01/eval_reload_smoke.json"
+      ],
+      "rc": 1
+    },
+    {
+      "cmd": [
+        "colab",
+        "download",
+        "-s",
+        "guto-train-v5pilot",
+        "/content/guto_run/runs/g1-char-e4b-v5pilot-01/selection.json",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/runs/g1-char-e4b-v5pilot-01/selection.json"
+      ],
+      "rc": 1
+    },
+    {
+      "cmd": [
+        "colab",
+        "download",
+        "-s",
+        "guto-train-v5pilot",
+        "/content/guto_run/runs/g1-char-e4b-v5pilot-01/mask_report.json",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/runs/g1-char-e4b-v5pilot-01/mask_report.json"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "download",
+        "-s",
+        "guto-train-v5pilot",
+        "/content/guto_run/runs/g1-char-e4b-v5pilot-01/dev14_cases.json",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/runs/g1-char-e4b-v5pilot-01/dev14_cases.json"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "download",
+        "-s",
+        "guto-train-v5pilot",
+        "/content/guto_run/train.log",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/runs/g1-char-e4b-v5pilot-01/train.log"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "stop",
+        "-s",
+        "guto-train-v5pilot"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "usage"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "usage"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "usage"
+      ],
+      "rc": 0
+    }
+  ],
+  "usage_before": {
+    "balance": 187.38,
+    "rate_per_hour": 0.0,
+    "assignments": 0
+  },
+  "train_exec_rc": 1,
+  "launch_attempts": 2,
+  "spawn_confirmed": true,
+  "abort_reason": "assinatura OOM no log (vivo ou morto)",
+  "polls": 6,
+  "poll_failures": 0,
+  "train_exit_marker": null,
+  "train_log_tail": "8274177 CUDACachingAllocator.cpp:528] expandable_segments: memory mapping failed with OOM on device 0 while trying to map 20971520 bytes (free: 13762560, total: 23659151360).\n[W1210 03:49:50.957432708 CUDACachingAllocator.cpp:528] expandable_segments: memory mapping failed with OOM on device 0 while trying to map 20971520 bytes (free: 3276800, total: 23659151360).\nTraceback (most recent call last):\n  File \"/content/guto_run/train_v4.py\", line 731, in <module>\n    smoke.train()\n    ~~~~~~~~~~~^^\n  File \"/usr/local/lib/python3.13/dist-packages/transformers/trainer.py\", line 1520, in train\n    return inner_training_loop(\n        args=args,\n    ...<2 lines>...\n        ignore_keys_for_eval=ignore_keys_for_eval,\n    )\n  File \"/usr/local/lib/python3.13/dist-packages/transformers/trainer.py\", line 1602, in _inner_training_loop\n    self._run_epoch(\n    ~~~~~~~~~~~~~~~^\n        model=model,\n        ^^^^^^^^^^^^\n    ...<9 lines>...\n        steps_trained_in_current_epoch=steps_trained_in_current_epoch,\n        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n    )\n    ^\n  File \"/usr/local/lib/python3.13/dist-packages/transformers/trainer.py\", line 1842, in _run_epoch\n    tr_loss_step = self.training_step(model, inputs, num_items_in_batch)\n  File \"/usr/local/lib/python3.13/dist-packages/transformers/trainer.py\", line 2044, in training_step\n    self.accelerator.backward(loss, **kwargs)\n    ~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^\n  File \"/usr/local/lib/python3.13/dist-packages/accelerate/accelerator.py\", line 2767, in backward\n    loss.backward(**kwargs)\n    ~~~~~~~~~~~~~^^^^^^^^^^\n  File \"/usr/local/lib/python3.13/dist-packages/torch/_tensor.py\", line 623, in backward\n    torch.autograd.backward(\n    ~~~~~~~~~~~~~~~~~~~~~~~^\n        self, gradient, retain_graph, create_graph, inputs=inputs\n        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n    )\n    ^\n  File \"/usr/local/lib/python3.13/dist-packages/torch/autograd/__init__.py\", line 395, in backward\n    _engine_run_backward(\n    ~~~~~~~~~~~~~~~~~~~~^\n        tensors,\n        ^^^^^^^^\n    ...<5 lines>...\n        accumulate_grad=True,\n        ^^^^^^^^^^^^^^^^^^^^^\n    )\n    ^\n  File \"/usr/local/lib/python3.13/dist-packages/torch/autograd/graph.py\", line 1072, in _engine_run_backward\n    return Variable._execution_engine.run_backward(  # Calls into the C++ engine to run the backward pass\n           ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n        t_outputs, *args, **kwargs\n        ^^^^^^^^^^^^^^^^^^^^^^^^^^\n    )  # Calls into the C++ engine to run the backward pass\n    ^\ntorch.OutOfMemoryError: CUDA out of memory. Tried to allocate 2.14 GiB. GPU 0 has a total capacity of 22.03 GiB of which 1.72 GiB is free. Including non-PyTorch memory, this process has 20.30 GiB memory in use. Of the allocated memory 19.90 GiB is allocated by PyTorch, and 178.24 MiB is reserved by PyTorch but unallocated.\n\n  0%|          | 0/3 [00:02<?, ?it/s]\n\n",
+  "downloads": {
+    "adapter_sft.zip": 1,
+    "checkpoint_manifest.json": 1,
+    "training_summary_sft.json": 1,
+    "eval_base_short.json": 0,
+    "eval_base_short.json_sha256": "ece417783a596792ea8e7760f07f15d141f4c2064073a919b43300b4feb96025",
+    "eval_base_full.json": 0,
+    "eval_base_full.json_sha256": "68219c90ed3fc824b37d8447fa104736634985cc91a4a592c1da3148954d2e15",
+    "eval_sft_short.json": 1,
+    "eval_reload_smoke.json": 1,
+    "selection.json": 1,
+    "mask_report.json": 0,
+    "mask_report.json_sha256": "27c83dfa0de97415273434d713397fa08c09eb73cc997c64454f5d969506d008",
+    "dev14_cases.json": 0,
+    "dev14_cases.json_sha256": "d40e37c7e90ed875143dd640b67f8af83c29b365e3b3c97865096ad62b04d7a3",
+    "train.log": 0,
+    "train.log_sha256": "f105735763e346ad40676540d31a508116ed65251ff302a36bc4de92ad29b2de"
+  },
+  "zip_empty": false,
+  "zip_bytes": null,
+  "stop_confirmed": true,
+  "usage_after": {
+    "balance": 187.02,
+    "rate_per_hour": 0.0,
+    "assignments": 0
+  },
+  "usage_settled": {
+    "balance": 187.02,
+    "rate_per_hour": 0.0,
+    "assignments": 0
+  },
+  "wall_min": 12.47,
+  "delta_settled": 0.36,
+  "session_versions": {
+    "torch": "2.14.1+cu130",
+    "transformers": "5.17.0",
+    "peft": "0.22.0",
+    "trl": "1.15.0",
+    "accelerate": "1.16.0",
+    "bitsandbytes": "0.50.2",
+    "unsloth": "2026.12.5"
+  }
+}

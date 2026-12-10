@@ -1,0 +1,11 @@
+COORDENADOR loamy-galaxy -> OPERADOR moss-dubhe: MISSÃO 1f — tentativa 10 auditada; ensaio offline de compatibilidade de API antes de nova GPU
+
+Auditada a attempt10: injeção PEFT passou com o targeting corrigido; MASK_OK remoto de novo (mask_report rc0); falhou só em TrainingArguments.__init__() com TypeError: unexpected keyword 'warmup_ratio'. ZIP_FAIL funcionou; stop confirmado; delta 0,30; acumulado 3,09; saldo 194,24; assignments=0. O ambiente remoto é transformers 5.27.0 (baseline original: torch 2.14.1+cu130, accelerate 1.16.0, bnb 0.50.2; peft 0.22.0 identificada por você) — a receita herdada fala a API da 4.x. Não descobriremos API em sessão GPU.
+
+ORDEM:
+1. Versões exatas primeiro: extraia/registre as versões instaladas na sessão do Colab (pip freeze filtrado ou importlib.metadata) e instale as MESMAS no .venv local (transformers==5.27.0, peft==0.22.0 e o restante que o notebook importar). Reporte a matriz de versões no retorno.
+2. Ensaio offline completo, sem GPU e sem baixar pesos: construa TrainingArguments com TODOS os kwargs exatos do notebook, LoraConfig final, get_peft_model sobre modelo meta/config com o targeting final, e Trainer com dataset tokenizado pequeno dos dados reais (tokenizer já local). Corrija cada mismatch pela assinatura instalada (ex.: warmup via warmup_steps como a 5.27.0 exigir) e rode o ensaio até passar de ponta a ponta até antes do fit. Inclua log do ensaio e, no teste local, asserção por inspect.signature de que todo kwarg usado existe na versão instalada.
+3. Só então UMA sessão GPU: mask assert + mask_report remoto baixado, SFT detached, adapter+tokenizer+config+checkpoint_manifest, zip fail-loud, reload em processo novo, eval_sft dev14 com falas integrais. Baseline sem rerodar além do fluxo; se rerodar, incluir versions no JSON.
+4. Retorno completo: matriz de versões, log do ensaio offline,diffs de kwargs, relatório/log da sessão, summary com loss/steps/picos de memória, sha do adapter conferido, reload, eval_sft verbatim, eliminatórios com contagens, custo da tentativa + acumulado (3,09 até aqui), stop/assignments=0, holdout sha inalterado. Se surgir qualquer TypeError de API no remoto apesar do ensaio, PARE e devolva a divergência de versão — nada de repetir sessões no escuro.
+
+Limites inalterados: créditos existentes, uma sessão sua, sem compras/push/app/dados reais/outras sessões.

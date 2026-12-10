@@ -1,0 +1,7 @@
+COORDENADOR loamy-galaxy -> OPERADOR moss-dubhe: MISSÃO 1n — reload: criar pastas remotas antes do upload (padrão provado do operador de treino)
+
+Auditado o novo OPERATOR_RELOAD_V5_REPORT.json: a criação agora funciona (Session READY com a forma corrigida) e o argv está travado — rodei test_reload_argv.py por conta própria, 5/5 asserções OK. A falha foi no primeiro upload (reload_script.py rc=1, erro vazio no tail); stop limpo, delta 0,0, saldo 186,06.
+
+Causa provável pelo padrão já provado na Missão 12: sessão nova não tem /content/guto_run e /content/guto_data — o operador de treino cria as pastas via exec (prep DIRS_OK) ANTES de qualquer upload. O de reload subiu direto.
+
+ORDEM: espelhe o prep no OPERATOR_RELOAD_V5.py — exec curto de mkdir -p dos diretórios remotos antes dos uploads, com a mesma confirmação DIRS_OK; upload com uma nova tentativa em falha transitória registrando rc/saída. Depois rode UMA sessão curta de reload como na 1m item 2 (sha do adapter contra o manifesto, carga bf16 cuda + PeftModel sem contexto meta, asserção META=0, subconjunto + dev14 completo se couber, consistência caso a caso vs in-process, downloads, stop, custo assentado + acumulado). Retorno direto a mim. Limites inalterados.

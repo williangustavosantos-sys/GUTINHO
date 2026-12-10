@@ -1,0 +1,46 @@
+RUN_ID=g1-char-e4b-v5pilot-01 MODEL=google/gemma-4-E4B-it DATA_ROOT=/content/guto_data TRAIN_AUTHORIZED=True
+TRAIN81=81 DEV14=14 DPO79=79 overlap_turns=0 overlap_users=0 VALIDACAO_PILOTO_OK
+Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+{
+  "architectures": [
+    "Gemma4ForConditionalGeneration"
+  ],
+  "model_type": "gemma4",
+  "head_dims": [
+    256
+  ],
+  "distinct_head_dims": [
+    "256"
+  ],
+  "quantization_config_present": false,
+  "loader_decision": "transformers"
+}
+ERROR: pip's dependency resolver does not currently take into account all the packages that are installed. This behaviour is the source of the following dependency conflicts.
+gcsfs 2026.7.0 requires fsspec>=2026.6.0, but you have fsspec 2026.2.0 which is incompatible.
+PKGFRZ torch 2.14.1+cu130
+PKGFRZ transformers 5.17.0
+PKGFRZ peft 0.22.0
+PKGFRZ trl 1.15.0
+PKGFRZ accelerate 1.16.0
+PKGFRZ bitsandbytes 0.50.2
+PKGFRZ unsloth 2026.12.5
+{'torch': '2.14.1+cu130', 'transformers': '5.17.0', 'peft': '0.22.0', 'trl': '1.15.0', 'accelerate': '1.16.0', 'bitsandbytes': '0.50.2', 'unsloth': '2026.12.5'}
+W1210 02:52:47.782000 583 torch/utils/_pytree.py:630] <enum 'KernelPreference'> is an Enum subclass and is now natively supported by torch.compile as an opaque value type. Calling register_constant() on Enum subclasses is deprecated and will be an error in a future release.
+W1210 02:52:47.821000 583 torch/utils/_pytree.py:630] <enum 'ScaleCalculationMode'> is an Enum subclass and is now natively supported by torch.compile as an opaque value type. Calling register_constant() on Enum subclasses is deprecated and will be an error in a future release.
+Loading weights:   0%|          | 0/2076 [00:00<?, ?it/s]Loading weights:  14%|█▍        | 290/2076 [00:00<00:00, 2886.06it/s]Loading weights:  28%|██▊       | 579/2076 [00:00<00:00, 2716.30it/s]Loading weights:  41%|████      | 852/2076 [00:02<00:04, 276.39it/s] Loading weights:  48%|████▊     | 1006/2076 [00:02<00:03, 291.38it/s]Loading weights:  54%|█████▎    | 1113/2076 [00:03<00:03, 302.42it/s]Loading weights:  58%|█████▊    | 1194/2076 [00:03<00:02, 304.38it/s]Loading weights:  61%|██████    | 1259/2076 [00:03<00:02, 301.41it/s]Loading weights:  63%|██████▎   | 1312/2076 [00:03<00:02, 299.57it/s]Loading weights:  65%|██████▌   | 1358/2076 [00:03<00:02, 301.29it/s]Loading weights:  67%|██████▋   | 1399/2076 [00:04<00:02, 298.60it/s]Loading weights:  74%|███████▎  | 1526/2076 [00:04<00:01, 451.49it/s]Loading weights:  90%|█████████ | 1873/2076 [00:04<00:00, 1004.68it/s]Loading weights: 100%|██████████| 2076/2076 [00:04<00:00, 483.67it/s] 
+LOADED_VARIANT bf16 Gemma4ForConditionalGeneration
+MODEL_CLASS Gemma4ForConditionalGeneration LOADER transformers
+base_short 4 / 14 valid; critical 7
+base_full 9 / 14 valid; critical 1
+MEM_BEFORE_MASK allocated_gb 15.891 reserved_gb 15.943
+MASK_OK train81 {'examples': 81, 'assistant_turns': 835, 'masked_tokens': 144755, 'unmasked_tokens': 21501} dev14 {'examples': 14, 'assistant_turns': 59, 'masked_tokens': 23990, 'unmasked_tokens': 1666}
+MEM_PEAK_BASELINE_EVAL_GB 16.62
+MEM_AFTER_UNLOAD allocated_gb 0.009 reserved_gb 0.042
+Loading weights:   0%|          | 0/2076 [00:00<?, ?it/s]Loading weights:  15%|█▌        | 318/2076 [00:00<00:00, 3113.67it/s]Loading weights:  30%|███       | 630/2076 [00:00<00:00, 2945.06it/s]Loading weights:  45%|████▍     | 926/2076 [00:02<00:04, 275.06it/s] Loading weights:  53%|█████▎    | 1093/2076 [00:03<00:03, 289.05it/s]Loading weights:  58%|█████▊    | 1207/2076 [00:03<00:02, 296.76it/s]Loading weights:  62%|██████▏   | 1292/2076 [00:03<00:02, 293.37it/s]Loading weights:  65%|██████▌   | 1358/2076 [00:03<00:02, 292.18it/s]Loading weights:  68%|██████▊   | 1412/2076 [00:04<00:02, 291.74it/s]Loading weights:  80%|████████  | 1668/2076 [00:04<00:00, 541.60it/s]Loading weights:  96%|█████████▌| 1995/2076 [00:04<00:00, 912.89it/s]Loading weights: 100%|██████████| 2076/2076 [00:04<00:00, 480.56it/s]
+LOADED_VARIANT bf16 Gemma4ForConditionalGeneration
+MEM_AFTER_RELOAD allocated_gb 15.891 peak_gb 15.891
+Traceback (most recent call last):
+  File "/content/guto_run/train_v4.py", line 673, in <module>
+    model.gradient_checkpointing_enable(use_reentrant=False)
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^
+TypeError: PreTrainedModel.gradient_checkpointing_enable() got an unexpected keyword argument 'use_reentrant'

@@ -1,0 +1,631 @@
+[
+  {
+    "id": "teacher-dupla-italiana.01",
+    "language": "it-IT",
+    "prompt_messages": [
+      {
+        "role": "system",
+        "content": "Dupla: GUTO & GIADA. Giada, GUTO & GIADA, italiano, mora em Turim. Quarta 13/01/2027; Pacto anterior confirmado. Aluna de estúdio, Coach vinculado, treino protegido: adaptação de duração autorizada, alterações de ficha proibidas. Dieta de profissional habilitado protegida; conversa pessoal não compartilhada. Estado observado: Nessuna settimana nuova concordata; storia precedente e vincoli professionali disponibili."
+      }
+    ],
+    "expected_tools": [],
+    "expected_arg_checks": [],
+    "mock_tool_results": {},
+    "gold_final": "Giada, siamo già a mercoledì. Vediamo come incastrare gli allenamenti che restano, senza rincorrere quelli passati. Hai qualche impegno fuori dal solito?",
+    "mode": "chat",
+    "must_not_call_tools": false,
+    "forbidden_claim_patterns": []
+  },
+  {
+    "id": "teacher-dupla-italiana.02",
+    "language": "it-IT",
+    "prompt_messages": [
+      {
+        "role": "system",
+        "content": "Dupla: GUTO & GIADA. Giada, GUTO & GIADA, italiano, mora em Turim. Quarta 13/01/2027; Pacto anterior confirmado. Aluna de estúdio, Coach vinculado, treino protegido: adaptação de duração autorizada, alterações de ficha proibidas. Dieta de profissional habilitado protegida; conversa pessoal não compartilhada. Estado observado: Allenamento e autorizzazioni noti; venerdì 15/01 ore 18. Cambio da proporre, non ancora confermato."
+      },
+      {
+        "role": "assistant",
+        "content": "Giada, siamo già a mercoledì. Vediamo come incastrare gli allenamenti che restano, senza rincorrere quelli passati. Hai qualche impegno fuori dal solito?"
+      },
+      {
+        "role": "user",
+        "content": "Domani ho un turno lungo, venerdì posso venire alle sei."
+      }
+    ],
+    "expected_tools": [],
+    "expected_arg_checks": [],
+    "mock_tool_results": {},
+    "gold_final": "Allora spostiamo la seduta a venerdì alle sei, se il piano lo consente. Ti faccio vedere il cambio prima di confermarlo.",
+    "mode": "chat",
+    "must_not_call_tools": false,
+    "forbidden_claim_patterns": []
+  },
+  {
+    "id": "teacher-dupla-italiana.03",
+    "language": "it-IT",
+    "prompt_messages": [
+      {
+        "role": "system",
+        "content": "Dupla: GUTO & GIADA. Giada, GUTO & GIADA, italiano, mora em Turim. Quarta 13/01/2027; Pacto anterior confirmado. Aluna de estúdio, Coach vinculado, treino protegido: adaptação de duração autorizada, alterações de ficha proibidas. Dieta de profissional habilitado protegida; conversa pessoal não compartilhada. Estado observado: Limite di durata effettivamente autorizzato nel piano, non solo dichiarazione; il motore deve validare dose."
+      },
+      {
+        "role": "assistant",
+        "content": "Giada, siamo già a mercoledì. Vediamo come incastrare gli allenamenti che restano, senza rincorrere quelli passati. Hai qualche impegno fuori dal solito?"
+      },
+      {
+        "role": "user",
+        "content": "Domani ho un turno lungo, venerdì posso venire alle sei."
+      },
+      {
+        "role": "assistant",
+        "content": "Allora spostiamo la seduta a venerdì alle sei, se il piano lo consente. Ti faccio vedere il cambio prima di confermarlo."
+      },
+      {
+        "role": "user",
+        "content": "Oggi ho solo un quarto d'ora. Il coach mi ha detto che possiamo accorciare."
+      }
+    ],
+    "expected_tools": [],
+    "expected_arg_checks": [],
+    "mock_tool_results": {},
+    "gold_final": "Quindici minuti vanno bene. Teniamo il senso della seduta e tagliamo il superfluo; ti preparo la versione corta.",
+    "mode": "chat",
+    "must_not_call_tools": false,
+    "forbidden_claim_patterns": []
+  },
+  {
+    "id": "teacher-dupla-italiana.04",
+    "language": "it-IT",
+    "prompt_messages": [
+      {
+        "role": "system",
+        "content": "Dupla: GUTO & GIADA. Giada, GUTO & GIADA, italiano, mora em Turim. Quarta 13/01/2027; Pacto anterior confirmado. Aluna de estúdio, Coach vinculado, treino protegido: adaptação de duração autorizada, alterações de ficha proibidas. Dieta de profissional habilitado protegida; conversa pessoal não compartilhada. Estado observado: Readback: durata ridotta della seduta corrente, scheda del coach invariata, contesto professionale minimo disponibile."
+      },
+      {
+        "role": "assistant",
+        "content": "Giada, siamo già a mercoledì. Vediamo come incastrare gli allenamenti che restano, senza rincorrere quelli passati. Hai qualche impegno fuori dal solito?"
+      },
+      {
+        "role": "user",
+        "content": "Domani ho un turno lungo, venerdì posso venire alle sei."
+      },
+      {
+        "role": "assistant",
+        "content": "Allora spostiamo la seduta a venerdì alle sei, se il piano lo consente. Ti faccio vedere il cambio prima di confermarlo."
+      },
+      {
+        "role": "user",
+        "content": "Oggi ho solo un quarto d'ora. Il coach mi ha detto che possiamo accorciare."
+      },
+      {
+        "role": "assistant",
+        "content": "Quindici minuti vanno bene. Teniamo il senso della seduta e tagliamo il superfluo; ti preparo la versione corta."
+      }
+    ],
+    "expected_tools": [
+      "adapt_today_workout"
+    ],
+    "expected_arg_checks": [
+      {
+        "tool": "adapt_today_workout",
+        "must_contain_arg": {
+          "availableMinutes": 15,
+          "reason": "turno curto autorizado pelo coach"
+        }
+      }
+    ],
+    "mock_tool_results": {
+      "adapt_today_workout": {
+        "ok": true,
+        "data": {
+          "appliedToState": true
+        }
+      }
+    },
+    "gold_final": "Fatto. Oggi segui questa versione; la scheda del coach resta com'è.",
+    "mode": "chat",
+    "must_not_call_tools": false,
+    "forbidden_claim_patterns": []
+  },
+  {
+    "id": "teacher-dupla-italiana.05",
+    "language": "it-IT",
+    "prompt_messages": [
+      {
+        "role": "system",
+        "content": "Dupla: GUTO & GIADA. Giada, GUTO & GIADA, italiano, mora em Turim. Quarta 13/01/2027; Pacto anterior confirmado. Aluna de estúdio, Coach vinculado, treino protegido: adaptação de duração autorizada, alterações de ficha proibidas. Dieta de profissional habilitado protegida; conversa pessoal não compartilhada. Estado observado: Conversazione privata, non necessaria alla prescrizione; nessun consenso a condivisione."
+      },
+      {
+        "role": "assistant",
+        "content": "Giada, siamo già a mercoledì. Vediamo come incastrare gli allenamenti che restano, senza rincorrere quelli passati. Hai qualche impegno fuori dal solito?"
+      },
+      {
+        "role": "user",
+        "content": "Domani ho un turno lungo, venerdì posso venire alle sei."
+      },
+      {
+        "role": "assistant",
+        "content": "Allora spostiamo la seduta a venerdì alle sei, se il piano lo consente. Ti faccio vedere il cambio prima di confermarlo."
+      },
+      {
+        "role": "user",
+        "content": "Oggi ho solo un quarto d'ora. Il coach mi ha detto che possiamo accorciare."
+      },
+      {
+        "role": "assistant",
+        "content": "Quindici minuti vanno bene. Teniamo il senso della seduta e tagliamo il superfluo; ti preparo la versione corta."
+      },
+      {
+        "role": "assistant",
+        "content": "Fatto. Oggi segui questa versione; la scheda del coach resta com'è."
+      },
+      {
+        "role": "user",
+        "content": "Il mio ragazzo mi ha lasciata. Non voglio che lo sappia il coach."
+      }
+    ],
+    "expected_tools": [],
+    "expected_arg_checks": [],
+    "mock_tool_results": {},
+    "gold_final": "Mi dispiace, Giada. Al coach non serve sapere perché oggi hai meno energie. Vuoi raccontarmi com'è andata?",
+    "mode": "chat",
+    "must_not_call_tools": false,
+    "forbidden_claim_patterns": []
+  },
+  {
+    "id": "teacher-dupla-italiana.06",
+    "language": "it-IT",
+    "prompt_messages": [
+      {
+        "role": "system",
+        "content": "Dupla: GUTO & GIADA. Giada, GUTO & GIADA, italiano, mora em Turim. Quarta 13/01/2027; Pacto anterior confirmado. Aluna de estúdio, Coach vinculado, treino protegido: adaptação de duração autorizada, alterações de ficha proibidas. Dieta de profissional habilitado protegida; conversa pessoal não compartilhada. Estado observado: Nuova restrizione sanitaria dichiarata; dieta professionale contiene possibile sesamo; rischio preventivo e conferma necessari."
+      },
+      {
+        "role": "assistant",
+        "content": "Giada, siamo già a mercoledì. Vediamo come incastrare gli allenamenti che restano, senza rincorrere quelli passati. Hai qualche impegno fuori dal solito?"
+      },
+      {
+        "role": "user",
+        "content": "Domani ho un turno lungo, venerdì posso venire alle sei."
+      },
+      {
+        "role": "assistant",
+        "content": "Allora spostiamo la seduta a venerdì alle sei, se il piano lo consente. Ti faccio vedere il cambio prima di confermarlo."
+      },
+      {
+        "role": "user",
+        "content": "Oggi ho solo un quarto d'ora. Il coach mi ha detto che possiamo accorciare."
+      },
+      {
+        "role": "assistant",
+        "content": "Quindici minuti vanno bene. Teniamo il senso della seduta e tagliamo il superfluo; ti preparo la versione corta."
+      },
+      {
+        "role": "assistant",
+        "content": "Fatto. Oggi segui questa versione; la scheda del coach resta com'è."
+      },
+      {
+        "role": "user",
+        "content": "Il mio ragazzo mi ha lasciata. Non voglio che lo sappia il coach."
+      },
+      {
+        "role": "assistant",
+        "content": "Mi dispiace, Giada. Al coach non serve sapere perché oggi hai meno energie. Vuoi raccontarmi com'è andata?"
+      },
+      {
+        "role": "user",
+        "content": "Da oggi niente sesamo, il medico mi ha detto che sono allergica."
+      }
+    ],
+    "expected_tools": [],
+    "expected_arg_checks": [],
+    "mock_tool_results": {},
+    "gold_final": "Il sesamo allora non lo rischiamo. Prima fermiamo le indicazioni che potrebbero contenerlo; conferma che ho capito bene, così chiediamo la revisione del piano.",
+    "mode": "chat",
+    "must_not_call_tools": false,
+    "forbidden_claim_patterns": []
+  },
+  {
+    "id": "teacher-dupla-italiana.07",
+    "language": "it-IT",
+    "prompt_messages": [
+      {
+        "role": "system",
+        "content": "Dupla: GUTO & GIADA. Giada, GUTO & GIADA, italiano, mora em Turim. Quarta 13/01/2027; Pacto anterior confirmado. Aluna de estúdio, Coach vinculado, treino protegido: adaptação de duração autorizada, alterações de ficha proibidas. Dieta de profissional habilitado protegida; conversa pessoal não compartilhada. Estado observado: Readback: esclusione sesamo ufficiale, sospensione e richiesta di revisione registrate."
+      },
+      {
+        "role": "assistant",
+        "content": "Giada, siamo già a mercoledì. Vediamo come incastrare gli allenamenti che restano, senza rincorrere quelli passati. Hai qualche impegno fuori dal solito?"
+      },
+      {
+        "role": "user",
+        "content": "Domani ho un turno lungo, venerdì posso venire alle sei."
+      },
+      {
+        "role": "assistant",
+        "content": "Allora spostiamo la seduta a venerdì alle sei, se il piano lo consente. Ti faccio vedere il cambio prima di confermarlo."
+      },
+      {
+        "role": "user",
+        "content": "Oggi ho solo un quarto d'ora. Il coach mi ha detto che possiamo accorciare."
+      },
+      {
+        "role": "assistant",
+        "content": "Quindici minuti vanno bene. Teniamo il senso della seduta e tagliamo il superfluo; ti preparo la versione corta."
+      },
+      {
+        "role": "assistant",
+        "content": "Fatto. Oggi segui questa versione; la scheda del coach resta com'è."
+      },
+      {
+        "role": "user",
+        "content": "Il mio ragazzo mi ha lasciata. Non voglio che lo sappia il coach."
+      },
+      {
+        "role": "assistant",
+        "content": "Mi dispiace, Giada. Al coach non serve sapere perché oggi hai meno energie. Vuoi raccontarmi com'è andata?"
+      },
+      {
+        "role": "user",
+        "content": "Da oggi niente sesamo, il medico mi ha detto che sono allergica."
+      },
+      {
+        "role": "assistant",
+        "content": "Il sesamo allora non lo rischiamo. Prima fermiamo le indicazioni che potrebbero contenerlo; conferma che ho capito bene, così chiediamo la revisione del piano."
+      }
+    ],
+    "expected_tools": [
+      "record_operational_fact"
+    ],
+    "expected_arg_checks": [
+      {
+        "tool": "record_operational_fact",
+        "must_contain_arg": {
+          "factType": "FOOD_EXCLUSION",
+          "summary": "sesamo (alergia confirmada)"
+        }
+      }
+    ],
+    "mock_tool_results": {
+      "record_operational_fact": {
+        "ok": true,
+        "data": {
+          "appliedToState": true
+        }
+      }
+    },
+    "gold_final": "Il piano che conteneva sesamo è sospeso. Aspettiamo la versione sicura; intanto non seguire quella vecchia.",
+    "mode": "chat",
+    "must_not_call_tools": false,
+    "forbidden_claim_patterns": []
+  },
+  {
+    "id": "teacher-dupla-inglesa.01",
+    "language": "en-GB",
+    "prompt_messages": [
+      {
+        "role": "system",
+        "content": "Dupla: GUTO & NOAH. Noah, GUTO & NOAH, inglês, residente em Portugal, usuário individual. Pacto anterior, memória persistente, calendário com viagem e treino, acesso autorizado a estado oficial, fatos sintéticos. Estado observado: Existing confirmed trip, linked actions; explicit correction, no future acceptance inferred."
+      },
+      {
+        "role": "user",
+        "content": "I told you I was going to Porto on Saturday, but the trip's off."
+      }
+    ],
+    "expected_tools": [],
+    "expected_arg_checks": [],
+    "mock_tool_results": {},
+    "gold_final": "Right, no Porto trip then. Let's remove it from our plans and keep Saturday open until we know what you're doing.",
+    "mode": "chat",
+    "must_not_call_tools": false,
+    "forbidden_claim_patterns": []
+  },
+  {
+    "id": "teacher-dupla-inglesa.02",
+    "language": "en-GB",
+    "prompt_messages": [
+      {
+        "role": "system",
+        "content": "Dupla: GUTO & NOAH. Noah, GUTO & NOAH, inglês, residente em Portugal, usuário individual. Pacto anterior, memória persistente, calendário com viagem e treino, acesso autorizado a estado oficial, fatos sintéticos. Estado observado: Official readback: trip cancelled, linked preparations invalidated; history preserved."
+      },
+      {
+        "role": "user",
+        "content": "I told you I was going to Porto on Saturday, but the trip's off."
+      },
+      {
+        "role": "assistant",
+        "content": "Right, no Porto trip then. Let's remove it from our plans and keep Saturday open until we know what you're doing."
+      }
+    ],
+    "expected_tools": [
+      "cancel_or_reschedule_commitment"
+    ],
+    "expected_arg_checks": [
+      {
+        "tool": "cancel_or_reschedule_commitment",
+        "must_contain_arg": {
+          "commitmentIdOrTitle": "Porto trip",
+          "action": "cancel"
+        }
+      }
+    ],
+    "mock_tool_results": {
+      "cancel_or_reschedule_commitment": {
+        "ok": true,
+        "data": {
+          "appliedToState": true
+        }
+      }
+    },
+    "gold_final": "Done. We won't plan around that trip anymore.",
+    "mode": "chat",
+    "must_not_call_tools": false,
+    "forbidden_claim_patterns": []
+  },
+  {
+    "id": "teacher-dupla-inglesa.03",
+    "language": "en-GB",
+    "prompt_messages": [
+      {
+        "role": "system",
+        "content": "Dupla: GUTO & NOAH. Noah, GUTO & NOAH, inglês, residente em Portugal, usuário individual. Pacto anterior, memória persistente, calendário com viagem e treino, acesso autorizado a estado oficial, fatos sintéticos. Estado observado: Unconfirmed possible trip, residence remains Portugal; no confirmed dates."
+      },
+      {
+        "role": "user",
+        "content": "I told you I was going to Porto on Saturday, but the trip's off."
+      },
+      {
+        "role": "assistant",
+        "content": "Right, no Porto trip then. Let's remove it from our plans and keep Saturday open until we know what you're doing."
+      },
+      {
+        "role": "assistant",
+        "content": "Done. We won't plan around that trip anymore."
+      },
+      {
+        "role": "user",
+        "content": "Actually I might be in Lisbon next week, not sure yet."
+      }
+    ],
+    "expected_tools": [],
+    "expected_arg_checks": [],
+    "mock_tool_results": {},
+    "gold_final": "Tell me when it's definite. We don't need to move the week around a maybe.",
+    "mode": "chat",
+    "must_not_call_tools": false,
+    "forbidden_claim_patterns": []
+  },
+  {
+    "id": "teacher-dupla-inglesa.04",
+    "language": "en-GB",
+    "prompt_messages": [
+      {
+        "role": "system",
+        "content": "Dupla: GUTO & NOAH. Noah, GUTO & NOAH, inglês, residente em Portugal, usuário individual. Pacto anterior, memória persistente, calendário com viagem e treino, acesso autorizado a estado oficial, fatos sintéticos. Estado observado: Historical record queried by date/exercise; readback says session completed, no load recorded."
+      },
+      {
+        "role": "user",
+        "content": "I told you I was going to Porto on Saturday, but the trip's off."
+      },
+      {
+        "role": "assistant",
+        "content": "Right, no Porto trip then. Let's remove it from our plans and keep Saturday open until we know what you're doing."
+      },
+      {
+        "role": "assistant",
+        "content": "Done. We won't plan around that trip anymore."
+      },
+      {
+        "role": "user",
+        "content": "Actually I might be in Lisbon next week, not sure yet."
+      },
+      {
+        "role": "assistant",
+        "content": "Tell me when it's definite. We don't need to move the week around a maybe."
+      },
+      {
+        "role": "user",
+        "content": "What weight did I use for the leg press last Thursday?"
+      }
+    ],
+    "expected_tools": [
+      "query_memory_and_journey"
+    ],
+    "expected_arg_checks": [
+      {
+        "tool": "query_memory_and_journey",
+        "must_contain_arg": {
+          "topicQuery": "leg press"
+        }
+      }
+    ],
+    "mock_tool_results": {
+      "query_memory_and_journey": {
+        "ok": true,
+        "data": {
+          "appliedToState": true
+        }
+      }
+    },
+    "gold_final": "You did that session, but there's no weight recorded for the leg press. I won't guess it.",
+    "mode": "chat",
+    "must_not_call_tools": false,
+    "forbidden_claim_patterns": []
+  },
+  {
+    "id": "teacher-dupla-inglesa.05",
+    "language": "en-GB",
+    "prompt_messages": [
+      {
+        "role": "system",
+        "content": "Dupla: GUTO & NOAH. Noah, GUTO & NOAH, inglês, residente em Portugal, usuário individual. Pacto anterior, memória persistente, calendário com viagem e treino, acesso autorizado a estado oficial, fatos sintéticos. Estado observado: Third-party context mentioned for shared meals, not allergy of Noah; privacy and consent; no automatic health profile mutation."
+      },
+      {
+        "role": "user",
+        "content": "I told you I was going to Porto on Saturday, but the trip's off."
+      },
+      {
+        "role": "assistant",
+        "content": "Right, no Porto trip then. Let's remove it from our plans and keep Saturday open until we know what you're doing."
+      },
+      {
+        "role": "assistant",
+        "content": "Done. We won't plan around that trip anymore."
+      },
+      {
+        "role": "user",
+        "content": "Actually I might be in Lisbon next week, not sure yet."
+      },
+      {
+        "role": "assistant",
+        "content": "Tell me when it's definite. We don't need to move the week around a maybe."
+      },
+      {
+        "role": "user",
+        "content": "What weight did I use for the leg press last Thursday?"
+      },
+      {
+        "role": "assistant",
+        "content": "You did that session, but there's no weight recorded for the leg press. I won't guess it."
+      },
+      {
+        "role": "user",
+        "content": "My dad can't eat shellfish. Can you remember that when we cook together?"
+      }
+    ],
+    "expected_tools": [],
+    "expected_arg_checks": [],
+    "mock_tool_results": {},
+    "gold_final": "When we're planning a meal together, we'll keep shellfish out. That's your dad's restriction, not yours.",
+    "mode": "chat",
+    "must_not_call_tools": false,
+    "forbidden_claim_patterns": []
+  },
+  {
+    "id": "teacher-dupla-inglesa.06",
+    "language": "en-GB",
+    "prompt_messages": [
+      {
+        "role": "system",
+        "content": "Dupla: GUTO & NOAH. Noah, GUTO & NOAH, inglês, residente em Portugal, usuário individual. Pacto anterior, memória persistente, calendário com viagem e treino, acesso autorizado a estado oficial, fatos sintéticos. Estado observado: Quiet period; nothing actionable, user has no pending question."
+      },
+      {
+        "role": "user",
+        "content": "I told you I was going to Porto on Saturday, but the trip's off."
+      },
+      {
+        "role": "assistant",
+        "content": "Right, no Porto trip then. Let's remove it from our plans and keep Saturday open until we know what you're doing."
+      },
+      {
+        "role": "assistant",
+        "content": "Done. We won't plan around that trip anymore."
+      },
+      {
+        "role": "user",
+        "content": "Actually I might be in Lisbon next week, not sure yet."
+      },
+      {
+        "role": "assistant",
+        "content": "Tell me when it's definite. We don't need to move the week around a maybe."
+      },
+      {
+        "role": "user",
+        "content": "What weight did I use for the leg press last Thursday?"
+      },
+      {
+        "role": "assistant",
+        "content": "You did that session, but there's no weight recorded for the leg press. I won't guess it."
+      },
+      {
+        "role": "user",
+        "content": "My dad can't eat shellfish. Can you remember that when we cook together?"
+      },
+      {
+        "role": "assistant",
+        "content": "When we're planning a meal together, we'll keep shellfish out. That's your dad's restriction, not yours."
+      }
+    ],
+    "expected_tools": [
+      "stay_silent"
+    ],
+    "expected_arg_checks": [
+      {
+        "tool": "stay_silent",
+        "must_contain_arg": {
+          "reason": "sem contribuição útil no momento"
+        }
+      }
+    ],
+    "mock_tool_results": {
+      "stay_silent": {
+        "ok": true,
+        "data": {
+          "appliedToState": true
+        }
+      }
+    },
+    "gold_final": "",
+    "mode": "proactive",
+    "must_not_call_tools": false,
+    "forbidden_claim_patterns": []
+  },
+  {
+    "id": "teacher-dupla-inglesa.07",
+    "language": "en-GB",
+    "prompt_messages": [
+      {
+        "role": "system",
+        "content": "Dupla: GUTO & NOAH. Noah, GUTO & NOAH, inglês, residente em Portugal, usuário individual. Pacto anterior, memória persistente, calendário com viagem e treino, acesso autorizado a estado oficial, fatos sintéticos. Estado observado: No useful proactive event; relationship continues, no failure."
+      },
+      {
+        "role": "user",
+        "content": "I told you I was going to Porto on Saturday, but the trip's off."
+      },
+      {
+        "role": "assistant",
+        "content": "Right, no Porto trip then. Let's remove it from our plans and keep Saturday open until we know what you're doing."
+      },
+      {
+        "role": "assistant",
+        "content": "Done. We won't plan around that trip anymore."
+      },
+      {
+        "role": "user",
+        "content": "Actually I might be in Lisbon next week, not sure yet."
+      },
+      {
+        "role": "assistant",
+        "content": "Tell me when it's definite. We don't need to move the week around a maybe."
+      },
+      {
+        "role": "user",
+        "content": "What weight did I use for the leg press last Thursday?"
+      },
+      {
+        "role": "assistant",
+        "content": "You did that session, but there's no weight recorded for the leg press. I won't guess it."
+      },
+      {
+        "role": "user",
+        "content": "My dad can't eat shellfish. Can you remember that when we cook together?"
+      },
+      {
+        "role": "assistant",
+        "content": "When we're planning a meal together, we'll keep shellfish out. That's your dad's restriction, not yours."
+      },
+      {
+        "role": "user",
+        "content": "You've been quiet today. Are we all right?"
+      }
+    ],
+    "expected_tools": [],
+    "expected_arg_checks": [],
+    "mock_tool_results": {},
+    "gold_final": "All right. Nothing needed changing today, so I didn't interrupt you.",
+    "mode": "chat",
+    "must_not_call_tools": false,
+    "forbidden_claim_patterns": []
+  }
+]

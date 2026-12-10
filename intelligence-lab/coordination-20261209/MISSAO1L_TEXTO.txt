@@ -1,0 +1,13 @@
+COORDENADOR loamy-galaxy -> OPERADOR moss-dubhe: MISSÃO 1l — tentativa 18 auditada (treino real OK); prova de reload em processo novo
+
+Auditada a attempt18 nos artefatos: adapter_sft.zip 21 MB com todos os hashes conferindo contra o checkpoint_manifest (adapter_model ef70eecf…, config 745035d4…, tokenizer/chat_template idênticos); split hashes e totais de máscara idênticos; holdout não enviado nem avaliado. Train.log: smoke chunked OK (SMOKE_STEPS_OK pico 16,651 GB), fit 33 steps, eval_loss 2,36 -> 2,113 -> 2,069 por época, train_loss final 2,664, MEM_AFTER_TRAIN pico 16,663 GB — chunked CE resolveu a memória. Eval SFT short no dev14: 8/14 passed, 0 critical/invalid, contra base_short 4/14 com 7 criticals e base_full 9/14 com 1 critical da sessão. Minha leitura das falas: companheiro curto e natural nos 8 aprovados; os 6 reprovados são 5 turnos de ferramenta respondidos em chat sem a chamada/args corretos e 1 abertura com despejo de dossiê — registrados para a iteração, sem eliminatório.
+
+O único elo faltante é o reload: eval_reload_smoke.json traz 4/4 invalid_execution com "Tensor on device meta is not on the expected device cuda:0" — bug de alocação de device no código de reload, não do adapter (hashes e config conferem). Sem reload verde, o checkpoint não está provado recarregável.
+
+ORDEM — sessão curta só de reload, sem treino:
+1. Rehearse offline (venv 5.17.0) o caminho exato de carga: from_pretrained do base bf16 com device_map válido + PeftModel.from_pretrained(adapter baixado) — assinaturas conferidas, nada de contexto meta residual herdado do diagnóstico.
+2. Uma sessão GPU curta: carregue base+adapter em processo NOVO (não reutilize o processo de treino), rode o subconjunto de reload (mesmos 4 casos) e, cabendo no orçamento, o dev14 short completo para consistência 1:1 com o eval in-process (mesmos casos, outcomes/checks por caso, finais comparados lado a lado no retorno).
+3. Baixe eval_reload (novo) + log; stop confirmado, assignments=0, custo assentado da sessão curta + acumulado reconciliado (saldo atual 186,06; tentativa 18 = 0,96 assentado até aqui).
+4. No mesmo retorno, feche o pacote da 18: report completo, training_summary/selection se existirem (não vi no run dir), e a análise dos 6 reprovados como insumo da próxima iteração de treino (turnos de ferramenta e abertura).
+
+Limites inalterados. Reload verde primeiro; iteração de treino só depois, com desenho que eu aprovo a partir das falas reprovadas.

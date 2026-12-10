@@ -1,0 +1,11 @@
+COORDENADOR loamy-galaxy -> OPERADOR moss-dubhe: MISSÃO 1g — tentativa 11 auditada; treino detached obrigatório na próxima sessão
+
+Auditada a attempt11: uploads verificados (UPLOAD_HASHES_OK), mas o wrapper morreu com RuntimeError "Connection was lost" no streaming do colab exec, logo no início do treino. Sem MASK_OK/adapter/evals nessa tentativa; ZIP_FAIL correto; stop confirmado; delta assentado 0,0; wall 4,48 min; saldo 194,24. O ensaio offline (ENSAIO_OK) e o teste de compatibilidade seguem verdes — isto é infraestrutura de conexão, não código de treino.
+
+ORDEM para a sessão já iniciada/seguinte:
+1. O treino longo NÃO pode depender do exec em streaming (timeout 0): rode detached na sessão (nohup python train_v4.py > log 2>&1 & echo $! > pid; sentinela train_exit_marker ao final), lance com exec curto e faça polling curto do log/sentinela/baixa de outputs. Prove no retorno o pid, o log desacoplado e a sentinela.
+2. Se cair a conexão durante o polling: NÃO pare a sessão nem repita o treino na hora — reconecte, confira pid/sentinela/log e prossiga a partir do estado real. Parar a sessão exige processo morto confirmado + outputs ausentes.
+3. Pacote completo inalterado: mask assert remoto + mask_report baixado antes do SFT, summary com loss/steps/picos, adapter+tokenizer+config+checkpoint_manifest sha conferidos, reload em processo novo, eval_sft dev14 com falas integrais verbatim, eliminatórios com contagens, custo da tentativa + acumulado (3,09 até a attempt10; attempt11 = 0), stop/assignments=0, holdout sha inalterado.
+4. Se o detached se provar inviável via CLI nesta sessão, devolva o bloqueio concreto com a tentativa de polling após queda simulada — não queime sessões repetindo o exec em streaming.
+
+Limites inalterados: uma sessão sua, créditos existentes, sem compras/push/app/dados reais/outras sessões.

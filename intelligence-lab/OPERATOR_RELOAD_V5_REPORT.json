@@ -1,0 +1,91 @@
+{
+  "session": "guto-reload-v5",
+  "started_at": 1796881154.291561,
+  "steps": [
+    {
+      "upload": "/content/guto_run/reload_script.py",
+      "rc": 0,
+      "out_tail": "\n[colab] A new version of Colab CLI is available: 0.8.1 (current: 0.8.0)\n[colab] Run 'colab update' to update.\n[colab] To silence this check, set \"enable_update_check\": false in ~/.config/colab-cli/settings.json\n\n[colab] Uploaded '/Users/williandossantos/Projects/guto-intelligence-lab/runs/g1-char-e4b-v5pilot-01/reload_script.py' to '/content/guto_run/reload_script.py'\n"
+    },
+    {
+      "upload": "/content/guto_run/wrapper.py",
+      "rc": 0,
+      "out_tail": "\n[colab] A new version of Colab CLI is available: 0.8.1 (current: 0.8.0)\n[colab] Run 'colab update' to update.\n[colab] To silence this check, set \"enable_update_check\": false in ~/.config/colab-cli/settings.json\n\n[colab] Uploaded '/Users/williandossantos/Projects/guto-intelligence-lab/_reload_wrapper.py' to '/content/guto_run/wrapper.py'\n"
+    },
+    {
+      "upload": "/content/guto_run/adapter_sft.zip",
+      "rc": 0,
+      "out_tail": "\n[colab] A new version of Colab CLI is available: 0.8.1 (current: 0.8.0)\n[colab] Run 'colab update' to update.\n[colab] To silence this check, set \"enable_update_check\": false in ~/.config/colab-cli/settings.json\n\n[colab] Uploaded '/Users/williandossantos/Projects/guto-intelligence-lab/runs/g1-char-e4b-v5pilot-01/adapter_sft.zip' to '/content/guto_run/adapter_sft.zip'\n"
+    },
+    {
+      "upload": "/content/guto_data/dev14_cases.json",
+      "rc": 0,
+      "out_tail": "\n[colab] A new version of Colab CLI is available: 0.8.1 (current: 0.8.0)\n[colab] Run 'colab update' to update.\n[colab] To silence this check, set \"enable_update_check\": false in ~/.config/colab-cli/settings.json\n\n[colab] Uploaded '/Users/williandossantos/Projects/guto-intelligence-lab/runs/g1-char-e4b-v5pilot-01/dev14_cases.json' to '/content/guto_data/dev14_cases.json'\n"
+    },
+    {
+      "upload": "/content/guto_data/eval_sft_short.json",
+      "rc": 0,
+      "out_tail": "\n[colab] A new version of Colab CLI is available: 0.8.1 (current: 0.8.0)\n[colab] Run 'colab update' to update.\n[colab] To silence this check, set \"enable_update_check\": false in ~/.config/colab-cli/settings.json\n\n[colab] Uploaded '/Users/williandossantos/Projects/guto-intelligence-lab/runs/g1-char-e4b-v5pilot-01/eval_sft_short.json' to '/content/guto_data/eval_sft_short.json'\n"
+    },
+    {
+      "spawn_try": 0,
+      "rc": 0,
+      "out_tail": "\n[colab] A new version of Colab CLI is available: 0.8.1 (current: 0.8.0)\n[colab] Run 'colab update' to update.\n[colab] To silence this check, set \"enable_update_check\": false in ~/.config/colab-cli/settings.json\n\nDETACHED_PID 1146\n",
+      "err_tail": ""
+    }
+  ],
+  "usage_before": {
+    "balance": 185.1,
+    "rate_per_hour": 0.0,
+    "assignments": 0
+  },
+  "upload_hashes_ok": 5,
+  "extract_out_tail": "\n[colab] A new version of Colab CLI is available: 0.8.1 (current: 0.8.0)\n[colab] Run 'colab update' to update.\n[colab] To silence this check, set \"enable_update_check\": false in ~/.config/colab-cli/settings.json\n\nADAPTER_SHA ef70eecf944a9e964cb2d82f9fee9795978d8c5f14d25e343417b1873ed2db43\nADAPTER_FILES ['README.md', 'adapter_config.json', 'adapter_model.safetensors', 'chat_template.jinja', 'tokenizer.json', 'tokenizer_config.json']\nEXTRACT_OK\n",
+  "spawn": {
+    "pid": 1146,
+    "confirmed": true
+  },
+  "poll_fatal_traceback": true,
+  "reload_ok_seen": false,
+  "poll_state": {
+    "size": 2916,
+    "alive": true,
+    "reload_ok": false,
+    "tail": "eload_smoke4.json 9\nWROTE /content/guto_run/eval_reload_full14.json 9\nTraceback (most recent call last):\n  File \"/content/guto_run/reload_script.py\", line 474, in <module>\n    _cmp4 = _compare(R4, \"SUBSET4\")\n  File \"/content/guto_run/reload_script.py\", line 460, in _compare\n    ref = _ref_by_id.get(r[\"id\"], {})\n                         ~^^^^^^\nTypeError: string indices must be integers, not 'str'\n"
+  },
+  "downloads": {
+    "eval_reload_smoke4.json": {
+      "rc": 0,
+      "exists": true
+    },
+    "eval_reload_full14.json": {
+      "rc": 0,
+      "exists": true
+    },
+    "reload_report.json": {
+      "rc": 1,
+      "exists": false
+    },
+    "reload_stdout.log": {
+      "rc": 0,
+      "exists": true
+    }
+  },
+  "stdout_tail": " torch 2.14.1+cu130\nPKGFRZ transformers 5.17.0\nPKGFRZ peft 0.22.0\nPKGFRZ trl 1.15.0\nPKGFRZ accelerate 1.16.0\nPKGFRZ bitsandbytes 0.50.2\nPKGFRZ unsloth 2026.12.5\n{'torch': '2.14.1+cu130', 'transformers': '5.17.0', 'peft': '0.22.0', 'trl': '1.15.0', 'accelerate': '1.16.0', 'bitsandbytes': '0.50.2', 'unsloth': '2026.12.5'}\nRELOAD_MODE_NO_TRAIN\nW1210 05:44:00.507000 1146 torch/utils/_pytree.py:630] <enum 'KernelPreference'> is an Enum subclass and is now natively supported by torch.compile as an opaque value type. Calling register_constant() on Enum subclasses is deprecated and will be an error in a future release.\nW1210 05:44:00.549000 1146 torch/utils/_pytree.py:630] <enum 'ScaleCalculationMode'> is an Enum subclass and is now natively supported by torch.compile as an opaque value type. Calling register_constant() on Enum subclasses is deprecated and will be an error in a future release.\nWarning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.\nTOK_OK GemmaTokenizer 262144\n\nLoading weights:   0%|          | 0/2076 [00:00<?, ?it/s]\nLoading weights:  15%|█▍        | 303/2076 [00:00<00:00, 3020.82it/s]\nLoading weights:  29%|██▉       | 606/2076 [00:00<00:00, 2823.49it/s]\nLoading weights:  43%|████▎     | 890/2076 [00:02<00:04, 274.83it/s] \nLoading weights:  51%|█████     | 1050/2076 [00:02<00:03, 286.86it/s]\nLoading weights:  56%|█████▌    | 1160/2076 [00:03<00:03, 298.70it/s]\nLoading weights:  60%|█████▉    | 1243/2076 [00:03<00:02, 297.25it/s]\nLoading weights:  63%|██████▎   | 1308/2076 [00:03<00:02, 292.16it/s]\nLoading weights:  66%|██████▌   | 1361/2076 [00:03<00:02, 299.11it/s]\nLoading weights:  68%|██████▊   | 1408/2076 [00:04<00:02, 290.77it/s]\nLoading weights:  81%|████████  | 1683/2076 [00:04<00:00, 614.84it/s]\nLoading weights:  99%|█████████▉| 2054/2076 [00:04<00:00, 1104.74it/s]\nLoading weights: 100%|██████████| 2076/2076 [00:04<00:00, 481.88it/s] \nBASE_LOADED_DEVICES ['cuda:0']\nMETA_PARAMS 0 META_BUFFERS 0\nPARAM_DEVICES ['cuda:0']\nLOAD_SECONDS 65.3\nWROTE /content/guto_run/eval_reload_smoke4.json 9\nWROTE /content/guto_run/eval_reload_full14.json 9\nTraceback (most recent call last):\n  File \"/content/guto_run/reload_script.py\", line 474, in <module>\n    _cmp4 = _compare(R4, \"SUBSET4\")\n  File \"/content/guto_run/reload_script.py\", line 460, in _compare\n    ref = _ref_by_id.get(r[\"id\"], {})\n                         ~^^^^^^\nTypeError: string indices must be integers, not 'str'\n",
+  "markers": [
+    "META_PARAMS 0 META_BUFFERS 0"
+  ],
+  "usage_after": {
+    "balance": 184.81,
+    "rate_per_hour": 2.73,
+    "assignments": 1
+  },
+  "stop_confirmed": true,
+  "usage_settled": {
+    "balance": 184.81,
+    "rate_per_hour": 0.0,
+    "assignments": 0
+  },
+  "delta_settled": 0.29,
+  "wall_min": 8.18
+}

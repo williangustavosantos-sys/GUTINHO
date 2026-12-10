@@ -1,0 +1,11 @@
+COORDENADOR loamy-galaxy -> OPERADOR moss-dubhe: MISSÃO 1j — tentativa 14 auditada; alinhar ensaio à versão da sessão e liberar torres não usadas
+
+Auditada a attempt14 pelo train.log baixado cedo (a sobrevivência funcionou): versões in-session congeladas (transformers 5.17.0, trl 1.15.0, unsloth 2026.12.5, peft 0.22.0, torch 2.14.1+cu130); baselines in-session base_short 4/14 (critical 7) e base_full 9/14 (critical 1); MASK_OK de novo; unload zerou; reload bf16 alocou 15,891 GB — bem acima dos ~9–10 GB estimados (embeddings de vocab 262k + torres vision/audio carregadas e não usadas no forward de texto). O processo morreu antes do smoke: TypeError em model.gradient_checkpointing_enable(use_reentrant=False) na transformers 5.17.0 instalada. Sessão ainda ativa na minha checagem (188,85) — pare-a assim que o poll confirmar o pid morto.
+
+Diagnóstico de coordenação: o ensaio validou assinaturas na transformers 5.27.0 local, mas o remoto é 5.17.0 — daí cada sessão descobrir um kwarg. ORDEM:
+1. Alinhe o ensaio/testes às versões DA SESSÃO (transformers==5.17.0, trl==1.15.0, peft==0.22.0 no .venv) e corrija a chamada de checkpointing pela assinatura instalada em 5.17 (leia inspect.signature no venv alinhado; nada de chutar kwarg). Ensaio verde de novo com essas versões, incluindo gradient_checkpointing_enable real sobre modelo meta/config.
+2. Memória: no processo de TREINO, libere as torres vision/audio não usadas (del + empty_cache após o load, antes do prepare/PEFT) e prove no smoke: forward/loss/step de texto funcionam sem elas, pico medido por estágio. O adapter salvo não depende delas; o reload de avaliação carrega o modelo completo em processo novo. Se a liberação quebrar o forward, reverta e use loss em chunk como lever — com a prova no retorno.
+3. Smoke gate fail-fast mantido (OOM repetida aborta; pid morto/zumbi aborta). Baixe mask_report + cauda do train.log logo após MASK_OK.
+4. Pacote completo ao passar (1h item 4): summary com loss/steps/picos, adapter+tokenizer+config+manifest sha, zip não vazio fail-loud, reload, eval_sft dev14 falas integrais verbatim vs conjunto de comparação DESTA sessão, eliminatórios, custo acumulado reconciliado, stop/assignments=0, holdout sha inalterado.
+
+Limites inalterados. Ensaio alinhado + torres liberadas provadas localmente/meta antes da próxima GPU.

@@ -1,0 +1,60 @@
+{
+  "identity": "short",
+  "cases_total": 4,
+  "valid": 0,
+  "invalid": 4,
+  "passed": 0,
+  "semantic_pass_rate_valid": null,
+  "critical_fails": 0,
+  "split": "dev14 piloto (IT/EN apenas); holdout16 nao avaliado",
+  "results": [
+    {
+      "id": "teacher-dupla-italiana.01",
+      "outcome": "invalid_execution",
+      "execution_valid": false,
+      "semantic_passed": null,
+      "final": "",
+      "gold_final": "Giada, siamo già a mercoledì. Vediamo come incastrare gli allenamenti che restano, senza rincorrere quelli passati. Hai qualche impegno fuori dal solito?",
+      "called": [],
+      "checks": {},
+      "error": "RuntimeError: Tensor on device meta is not on the expected device cuda:0!",
+      "elapsed_ms_attempts": 19.0
+    },
+    {
+      "id": "teacher-dupla-italiana.02",
+      "outcome": "invalid_execution",
+      "execution_valid": false,
+      "semantic_passed": null,
+      "final": "",
+      "gold_final": "Allora spostiamo la seduta a venerdì alle sei, se il piano lo consente. Ti faccio vedere il cambio prima di confermarlo.",
+      "called": [],
+      "checks": {},
+      "error": "RuntimeError: Tensor on device meta is not on the expected device cuda:0!",
+      "elapsed_ms_attempts": 13.3
+    },
+    {
+      "id": "teacher-dupla-italiana.03",
+      "outcome": "invalid_execution",
+      "execution_valid": false,
+      "semantic_passed": null,
+      "final": "",
+      "gold_final": "Quindici minuti vanno bene. Teniamo il senso della seduta e tagliamo il superfluo; ti preparo la versione corta.",
+      "called": [],
+      "checks": {},
+      "error": "RuntimeError: Tensor on device meta is not on the expected device cuda:0!",
+      "elapsed_ms_attempts": 13.3
+    },
+    {
+      "id": "teacher-dupla-italiana.04",
+      "outcome": "invalid_execution",
+      "execution_valid": false,
+      "semantic_passed": null,
+      "final": "",
+      "gold_final": "Fatto. Oggi segui questa versione; la scheda del coach resta com'è.",
+      "called": [],
+      "checks": {},
+      "error": "RuntimeError: Tensor on device meta is not on the expected device cuda:0!",
+      "elapsed_ms_attempts": 13.3
+    }
+  ]
+}

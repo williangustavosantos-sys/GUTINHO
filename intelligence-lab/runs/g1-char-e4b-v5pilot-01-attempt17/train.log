@@ -1,0 +1,125 @@
+RUN_ID=g1-char-e4b-v5pilot-01 MODEL=google/gemma-4-E4B-it DATA_ROOT=/content/guto_data TRAIN_AUTHORIZED=True
+TRAIN81=81 DEV14=14 DPO79=79 overlap_turns=0 overlap_users=0 VALIDACAO_PILOTO_OK
+Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+{
+  "architectures": [
+    "Gemma4ForConditionalGeneration"
+  ],
+  "model_type": "gemma4",
+  "head_dims": [
+    256
+  ],
+  "distinct_head_dims": [
+    "256"
+  ],
+  "quantization_config_present": false,
+  "loader_decision": "transformers"
+}
+ERROR: pip's dependency resolver does not currently take into account all the packages that are installed. This behaviour is the source of the following dependency conflicts.
+gcsfs 2026.7.0 requires fsspec>=2026.6.0, but you have fsspec 2026.2.0 which is incompatible.
+PKGFRZ torch 2.14.1+cu130
+PKGFRZ transformers 5.17.0
+PKGFRZ peft 0.22.0
+PKGFRZ trl 1.15.0
+PKGFRZ accelerate 1.16.0
+PKGFRZ bitsandbytes 0.50.2
+PKGFRZ unsloth 2026.12.5
+{'torch': '2.14.1+cu130', 'transformers': '5.17.0', 'peft': '0.22.0', 'trl': '1.15.0', 'accelerate': '1.16.0', 'bitsandbytes': '0.50.2', 'unsloth': '2026.12.5'}
+W1210 03:44:50.108000 1222 torch/utils/_pytree.py:630] <enum 'KernelPreference'> is an Enum subclass and is now natively supported by torch.compile as an opaque value type. Calling register_constant() on Enum subclasses is deprecated and will be an error in a future release.
+W1210 03:44:50.148000 1222 torch/utils/_pytree.py:630] <enum 'ScaleCalculationMode'> is an Enum subclass and is now natively supported by torch.compile as an opaque value type. Calling register_constant() on Enum subclasses is deprecated and will be an error in a future release.
+Loading weights:   0%|          | 0/2076 [00:00<?, ?it/s]Loading weights:  13%|█▎        | 278/2076 [00:00<00:00, 2777.53it/s]Loading weights:  27%|██▋       | 556/2076 [00:00<00:00, 2736.31it/s]Loading weights:  40%|███▉      | 830/2076 [00:02<00:04, 275.57it/s] Loading weights:  47%|████▋     | 985/2076 [00:02<00:03, 290.68it/s]Loading weights:  53%|█████▎    | 1093/2076 [00:03<00:03, 302.10it/s]Loading weights:  57%|█████▋    | 1175/2076 [00:03<00:02, 306.20it/s]Loading weights:  60%|█████▉    | 1240/2076 [00:03<00:02, 300.81it/s]Loading weights:  62%|██████▏   | 1293/2076 [00:03<00:02, 296.00it/s]Loading weights:  64%|██████▍   | 1338/2076 [00:03<00:02, 296.66it/s]Loading weights:  66%|██████▋   | 1379/2076 [00:04<00:02, 294.55it/s]Loading weights:  68%|██████▊   | 1416/2076 [00:04<00:02, 296.88it/s]Loading weights:  85%|████████▌ | 1766/2076 [00:04<00:00, 866.10it/s]Loading weights: 100%|██████████| 2076/2076 [00:04<00:00, 479.97it/s]
+LOADED_VARIANT bf16 Gemma4ForConditionalGeneration
+MODEL_CLASS Gemma4ForConditionalGeneration LOADER transformers
+base_short 4 / 14 valid; critical 7
+base_full 9 / 14 valid; critical 1
+MEM_BEFORE_MASK allocated_gb 15.891 reserved_gb 15.943
+MASK_OK train81 {'examples': 81, 'assistant_turns': 835, 'masked_tokens': 144755, 'unmasked_tokens': 21501} dev14 {'examples': 14, 'assistant_turns': 59, 'masked_tokens': 23990, 'unmasked_tokens': 1666}
+MEM_PEAK_BASELINE_EVAL_GB 16.62
+MEM_AFTER_UNLOAD allocated_gb 0.009 reserved_gb 0.042
+Loading weights:   0%|          | 0/2076 [00:00<?, ?it/s]Loading weights:  14%|█▍        | 286/2076 [00:00<00:00, 2859.65it/s]Loading weights:  28%|██▊       | 572/2076 [00:00<00:00, 2729.18it/s]Loading weights:  41%|████      | 846/2076 [00:02<00:04, 270.24it/s] Loading weights:  48%|████▊     | 1001/2076 [00:02<00:03, 286.15it/s]Loading weights:  53%|█████▎    | 1108/2076 [00:03<00:03, 297.09it/s]Loading weights:  57%|█████▋    | 1189/2076 [00:03<00:02, 301.01it/s]Loading weights:  60%|██████    | 1254/2076 [00:03<00:02, 296.41it/s]Loading weights:  63%|██████▎   | 1307/2076 [00:03<00:02, 297.18it/s]Loading weights:  65%|██████▌   | 1353/2076 [00:03<00:02, 294.51it/s]Loading weights:  67%|██████▋   | 1393/2076 [00:04<00:02, 291.48it/s]Loading weights:  72%|███████▏  | 1503/2076 [00:04<00:01, 416.79it/s]Loading weights:  89%|████████▉ | 1854/2076 [00:04<00:00, 977.01it/s]Loading weights: 100%|██████████| 2076/2076 [00:04<00:00, 476.38it/s]
+LOADED_VARIANT bf16 Gemma4ForConditionalGeneration
+MEM_AFTER_RELOAD allocated_gb 15.891 peak_gb 15.891
+TOWERS_FREED ['vision_tower', 'audio_tower', 'embed_vision', 'embed_audio'] allocated_gb 14.935 reserved_gb 14.978
+PREPARE_BF16_MANUAL gc+input_grads sem casts fp32 do kbit
+MEM_AFTER_PREPARE allocated_gb 14.935 reserved_gb 14.978
+MEM_AFTER_PEFT allocated_gb 14.953 reserved_gb 14.995
+PEFT_INJECTED_MODULES count 66
+  PEFT_TARGET base_model.model.model.language_model.layers.0.self_attn.q_proj.
+  PEFT_TARGET base_model.model.model.language_model.layers.0.self_attn.v_proj.
+  PEFT_TARGET base_model.model.model.language_model.layers.1.self_attn.q_proj.
+  PEFT_TARGET base_model.model.model.language_model.layers.1.self_attn.v_proj.
+  PEFT_TARGET base_model.model.model.language_model.layers.10.self_attn.q_proj.
+  PEFT_TARGET base_model.model.model.language_model.layers.10.self_attn.v_proj.
+  PEFT_TARGET base_model.model.model.language_model.layers.11.self_attn.q_proj.
+  PEFT_TARGET base_model.model.model.language_model.layers.11.self_attn.v_proj.
+  PEFT_TARGET base_model.model.model.language_model.layers.12.self_attn.q_proj.
+  PEFT_TARGET base_model.model.model.language_model.layers.12.self_attn.v_proj.
+  PEFT_TARGET base_model.model.model.language_model.layers.13.self_attn.q_proj.
+  PEFT_TARGET base_model.model.model.language_model.layers.13.self_attn.v_proj.
+  PEFT_TARGET base_model.model.model.language_model.layers.14.self_attn.q_proj.
+  PEFT_TARGET base_model.model.model.language_model.layers.14.self_attn.v_proj.
+  PEFT_TARGET base_model.model.model.language_model.layers.15.self_attn.q_proj.
+  PEFT_TARGET base_model.model.model.language_model.layers.15.self_attn.v_proj.
+  PEFT_TARGET base_model.model.model.language_model.layers.16.self_attn.q_proj.
+  PEFT_TARGET base_model.model.model.language_model.layers.16.self_attn.v_proj.
+  PEFT_TARGET base_model.model.model.language_model.layers.17.self_attn.q_proj.
+  PEFT_TARGET base_model.model.model.language_model.layers.17.self_attn.v_proj.
+  PEFT_TARGET ... truncado em 20 de 66
+PEFT_LORA_PARAMS 4538368
+SMOKE_LOGITS_EST batch=1 seq_max 2220 vocab 262144 fp32_gb 2.328
+  0%|          | 0/3 [00:00<?, ?it/s][W1210 03:49:50.908274177 CUDACachingAllocator.cpp:528] expandable_segments: memory mapping failed with OOM on device 0 while trying to map 20971520 bytes (free: 13762560, total: 23659151360).
+[W1210 03:49:50.957432708 CUDACachingAllocator.cpp:528] expandable_segments: memory mapping failed with OOM on device 0 while trying to map 20971520 bytes (free: 3276800, total: 23659151360).
+Traceback (most recent call last):
+  File "/content/guto_run/train_v4.py", line 731, in <module>
+    smoke.train()
+    ~~~~~~~~~~~^^
+  File "/usr/local/lib/python3.13/dist-packages/transformers/trainer.py", line 1520, in train
+    return inner_training_loop(
+        args=args,
+    ...<2 lines>...
+        ignore_keys_for_eval=ignore_keys_for_eval,
+    )
+  File "/usr/local/lib/python3.13/dist-packages/transformers/trainer.py", line 1602, in _inner_training_loop
+    self._run_epoch(
+    ~~~~~~~~~~~~~~~^
+        model=model,
+        ^^^^^^^^^^^^
+    ...<9 lines>...
+        steps_trained_in_current_epoch=steps_trained_in_current_epoch,
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    )
+    ^
+  File "/usr/local/lib/python3.13/dist-packages/transformers/trainer.py", line 1842, in _run_epoch
+    tr_loss_step = self.training_step(model, inputs, num_items_in_batch)
+  File "/usr/local/lib/python3.13/dist-packages/transformers/trainer.py", line 2044, in training_step
+    self.accelerator.backward(loss, **kwargs)
+    ~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.13/dist-packages/accelerate/accelerator.py", line 2767, in backward
+    loss.backward(**kwargs)
+    ~~~~~~~~~~~~~^^^^^^^^^^
+  File "/usr/local/lib/python3.13/dist-packages/torch/_tensor.py", line 623, in backward
+    torch.autograd.backward(
+    ~~~~~~~~~~~~~~~~~~~~~~~^
+        self, gradient, retain_graph, create_graph, inputs=inputs
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    )
+    ^
+  File "/usr/local/lib/python3.13/dist-packages/torch/autograd/__init__.py", line 395, in backward
+    _engine_run_backward(
+    ~~~~~~~~~~~~~~~~~~~~^
+        tensors,
+        ^^^^^^^^
+    ...<5 lines>...
+        accumulate_grad=True,
+        ^^^^^^^^^^^^^^^^^^^^^
+    )
+    ^
+  File "/usr/local/lib/python3.13/dist-packages/torch/autograd/graph.py", line 1072, in _engine_run_backward
+    return Variable._execution_engine.run_backward(  # Calls into the C++ engine to run the backward pass
+           ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+        t_outputs, *args, **kwargs
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^
+    )  # Calls into the C++ engine to run the backward pass
+    ^
+torch.OutOfMemoryError: CUDA out of memory. Tried to allocate 2.14 GiB. GPU 0 has a total capacity of 22.03 GiB of which 1.72 GiB is free. Including non-PyTorch memory, this process has 20.30 GiB memory in use. Of the allocated memory 19.90 GiB is allocated by PyTorch, and 178.24 MiB is reserved by PyTorch but unallocated.
+  0%|          | 0/3 [00:02<?, ?it/s]

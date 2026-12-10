@@ -1,0 +1,1140 @@
+{
+  "run_id": "g1-char-e4b-v5pilot-01",
+  "session": "guto-train-v5pilot",
+  "steps": [
+    {
+      "cmd": [
+        "colab",
+        "usage"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "new",
+        "-s",
+        "guto-train-v5pilot",
+        "--gpu",
+        "L4"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "exec",
+        "-s",
+        "guto-train-v5pilot",
+        "-f",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/_train_v4_prep.py",
+        "--timeout",
+        "120"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "upload",
+        "-s",
+        "guto-train-v5pilot",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/_train_v4_converted.py",
+        "/content/guto_run/train_v4.py"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "upload",
+        "-s",
+        "guto-train-v5pilot",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/data/teacher_corpus_v2/sft_train81.jsonl",
+        "/content/guto_data/teacher_corpus_v2/sft_train81.jsonl"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "upload",
+        "-s",
+        "guto-train-v5pilot",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/data/teacher_corpus_v2/sft_dev14.jsonl",
+        "/content/guto_data/teacher_corpus_v2/sft_dev14.jsonl"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "upload",
+        "-s",
+        "guto-train-v5pilot",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/data/teacher_corpus_v2/dpo_train.jsonl",
+        "/content/guto_data/teacher_corpus_v2/dpo_train.jsonl"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "upload",
+        "-s",
+        "guto-train-v5pilot",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/data/teacher_corpus_v2/split_manifest.json",
+        "/content/guto_data/teacher_corpus_v2/split_manifest.json"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "exec",
+        "-s",
+        "guto-train-v5pilot",
+        "-f",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/_train_v4_verify.py",
+        "--timeout",
+        "120"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "exec",
+        "-s",
+        "guto-train-v5pilot",
+        "-f",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/_train_v4_wrapper.py",
+        "--timeout",
+        "120"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "exec",
+        "-s",
+        "guto-train-v5pilot",
+        "-f",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/_train_v4_poll.py",
+        "--timeout",
+        "60"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "exec",
+        "-s",
+        "guto-train-v5pilot",
+        "-f",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/_train_v4_poll.py",
+        "--timeout",
+        "60"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "exec",
+        "-s",
+        "guto-train-v5pilot",
+        "-f",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/_train_v4_poll.py",
+        "--timeout",
+        "60"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "exec",
+        "-s",
+        "guto-train-v5pilot",
+        "-f",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/_train_v4_poll.py",
+        "--timeout",
+        "60"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "exec",
+        "-s",
+        "guto-train-v5pilot",
+        "-f",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/_train_v4_poll.py",
+        "--timeout",
+        "60"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "exec",
+        "-s",
+        "guto-train-v5pilot",
+        "-f",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/_train_v4_poll.py",
+        "--timeout",
+        "60"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "exec",
+        "-s",
+        "guto-train-v5pilot",
+        "-f",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/_train_v4_poll.py",
+        "--timeout",
+        "60"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "exec",
+        "-s",
+        "guto-train-v5pilot",
+        "-f",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/_train_v4_poll.py",
+        "--timeout",
+        "60"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "exec",
+        "-s",
+        "guto-train-v5pilot",
+        "-f",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/_train_v4_poll.py",
+        "--timeout",
+        "60"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "exec",
+        "-s",
+        "guto-train-v5pilot",
+        "-f",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/_train_v4_poll.py",
+        "--timeout",
+        "60"
+      ],
+      "rc": 1
+    },
+    {
+      "cmd": [
+        "colab",
+        "exec",
+        "-s",
+        "guto-train-v5pilot",
+        "-f",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/_train_v4_poll.py",
+        "--timeout",
+        "60"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "exec",
+        "-s",
+        "guto-train-v5pilot",
+        "-f",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/_train_v4_poll.py",
+        "--timeout",
+        "60"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "exec",
+        "-s",
+        "guto-train-v5pilot",
+        "-f",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/_train_v4_poll.py",
+        "--timeout",
+        "60"
+      ],
+      "rc": 124,
+      "timeout": 100
+    },
+    {
+      "cmd": [
+        "colab",
+        "exec",
+        "-s",
+        "guto-train-v5pilot",
+        "-f",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/_train_v4_poll.py",
+        "--timeout",
+        "60"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "exec",
+        "-s",
+        "guto-train-v5pilot",
+        "-f",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/_train_v4_poll.py",
+        "--timeout",
+        "60"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "exec",
+        "-s",
+        "guto-train-v5pilot",
+        "-f",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/_train_v4_poll.py",
+        "--timeout",
+        "60"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "exec",
+        "-s",
+        "guto-train-v5pilot",
+        "-f",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/_train_v4_poll.py",
+        "--timeout",
+        "60"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "exec",
+        "-s",
+        "guto-train-v5pilot",
+        "-f",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/_train_v4_poll.py",
+        "--timeout",
+        "60"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "exec",
+        "-s",
+        "guto-train-v5pilot",
+        "-f",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/_train_v4_poll.py",
+        "--timeout",
+        "60"
+      ],
+      "rc": 1
+    },
+    {
+      "cmd": [
+        "colab",
+        "exec",
+        "-s",
+        "guto-train-v5pilot",
+        "-f",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/_train_v4_poll.py",
+        "--timeout",
+        "60"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "exec",
+        "-s",
+        "guto-train-v5pilot",
+        "-f",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/_train_v4_poll.py",
+        "--timeout",
+        "60"
+      ],
+      "rc": 124,
+      "timeout": 100
+    },
+    {
+      "cmd": [
+        "colab",
+        "exec",
+        "-s",
+        "guto-train-v5pilot",
+        "-f",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/_train_v4_poll.py",
+        "--timeout",
+        "60"
+      ],
+      "rc": 1
+    },
+    {
+      "cmd": [
+        "colab",
+        "exec",
+        "-s",
+        "guto-train-v5pilot",
+        "-f",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/_train_v4_poll.py",
+        "--timeout",
+        "60"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "exec",
+        "-s",
+        "guto-train-v5pilot",
+        "-f",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/_train_v4_poll.py",
+        "--timeout",
+        "60"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "exec",
+        "-s",
+        "guto-train-v5pilot",
+        "-f",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/_train_v4_poll.py",
+        "--timeout",
+        "60"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "exec",
+        "-s",
+        "guto-train-v5pilot",
+        "-f",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/_train_v4_poll.py",
+        "--timeout",
+        "60"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "exec",
+        "-s",
+        "guto-train-v5pilot",
+        "-f",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/_train_v4_poll.py",
+        "--timeout",
+        "60"
+      ],
+      "rc": 124,
+      "timeout": 100
+    },
+    {
+      "cmd": [
+        "colab",
+        "exec",
+        "-s",
+        "guto-train-v5pilot",
+        "-f",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/_train_v4_poll.py",
+        "--timeout",
+        "60"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "exec",
+        "-s",
+        "guto-train-v5pilot",
+        "-f",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/_train_v4_poll.py",
+        "--timeout",
+        "60"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "exec",
+        "-s",
+        "guto-train-v5pilot",
+        "-f",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/_train_v4_poll.py",
+        "--timeout",
+        "60"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "exec",
+        "-s",
+        "guto-train-v5pilot",
+        "-f",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/_train_v4_poll.py",
+        "--timeout",
+        "60"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "exec",
+        "-s",
+        "guto-train-v5pilot",
+        "-f",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/_train_v4_poll.py",
+        "--timeout",
+        "60"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "exec",
+        "-s",
+        "guto-train-v5pilot",
+        "-f",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/_train_v4_poll.py",
+        "--timeout",
+        "60"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "exec",
+        "-s",
+        "guto-train-v5pilot",
+        "-f",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/_train_v4_poll.py",
+        "--timeout",
+        "60"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "exec",
+        "-s",
+        "guto-train-v5pilot",
+        "-f",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/_train_v4_poll.py",
+        "--timeout",
+        "60"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "exec",
+        "-s",
+        "guto-train-v5pilot",
+        "-f",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/_train_v4_poll.py",
+        "--timeout",
+        "60"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "exec",
+        "-s",
+        "guto-train-v5pilot",
+        "-f",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/_train_v4_poll.py",
+        "--timeout",
+        "60"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "exec",
+        "-s",
+        "guto-train-v5pilot",
+        "-f",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/_train_v4_poll.py",
+        "--timeout",
+        "60"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "exec",
+        "-s",
+        "guto-train-v5pilot",
+        "-f",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/_train_v4_poll.py",
+        "--timeout",
+        "60"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "exec",
+        "-s",
+        "guto-train-v5pilot",
+        "-f",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/_train_v4_poll.py",
+        "--timeout",
+        "60"
+      ],
+      "rc": 124,
+      "timeout": 100
+    },
+    {
+      "cmd": [
+        "colab",
+        "exec",
+        "-s",
+        "guto-train-v5pilot",
+        "-f",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/_train_v4_poll.py",
+        "--timeout",
+        "60"
+      ],
+      "rc": 124,
+      "timeout": 100
+    },
+    {
+      "cmd": [
+        "colab",
+        "exec",
+        "-s",
+        "guto-train-v5pilot",
+        "-f",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/_train_v4_poll.py",
+        "--timeout",
+        "60"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "exec",
+        "-s",
+        "guto-train-v5pilot",
+        "-f",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/_train_v4_poll.py",
+        "--timeout",
+        "60"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "exec",
+        "-s",
+        "guto-train-v5pilot",
+        "-f",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/_train_v4_poll.py",
+        "--timeout",
+        "60"
+      ],
+      "rc": 1
+    },
+    {
+      "cmd": [
+        "colab",
+        "exec",
+        "-s",
+        "guto-train-v5pilot",
+        "-f",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/_train_v4_poll.py",
+        "--timeout",
+        "60"
+      ],
+      "rc": 1
+    },
+    {
+      "cmd": [
+        "colab",
+        "exec",
+        "-s",
+        "guto-train-v5pilot",
+        "-f",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/_train_v4_poll.py",
+        "--timeout",
+        "60"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "exec",
+        "-s",
+        "guto-train-v5pilot",
+        "-f",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/_train_v4_poll.py",
+        "--timeout",
+        "60"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "exec",
+        "-s",
+        "guto-train-v5pilot",
+        "-f",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/_train_v4_poll.py",
+        "--timeout",
+        "60"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "exec",
+        "-s",
+        "guto-train-v5pilot",
+        "-f",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/_train_v4_poll.py",
+        "--timeout",
+        "60"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "exec",
+        "-s",
+        "guto-train-v5pilot",
+        "-f",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/_train_v4_poll.py",
+        "--timeout",
+        "60"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "exec",
+        "-s",
+        "guto-train-v5pilot",
+        "-f",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/_train_v4_poll.py",
+        "--timeout",
+        "60"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "exec",
+        "-s",
+        "guto-train-v5pilot",
+        "-f",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/_train_v4_poll.py",
+        "--timeout",
+        "60"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "exec",
+        "-s",
+        "guto-train-v5pilot",
+        "-f",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/_train_v4_poll.py",
+        "--timeout",
+        "60"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "exec",
+        "-s",
+        "guto-train-v5pilot",
+        "-f",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/_train_v4_poll.py",
+        "--timeout",
+        "60"
+      ],
+      "rc": 1
+    },
+    {
+      "cmd": [
+        "colab",
+        "exec",
+        "-s",
+        "guto-train-v5pilot",
+        "-f",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/_train_v4_poll.py",
+        "--timeout",
+        "60"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "exec",
+        "-s",
+        "guto-train-v5pilot",
+        "-f",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/_train_v4_poll.py",
+        "--timeout",
+        "60"
+      ],
+      "rc": 1
+    },
+    {
+      "cmd": [
+        "colab",
+        "exec",
+        "-s",
+        "guto-train-v5pilot",
+        "-f",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/_train_v4_poll.py",
+        "--timeout",
+        "60"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "exec",
+        "-s",
+        "guto-train-v5pilot",
+        "-f",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/_train_v4_poll.py",
+        "--timeout",
+        "60"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "stop",
+        "-s",
+        "guto-train-v5pilot"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "exec",
+        "-s",
+        "guto-train-v5pilot",
+        "-f",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/_train_v4_poll.py",
+        "--timeout",
+        "60"
+      ],
+      "rc": 1
+    },
+    {
+      "cmd": [
+        "colab",
+        "exec",
+        "-s",
+        "guto-train-v5pilot",
+        "-f",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/_train_v4_poll.py",
+        "--timeout",
+        "60"
+      ],
+      "rc": 1
+    },
+    {
+      "cmd": [
+        "colab",
+        "exec",
+        "-s",
+        "guto-train-v5pilot",
+        "-f",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/_train_v4_poll.py",
+        "--timeout",
+        "60"
+      ],
+      "rc": 1
+    },
+    {
+      "cmd": [
+        "colab",
+        "exec",
+        "-s",
+        "guto-train-v5pilot",
+        "-f",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/_train_v4_poll.py",
+        "--timeout",
+        "60"
+      ],
+      "rc": 1
+    },
+    {
+      "cmd": [
+        "colab",
+        "exec",
+        "-s",
+        "guto-train-v5pilot",
+        "-f",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/_train_v4_zip.py",
+        "--timeout",
+        "300"
+      ],
+      "rc": 1
+    },
+    {
+      "cmd": [
+        "colab",
+        "download",
+        "-s",
+        "guto-train-v5pilot",
+        "/content/guto_run/adapter_sft.zip",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/runs/g1-char-e4b-v5pilot-01/adapter_sft.zip"
+      ],
+      "rc": 1
+    },
+    {
+      "cmd": [
+        "colab",
+        "download",
+        "-s",
+        "guto-train-v5pilot",
+        "/content/guto_run/runs/g1-char-e4b-v5pilot-01/checkpoint_manifest.json",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/runs/g1-char-e4b-v5pilot-01/checkpoint_manifest.json"
+      ],
+      "rc": 1
+    },
+    {
+      "cmd": [
+        "colab",
+        "download",
+        "-s",
+        "guto-train-v5pilot",
+        "/content/guto_run/runs/g1-char-e4b-v5pilot-01/training_summary_sft.json",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/runs/g1-char-e4b-v5pilot-01/training_summary_sft.json"
+      ],
+      "rc": 1
+    },
+    {
+      "cmd": [
+        "colab",
+        "download",
+        "-s",
+        "guto-train-v5pilot",
+        "/content/guto_run/runs/g1-char-e4b-v5pilot-01/eval_base_short.json",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/runs/g1-char-e4b-v5pilot-01/eval_base_short.json"
+      ],
+      "rc": 1
+    },
+    {
+      "cmd": [
+        "colab",
+        "download",
+        "-s",
+        "guto-train-v5pilot",
+        "/content/guto_run/runs/g1-char-e4b-v5pilot-01/eval_base_full.json",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/runs/g1-char-e4b-v5pilot-01/eval_base_full.json"
+      ],
+      "rc": 1
+    },
+    {
+      "cmd": [
+        "colab",
+        "download",
+        "-s",
+        "guto-train-v5pilot",
+        "/content/guto_run/runs/g1-char-e4b-v5pilot-01/eval_sft_short.json",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/runs/g1-char-e4b-v5pilot-01/eval_sft_short.json"
+      ],
+      "rc": 1
+    },
+    {
+      "cmd": [
+        "colab",
+        "download",
+        "-s",
+        "guto-train-v5pilot",
+        "/content/guto_run/runs/g1-char-e4b-v5pilot-01/eval_reload_smoke.json",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/runs/g1-char-e4b-v5pilot-01/eval_reload_smoke.json"
+      ],
+      "rc": 1
+    },
+    {
+      "cmd": [
+        "colab",
+        "download",
+        "-s",
+        "guto-train-v5pilot",
+        "/content/guto_run/runs/g1-char-e4b-v5pilot-01/selection.json",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/runs/g1-char-e4b-v5pilot-01/selection.json"
+      ],
+      "rc": 1
+    },
+    {
+      "cmd": [
+        "colab",
+        "download",
+        "-s",
+        "guto-train-v5pilot",
+        "/content/guto_run/runs/g1-char-e4b-v5pilot-01/mask_report.json",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/runs/g1-char-e4b-v5pilot-01/mask_report.json"
+      ],
+      "rc": 1
+    },
+    {
+      "cmd": [
+        "colab",
+        "download",
+        "-s",
+        "guto-train-v5pilot",
+        "/content/guto_run/runs/g1-char-e4b-v5pilot-01/dev14_cases.json",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/runs/g1-char-e4b-v5pilot-01/dev14_cases.json"
+      ],
+      "rc": 1
+    },
+    {
+      "cmd": [
+        "colab",
+        "download",
+        "-s",
+        "guto-train-v5pilot",
+        "/content/guto_run/train.log",
+        "/Users/williandossantos/Projects/guto-intelligence-lab/runs/g1-char-e4b-v5pilot-01/train.log"
+      ],
+      "rc": 1
+    },
+    {
+      "cmd": [
+        "colab",
+        "stop",
+        "-s",
+        "guto-train-v5pilot"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "usage"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "usage"
+      ],
+      "rc": 0
+    },
+    {
+      "cmd": [
+        "colab",
+        "usage"
+      ],
+      "rc": 0
+    }
+  ],
+  "usage_before": {
+    "balance": 192.26,
+    "rate_per_hour": 0.0,
+    "assignments": 0
+  },
+  "train_exec_rc": 0,
+  "polls": 62,
+  "poll_failures": 4,
+  "train_exit_marker": null,
+  "train_log_tail": "h=num_items_in_batch)\n  File \"/usr/local/lib/python3.13/dist-packages/transformers/trainer.py\", line 2088, in compute_loss\n    outputs = model(**inputs)\n  File \"/usr/local/lib/python3.13/dist-packages/torch/nn/modules/module.py\", line 1783, in _wrapped_call_impl\n    return self._call_impl(*args, **kwargs)\n           ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^\n  File \"/usr/local/lib/python3.13/dist-packages/torch/nn/modules/module.py\", line 1794, in _call_impl\n    return forward_call(*args, **kwargs)\n  File \"/usr/local/lib/python3.13/dist-packages/accelerate/utils/operations.py\", line 926, in forward\n    return model_forward(*args, **kwargs)\n  File \"/usr/local/lib/python3.13/dist-packages/accelerate/utils/operations.py\", line 914, in __call__\n    return convert_to_fp32(self.model_forward(*args, **kwargs))\n                           ~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^\n  File \"/usr/local/lib/python3.13/dist-packages/torch/amp/autocast_mode.py\", line 44, in decorate_autocast\n    return func(*args, **kwargs)\n  File \"/usr/local/lib/python3.13/dist-packages/peft/peft_model.py\", line 2425, in forward\n    return self.base_model(\n           ~~~~~~~~~~~~~~~^\n        input_ids=input_ids,\n        ^^^^^^^^^^^^^^^^^^^^\n    ...<6 lines>...\n        **kwargs,\n        ^^^^^^^^^\n    )\n    ^\n  File \"/usr/local/lib/python3.13/dist-packages/torch/nn/modules/module.py\", line 1783, in _wrapped_call_impl\n    return self._call_impl(*args, **kwargs)\n           ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^\n  File \"/usr/local/lib/python3.13/dist-packages/torch/nn/modules/module.py\", line 1794, in _call_impl\n    return forward_call(*args, **kwargs)\n  File \"/usr/local/lib/python3.13/dist-packages/peft/tuners/tuners_utils.py\", line 370, in forward\n    return self.model(*args, **kwargs)\n           ~~~~~~~~~~^^^^^^^^^^^^^^^^^\n  File \"/usr/local/lib/python3.13/dist-packages/torch/nn/modules/module.py\", line 1783, in _wrapped_call_impl\n    return self._call_impl(*args, **kwargs)\n           ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^\n  File \"/usr/local/lib/python3.13/dist-packages/torch/nn/modules/module.py\", line 1794, in _call_impl\n    return forward_call(*args, **kwargs)\n  File \"/usr/local/lib/python3.13/dist-packages/transformers/utils/generic.py\", line 939, in wrapper\n    output = func(self, *args, **kwargs)\n  File \"/usr/local/lib/python3.13/dist-packages/transformers/models/gemma4/modeling_gemma4.py\", line 2589, in forward\n    loss = self.loss_function(logits, labels, self.config.get_text_config().vocab_size, **kwargs)\n  File \"/usr/local/lib/python3.13/dist-packages/transformers/loss/loss_utils.py\", line 59, in ForCausalLMLoss\n    logits = logits.float()\ntorch.OutOfMemoryError: CUDA out of memory. Tried to allocate 2.14 GiB. GPU 0 has a total capacity of 22.03 GiB of which 1.92 GiB is free. Including non-PyTorch memory, this process has 20.11 GiB memory in use. Of the allocated memory 19.79 GiB is allocated by PyTorch, and 98.69 MiB is reserved by PyTorch but unallocated.\n\n  0%|          | 0/3 [00:02<?, ?it/s]\n\n",
+  "downloads": {
+    "adapter_sft.zip": 1,
+    "checkpoint_manifest.json": 1,
+    "training_summary_sft.json": 1,
+    "eval_base_short.json": 1,
+    "eval_base_full.json": 1,
+    "eval_sft_short.json": 1,
+    "eval_reload_smoke.json": 1,
+    "selection.json": 1,
+    "mask_report.json": 1,
+    "dev14_cases.json": 1,
+    "train.log": 1
+  },
+  "zip_empty": false,
+  "zip_bytes": null,
+  "stop_confirmed": true,
+  "usage_after": {
+    "balance": 188.97,
+    "rate_per_hour": 0.0,
+    "assignments": 0
+  },
+  "usage_settled": {
+    "balance": 188.97,
+    "rate_per_hour": 0.0,
+    "assignments": 0
+  },
+  "wall_min": 82.21,
+  "delta_settled": 3.29
+}
