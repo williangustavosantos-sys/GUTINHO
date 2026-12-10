@@ -1775,6 +1775,7 @@ const WORKOUT_DOMAIN_OPERATION_TOOLS = new Set([
   'find_exercise_alternatives',
   'get_workout_context',
   'lookup_exercise_catalog',
+  'get_imported_routine',
   'evaluate_exercise_progression',
   'complete_today_workout',
 ]);
@@ -1831,6 +1832,7 @@ const WORKOUT_CONSULTATION_TOOLS = new Set([
   'find_exercise_alternatives',
   'get_workout_context',
   'lookup_exercise_catalog',
+  'get_imported_routine',
 ]);
 
 function previousTurnHadOpenWorkoutContext(

@@ -1,6 +1,7 @@
 import type loadHighs from 'highs';
 import { normalizeText } from './guto-training-kb';
 import type { AppLanguage, BiologicalSex, FitnessObjective, MealCategory, PrescribedMealSlot } from './guto-types';
+import { IMPORTED_FOOD_CATALOG } from './guto-food-catalog-imported';
 
 /**
  * Unified USDA / TACO Trilingual Nutrition Catalog + HiGHS Mathematical LP Optimizer.
@@ -55,7 +56,7 @@ export interface UnifiedFoodItem {
   mealAffinity: MealCategory[];
 }
 
-export const UNIFIED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
+const CURATED_UNIFIED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   // PROTEINS (MEAT, POULTRY, FISH, EGGS, PLANT)
   {
     id: 'chicken_breast',
@@ -470,6 +471,15 @@ export const UNIFIED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
 ];
 
 // =========================================================================
+/** Catálogo unificado oficial: os 29 itens curados do GUTO + a base
+ *  alimentar completa importada do OpenNutrition (USDA, CC0) já convertida
+ *  por scripts/import-usda-catalog.mjs. Uma única verdade alimentar: todo
+ *  consumidor (LP HiGHS, planos, substituições, validações) lê daqui. */
+export const UNIFIED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
+  ...CURATED_UNIFIED_FOOD_CATALOG,
+  ...IMPORTED_FOOD_CATALOG,
+];
+
 // TARGET POLICY V2 (MIFFLIN-ST JEOR + FREQUENCY FACTORS + FLOORS)
 // =========================================================================
 

@@ -71,6 +71,11 @@ import {
   getLocalizedWeekdayNameByIndex,
 } from './guto-plans';
 import { queryCognitiveMap } from './guto-cognitive-map';
+import {
+  instantiateImportedRoutine,
+  listImportedRoutines,
+  searchImportedExercises,
+} from './guto-agpl-modules';
 import { shiftIsoDate } from './guto-seed';
 import type { LocalWeatherSnapshot } from './guto-weather';
 import type {
@@ -3636,16 +3641,115 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
           .map((sid) => getExerciseName(sid, lang)),
       }));
 
+      const imported = searchImportedExercises({
+        query: asString(args.query) ?? undefined,
+        muscleGroup: asString(args.muscleGroup) ?? undefined,
+        language: lang,
+        limit,
+      }).map((ex) => ({
+        id: ex.id,
+        localizedName: ex.namesByLanguage[lang],
+        namesByLanguage: ex.namesByLanguage,
+        muscleGroup: ex.muscleGroup,
+        bodyPart: ex.bodyPart,
+        equipment: ex.equipment,
+        target: ex.target,
+        instructions: ex.instructionsByLanguage[lang],
+        media: ex.media,
+        source: ex.source,
+      }));
+
       return {
         nextState: state,
         result: {
           ok: true,
           humanLabel: 'Catálogo de 89 exercícios consultado',
-          summary: `Encontrados ${candidates.length} exercícios compatíveis no catálogo oficial de ${ValidatedExerciseCatalog.length} exercícios (mostrando ${items.length}).`,
+          summary: `Encontrados ${candidates.length} exercícios compatíveis no catálogo oficial de ${ValidatedExerciseCatalog.length} exercícios (mostrando ${items.length}). Catálogo importado OpenGym (texto, sem vídeo): ${imported.length} exercícios adicionais encontrados.`,
           data: {
             catalogTotal: ValidatedExerciseCatalog.length,
             matchedTotal: candidates.length,
             exercises: items,
+            importedExercises: imported,
+          },
+        },
+      };
+    },
+  },
+  {
+    name: 'get_imported_routine',
+    domain: 'training',
+    permission: 'read',
+    humanLabel: 'Rotinas importadas do OpenGym',
+    declaration: {
+      name: 'get_imported_routine',
+      description:
+        'Lista ou instancia rotinas completas importadas do OpenGym (AGPL), resolvendo cada exercício contra o catálogo importado localizado (pt-BR/it-IT/en-US, texto e instruções, sem vídeo). Sem routineId, lista as rotinas disponíveis.',
+      parameters: {
+        type: Type.OBJECT,
+        properties: {
+          routineId: {
+            type: Type.STRING,
+            description: 'Slug da rotina (ex: linear-strength, ppl-six-days). Omitir para listar as rotinas.',
+          },
+        },
+      },
+    },
+    execute: (state, args) => {
+      const lang = state.settings.language;
+      const slug = asString(args.routineId);
+      if (!slug) {
+        const routines = listImportedRoutines();
+        return {
+          nextState: state,
+          result: {
+            ok: true,
+            humanLabel: 'Rotinas OpenGym listadas',
+            summary: `${routines.length} rotinas importadas do OpenGym disponíveis.`,
+            data: { routines },
+          },
+        };
+      }
+      const routine = instantiateImportedRoutine(slug);
+      if (!routine) {
+        return {
+          nextState: state,
+          result: {
+            ok: false,
+            humanLabel: 'Rotina importada não encontrada',
+            summary: `Rotina ${slug} não encontrada entre as importadas do OpenGym.`,
+            data: { routines: listImportedRoutines() },
+          },
+        };
+      }
+      return {
+        nextState: state,
+        result: {
+          ok: true,
+          humanLabel: 'Rotina OpenGym instanciada',
+          summary: `Rotina "${routine.title}": ${routine.sessions.length} sessões resolvidas contra o catálogo importado, no idioma ${lang}.`,
+          data: {
+            routine: {
+              slug: routine.slug,
+              title: routine.title,
+              goal: routine.goal,
+              level: routine.level,
+              schedule: routine.schedule,
+              unresolvedIds: routine.unresolvedIds,
+              sessions: routine.sessions.map((s) => ({
+                name: s.name,
+                exercises: s.exercises.map((e) => ({
+                  id: e.exercise.id,
+                  name: e.exercise.namesByLanguage[lang],
+                  muscleGroup: e.exercise.muscleGroup,
+                  equipment: e.exercise.equipment,
+                  instructions: e.exercise.instructionsByLanguage[lang],
+                  sets: e.sets,
+                  reps: e.reps,
+                  rest: e.rest,
+                  note: e.note,
+                })),
+              })),
+            },
           },
         },
       };
