@@ -1,4 +1,5 @@
 import { normalizeText } from './guto-training-kb';
+import { UNIFIED_FOOD_CATALOG, type UnifiedFoodItem } from './guto-highs-nutrition';
 
 export interface FoodNutritionRecord {
   key: string;
@@ -264,6 +265,36 @@ export const DEMONSTRATIVE_NUTRITION_TABLE: ReadonlyArray<FoodNutritionRecord> =
   },
 ];
 
+const UNIFIED_ROLE_TO_KB_GROUP: Record<UnifiedFoodItem['role'], FoodNutritionRecord['group']> = {
+  protein_primary: 'proteina',
+  carb_primary: 'carboidrato',
+  fat: 'gordura',
+  vegetable: 'vegetal',
+  fruit: 'fruta',
+  dairy: 'laticinio',
+  legume: 'proteina',
+  mixed: 'carboidrato',
+};
+
+function unifiedFoodToRecord(food: UnifiedFoodItem): FoodNutritionRecord {
+  const dp = food.dietaryProperties;
+  return {
+    key: food.id,
+    name: food.namesByLanguage['pt-BR'],
+    aliases: [...food.aliases, food.namesByLanguage['en-US'], food.namesByLanguage['it-IT']],
+    group: UNIFIED_ROLE_TO_KB_GROUP[food.role],
+    containsLactose: dp.containsLactose,
+    isVegetarian: !dp.containsMeat && !dp.containsFish,
+    containsGluten: dp.containsGluten || !dp.strictGlutenFreeEligible,
+    per100g: {
+      calories: food.nutritionPer100g.calories,
+      proteinGrams: food.nutritionPer100g.proteinGrams,
+      carbsGrams: food.nutritionPer100g.carbsGrams,
+      fatGrams: food.nutritionPer100g.fatGrams,
+    },
+  };
+}
+
 export function lookupFoodInTable(query: string): FoodNutritionRecord | null {
   const norm = normalizeText(query);
   if (!norm) return null;
@@ -280,6 +311,31 @@ export function lookupFoodInTable(query: string): FoodNutritionRecord | null {
       food.aliases.some((alias) => norm.includes(normalizeText(alias)) || normalizeText(alias).includes(norm))
     ) {
       return food;
+    }
+  }
+  // Base oficial unificada (curados + importados USDA/OpenNutrition): a
+  // tabela demonstrativa tem prioridade por ser a referencia curada; o que
+  // ela nao conhece e resolvido no catalogo oficial de 350 alimentos, para
+  // que substituicoes e calculos alcancem tambem os alimentos importados.
+  for (const food of UNIFIED_FOOD_CATALOG) {
+    if (
+      food.id === norm ||
+      normalizeText(food.namesByLanguage['pt-BR']) === norm ||
+      normalizeText(food.namesByLanguage['en-US']) === norm ||
+      normalizeText(food.namesByLanguage['it-IT']) === norm
+    ) {
+      return unifiedFoodToRecord(food);
+    }
+  }
+  for (const food of UNIFIED_FOOD_CATALOG) {
+    const names = [
+      food.namesByLanguage['pt-BR'],
+      food.namesByLanguage['en-US'],
+      food.namesByLanguage['it-IT'],
+      ...food.aliases,
+    ].map((n) => normalizeText(n));
+    if (names.some((n) => n.length >= 4 && (n.includes(norm) || norm.includes(n)))) {
+      return unifiedFoodToRecord(food);
     }
   }
   return null;

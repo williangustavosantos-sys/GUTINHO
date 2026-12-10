@@ -621,9 +621,18 @@ export function filterUnifiedCatalogByFacts(
   // verificada no catálogo curado. Sem alergia registrada, os importados
   // seguem disponíveis normalmente.
   const explicitAllergyDeclaration = /\b(alergia|allergia|allergy|allergie)\b/.test(joined);
-  const highRiskAllergenActive = noPeanut || noTreeNuts || noShellfish;
+  // Classes de alto risco declaradas como CLASSE (categoria estruturada ou
+  // o proprio nome do alergeno), nao a exclusao nominal de um alimento
+  // especifico (ex.: excluir 'Amendoas naturais' do plano nao bloqueia a
+  // base importada; alergia a oleaginosas, sim).
+  const peanutClassDeclared = /\b(amendoim|peanut|peanuts|arachidi|arachide)\b/.test(joined);
+  const treeNutClassDeclared = /\b(tree_nut|tree nuts?|oleaginosas|oleaginosa)\b/.test(joined);
+  const shellfishClassDeclared = /\b(shellfish|frutos do mar|crostacei|crustaceos|marisco)\b/.test(joined);
+  const highRiskAllergenActive =
+    peanutClassDeclared || treeNutClassDeclared || shellfishClassDeclared;
   const anyAllergenClassActive =
-    highRiskAllergenActive || noEgg || soyFree || milkProteinFree || noFish;
+    highRiskAllergenActive || noPeanut || noTreeNuts || noShellfish ||
+    noEgg || soyFree || milkProteinFree || noFish;
   const blockImportedForAllergy =
     highRiskAllergenActive || (explicitAllergyDeclaration && anyAllergenClassActive);
   const noPoultry = /\b(poultry|frango|pollo|chicken|peru|turkey)\b/.test(joined);
