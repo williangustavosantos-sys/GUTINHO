@@ -854,7 +854,7 @@ export function normalizeFoodTokenText(text: string): string {
   return normalizeText(text).replace(/[’‘`´]/g, "'");
 }
 
-export const ALLERGY_CUE_RE = /\b(alergia|alergico|alergica|anafilax|anafilat|allergia|allergico|allergica|allergy|allergic|anaphyla)\b/i;
+export const ALLERGY_CUE_RE = /\b(alergias?|alergicos?|alergicas?|anafilax|anafilat|allergi[ae]|allergici|allergiche|allergico|allergica|allergies|allergy|allergic|anaphyla)\b/i;
 
 // Severe physical/anaphylactic reaction cues (PT-BR, IT-IT, EN-US):
 // MUST ALWAYS fail closed to classification='allergy' with protectiveSafetyHold, NEVER 'preference'!
@@ -962,11 +962,11 @@ function appendTraceQualifierNote(existingNote: string | undefined, traceText: s
 
 // Negated restriction phrases (PT-BR, IT-IT, EN-US): MUST NOT become allergies/restrictions!
 export const NEGATED_RESTRICTION_RE =
-  /\b(?:(?:nao|n)\s+(?:tenho|possuo|sou|apresento)|nunca\s+tive|sem\s+nenhuma|sem\s+alergia|nenhuma\s+(?:alergia|intolerancia|restricao)|zero\s+(?:alergia|intolerancia|restricao)|non\s+(?:ho|sono|presento)|nessuna\s+(?:allergia|intolleranza|restrizione)|senza\s+(?:allergia|intolleranza)|(?:i\s+)?(?:do\s+not|don['’\s]*t|dont|does\s+not|doesn['’\s]*t)\s+have\s+(?:a\s+|an\s+|any\s+)?|(?:i\s+)?(?:am\s+not|['’]?m\s+not|ain['’\s]*t)\s+(?:allergic|intolerant)|no\s+(?:known\s+)?(?:food\s+|milk\s+|peanut\s+|nut\s+|gluten\s+|lactose\s+)?(?:allergy|allergies|intolerance|intolerances|restriction|restrictions)|not\s+(?:allergic|intolerant)|never\s+had\s+(?:a\s+|an\s+|any\s+)?(?:allergy|intolerance))\b/i;
+  /\b(?:(?:nao|n)\s+(?:tenho|possuo|sou|apresento)|nunca\s+tive|sem\s+nenhuma|sem\s+alergias?|nenhuma\s+(?:alergias?|intolerancias?|restricoes|restricao)|zero\s+(?:alergias?|intolerancias?|restricoes|restricao)|non\s+(?:ho|sono|presento)|nessuna\s+(?:allergi[ae]|intolleranz[ae]|restrizion[ei])|senza\s+(?:allergi[ae]|intolleranz[ae])|(?:i\s+)?(?:do\s+not|don['’\s]*t|dont|does\s+not|doesn['’\s]*t)\s+have\s+(?:a\s+|an\s+|any\s+)?|(?:i\s+)?(?:am\s+not|['’]?m\s+not|ain['’\s]*t)\s+(?:allergic|intolerant)|no\s+(?:known\s+)?(?:food\s+|milk\s+|peanut\s+|nut\s+|gluten\s+|lactose\s+)?(?:allergy|allergies|intolerance|intolerances|restriction|restrictions)|not\s+(?:allergic|intolerant)|never\s+had\s+(?:a\s+|an\s+|any\s+)?(?:allergy|intolerance))\b/i;
 
 // Explicit "no restrictions / eats everything" statements (PT-BR, IT-IT, EN-US)
 const NO_RESTRICTIONS_RE =
-  /^\s*(?:nenhuma|nada|nenhuma restricao|sem restricoes|sem restricao|como de tudo|como tudo|tudo certo|nessuna|niente|nessuna restrizione|mangio di tutto|mangio tutto|none|nothing|no restrictions|eat everything|i eat everything)\s*$/i;
+  /^\s*(?:nenhuma|nada|nenhuma restricao|sem restricoes|sem restricao|sem alergias|sem alergia|como de tudo|como tudo|tudo certo|nessuna|niente|nessuna restrizione|senza allergie|senza allergia|mangio di tutto|mangio tutto|none|nothing|no restrictions|eat everything|i eat everything)\s*$/i;
 
 // Negative eating verbs (overrides positive consumption check!)
 const NEGATIVE_EATING_RE =
