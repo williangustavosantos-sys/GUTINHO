@@ -78,3 +78,13 @@ npm run build   # primeira vez: requer rede (Google Fonts); depois usa .next/cac
 ```
 
 Fora do sandbox (rede liberada), o comando acima é a validação de build.
+
+Nota 2026-12-10 (consolidação): antes do `drizzle-kit push`, criar as
+extensões no cluster sintético — sem isso o push falha com
+`type "vector" does not exist` e o índice trigram não é criado:
+
+```sh
+psql -h 127.0.0.1 -p "$PGPORT" -U "$SYNTH_USER" -d "$SYNTH_DB" \
+  -c 'CREATE EXTENSION IF NOT EXISTS vector;' \
+  -c 'CREATE EXTENSION IF NOT EXISTS pg_trgm;'
+```

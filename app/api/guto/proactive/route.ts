@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getGeminiServerClient } from '@/lib/gemini-server';
-import { createGeminiModelRunner, runProactiveCheck } from '@/lib/guto-agent';
+import { getGutoIntelligence } from '@/lib/guto-intelligence';
+import { runProactiveCheck } from '@/lib/guto-agent';
 import {
   authorizeStudentAccess,
   isTrustedOrigin,
@@ -42,8 +42,8 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: false, persisted: false, error: access.reason }, { status: access.status });
     }
 
-    const ai = getGeminiServerClient();
-    const runner = ai ? createGeminiModelRunner(ai) : null;
+    const intelligence = getGutoIntelligence();
+    const runner = intelligence ? intelligence.modelRunner : null;
     const expectedRevision =
       typeof body.expectedRevision === 'number'
         ? body.expectedRevision

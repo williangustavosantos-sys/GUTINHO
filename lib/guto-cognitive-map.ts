@@ -1,4 +1,4 @@
-import { type GoogleGenAI, ThinkingLevel } from '@google/genai';
+import type { GoogleGenAI } from '@google/genai';
 import { getActiveMemories, getMemoriesNeedingFollowUp } from './guto-engine';
 import {
   cosineSimilarity,
@@ -6,9 +6,10 @@ import {
   embedTextsWithClient,
   getActiveOperationalFacts,
 } from './guto-memory';
-import type {
-  GutoEmbeddingClient,
-  GutoStructuredRunner,
+import {
+  createGeminiStructuredRunner,
+  type GutoEmbeddingClient,
+  type GutoStructuredRunner,
 } from './guto-model-provider';
 import {
   buildBm25RankedIds,
@@ -1023,7 +1024,7 @@ export async function buildSemanticCognitiveContext(params: {
  * já possua vetores prontos antes mesmo do próximo turno de conversa.
  */
 export async function syncCognitiveEmbeddingsForState(params: {
-  ai: GoogleGenAI | null | undefined;
+  ai?: GoogleGenAI | null;
   embeddingClient?: GutoEmbeddingClient | null;
   userId: string;
   state: GutoState;
@@ -1374,7 +1375,7 @@ export function verifyEvidenceGrounding(params: {
  */
 export async function runCognitiveConsolidationWithGemini(params: {
   state: GutoState;
-  ai: GoogleGenAI;
+  ai?: GoogleGenAI | null;
   structuredRunner?: GutoStructuredRunner | null;
   force?: boolean;
   mode?: 'incremental' | 'rem_review';
@@ -1614,44 +1615,20 @@ export async function runCognitiveConsolidationWithGemini(params: {
 
   let rawText = '';
   let modelUsed = COGNITIVE_MODEL_PRIMARY;
-  const structuredRunner = params.structuredRunner ?? null;
+  const structuredRunner =
+    params.structuredRunner ??
+    (params.ai ? createGeminiStructuredRunner(params.ai) : null);
   try {
-    if (structuredRunner) {
-      const structured = await structuredRunner.generateStructured({
-        systemInstruction,
-        prompt,
-        models: [COGNITIVE_MODEL_PRIMARY, COGNITIVE_MODEL_FALLBACK],
-        thinkingLevel: 'LOW',
-      });
-      rawText = structured.text;
-      modelUsed = structured.modelUsed;
-    } else {
-      const res = await params.ai.models.generateContent({
-        model: COGNITIVE_MODEL_PRIMARY,
-        contents: [{ role: 'user', parts: [{ text: prompt }] }],
-        config: {
-          systemInstruction,
-          responseMimeType: 'application/json',
-          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-        },
-      });
-      rawText = res.text ?? '';
-    }
+    if (!structuredRunner) throw new Error('structured runner unavailable');
+    const structured = await structuredRunner.generateStructured({
+      systemInstruction,
+      prompt,
+      models: [COGNITIVE_MODEL_PRIMARY, COGNITIVE_MODEL_FALLBACK],
+      thinkingLevel: 'LOW',
+    });
+    rawText = structured.text;
+    modelUsed = structured.modelUsed;
   } catch {
-    try {
-      if (structuredRunner) throw new Error('structured runner exhausted');
-      modelUsed = COGNITIVE_MODEL_FALLBACK;
-      const res = await params.ai.models.generateContent({
-        model: COGNITIVE_MODEL_FALLBACK,
-        contents: [{ role: 'user', parts: [{ text: prompt }] }],
-        config: {
-          systemInstruction,
-          responseMimeType: 'application/json',
-          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-        },
-      });
-      rawText = res.text ?? '';
-    } catch {
       const rolledState = rollbackClaimedToOwed();
       return {
         ran: true,
@@ -1670,7 +1647,6 @@ export async function runCognitiveConsolidationWithGemini(params: {
         modelUsed,
         nextState: rolledState,
       };
-    }
   }
 
   const parsed = parseJsonObjectFromModelText(rawText);

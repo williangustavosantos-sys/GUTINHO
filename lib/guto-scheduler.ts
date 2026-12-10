@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
-import { getGeminiServerClient } from './gemini-server';
-import { createGeminiModelRunner, runProactiveCheck, type AgentModelRunner } from './guto-agent';
+import { getGutoIntelligence } from './guto-intelligence';
+import { runProactiveCheck, type AgentModelRunner } from './guto-agent';
 import {
   getEpisodeAssimilationState,
   runCognitiveConsolidationWithGemini,
@@ -204,12 +204,12 @@ export async function runServerProactiveSweep(options?: {
 
   try {
     const userIds = options?.userIds ?? (await repository.listAllUserIds());
-    const ai = options?.modelRunner !== undefined ? null : getGeminiServerClient();
+    const intelligence = options?.modelRunner !== undefined ? null : getGutoIntelligence();
     const runner =
       options?.modelRunner !== undefined
         ? options.modelRunner
-        : ai
-          ? createGeminiModelRunner(ai)
+        : intelligence
+          ? intelligence.modelRunner
           : null;
 
     const results: ProactiveSweepUserResult[] = [];
@@ -322,11 +322,11 @@ export async function runServerProactiveSweep(options?: {
           (cogMap?.learnings.some((l) => l.status !== 'retracted') ?? false) &&
           (!lastRemMs || now.getTime() - lastRemMs >= 7 * 86_400_000);
 
-        if (options?.runCognitiveConsolidation !== false && ai && (hasPendingCognitive || remDue)) {
+        if (options?.runCognitiveConsolidation !== false && intelligence && (hasPendingCognitive || remDue)) {
           const consolidationMode = remDue && !hasPendingCognitive ? 'rem_review' : 'incremental';
           const consolidated = await runCognitiveConsolidationWithGemini({
             state: workingState,
-            ai,
+            structuredRunner: intelligence.structuredRunner,
             mode: consolidationMode,
             onClaimBatchPersisted: async (claimedState) => {
               const claimed = await repository.saveWithRevisionCheck(
@@ -469,9 +469,9 @@ export async function runServerProactiveSweep(options?: {
       }
 
       // After consolidation in PostgreSQL, pre-populate pgvector embeddings for freshly consolidated learnings/relations
-      if (usePostgresLease && ai && (cognitiveConsolidatedEpisodes > 0 || remSynthesized)) {
+      if (usePostgresLease && intelligence && (cognitiveConsolidatedEpisodes > 0 || remSynthesized)) {
         const persistedEmb = await syncCognitiveEmbeddingsForState({
-          ai,
+          embeddingClient: intelligence.embeddingClient,
           userId,
           state: persistedState,
           persistEmbeddings: persistCognitiveEmbeddingsInPostgres,

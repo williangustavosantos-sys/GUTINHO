@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getGeminiServerClient } from '@/lib/gemini-server';
+import { getGutoIntelligence } from '@/lib/guto-intelligence';
 import {
   authorizeStudentAccess,
   isTrustedOrigin,
@@ -168,8 +168,8 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    const ai = getGeminiServerClient();
-    if (!ai) {
+    const intelligence = getGutoIntelligence();
+    if (!intelligence) {
       return NextResponse.json(
         { ok: false, persisted: false, error: 'GEMINI_API_KEY indisponível no servidor.' },
         { status: 503 },
@@ -183,7 +183,7 @@ export async function POST(req: NextRequest) {
         let currentRev = state.revision;
         const result = await runCognitiveConsolidationWithGemini({
           state,
-          ai,
+          structuredRunner: intelligence.structuredRunner,
           force: Boolean(body.force),
           mode,
           maxBatchSize: typeof body.maxBatchSize === 'number' ? body.maxBatchSize : undefined,
@@ -230,7 +230,7 @@ export async function POST(req: NextRequest) {
     let embeddingsPersisted = { learningsUpdated: 0, relationsUpdated: 0 };
     if (isCloudSqlConfigured() && (outcome.persisted || result.episodesProcessed > 0 || Boolean(body.force))) {
       embeddingsPersisted = await syncCognitiveEmbeddingsForState({
-        ai,
+        embeddingClient: intelligence.embeddingClient,
         userId,
         state: latestSaved,
         persistEmbeddings: persistCognitiveEmbeddingsInPostgres,

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getGeminiServerClient } from '@/lib/gemini-server';
-import { createGeminiModelRunner, generateFirstContactGreeting } from '@/lib/guto-agent';
+import { getGutoIntelligence } from '@/lib/guto-intelligence';
+import { generateFirstContactGreeting } from '@/lib/guto-agent';
 import {
   authorizeStudentAccess,
   isTrustedOrigin,
@@ -173,12 +173,12 @@ export async function POST(req: NextRequest) {
     let usage: unknown;
     let latencyMs: number | undefined;
 
-    const ai = getGeminiServerClient();
-    if (!ai) {
+    const intelligence = getGutoIntelligence();
+    if (!intelligence) {
       providerError = 'Modelo de conversa indisponível no momento (chave Gemini não configurada).';
     } else {
       try {
-        const runner = createGeminiModelRunner(ai);
+        const runner = intelligence.modelRunner;
         const generated = await generateFirstContactGreeting({
           state: pactoOutcome.state,
           modelRunner: runner,

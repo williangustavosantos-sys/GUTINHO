@@ -1,6 +1,6 @@
 import { NextRequest } from 'next/server';
-import { getGeminiServerClient } from '@/lib/gemini-server';
-import { createGeminiModelRunner, runGutoTurn } from '@/lib/guto-agent';
+import { getGutoIntelligence } from '@/lib/guto-intelligence';
+import { runGutoTurn } from '@/lib/guto-agent';
 import {
   authorizeStudentAccess,
   isTrustedOrigin,
@@ -74,14 +74,14 @@ export async function POST(req: NextRequest) {
           return;
         }
 
-        const ai = getGeminiServerClient();
-        if (!ai) {
+        const intelligence = getGutoIntelligence();
+        if (!intelligence) {
           emit('error', { persisted: false, message: 'Chave Gemini indisponível no servidor.' });
           controller.close();
           return;
         }
 
-        const runner = createGeminiModelRunner(ai);
+        const runner = intelligence.modelRunner;
         const expectedRevision =
           typeof body.expectedRevision === 'number'
             ? body.expectedRevision
@@ -107,7 +107,7 @@ export async function POST(req: NextRequest) {
               clientTurnId,
               history: body.history,
               modelRunner: runner,
-              embeddingClient: ai,
+              embeddingClient: intelligence.embeddingClient,
               activeTab: body.activeTab,
               allowWebSearch: Boolean(body.allowWebSearch),
               resolveLiveWeather: city

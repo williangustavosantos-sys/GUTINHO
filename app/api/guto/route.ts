@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getGeminiServerClient } from '@/lib/gemini-server';
-import { createGeminiModelRunner, runGutoTurn } from '@/lib/guto-agent';
+import { getGutoIntelligence } from '@/lib/guto-intelligence';
+import { runGutoTurn } from '@/lib/guto-agent';
 import {
   authorizeStudentAccess,
   isTrustedOrigin,
@@ -59,8 +59,8 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const ai = getGeminiServerClient();
-    if (!ai) {
+    const intelligence = getGutoIntelligence();
+    if (!intelligence) {
       return NextResponse.json(
         {
           ok: false,
@@ -98,8 +98,8 @@ export async function POST(req: NextRequest) {
           clientTurnId,
           history: body.history,
           activeTab: body.activeTab,
-          modelRunner: createGeminiModelRunner(ai),
-          embeddingClient: ai,
+          modelRunner: intelligence.modelRunner,
+          embeddingClient: intelligence.embeddingClient,
           allowWebSearch: Boolean(body.allowWebSearch),
           resolveLiveWeather: city
             ? () => fetchLocalWeatherForCity(city, officialServerState.activation.calibration.country)
