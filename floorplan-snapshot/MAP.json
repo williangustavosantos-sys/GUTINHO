@@ -1,0 +1,677 @@
+{
+  "product": "GUTO",
+  "target": "Beta 1 — experiência integral da Dupla",
+  "baseline": "GUTINHO",
+  "status": "BLOQUEADO — nenhum candidato promovido",
+  "rooms": [
+    {
+      "id": "01",
+      "title": "Identidade, Dupla e entrada",
+      "contract": "Nascimento único; nome soberano, idioma, consentimento, calibragem física e Pacto +100 XP idempotente. Saúde/alimentação e agenda são descobertas na conversa de primeiro contato conforme Jornada 06/12.",
+      "paths": [
+        "app/page.tsx",
+        "components/guto/ActivationFlow.tsx",
+        "components/guto/GutoApp.tsx",
+        "lib/guto-auth.ts",
+        "lib/guto-first-contact.ts",
+        "lib/guto-time-and-bond.ts",
+        "app/api/auth/route.ts",
+        "app/api/guto/first-contact/route.ts"
+      ],
+      "links": [
+        "03",
+        "04",
+        "12",
+        "15"
+      ],
+      "pending": "Confirmar retorno interrompido, dois caminhos de acesso, primeira conversa e prontidão de segurança; não repetir Pacto.",
+      "status": "CÓDIGO LOCALIZADO / ACEITE INTEGRADO PENDENTE"
+    },
+    {
+      "id": "02",
+      "title": "Chat e inteligência",
+      "contract": "Personalidade firme sem coerção; interpreta contexto, negocia e fala naturalmente. Não inventa execução. Sistema mantém autoridade e valida resultados.",
+      "paths": [
+        "components/guto/GutoHubView.tsx",
+        "lib/guto-agent.ts",
+        "lib/gemini-server.ts",
+        "lib/guto-voice.ts",
+        "lib/guto-turn-intents.ts",
+        "lib/guto-capabilities.ts",
+        "lib/guto-commands.ts",
+        "lib/guto-action-readback.ts",
+        "app/api/guto/route.ts",
+        "app/api/guto/stream/route.ts"
+      ],
+      "links": [
+        "03",
+        "04",
+        "05",
+        "06",
+        "07",
+        "08",
+        "09",
+        "10",
+        "11"
+      ],
+      "pending": "Caso retrospectivo de sexta segue não resolvido nos três candidatos; distinguir escolha semântica, cobertura, readback e falha do provedor.",
+      "status": "CÓDIGO LOCALIZADO / ACEITE INTEGRADO PENDENTE"
+    },
+    {
+      "id": "03",
+      "title": "Conhecimento, confirmação e segurança",
+      "contract": "Confirmar conhecimento que será consolidado; risco material recebe proteção preventiva, sem inventar diagnóstico. Restrições obrigatórias independem de relevância semântica.",
+      "paths": [
+        "lib/guto-memory.ts",
+        "lib/guto-declaration-semantics.ts",
+        "lib/guto-food-safety.ts",
+        "lib/guto-engine.ts",
+        "lib/guto-types.ts",
+        "components/guto/SettingsModal.tsx"
+      ],
+      "links": [
+        "01",
+        "02",
+        "04",
+        "09",
+        "10",
+        "15"
+      ],
+      "pending": "Provar confirmação/correção, separação alimentar/física e privacidade em todos os caminhos.",
+      "status": "CÓDIGO LOCALIZADO / ACEITE INTEGRADO PENDENTE"
+    },
+    {
+      "id": "04",
+      "title": "Memória cognitiva e aprendizado",
+      "contract": "Uma memória relacional: fonte, tempo, validade, evidências, hipóteses, contradição e retração. Aprendizado deve afetar decisão futura, sem promover correlação a fato.",
+      "paths": [
+        "lib/guto-cognitive-map.ts",
+        "lib/guto-cognitive-engines.ts",
+        "lib/guto-memory.ts",
+        "lib/guto-sqlite.ts",
+        "app/api/guto/cognitive/route.ts"
+      ],
+      "links": [
+        "02",
+        "03",
+        "05",
+        "06",
+        "09",
+        "10",
+        "11"
+      ],
+      "pending": "Investigar redundância de embeddings/REM e eficácia das estratégias com registros oficiais; nenhuma segunda memória.",
+      "status": "CÓDIGO LOCALIZADO / ACEITE INTEGRADO PENDENTE"
+    },
+    {
+      "id": "05",
+      "title": "Proatividade e presença",
+      "contract": "Iniciativa seletiva, compromisso, oportunidade, silêncio legítimo, janela e permissão; não confundir envio com entrega, aceitação e execução.",
+      "paths": [
+        "lib/guto-proactive.ts",
+        "lib/guto-scheduler.ts",
+        "lib/guto-scheduler-auth.ts",
+        "lib/guto-weather.ts",
+        "lib/guto-webpush.ts",
+        "app/api/guto/proactive/route.ts",
+        "app/api/guto/proactive/sweep/route.ts",
+        "app/api/guto/push/subscribe/route.ts",
+        "public/sw.js"
+      ],
+      "links": [
+        "02",
+        "04",
+        "06",
+        "07",
+        "08",
+        "11"
+      ],
+      "pending": "Comprovar app fechado, deduplicação, revalidação após correções e entrega útil; execução agendada não é prova de autonomia.",
+      "status": "CÓDIGO LOCALIZADO / ACEITE INTEGRADO PENDENTE"
+    },
+    {
+      "id": "06",
+      "title": "Percurso, agenda e continuidade",
+      "contract": "Passado realizado, estado presente e futuro confirmado; alterações invalidam apenas dependentes. Ficha planejada não é execução histórica.",
+      "paths": [
+        "components/guto/JourneyView.tsx",
+        "lib/guto-commands.ts",
+        "lib/guto-capabilities.ts",
+        "lib/guto-turn-intents.ts",
+        "lib/guto-engine.ts",
+        "lib/guto-action-readback.ts"
+      ],
+      "links": [
+        "02",
+        "04",
+        "05",
+        "07",
+        "08",
+        "11"
+      ],
+      "pending": "Validar fonte correta sem detalhes inventados e sem mutações; candidatos d287d50/d0befee/d6dad69 não aprovados.",
+      "status": "CÓDIGO LOCALIZADO / ACEITE INTEGRADO PENDENTE"
+    },
+    {
+      "id": "07",
+      "title": "Objetivo do Dia / Missão",
+      "contract": "Uma missão oficial por dia operacional às 04h local; treino planejado tem prioridade, demais conforme regra vigente; boa-fé explícita e proteção contra penalização indevida.",
+      "paths": [
+        "components/guto/MissionView.tsx",
+        "lib/guto-engine.ts",
+        "lib/guto-time-and-bond.ts",
+        "lib/guto-commands.ts",
+        "lib/guto-scheduler.ts"
+      ],
+      "links": [
+        "05",
+        "06",
+        "08",
+        "09",
+        "12",
+        "13",
+        "14"
+      ],
+      "pending": "Provar virada real, hidratação/dieta, remarcação legítima, oportunidade extra sem mérito duplicado.",
+      "status": "CÓDIGO LOCALIZADO / ACEITE INTEGRADO PENDENTE"
+    },
+    {
+      "id": "08",
+      "title": "Treino e Banco GUTO",
+      "contract": "Prescrição, sessão atual e histórico separados; três modalidades; substituição segura com vídeo físico aprovado; autoria profissional preservada.",
+      "paths": [
+        "components/guto/MissionView.tsx",
+        "lib/guto-exercise-catalog.ts",
+        "lib/guto-training-kb.ts",
+        "lib/guto-plans.ts",
+        "lib/guto-engine.ts",
+        "lib/guto-capabilities.ts",
+        "public/exercise/visuals"
+      ],
+      "links": [
+        "03",
+        "06",
+        "07",
+        "11",
+        "15"
+      ],
+      "pending": "89 MP4 físicos contados na base e candidato; reprodução e integração profissional ainda exigem prova.",
+      "status": "CÓDIGO LOCALIZADO / ACEITE INTEGRADO PENDENTE"
+    },
+    {
+      "id": "09",
+      "title": "Dieta e nutrição",
+      "contract": "Motor HiGHS calcula plano/porções, mercado e restrições; plano ≠ consumo; três modalidades; dieta incompatível suspensa em todas as superfícies.",
+      "paths": [
+        "components/guto/DietView.tsx",
+        "lib/guto-highs-nutrition.ts",
+        "lib/guto-food-catalog.ts",
+        "lib/guto-food-safety.ts",
+        "lib/guto-nutrition-kb.ts",
+        "lib/guto-engine.ts"
+      ],
+      "links": [
+        "03",
+        "04",
+        "07",
+        "11",
+        "15"
+      ],
+      "pending": "Validar todos os caminhos inclusive profissionais, equivalência e segurança; catálogo regional é oportunidade, não implementação aprovada.",
+      "status": "CÓDIGO LOCALIZADO / ACEITE INTEGRADO PENDENTE"
+    },
+    {
+      "id": "10",
+      "title": "Autoridade e privacidade transversal",
+      "contract": "Fundador governa; permissão de operação, escopo, versão, segurança e isolamento antes de executar. Conversa íntima não é relatório profissional.",
+      "paths": [
+        "lib/guto-auth.ts",
+        "lib/guto-studio.ts",
+        "lib/guto-engine.ts",
+        "lib/guto-action-readback.ts",
+        "src/db/schema.ts",
+        "src/db/guto-pg-repository.ts"
+      ],
+      "links": [
+        "01",
+        "02",
+        "03",
+        "08",
+        "09",
+        "15",
+        "16"
+      ],
+      "pending": "Provar separação de Duplas, revogação, papéis, falha/retry e proteção em todas as projeções.",
+      "status": "CÓDIGO LOCALIZADO / ACEITE INTEGRADO PENDENTE"
+    },
+    {
+      "id": "11",
+      "title": "Feedback e renovação semanal",
+      "contract": "Feedback aprovado vinculado à sessão; revisão na segunda/primeiro acesso útil; evolução, manutenção ou regressão conforme evidência; renovar dieta sem trocar por trocar.",
+      "paths": [
+        "lib/guto-progression.ts",
+        "lib/guto-engine.ts",
+        "lib/guto-cognitive-map.ts",
+        "lib/guto-scheduler.ts",
+        "lib/guto-plans.ts",
+        "lib/guto-highs-nutrition.ts"
+      ],
+      "links": [
+        "04",
+        "05",
+        "06",
+        "08",
+        "09",
+        "15"
+      ],
+      "pending": "Demonstrar que experiência muda decisão seguinte; não inferir que motor de renovação integral já existe.",
+      "status": "CÓDIGO LOCALIZADO / ACEITE INTEGRADO PENDENTE"
+    },
+    {
+      "id": "12",
+      "title": "Pacto, XP e evolução",
+      "contract": "Ledger único; +100 reserva inicial, +30 missão concluída, −20 quando elegível, saldo não negativo; atividade extra não ganha segundo mérito.",
+      "paths": [
+        "lib/guto-engine.ts",
+        "lib/guto-time-and-bond.ts",
+        "lib/guto-action-readback.ts",
+        "components/guto/EvolveView.tsx"
+      ],
+      "links": [
+        "01",
+        "07",
+        "13",
+        "14"
+      ],
+      "pending": "Provar idempotência e projeções coerentes; morte definitiva aguarda avaliação humana.",
+      "status": "CÓDIGO LOCALIZADO / ACEITE INTEGRADO PENDENTE"
+    },
+    {
+      "id": "13",
+      "title": "Avatar",
+      "contract": "Canvas 2D modular aprovado, Baby/Teen/Adult/Supreme, flutuação e piscadas, celebração única por ganho oficial; renderer não decide XP ou lifecycle.",
+      "paths": [
+        "components/guto/GutoAvatar.tsx",
+        "components/guto/EvolveView.tsx",
+        "lib/guto-avatar-presentation.ts",
+        "lib/guto-studio-canvas.js",
+        "lib/guto-studio-canvas.d.ts",
+        "public/assets"
+      ],
+      "links": [
+        "01",
+        "07",
+        "12",
+        "14"
+      ],
+      "pending": "Validar as artes, transições, celebração, regressão e experiência humana; não ativar morte irreversível.",
+      "status": "CÓDIGO LOCALIZADO / ACEITE INTEGRADO PENDENTE"
+    },
+    {
+      "id": "14",
+      "title": "Arena",
+      "contract": "Semanal/mensal por empresa, Geral global; mérito da mesma fonte, reserva não conta; escopo e visibilidade backend; grupo individual interno.",
+      "paths": [
+        "components/guto/ArenaView.tsx",
+        "app/api/studio/arena/route.ts",
+        "lib/guto-studio.ts",
+        "lib/guto-engine.ts"
+      ],
+      "links": [
+        "07",
+        "12",
+        "13",
+        "15"
+      ],
+      "pending": "Reconciliar fórmula/desempate e etiqueta com fontes vigentes; provar escopos e períodos.",
+      "status": "CÓDIGO LOCALIZADO / ACEITE INTEGRADO PENDENTE"
+    },
+    {
+      "id": "15",
+      "title": "Portal Estúdio / B2B e B2C",
+      "contract": "Fundador cria empresa, empresa cria Coach, só Coach cria aluno; individual via estrutura interna. Treino/dieta têm modalidades independentes e autoria; saída mantém Dupla.",
+      "paths": [
+        "app/studio/page.tsx",
+        "app/api/studio",
+        "lib/guto-studio.ts",
+        "lib/guto-auth.ts",
+        "src/db/guto-pg-repository.ts",
+        "src/db/schema.ts",
+        "components/studio"
+      ],
+      "links": [
+        "01",
+        "03",
+        "08",
+        "09",
+        "10",
+        "11",
+        "14"
+      ],
+      "pending": "Integração real de criação, publicação, revisão, mídia, revogação e continuidade; privacidade e autoridade obrigatórias.",
+      "status": "CÓDIGO LOCALIZADO / ACEITE INTEGRADO PENDENTE"
+    },
+    {
+      "id": "16",
+      "title": "Infraestrutura, dados e experiência integrada",
+      "contract": "Mobile-first PT/IT/EN; PostgreSQL fonte oficial, app e motores projetam o mesmo estado; versões, autenticação, scheduler, persistência e readback. Não criar fonte paralela.",
+      "paths": [
+        "app/layout.tsx",
+        "app/globals.css",
+        "app/api/state/route.ts",
+        "lib/guto-storage.ts",
+        "lib/guto-i18n.ts",
+        "src/db",
+        "deploy",
+        "Dockerfile",
+        "package.json",
+        "next.config.ts",
+        "public/sw.js",
+        "app/api/drive",
+        "components/guto/FirestoreSyncCard.tsx",
+        "components/guto/GoogleDrivePanel.tsx",
+        "lib/guto-drive.ts",
+        "lib/google-drive-auth.ts",
+        "lib/firebase-client.ts",
+        "firestore.rules",
+        "hooks",
+        "instrumentation.ts",
+        "lib/guto-seed.ts",
+        "lib/utils.ts"
+      ],
+      "links": [
+        "01",
+        "02",
+        "04",
+        "05",
+        "07",
+        "10",
+        "15"
+      ],
+      "pending": "Jornada real de duas Duplas em navegador, persistência e retorno, falhas de provedor, segurança, validação humana. Beta 2 não é bloqueio. Firebase/Drive estão localizados como integrações técnicas, não como segunda fonte oficial.",
+      "status": "CÓDIGO LOCALIZADO / ACEITE INTEGRADO PENDENTE"
+    }
+  ],
+  "sources": [
+    {
+      "name": "Guia de entrada — ler integralmente",
+      "path": "/Users/williandossantos/GUTOO/GUTO_TRANSFER.md",
+      "role": "Portátil, 05/12; reconciliar com Jornada 06/12"
+    },
+    {
+      "name": "Contrato F01–F12",
+      "path": "/Users/williandossantos/GUTOO/GUTO_CURRENT_PRODUCT.md",
+      "role": "Produto e invariantes; decisões recentes explícitas prevalecem"
+    },
+    {
+      "name": "Visão completa do fundador",
+      "path": "/Users/williandossantos/GUTOO/GUTO_VISAO_COMPLETA_DO_FUNDADOR.md",
+      "role": "Identidade e motivação"
+    },
+    {
+      "name": "Jornada Beta 1 — 14 capítulos",
+      "path": "/Users/williandossantos/Desktop/GUTO_JORNADA_DO_PRODUTO_BETA1.md",
+      "role": "06/12; atualização de primeiro contato, conhecimento confirmado, condução, feedback e dieta semanal"
+    },
+    {
+      "name": "Skill guto-produto",
+      "path": "/Users/williandossantos/GUTOO/.agents/skills/guto-produto/SKILL.md",
+      "role": "Ler as seis referências"
+    },
+    {
+      "name": "Skill guto-context",
+      "path": "/Users/williandossantos/GUTOO/.agents/skills/guto-context/SKILL.md",
+      "role": "Roteamento e guardas; não é segunda autoridade"
+    },
+    {
+      "name": "01-IDENTIDADE-E-INTELIGENCIA.md",
+      "path": "/Users/williandossantos/GUTOO/.agents/skills/guto-produto/references/01-IDENTIDADE-E-INTELIGENCIA.md",
+      "role": "Referência de produto"
+    },
+    {
+      "name": "02-JORNADA-E-ACAO.md",
+      "path": "/Users/williandossantos/GUTOO/.agents/skills/guto-produto/references/02-JORNADA-E-ACAO.md",
+      "role": "Referência de produto"
+    },
+    {
+      "name": "03-PROGRESSAO-E-VINCULO.md",
+      "path": "/Users/williandossantos/GUTOO/.agents/skills/guto-produto/references/03-PROGRESSAO-E-VINCULO.md",
+      "role": "Referência de produto"
+    },
+    {
+      "name": "04-B2C-PARCEIROS-PROFISSIONAIS.md",
+      "path": "/Users/williandossantos/GUTOO/.agents/skills/guto-produto/references/04-B2C-PARCEIROS-PROFISSIONAIS.md",
+      "role": "Referência de produto"
+    },
+    {
+      "name": "05-EXPERIENCIA-E-INTERFACES.md",
+      "path": "/Users/williandossantos/GUTOO/.agents/skills/guto-produto/references/05-EXPERIENCIA-E-INTERFACES.md",
+      "role": "Referência de produto"
+    },
+    {
+      "name": "06-CRITERIOS-DE-FIDELIDADE.md",
+      "path": "/Users/williandossantos/GUTOO/.agents/skills/guto-produto/references/06-CRITERIOS-DE-FIDELIDADE.md",
+      "role": "Referência de produto"
+    },
+    {
+      "name": "BETA1_SCOPE_CONTRACT.md",
+      "path": "/Users/williandossantos/GUTOO/.ai/BETA1_SCOPE_CONTRACT.md",
+      "role": "Contrato vigente a reconciliar"
+    },
+    {
+      "name": "GATE15A_MANDATORY_ACCEPTANCE_CONTRACT_20261031.md",
+      "path": "/Users/williandossantos/GUTOO/.ai/GATE15A_MANDATORY_ACCEPTANCE_CONTRACT_20261031.md",
+      "role": "Contrato vigente a reconciliar"
+    },
+    {
+      "name": "GUTO_FOUNDER_PRODUCT_FIDELITY_CLARIFICATION_2026-10-12.md",
+      "path": "/Users/williandossantos/GUTOO/.ai/GUTO_FOUNDER_PRODUCT_FIDELITY_CLARIFICATION_2026-10-12.md",
+      "role": "Contrato vigente a reconciliar"
+    },
+    {
+      "name": "GUTO_PROACTIVITY_UNCERTAINTY_IMPLEMENTATION_SPEC_2026-10-12.md",
+      "path": "/Users/williandossantos/GUTOO/.ai/GUTO_PROACTIVITY_UNCERTAINTY_IMPLEMENTATION_SPEC_2026-10-12.md",
+      "role": "Contrato vigente a reconciliar"
+    },
+    {
+      "name": "GUTO_AVATAR_CANVAS_BETA1_DECISION_20261201.md",
+      "path": "/Users/williandossantos/GUTOO/.ai/GUTO_AVATAR_CANVAS_BETA1_DECISION_20261201.md",
+      "role": "Contrato vigente a reconciliar"
+    },
+    {
+      "name": "Aceite original",
+      "path": "/Users/williandossantos/GUTOO/GUTO_ACCEPTANCE_SEQUENCE.md",
+      "role": "Sequência histórica de validação; consultar resolvedor original"
+    },
+    {
+      "name": "Estado registrado original",
+      "path": "/Users/williandossantos/GUTOO/.ai/ACTIVE_EXECUTION.json",
+      "role": "Não transfere aceites para GUTINHO; verificar resolvedor"
+    },
+    {
+      "name": "Floorplan histórico REV449",
+      "path": "/Users/williandossantos/Projects/GUTO_FLOORPLAN_POC_20261112/rev449/floorplan/index.html",
+      "role": "Mapa histórico CORPO/CÉREBRO; preservado"
+    },
+    {
+      "name": "Diagnóstico d0befee",
+      "path": "/Users/williandossantos/Documents/GUTO-Leituras-Oficiais-20261208/GUTO-Reteste-Leituras-Oficiais.md",
+      "role": "Candidato rejeitado"
+    },
+    {
+      "name": "Replays de consulta",
+      "path": "/Users/williandossantos/Documents/GUTO-Circuito-Consulta-20261208/GUTO-Circuito-de-Consulta.md",
+      "role": "Diagnóstico"
+    },
+    {
+      "name": "Readback d6dad69",
+      "path": "/Users/williandossantos/Documents/GUTO-Readback-Oficial-20261208/GUTO-Readback-Oficial-Validacao.md",
+      "role": "223 testes informados; caso original falhou"
+    },
+    {
+      "name": "Entradas gravadas",
+      "path": "/Users/williandossantos/Documents/GUTO-Entradas-Gravadas-20261208/GUTO-Auditoria-Entradas-Gravadas.md",
+      "role": "Reconstrução, não captura bruta; diagnóstico, não treinamento"
+    },
+    {
+      "name": "Ember — avaliação produto",
+      "path": "/Users/williandossantos/Projects/GUTO-MUSE-EMBER-AUDITORIA/COMPLEMENTO_JORNADA_E_AVALIACAO_20261209.log",
+      "role": "Compreensão demonstrada parcialmente; não prova runtime"
+    },
+    {
+      "name": "Neon — resultados incrementais",
+      "path": "/Users/williandossantos/Projects/guto-intelligence-lab/results_local_stage1a.json",
+      "role": "Experimental; resultados/timeout mudam, não promover"
+    },
+    {
+      "name": "Neon — manifesto",
+      "path": "/Users/williandossantos/Projects/guto-intelligence-lab/MANIFEST.json",
+      "role": "Laboratório independente; dados de diagnóstico não entram no holdout"
+    },
+    {
+      "name": "Plano consolidado Beta 1 — proposta 09/12",
+      "path": "/Users/williandossantos/Projects/GUTO_FLOORPLAN_POC_20261112/current/PLANO_CONSOLIDADO_BETA1_20261209.md",
+      "role": "Proposta de execução; exige aprovação do fundador; não altera contratos ou aceites"
+    },
+    {
+      "name": "Vistoria Dot de58fa9 — 09/12",
+      "path": "/Users/williandossantos/Documents/GUTO-Vistoria-Dot-20261209/GUTO-Vistoria-Dot-de58fa9.md",
+      "role": "Chrome e PostgreSQL isolado, mesma Dupla; parecer não promover; capturas e estados no pacote adjunto; sem Gemini"
+    },
+    {
+      "name": "Capturas e evidências Dot de58fa9 — 09/12",
+      "path": "/Users/williandossantos/Documents/GUTO-Vistoria-Dot-20261209/GUTO-de58fa9-capturas-e-evidencias.zip",
+      "role": "31 capturas, 35 projeções de estado e recibos de rede do ensaio de58fa9; material de diagnóstico, não valida 84feda8; sem segredos"
+    },
+    {
+      "name": "OpenPersona — pipeline de treinamento",
+      "path": "/Users/williandossantos/Projects/guto-intelligence-lab/references/character-training-20261209/openpersona-pipeline-guide.md",
+      "role": "Referência externa para reaproveitar treinamento, não runtime GUTO"
+    },
+    {
+      "name": "Open Character Training — metodologia",
+      "path": "/Users/williandossantos/Projects/guto-intelligence-lab/references/character-training-20261209/open-character-training-readme.md",
+      "role": "Referência de constituição, SFT/DPO e robustez"
+    },
+    {
+      "name": "Entrega Character Training 08",
+      "path": "/Users/williandossantos/Projects/guto-intelligence-lab/MISSION08_ENTREGA.md",
+      "role": "248 SFT, 144 DPO, 16 holdouts; notebook E4B preparado, sem treino"
+    },
+    {
+      "name": "Convergência inteligência",
+      "path": "/Users/williandossantos/Projects/GUTINHO-beta1-consolidacao/CONVERGENCIA_INTELIGENCIA.md",
+      "role": "Fronteira normalizada; adapter checkpoint e factory ainda pendentes"
+    },
+    {
+      "name": "OpenPersona upstream prepare_data.py",
+      "path": "/Users/williandossantos/Projects/guto-intelligence-lab/references/character-training-20261209/openpersona-prepare_data.py",
+      "role": "Fonte real verificada por hash Git; reaproveitar treinamento, adaptar apenas formato operacional e compatibilidade"
+    },
+    {
+      "name": "OpenPersona upstream generate_colab.py",
+      "path": "/Users/williandossantos/Projects/guto-intelligence-lab/references/character-training-20261209/openpersona-generate_colab.py",
+      "role": "Fonte real verificada por hash Git; reaproveitar treinamento, adaptar apenas formato operacional e compatibilidade"
+    },
+    {
+      "name": "OpenPersona upstream train.py",
+      "path": "/Users/williandossantos/Projects/guto-intelligence-lab/references/character-training-20261209/openpersona-train.py",
+      "role": "Fonte real verificada por hash Git; reaproveitar treinamento, adaptar apenas formato operacional e compatibilidade"
+    },
+    {
+      "name": "Material autoral ChatGPT — jornada para Character Training",
+      "path": "/Users/williandossantos/Projects/guto-intelligence-lab/data/teacher_v1/GUTO_TEACHER_JORNADA.md",
+      "role": "Fonte sintética de ensino: 95 decisões, 69 momentos da mesma Dupla; exemplos desejados/indesejados, não regras novas"
+    },
+    {
+      "name": "Missão 09 — correções dataset e avaliação",
+      "path": "/Users/williandossantos/Projects/guto-intelligence-lab/MISSION09_CORRECAO.md",
+      "role": "Ember corrigiu data, readback e evaluator; notebook v2 pronto, testes sintéticos reportados"
+    },
+    {
+      "name": "Missão 10 — corpus autoral compilado",
+      "path": "/Users/williandossantos/Projects/guto-intelligence-lab/MISSION10_APLICACAO.md",
+      "role": "95 SFT, 92 DPO, notebook v3; 19 gaps de catálogo a reconciliar; sem treino nesta entrega"
+    },
+    {
+      "name": "Missão 1m — treino e reload",
+      "path": "/Users/williandossantos/Projects/guto-intelligence-lab/coordination-20261209/RESPOSTA_OPERADOR_1M.md",
+      "role": "Relatório do operador e resultados; checkpoint experimental não aprovado"
+    },
+    {
+      "name": "Missão 2 — ordem pendente",
+      "path": "/Users/williandossantos/Projects/guto-intelligence-lab/coordination-20261209/MISSAO2_TEXTO.txt",
+      "role": "Diagnóstico offline das seis falhas, benchmark FunctionGemma/Tunix; sem nova rodada SFT antes de revisão"
+    },
+    {
+      "name": "Checkpoint E4B attempt18 — manifesto",
+      "path": "/Users/williandossantos/Projects/guto-intelligence-lab/runs/g1-char-e4b-v5pilot-01/checkpoint_manifest.json",
+      "role": "Adapter real; versões, split, máscara, arquivos/hash"
+    },
+    {
+      "name": "Avaliação SFT piloto — dev14",
+      "path": "/Users/williandossantos/Projects/guto-intelligence-lab/runs/g1-char-e4b-v5pilot-01/eval_sft_short.json",
+      "role": "8/14, 0 chamadas; avaliação automática insuficiente para fidelidade"
+    },
+    {
+      "name": "Reload independente — comparação",
+      "path": "/Users/williandossantos/Projects/guto-intelligence-lab/runs/g1-char-e4b-v5pilot-01/reload_report.json",
+      "role": "14/14 idênticos; compare local sobre dados remotos"
+    }
+  ],
+  "excluded": [
+    "GUTO Online imersivo e nova geração após morte: Beta 2",
+    "Selfie, wearables, pagamentos e gamificação ampliada não bloqueiam Beta 1"
+  ],
+  "fronts": [
+    [
+      "Dot",
+      "Vistoria do produto integrado",
+      "Vistoria anterior de58fa9 reprovada. Próxima missão: assumir continuidade de coordenação e auditoria experimental enquanto Muse está sem cota; preservar divisão entre laboratório e app. Vistoria integrada somente com inteligência candidata validada."
+    ],
+    [
+      "Muse Engenharia",
+      "Integridade e integração da inteligência",
+      "Candidato 6e89bdb protegido no GitHub; fronteira fb49951; adapter/factory e integração real pendentes. Não alterar app antes de seleção da inteligência."
+    ],
+    [
+      "Muse Ember Inteligência (sessão copper-zosma)",
+      "Aplicar Character Training autoral do ChatGPT",
+      "Histórico: missões 08–13 preservadas; substituído na coordenação ativa pelas sessões loamy-galaxy e moss-dubhe. Não retomar em paralelo."
+    ],
+    [
+      "Coordenação/fundador",
+      "Único Beta1 com inteligência validada",
+      "Único Beta 1, sem aprovação provisória. Backup privado do app 6e89bdb e lab b0d69c1 (checkpoint incluído, remoto confirmado em 10/12); main preservada. Saldo CLI 184,81, zero ativos; créditos existentes autorizados, sem compras."
+    ],
+    [
+      "Coordenador GUTO loamy-galaxy + Operador moss-dubhe (Missão 14)",
+      "Compreensão, acesso e comunicação antes de delegar treino",
+      "Ember 1.1 gratuito, YOLO e comunicação direta comprovados. Missão1 concluída: tentativa18 SFT E4B 33 passos, adapter salvo e recarregado, dev14 short 8/14 vs base short 4/14 e full 9/14; 0 chamadas de tools no SFT, 6 reprovações, avaliador tem falso positivo de identidade/segurança. Holdout16 intacto. Missão2 despachada, análise e benchmark Tunix/FunctionGemma ainda não entregues. UI Muse último aviso 2% restante, renovação 14/12 01h; usage CLI sem dados, esgotamento total não confirmado."
+    ]
+  ],
+  "knownBlockers": [
+    "Caso histórico de sexta: d287d50, d0befee e d6dad69 não resolveram a seleção da fonte no caso original; readback e continuidade melhoraram em replay.",
+    "Não há prova longitudinal integrada e humana de Beta 1; áudio, proatividade com app fechado, renovação semanal, superfícies profissionais e segurança devem ser verificados.",
+    "Não extrapolar Gates do GUTOO à implementação GUTINHO; original REV450 registrado bloqueado no Gate15A, resolução atual separada.",
+    "Não alterar circuito congelado antes da consolidação/autorização. Não contaminar avaliação independente do Neon.",
+    "Dot de58fa9: P0 repetição de conclusão fabrica séries/tonelagem e substitui Percurso; P1 adaptação após conclusão e aumento de dose na redução de tempo; vínculo Arena após saída; mídia persistida; elegibilidade física Estúdio; P2 revisão de rascunho. Não promover.",
+    "Vistoria de58fa9 não testou Gemini: sem credencial dedicada autorizada; personalidade, negociação, iniciativa/silêncio e experiência conversacional permanecem sem prova. As capturas e projeções de estado dessa vistoria estão no dossiê; não validam revisões posteriores.",
+    "Decisão do fundador 09/12: inteligência candidata validada integra a entrega do único Beta 1; não aprovar experiência com modelo provisório para substituí-lo depois.",
+    "Backup privado atualizado 10/12: app 6e89bdb, lab b0d69c1 (checkpoint e evidências reais), main 44ad25c preservada. Reconciliação de worktrees pendente.",
+    "Geração, segurança alimentar semântica, consolidação cognitiva e embeddings acoplados ao SDK Google; desacoplar minimamente, sem criar segunda autoridade nem reindexar vetores por conveniência.",
+    "Histórico: teste local 1 inferência válida e 15 timeouts; G1-B falha de load, G1-C/D 503, MCP browser não conectado. Posteriormente L4 via CLI executou 16 casos E4B; treino ainda não comprovado.",
+    "09/12: avaliação E4B 16/16 executados, 2/16 aprovados, zero tools; metodologia inválida para qualificação (tools não declaradas, identidade inadequada, falsa confirmação aprovada). Corrigir antes de comparação.",
+    "09/12: fundador exige treino de decisão/ação e persistência, não só tom. Provar checkpoint salvo/recarregado e ganho em holdout; depois UI→modelo→capability→PostgreSQL→readback→nova sessão, duas Duplas. OpenPersona prepare_data.py achata turnos (fonte verificada); reutilizar train.py/generate_colab.py com adaptação mínima. Missão 09 enviada ao Ember 1.1 gratuito, sem novo gasto.",
+    "Baseline E4B carregou na L4 e respondeu 16/16, 2/16 passaram no avaliador antigo; ausência de schemas/personalidade e falso positivo tornam comparação injusta. Missão09 corrige evaluator e notebook, validação real pendente.",
+    "Autoria ChatGPT: 95 momentos, 69 semana longitudinal, 92 DPO, 3 silêncio. Corpus v2 remapeou 14/19 gaps; split treino81/dev14 (IT/EN), DPO79, holdout16 congelado. Piloto SFT executado; não aprovado; cinco lacunas honestas de capacidade a distinguir de falhas de render/parser.",
+    "Fundador autoriza créditos existentes Colab sem teto por rodada. 10/12: 184,81 unidades verificadas, zero ativos, consumo acumulado 12,52 desde 197,33; vencimento/renovação de créditos não verificados. Não autoriza compras ou APIs pagas externas.",
+    "Tunix/Autofinetune/FunctionGemma seguem pendentes de execução comprovada; piloto E4B realizado via PyTorch/LoRA, FunctionGemma é benchmark operacional, não segundo cérebro.",
+    "Missão 14 (09/12): revisão ChatGPT aprovou a coordenação e a delegação de execução real; Missão 1 E4B (split piloto 81/14, dev não treinado, holdout intocado) despachada ao operador moss-dubhe; checkpoint piloto real e recarregável auditado (attempt18 + reload full14 idêntico), sem promoção de modelo/produto/gate; caminho da vistoria Dot corrigido no MAP para Documents/GUTO-Vistoria-Dot-20261209 (arquivo real localizado, sem promoção de candidato).",
+    "10/12: SFT E4B piloto attempt18 NÃO APROVADO para integração: dev14 apenas IT/EN, zero tools, despejo de dossiê e falsos positivos de personalidade/segurança no avaliador. Reload comparado diretamente em 14/14 por outcome, final, checks e called; adapter/holdout hashes conferidos. Prioridade Missão2: diagnóstico offline, avaliação humana e desenho revisado; preservar holdout final, sem treino sobre dev. Muse próximo do limite; Dot recebe continuidade sem concorrência com agentes ativos."
+  ],
+  "history": [
+    "git -C /Users/williandossantos/GUTOO show 3ac667f:GUTO_SANTO_GRAAL_V3_1_IMPECAVEL.md",
+    "git -C /Users/williandossantos/GUTOO show 7a4f76b^:<arquivo> — 11 documentos históricos enumerados no GUTO_TRANSFER §09; usar intenção histórica, não reativar decisões antigas."
+  ]
+}
