@@ -693,6 +693,18 @@ export interface RunGutoTurnResult {
   usage: TokenUsageStats;
   latencyMs: number;
   stageTimingsMs?: Record<string, number>;
+  preserveNaturalVoice?: boolean;
+  /** V2 post-commit retention payload: the brain NEVER retains inside the turn; the transactional core executes this ONLY after the official commit is confirmed. A discarded attempt retains nothing. */
+  pendingMemoryRetention?: {
+    userId: string;
+    operationalDate: string;
+    sourceTurnId?: string;
+    messages: Array<{ role: "user" | "assistant"; content: string }>;
+    metadata?: Record<string, unknown>;
+  };
+  /** Explicit controlled model fallback: true when a fallback model (not the primary V2 model) actually answered. Such evaluations are NOT full-V2 evaluations. */
+  modelFallbackUsed?: boolean;
+  modelFallbackNote?: string;
 }
 
 export const WRITE_TOOLS = new Set([

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getGutoIntelligence } from '@/lib/guto-intelligence';
+import { getGutoIntelligence, isGutoBrainV2Enabled } from '@/lib/guto-intelligence';
 import { runGutoTurn } from '@/lib/guto-agent';
+import { runGutoTurnV2 } from '@/lib/guto-brain-v2';
 import {
   authorizeStudentAccess,
   isTrustedOrigin,
@@ -90,8 +91,30 @@ export async function POST(req: NextRequest) {
       userId,
       clientTurnId,
       expectedRevision,
+      onCommittedRetention: async (retention) => {
+        // Retencao Mem0 SOMENTE apos o commit oficial confirmado (consolidacao V2).
+        await intelligence.memoryPort.retain(retention);
+      },
       runTurn: async (officialServerState: GutoState) => {
         const city = officialServerState.activation.calibration.city?.trim() ?? '';
+        const resolveLiveWeather = city
+          ? () => fetchLocalWeatherForCity(city, officialServerState.activation.calibration.country)
+          : undefined;
+        if (isGutoBrainV2Enabled()) {
+          return runGutoTurnV2({
+            state: officialServerState,
+            userMessage,
+            clientTurnId,
+            history: body.history,
+            activeTab: body.activeTab,
+            decisionClient: intelligence.decisionClient,
+            executorRunner: intelligence.v2ExecutorRunner,
+            voiceRunner: intelligence.v2VoiceRunner,
+            memoryPort: intelligence.memoryPort,
+            allowWebSearch: Boolean(body.allowWebSearch),
+            resolveLiveWeather,
+          });
+        }
         return runGutoTurn({
           state: officialServerState,
           userMessage,
@@ -101,9 +124,7 @@ export async function POST(req: NextRequest) {
           modelRunner: intelligence.modelRunner,
           embeddingClient: intelligence.embeddingClient,
           allowWebSearch: Boolean(body.allowWebSearch),
-          resolveLiveWeather: city
-            ? () => fetchLocalWeatherForCity(city, officialServerState.activation.calibration.country)
-            : undefined,
+          resolveLiveWeather,
         });
       },
     });

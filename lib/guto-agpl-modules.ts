@@ -3,8 +3,9 @@
 // restrita) vendorizados em vendor/. Este adaptador é a única porta de
 // entrada: nenhum dado importado contorna a trava clínica NÃO COMO nem a
 // verdade operacional única do GUTO.
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { gunzipSync } from 'node:zlib';
 import {
   filterUnifiedCatalogByFacts,
   type UnifiedFoodItem,
@@ -48,15 +49,25 @@ export interface ImportedExercise {
   instructions?: string[];
 }
 
+function readRawImportedExercises<T>(root: string): T[] {
+  const base = join(root, 'vendor/opengym/catalogue');
+  const gzPath = join(base, 'exercises.json.gz');
+  if (existsSync(gzPath)) {
+    const raw = gunzipSync(readFileSync(gzPath)).toString('utf8');
+    return JSON.parse(raw) as T[];
+  }
+  const dir = join(base, 'exercises');
+  return readdirSync(dir)
+    .filter((f) => f.endsWith('.json'))
+    .sort()
+    .map((f) => JSON.parse(readFileSync(join(dir, f), 'utf8')) as T);
+}
+
 /** Catálogo de exercícios importado (texto). Mídia continua sendo a do GUTO. */
 export function loadImportedExerciseCatalogue(
   root: string = process.cwd(),
 ): ImportedExercise[] {
-  const dir = join(root, 'vendor/opengym/catalogue/exercises');
-  return readdirSync(dir)
-    .filter((f) => f.endsWith('.json'))
-    .sort()
-    .map((f) => JSON.parse(readFileSync(join(dir, f), 'utf8')) as ImportedExercise);
+  return readRawImportedExercises<ImportedExercise>(root);
 }
 
 // =========================================================================
@@ -130,8 +141,7 @@ export function loadLocalizedImportedExercises(
   if (localizedCache) return localizedCache;
   const base = join(root, 'vendor/opengym/catalogue');
   const rawById = new Map<string, RawExercise>();
-  for (const f of readdirSync(join(base, 'exercises')).filter((x) => x.endsWith('.json')).sort()) {
-    const raw = readJson<RawExercise>(join(base, 'exercises', f));
+  for (const raw of readRawImportedExercises<RawExercise>(root)) {
     rawById.set(raw.id, raw);
   }
   const resolve = (raw: RawExercise, depth = 0): RawExercise => {

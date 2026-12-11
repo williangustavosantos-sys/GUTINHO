@@ -1,6 +1,7 @@
 import { NextRequest } from 'next/server';
-import { getGutoIntelligence } from '@/lib/guto-intelligence';
+import { getGutoIntelligence, isGutoBrainV2Enabled } from '@/lib/guto-intelligence';
 import { runGutoTurn } from '@/lib/guto-agent';
+import { runGutoTurnV2 } from '@/lib/guto-brain-v2';
 import {
   authorizeStudentAccess,
   isTrustedOrigin,
@@ -99,8 +100,32 @@ export async function POST(req: NextRequest) {
           clientTurnId,
           expectedRevision,
           emit,
+          onCommittedRetention: async (retention) => {
+            // Retencao Mem0 SOMENTE apos o commit oficial confirmado (consolidacao V2).
+            await intelligence.memoryPort.retain(retention);
+          },
           runTurn: async (officialServerState, callbacks) => {
             const city = officialServerState.activation.calibration.city?.trim() ?? '';
+            const resolveLiveWeather = city
+              ? () => fetchLocalWeatherForCity(city, officialServerState.activation.calibration.country)
+              : undefined;
+            if (isGutoBrainV2Enabled()) {
+              return runGutoTurnV2({
+                state: officialServerState,
+                userMessage: message,
+                clientTurnId,
+                history: body.history,
+                decisionClient: intelligence.decisionClient,
+                executorRunner: intelligence.v2ExecutorRunner,
+                voiceRunner: intelligence.v2VoiceRunner,
+                memoryPort: intelligence.memoryPort,
+                activeTab: body.activeTab,
+                allowWebSearch: Boolean(body.allowWebSearch),
+                resolveLiveWeather,
+                onToolAction: callbacks.onToolAction,
+                onTextDelta: callbacks.onTextDelta,
+              });
+            }
             return runGutoTurn({
               state: officialServerState,
               userMessage: message,
@@ -110,9 +135,7 @@ export async function POST(req: NextRequest) {
               embeddingClient: intelligence.embeddingClient,
               activeTab: body.activeTab,
               allowWebSearch: Boolean(body.allowWebSearch),
-              resolveLiveWeather: city
-                ? () => fetchLocalWeatherForCity(city, officialServerState.activation.calibration.country)
-                : undefined,
+              resolveLiveWeather,
               onToolAction: callbacks.onToolAction,
               onTextDelta: callbacks.onTextDelta,
             });

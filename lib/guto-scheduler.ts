@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
-import { getGutoIntelligence } from './guto-intelligence';
+import { getGutoIntelligence, isGutoBrainV2Enabled } from './guto-intelligence';
+import { runProactiveCheckV2 } from './guto-brain-v2';
 import { runProactiveCheck, type AgentModelRunner } from './guto-agent';
 import {
   getEpisodeAssimilationState,
@@ -116,6 +117,59 @@ function getRuntime(): SchedulerRuntimeState {
  * 5) Aciona Gemini apenas quando há gatilho real inédito — decidindo entre falar ou silêncio respeitoso.
  * 6) Tenta entrega real via Web Push VAPID + outbox persistido quando o app está fechado.
  */
+export interface ProactiveDispatchRevalidation {
+  ok: boolean;
+  reason?: 'commitment_cancelled_after_save' | 'user_resumed_chat' | 'outbox_entry_no_longer_queued';
+}
+
+/**
+ * Revalidacao na fronteira de despacho (consolidacao V2 2026-12-11, regressoes
+ * do HANDOFF-TOM): entre a gravacao da intervencao proativa e o disparo do Web
+ * Push, o estado oficial pode ter mudado. Antes de despachar, recarregue o
+ * estado e confirme que a intervencao continua vigente:
+ *  - cancel-after-save: o compromisso vinculado (commitmentId) foi cancelado
+ *    ou removido depois da gravacao -> NAO enviar.
+ *  - chat-during-model: o usuario retomou o chat depois da avaliacao (nova
+ *    mensagem de usuario que nao existia no estado avaliado) -> a intervencao
+ *    perde a vez, NAO enviar.
+ *  - a entrada da fila oficial (outbox) nao esta mais enfileirada -> NAO enviar.
+ */
+export function revalidateProactiveDispatchAtBoundary(params: {
+  persistedState: GutoState;
+  latestState: GutoState;
+}): ProactiveDispatchRevalidation {
+  const { persistedState, latestState } = params;
+  const entry = persistedState.proactive.queuedPushOutbox?.[0];
+
+  if (entry?.commitmentId) {
+    const commitment = latestState.commitments?.find((c) => c.id === entry.commitmentId);
+    if (!commitment || commitment.status === 'cancelado') {
+      return { ok: false, reason: 'commitment_cancelled_after_save' };
+    }
+  }
+
+  if (entry) {
+    const stillQueued = (latestState.proactive.queuedPushOutbox ?? []).some(
+      (e) => e.id === entry.id && !e.delivered,
+    );
+    if (!stillQueued && latestState.revision !== persistedState.revision) {
+      return { ok: false, reason: 'outbox_entry_no_longer_queued' };
+    }
+  }
+
+  const knownUserMsgIds = new Set(
+    (persistedState.messages ?? []).filter((m) => m.role === 'user').map((m) => m.id),
+  );
+  const userResumed = (latestState.messages ?? []).some(
+    (m) => m.role === 'user' && !knownUserMsgIds.has(m.id),
+  );
+  if (userResumed) {
+    return { ok: false, reason: 'user_resumed_chat' };
+  }
+
+  return { ok: true };
+}
+
 export async function runServerProactiveSweep(options?: {
   now?: Date;
   enforceQuietHours?: boolean;
@@ -360,13 +414,29 @@ export async function runServerProactiveSweep(options?: {
 
         let evaluatedCheck: Awaited<ReturnType<typeof runProactiveCheck>>;
         try {
-          evaluatedCheck = await runProactiveCheck({
-            state: workingState,
-            modelRunner: runner,
-            weather,
-            now,
-            enforceQuietHours,
-          });
+          // MESMA INTELIGENCIA EM TODAS AS SUPERFICIES (consolidacao V2 2026-12-11):
+          // com a flag V2 ligada e a inteligencia real disponivel, o scheduler usa
+          // runProactiveCheckV2 — o mesmo cerebro do chat/streaming/proatividade HTTP.
+          // Sem inteligencia real (ex.: testes com modelRunner injetado), o caminho V1
+          // permanece como fallback explicito desta varredura.
+          if (isGutoBrainV2Enabled() && intelligence?.decisionClient && intelligence?.v2VoiceRunner) {
+            evaluatedCheck = await runProactiveCheckV2({
+              state: workingState,
+              decisionClient: intelligence.decisionClient,
+              voiceRunner: intelligence.v2VoiceRunner,
+              memoryPort: intelligence.memoryPort,
+              weather,
+              now,
+            });
+          } else {
+            evaluatedCheck = await runProactiveCheck({
+              state: workingState,
+              modelRunner: runner,
+              weather,
+              now,
+              enforceQuietHours,
+            });
+          }
         } catch {
           proactiveEvaluationFailed = true;
           break;
@@ -436,8 +506,24 @@ export async function runServerProactiveSweep(options?: {
       const notificationUrl = latestOutbox?.url ?? '/?tab=guto';
       const notificationTag = latestOutbox?.tag ?? `guto-${persistedState.activeDate}`;
 
-      // SOMENTE dispara Web Push depois de persistência confirmada no repositório oficial!
+      // REVALIDACAO NA FRONTEIRA DE DESPACHO: recarrega o estado oficial e confirma
+      // que a intervencao continua vigente ANTES de qualquer Web Push.
+      let dispatchSuppressedReason: string | undefined;
       if (didPersist && check.contacted && check.proactiveMessage) {
+        const latestForDispatch = await repository.load(userId).catch(() => null);
+        if (latestForDispatch && latestForDispatch.revision !== persistedState.revision) {
+          const revalidation = revalidateProactiveDispatchAtBoundary({
+            persistedState,
+            latestState: latestForDispatch,
+          });
+          if (!revalidation.ok) {
+            dispatchSuppressedReason = revalidation.reason;
+          }
+        }
+      }
+
+      // SOMENTE dispara Web Push depois de persistência confirmada no repositório oficial!
+      if (didPersist && check.contacted && check.proactiveMessage && !dispatchSuppressedReason) {
         const pushRes = await pushDispatcher(userId, {
           title: `GUTO & ${persistedState.settings.userName}`,
           body: check.proactiveMessage.content.slice(0, 180),
@@ -503,7 +589,9 @@ export async function runServerProactiveSweep(options?: {
         webPushAcceptedByService: webPushDelivered,
         webPushAttempted,
         deviceDeliveryVerified: false,
-        reason: check.silenceReason,
+        reason: dispatchSuppressedReason
+          ? `Push suprimido na fronteira de despacho: ${dispatchSuppressedReason}.`
+          : check.silenceReason,
       });
     }
 

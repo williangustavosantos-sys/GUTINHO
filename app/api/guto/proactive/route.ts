@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getGutoIntelligence } from '@/lib/guto-intelligence';
+import { getGutoIntelligence, isGutoBrainV2Enabled } from '@/lib/guto-intelligence';
 import { runProactiveCheck } from '@/lib/guto-agent';
+import { runProactiveCheckV2 } from '@/lib/guto-brain-v2';
 import {
   authorizeStudentAccess,
   isTrustedOrigin,
@@ -60,11 +61,19 @@ export async function POST(req: NextRequest) {
           ? await fetchLocalWeatherForCity(city, officialServerState.activation.calibration.country)
           : null;
 
-        const result = await runProactiveCheck({
-          state: officialServerState,
-          modelRunner: runner,
-          weather,
-        });
+        const result = isGutoBrainV2Enabled()
+          ? await runProactiveCheckV2({
+              state: officialServerState,
+              decisionClient: intelligence ? intelligence.decisionClient : null,
+              voiceRunner: intelligence ? intelligence.v2VoiceRunner : null,
+              memoryPort: intelligence?.memoryPort,
+              weather,
+            })
+          : await runProactiveCheck({
+              state: officialServerState,
+              modelRunner: runner,
+              weather,
+            });
 
         const shouldPersist = result.contacted || result.triggersEvaluated.length > 0;
         return {
