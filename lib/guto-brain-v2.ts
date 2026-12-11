@@ -96,6 +96,7 @@ export interface TurnAttentionDecision {
   };
   readViews: OfficialReadView[];
   firstPersonSafetyDeclaration: boolean;
+  explicitCompletedLog: boolean;
   rawProbabilities: Record<string, number>;
   latencyMs: number;
 }
@@ -150,6 +151,14 @@ function buildAttentionQuestions(): DecisionQuestionSpec[] {
         'Does the user ask or imply an operational action (logging water/food, modifying/completing/adapting workout, scheduling/canceling/rescheduling a commitment, resolving a pending proposal, updating profile/safety constraints, running a food/exercise lookup or substitution)?',
       trueLabel: 'Yes, an operational tool action or proposal is needed',
       falseLabel: 'No, this is pure conversation, venting, emotional support, reflection, or a simple status/read question',
+    },
+    {
+      id: 'explicit_completed_log',
+      kind: 'noul',
+      question:
+        'Does the user STATE as already done a concrete loggable event (drank a stated amount of water, ate a specific food or meal, completed a workout or exercise, took a supplement, weighed themselves, slept a stated number of hours)? A stated completed event counts even when the same message also contains venting, emotions, or other topics.',
+      trueLabel: 'Yes, the user states a completed event that must be logged in the official state',
+      falseLabel: 'No completed loggable event is stated (only intentions, plans, questions, feelings, or hypotheticals)',
     },
     {
       id: 'domain_workout',
@@ -266,8 +275,11 @@ export async function evaluateTurnAttention(params: {
     readViews.push('xp_today');
   }
 
+  const explicitCompletedLog =
+    (p.explicit_completed_log ?? 0) >= THRESHOLD_NEEDS_ACTION;
   return {
-    needsAction: (p.needs_action ?? 0) >= THRESHOLD_NEEDS_ACTION,
+    needsAction:
+      (p.needs_action ?? 0) >= THRESHOLD_NEEDS_ACTION || explicitCompletedLog,
     domains: {
       workout: (p.domain_workout ?? 0) >= THRESHOLD_DOMAIN_FOCUS,
       nutrition: (p.domain_nutrition ?? 0) >= THRESHOLD_DOMAIN_FOCUS,
@@ -277,6 +289,7 @@ export async function evaluateTurnAttention(params: {
     readViews,
     firstPersonSafetyDeclaration:
       (p.first_person_safety_declaration ?? 0) >= THRESHOLD_FIRST_PERSON_SAFETY,
+    explicitCompletedLog,
     rawProbabilities: p,
     latencyMs: batch.latencyMs,
   };
