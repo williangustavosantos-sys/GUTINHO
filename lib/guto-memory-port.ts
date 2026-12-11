@@ -442,7 +442,44 @@ export interface CreateMem0PortOptions {
  * tests do not prove the real integration. This adapter strips exactly
  * those parameters at the real-SDK boundary; the port contract is unchanged.
  */
+/**
+ * mem0ai 3.3.1 x @google/genai v3 compatibility (rupture mission 2026-12-11):
+ * mem0ai's GoogleEmbedder.embedBatch passes the whole text array as a single
+ * `contents` to genai v3 embedContent, which returns ONE embedding for the
+ * batch — so Mem0 silently skips entity boost ("embedBatch returned 1 vectors
+ * for N texts"). genai v1 (mem0ai's declared peer range) returned one embedding
+ * per text. The app cannot downgrade genai (Decisions API requires >= 3.2), and
+ * mem0ai 3.3.1 is the latest release. This adapter restores the batch contract
+ * at the integration boundary using the embedder's OWN working single embed()
+ * — no Mem0 internals are reimplemented and nothing is silently disabled:
+ * entity boost runs again, proven by the real validation script.
+ */
+export function patchGoogleEmbedderBatch(real: Mem0BackendLike): boolean {
+  const instance = real as unknown as {
+    embedder?: {
+      embed?: (text: string) => Promise<number[]>;
+      embedBatch?: (texts: string[]) => Promise<number[][]>;
+      constructor?: { name?: string };
+    };
+  };
+  const emb = instance.embedder;
+  if (!emb || typeof emb.embed !== 'function' || typeof emb.embedBatch !== 'function') {
+    return false;
+  }
+  if (emb.constructor?.name !== 'GoogleEmbedder') return false;
+  const single = emb.embed.bind(emb);
+  emb.embedBatch = async (texts: string[]) => {
+    const out: number[][] = [];
+    for (const text of texts) {
+      out.push(await single(text));
+    }
+    return out;
+  };
+  return true;
+}
+
 export function adaptRealMem0Backend(real: Mem0BackendLike): Mem0BackendLike {
+  patchGoogleEmbedderBatch(real);
   return {
     add: (messages, config) => {
       const { timestamp: _ts, expirationDate: _exp, ...rest } = config ?? ({} as Record<string, unknown>);
