@@ -239,6 +239,23 @@ async function writeIsolatedDuoMirror(key: string, persisted: GutoState): Promis
   await atomicWriteJson(path.join(dir, 'core.json'), compactCore);
 }
 
+/**
+ * Demo seed opt-in (isolated dev only): when GUTO_ALLOW_DEMO_SEED=true and the
+ * demo Dupla `local-demo-lucas` has no record in ANY official store, create it
+ * from the server-side seed and persist it through the normal write path.
+ * Without this, a fresh official repository leaves the demo Dupla unreachable:
+ * every command/turn fails with "Dupla nao encontrada no repositorio oficial"
+ * (defect found in the 2026-12-11 interface break-in pass). Default OFF.
+ */
+async function maybeSeedDemoDupla(key: string): Promise<GutoState | null> {
+  if (process.env.GUTO_ALLOW_DEMO_SEED !== 'true') return null;
+  if (key !== 'local-demo-lucas') return null;
+  const { createInitialGutoState, getLocalIsoDate } = await import('./guto-seed');
+  const seed = createInitialGutoState(getLocalIsoDate());
+  await serverFileGutoRepository.saveWithRevisionCheck(key, seed, undefined);
+  return seed;
+}
+
 export const serverFileGutoRepository: GutoRepository = {
   async load(userId: string): Promise<GutoState | null> {
     const key = sanitizeUserId(userId);
@@ -246,7 +263,9 @@ export const serverFileGutoRepository: GutoRepository = {
     // 1. Exclusive production authority when Cloud SQL PostgreSQL is configured
     //    (zero silent fallback to local SQLite/JSON; SQLite/JSON remain strictly for explicit migration/recovery/tests)
     if (isCloudSqlConfigured()) {
-      return loadDuoFromPostgres(key);
+      const fromPg = await loadDuoFromPostgres(key);
+      if (fromPg) return fromPg;
+      return maybeSeedDemoDupla(key);
     }
 
     // 2. Local isolated authority (unit tests / offline dev without SQL_*): SQLite WAL
@@ -259,8 +278,10 @@ export const serverFileGutoRepository: GutoRepository = {
 
     // 4. Non-destructive fallback to legacy single-file store (isolated dev only)
     const legacy = await readLegacyStoreMap();
-    if (!legacy || !(key in legacy)) return null;
-    return validateGutoStateSnapshot(legacy[key]);
+    if (legacy && key in legacy) return validateGutoStateSnapshot(legacy[key]);
+
+    // 5. Demo seed opt-in (isolated dev only, GUTO_ALLOW_DEMO_SEED=true)
+    return maybeSeedDemoDupla(key);
   },
 
   async save(userId: string, state: GutoState): Promise<GutoState> {
