@@ -241,6 +241,7 @@ export default function MissionView({
       : [];
 
   const handleStartPause = () => {
+    if (isAlreadyValidated) return;
     const nextActive = !sessionActive;
     if (nextActive && !mediaMapLoaded) {
       setFeedback(
@@ -731,23 +732,38 @@ export default function MissionView({
 
         {/* Primary CTA + Time Adapt Button */}
         <div className="flex items-center gap-1.5">
-          <button
-            type="button"
-            onClick={handleStartPause}
-            className="flex-1 guto-cyan-cta rounded-full py-2.5 px-3 flex items-center justify-center gap-1.5 text-[11px] font-extrabold uppercase tracking-[0.12em] cursor-pointer"
-          >
-            {sessionActive ? (
-              <>
-                <Pause className="w-3.5 h-3.5" />
-                {p2.missionFocusActiveBtn}
-              </>
-            ) : (
-              <>
-                <Play className="w-3.5 h-3.5 fill-current" />
-                {p2.missionStartBtn}
-              </>
-            )}
-          </button>
+          {isAlreadyValidated ? (
+            <button
+              type="button"
+              disabled
+              className="flex-1 rounded-full py-2.5 px-3 flex items-center justify-center gap-1.5 text-[11px] font-extrabold uppercase tracking-[0.12em] bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-500/30 text-emerald-800 dark:text-emerald-200 cursor-default"
+            >
+              <CheckCircle2 className="w-3.5 h-3.5" />
+              {lang === 'it-IT'
+                ? 'ALLENAMENTO COMPLETATO'
+                : lang === 'en-US'
+                  ? 'WORKOUT COMPLETED'
+                  : 'TREINO CONCLUÍDO'}
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={handleStartPause}
+              className="flex-1 guto-cyan-cta rounded-full py-2.5 px-3 flex items-center justify-center gap-1.5 text-[11px] font-extrabold uppercase tracking-[0.12em] cursor-pointer"
+            >
+              {sessionActive ? (
+                <>
+                  <Pause className="w-3.5 h-3.5" />
+                  {p2.missionFocusActiveBtn}
+                </>
+              ) : (
+                <>
+                  <Play className="w-3.5 h-3.5 fill-current" />
+                  {p2.missionStartBtn}
+                </>
+              )}
+            </button>
+          )}
 
           <button
             type="button"
@@ -793,11 +809,17 @@ export default function MissionView({
                   : lang === 'en-US'
                     ? `ADAPTED TODAY (${workout.adaptedForMinutes} MIN)`
                     : `ADAPTADO SÓ HOJE (${workout.adaptedForMinutes} MIN)`
-                : lang === 'it-IT'
-                  ? 'AVANZAMENTO SESSIONE'
-                  : lang === 'en-US'
-                    ? 'SESSION PROGRESS'
-                    : 'PROGRESSO DA SESSÃO'}
+                : isAlreadyValidated
+                  ? lang === 'it-IT'
+                    ? 'SESSIONE COMPLETATA · REGISTRO FINALE'
+                    : lang === 'en-US'
+                      ? 'SESSION COMPLETED · FINAL RECORD'
+                      : 'SESSÃO CONCLUÍDA · REGISTRO FINAL'
+                  : lang === 'it-IT'
+                    ? 'AVANZAMENTO SESSIONE'
+                    : lang === 'en-US'
+                      ? 'SESSION PROGRESS'
+                      : 'PROGRESSO DA SESSÃO'}
             </span>
             <span className="font-mono tabular-nums text-cyan-700 dark:text-cyan-300">
               {summary.completedSets}/{summary.totalSets} {p2.missionSetsLabel.toLowerCase()} ·{' '}
