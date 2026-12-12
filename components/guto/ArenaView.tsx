@@ -36,6 +36,7 @@ export default function ArenaView({ state, onNavigate }: ArenaViewProps) {
   const [tab, setTab] = useState<ArenaTab>('semana');
   const [entries, setEntries] = useState<ArenaRankedEntry[]>([]);
   const [arenaError, setArenaError] = useState<string | null>(null);
+  const [arenaAuthRequired, setArenaAuthRequired] = useState(false);
   const [loadedTab, setLoadedTab] = useState<ArenaTab | null>(null);
   const loadingArena = loadedTab !== tab;
 
@@ -58,9 +59,19 @@ export default function ArenaView({ state, onNavigate }: ArenaViewProps) {
     });
 
     fetch(`/api/studio/arena?${qs.toString()}`, { cache: 'no-store' })
-      .then((res) => res.json())
-      .then((data: { ok?: boolean; error?: string; entries?: ArenaRankedEntry[] }) => {
+      .then(async (res) => ({ status: res.status, data: (await res.json()) as { ok?: boolean; error?: string; entries?: ArenaRankedEntry[] } }))
+      .then(({ status, data }) => {
         if (cancelled) return;
+        if (status === 401) {
+          // A Arena oficial exige sessão autenticada (ranking por empresa/global).
+          // Sem sessão (ex.: prévia demonstrativa), isto NÃO é uma falha de
+          // carregamento: é o portão de acesso desenhado do produto.
+          setEntries([]);
+          setArenaError(null);
+          setArenaAuthRequired(true);
+          return;
+        }
+        setArenaAuthRequired(false);
         if (data.ok && Array.isArray(data.entries)) {
           setEntries(data.entries);
           setArenaError(null);
@@ -233,7 +244,15 @@ export default function ArenaView({ state, onNavigate }: ArenaViewProps) {
             <div className="w-11 h-11 rounded-full bg-cyan-50/90 dark:bg-cyan-500/15 border-2 border-cyan-200/90 dark:border-cyan-500/35 flex items-center justify-center">
               <Swords className="w-5 h-5 text-cyan-500" />
             </div>
-            {arenaError ? (
+            {arenaAuthRequired ? (
+              <p className="text-[11.5px] leading-relaxed text-slate-600 dark:text-slate-300 max-w-xs">
+                {lang === 'it-IT'
+                  ? 'L\'Arena è la classifica ufficiale tra Coppie della stessa azienda (o globale) e appare solo a chi è entrato con il proprio account. Questa anteprima dimostrativa non ha una sessione: accedi con il tuo account per vedere la classifica reale della tua Coppia.'
+                  : lang === 'en-US'
+                    ? 'The Arena is the official ranking among Duos of the same company (or global), and it only appears to those signed in with their own account. This demo preview has no session: sign in with your account to see your Duo\'s real ranking.'
+                    : 'A Arena é o ranking oficial entre Duplas da mesma empresa (ou global) e só aparece para quem entrou com a própria conta. Esta prévia demonstrativa não tem sessão: entre com sua conta para ver o ranking real da sua Dupla.'}
+              </p>
+            ) : arenaError ? (
               <p className="text-[11.5px] leading-relaxed text-slate-600 dark:text-slate-300 max-w-xs">
                 {lang === 'it-IT'
                   ? 'Impossibile caricare la classifica ora. Riapri la vista o riprova più tardi.'
