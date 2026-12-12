@@ -296,10 +296,11 @@ import { createGeminiDecisionClient } from './guto-decision-client';
 
 test('ruptura cont. P2: criteria de score vai como array de niveis (formato real da Decisions API)', async () => {
   const originalFetch = globalThis.fetch;
-  let capturedBody: { questions?: Record<string, { type?: string; criteria?: unknown }> } | null =
-    null;
+  const captured: {
+    body: { questions?: Record<string, { type?: string; criteria?: unknown }> } | null;
+  } = { body: null };
   globalThis.fetch = (async (_url: unknown, init: { body: string }) => {
-    capturedBody = JSON.parse(init.body);
+    captured.body = JSON.parse(init.body);
     return {
       ok: true,
       status: 200,
@@ -322,8 +323,8 @@ test('ruptura cont. P2: criteria de score vai como array de niveis (formato real
       input: 'teste',
       questions: [{ id: 'helpfulness', kind: 'score', question: 'Quao util seria?', criteria: rubric }],
     });
-    assert.deepEqual(capturedBody?.questions?.helpfulness?.criteria, rubric);
-    assert.equal(capturedBody?.questions?.helpfulness?.type, 'score');
+    assert.deepEqual(captured.body?.questions?.helpfulness?.criteria, rubric);
+    assert.equal(captured.body?.questions?.helpfulness?.type, 'score');
     assert.equal(res.score.helpfulness?.score, 3.4);
   } finally {
     globalThis.fetch = originalFetch;
