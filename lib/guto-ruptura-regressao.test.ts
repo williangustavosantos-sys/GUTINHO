@@ -284,3 +284,48 @@ test('ruptura cont. P4: retain confirma a gravacao pelo payload armazenado quand
   assert.equal(res.stored.length, 1);
   assert.equal(res.stored[0].text, 'Fato migrado de teste.');
 });
+
+// ============================================================================
+// CONTINUACAO DA RUPTURA (2026-12-12) — P2: o cliente da Decisions API
+// serializava o criteria de perguntas score como mapa-objeto; a API real o
+// rejeita (HTTP 400) e TODA avaliacao proativa V2 morria em silencio no
+// scheduler. Regressao com fetch stubado: o corpo enviado deve carregar o
+// array puro de niveis, e a resposta score deve ser interpretada.
+// ============================================================================
+import { createGeminiDecisionClient } from './guto-decision-client';
+
+test('ruptura cont. P2: criteria de score vai como array de niveis (formato real da Decisions API)', async () => {
+  const originalFetch = globalThis.fetch;
+  let capturedBody: { questions?: Record<string, { type?: string; criteria?: unknown }> } | null =
+    null;
+  globalThis.fetch = (async (_url: unknown, init: { body: string }) => {
+    capturedBody = JSON.parse(init.body);
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        answers: {
+          helpfulness: {
+            score: 3.4,
+            confidence: 0.8,
+            probabilities: { '0': 0.05, '1': 0.1, '2': 0.15, '3': 0.4, '4': 0.3 },
+          },
+        },
+      }),
+      text: async () => '',
+    } as Response;
+  }) as typeof fetch;
+  try {
+    const client = createGeminiDecisionClient('test-key');
+    const rubric = ['0: ruim', '1: fraco', '2: medio', '3: bom', '4: excelente'];
+    const res = await client.evaluate({
+      input: 'teste',
+      questions: [{ id: 'helpfulness', kind: 'score', question: 'Quao util seria?', criteria: rubric }],
+    });
+    assert.deepEqual(capturedBody?.questions?.helpfulness?.criteria, rubric);
+    assert.equal(capturedBody?.questions?.helpfulness?.type, 'score');
+    assert.equal(res.score.helpfulness?.score, 3.4);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

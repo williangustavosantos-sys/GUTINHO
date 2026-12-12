@@ -100,10 +100,17 @@ function toApiQuestion(spec: DecisionQuestionSpec): Record<string, unknown> {
   if (spec.kind === 'choice') {
     return { type: 'choice', instructions: spec.question, criteria: spec.choices };
   }
+  // Ruptura cont. P2 (2026-12-12): para perguntas `score`, o `criteria` da API
+  // real e o ARRAY puro de descricoes de nivel, do menor para o maior
+  // (provado contra a API viva: a forma em mapa-objeto e rejeitada com
+  // HTTP 400 "Expected string, unexpected character: '{'"). O mapa-objeto
+  // anterior fazia TODA avaliacao proativa V2 lancar 400 — o scheduler
+  // capturava e reportava "avaliacao indisponivel", e nenhum contato
+  // proativo com o app fechado jamais acontecia.
   return {
     type: 'score',
     instructions: spec.question,
-    criteria: Object.fromEntries(spec.criteria.map((c, i) => [String(i), c])),
+    criteria: spec.criteria,
   };
 }
 
