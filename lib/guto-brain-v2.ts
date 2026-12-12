@@ -40,7 +40,7 @@ import {
   WRITE_TOOLS,
 } from './guto-agent';
 import { captureOfficialActionChanges } from './guto-action-readback';
-import { executeGutoCapabilityAsync } from './guto-capabilities';
+import { executeGutoCapabilityAsync, GUTO_CAPABILITIES } from './guto-capabilities';
 import {
   type DecisionQuestionSpec,
   type GutoDecisionClient,
@@ -48,6 +48,7 @@ import {
 import {
   collectActivePhysicalLimitations,
   evaluateDietPlanSafetyStatus,
+  evaluatePhysicalReadinessStatus,
   generateDeterministicId,
   projectOfficialWorkoutStatus,
 } from './guto-engine';
@@ -565,6 +566,58 @@ const CANONICAL_DECLARATIONS: Record<string, FunctionDeclaration> = {
   },
 };
 
+// ============================================================================
+// Payload contracts (ruptura cont. P1, 2026-12-12): the canonical payload is a
+// free-form object, so the executor used to guess the underlying tools'
+// argument contracts and burn a failed first attempt (missing exerciseName,
+// missing dayOfWeek/label, missing substitute food...). The contract below is
+// GENERATED from the real capability declarations — exact field names and
+// which fields are REQUIRED — so it can never drift from the engines.
+// ============================================================================
+function describePayloadContract(map: Record<string, string>): string {
+  const lines: string[] = [
+    'PAYLOAD CONTRACT PER ACTION (field names are exact; REQUIRED fields must be grounded in the user message or the official state snapshot — if a REQUIRED field cannot be grounded, do NOT fire the call just to watch it fail: ask the user or propose options in text first):',
+  ];
+  for (const [action, toolName] of Object.entries(map)) {
+    const capability = GUTO_CAPABILITIES.find((c) => c.name === toolName);
+    const params = capability?.declaration?.parameters as
+      | { properties?: Record<string, unknown>; required?: string[] }
+      | undefined;
+    const properties = params?.properties ?? {};
+    const required = new Set(params?.required ?? []);
+    const fields = Object.keys(properties);
+    if (fields.length === 0) {
+      lines.push(`- ${action}: payload {}`);
+      continue;
+    }
+    const rendered = fields
+      .map((f) => `${f}${required.has(f) ? ' (REQUIRED)' : ''}`)
+      .join(', ');
+    lines.push(`- ${action}: payload { ${rendered} }`);
+  }
+  return lines.join('\n');
+}
+
+const CANONICAL_PAYLOAD_CONTRACTS: Record<string, string> = {
+  workout_action: describePayloadContract(WORKOUT_ACTION_MAP),
+  nutrition_action: describePayloadContract(NUTRITION_ACTION_MAP),
+  schedule_action: describePayloadContract(SCHEDULE_ACTION_MAP),
+  safety_action: describePayloadContract(SAFETY_ACTION_MAP),
+  duo_profile_action: describePayloadContract(DUO_PROFILE_ACTION_MAP),
+};
+
+for (const [toolName, declaration] of Object.entries(CANONICAL_DECLARATIONS)) {
+  const contract = CANONICAL_PAYLOAD_CONTRACTS[toolName];
+  if (!contract) continue;
+  const params = declaration.parameters as
+    | { properties?: Record<string, { description?: string }> }
+    | undefined;
+  const payloadProp = params?.properties?.payload;
+  if (payloadProp) {
+    payloadProp.description = `${payloadProp.description ?? ''}\n${contract}`.trim();
+  }
+}
+
 export function selectCanonicalDeclarationsForAttention(
   attention: TurnAttentionDecision,
 ): FunctionDeclaration[] {
@@ -803,6 +856,13 @@ function buildCompactDuoBrief(
       ? `OPEN PENDING PROPOSAL CARDS: ${JSON.stringify(pendingProposals)}`
       : 'OPEN PENDING PROPOSAL CARDS: none',
   ];
+
+  const physicalReadiness = evaluatePhysicalReadinessStatus(state);
+  if (!physicalReadiness.ready) {
+    lines.push(
+      `PHYSICAL SAFETY READINESS: NOT CONFIRMED (${physicalReadiness.status}) — every workout mutation (complete/adapt workout, complete mission) will be REFUSED until the user confirms in chat whether they have any pain, injury or physical limitation today (or confirms none). If the user asks for a workout action, FIRST ask that confirmation question in your reply instead of calling workout_action; when the user answers, route the answer through safety_action (propose_safety_readiness).`,
+    );
+  }
 
   if (!attention.firstPersonSafetyDeclaration) {
     lines.push(
