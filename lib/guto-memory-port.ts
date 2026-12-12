@@ -578,9 +578,37 @@ export function createMem0OssMemoryPort(options: CreateMem0PortOptions = {}): Gu
         // O instante fica registrado em metadata.validFrom.
       });
 
-      const stored = (res?.results ?? [])
+      let stored = (res?.results ?? [])
         .filter((item) => item?.memory && belongsToDuo(item, duoId))
         .map((item) => mapMem0Item(item, duoId));
+
+      if (stored.length === 0) {
+        // Ruptura cont. P4 (2026-12-12): the REAL Mem0 OSS add() response does
+        // not echo ownership metadata, so the fail-closed filter above cannot
+        // prove ownership from the response alone and reported stored=[] even
+        // though the rows were written (proven in SQL). Verify from the stored
+        // payload instead: re-read this Duo's items and pick the ones this
+        // call just wrote (same sourceTurnId, or same text). Ownership is
+        // still proven from stored metadata — nothing is accepted on faith.
+        try {
+          const all = await backend.getAll({
+            topK: 100,
+            filters: { user_id: duoId },
+            showExpired: false,
+          });
+          const wantedTexts = new Set(cleanMessages.map((m) => m.content));
+          stored = (all?.results ?? [])
+            .filter((item) => item?.memory && belongsToDuo(item, duoId))
+            .filter((item) => {
+              const meta = (item.metadata ?? {}) as Record<string, unknown>;
+              if (input.sourceTurnId && meta.sourceTurnId === input.sourceTurnId) return true;
+              return wantedTexts.has(item.memory.trim());
+            })
+            .map((item) => mapMem0Item(item, duoId));
+        } catch {
+          // Keep stored as-is: the write happened; only the read-back failed.
+        }
+      }
 
       return { stored };
     },
