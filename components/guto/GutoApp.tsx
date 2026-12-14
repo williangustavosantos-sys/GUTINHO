@@ -550,7 +550,7 @@ export default function GutoApp({
 
     const historyForApi = prevSnapshot.messages
       .filter((m) => !m.error)
-      .slice(-6)
+      .slice(-12)
       .map((m) => ({ role: m.role, content: m.content }));
 
     // Show user's outgoing message locally while awaiting server-persisted GUTO turn

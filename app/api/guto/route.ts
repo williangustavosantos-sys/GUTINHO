@@ -140,6 +140,7 @@ export async function POST(req: NextRequest) {
       nextState: outcome.state,
       persisted: outcome.persisted || outcome.idempotentReplay,
       attempts: outcome.attempts,
+      ...(outcome.memoryRetention ? { memoryRetention: outcome.memoryRetention } : {}),
     });
   } catch (err: unknown) {
     if (err instanceof RevisionConflictError) {
@@ -155,6 +156,19 @@ export async function POST(req: NextRequest) {
       );
     }
     const raw = err instanceof Error ? err.message : '';
+    if (raw.includes('402') || raw.includes('prepayment credits') || raw.includes('billing')) {
+      return NextResponse.json(
+        {
+          ok: false,
+          persisted: false,
+          error:
+            'Créditos da API do Gemini esgotados no projeto configurado. Recarregue ou configure uma chave com saldo em Settings > Secrets.',
+          providerStatus: 402,
+          providerDetail: raw.slice(0, 300),
+        },
+        { status: 402 },
+      );
+    }
     if (raw.includes('429') || raw.includes('RESOURCE_EXHAUSTED')) {
       return NextResponse.json(
         {

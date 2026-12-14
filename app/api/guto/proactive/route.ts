@@ -66,6 +66,7 @@ export async function POST(req: NextRequest) {
               state: officialServerState,
               decisionClient: intelligence ? intelligence.decisionClient : null,
               voiceRunner: intelligence ? intelligence.v2VoiceRunner : null,
+              executorRunner: intelligence ? intelligence.v2ExecutorRunner : null,
               memoryPort: intelligence?.memoryPort,
               weather,
             })
@@ -104,6 +105,12 @@ export async function POST(req: NextRequest) {
       );
     }
     const raw = err instanceof Error ? err.message : '';
+    if (raw.includes('402') || raw.includes('prepayment credits') || raw.includes('billing')) {
+      return NextResponse.json(
+        { ok: false, persisted: false, error: 'Créditos da API do Gemini esgotados no projeto configurado ao avaliar proatividade.' },
+        { status: 402 },
+      );
+    }
     if (raw.includes('429') || raw.includes('RESOURCE_EXHAUSTED')) {
       return NextResponse.json(
         { ok: false, persisted: false, error: 'Limite momentâneo de requisições do Gemini atingido ao avaliar proatividade.' },

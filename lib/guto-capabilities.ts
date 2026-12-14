@@ -638,6 +638,17 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
 
           factType: {
             type: Type.STRING,
+            enum: [
+              'GOAL',
+              'BODY_WEIGHT',
+              'TRAINING_FREQUENCY',
+              'EXPERIENCE_LEVEL',
+              'FOOD_CONSTRAINT',
+              'FOOD_EXCLUSION',
+              'PHYSICAL_CONSTRAINT',
+              'LOCATION',
+              'BEHAVIORAL_PREFERENCE',
+            ],
             description:
               'Um de: GOAL, BODY_WEIGHT, TRAINING_FREQUENCY, EXPERIENCE_LEVEL, FOOD_CONSTRAINT, FOOD_EXCLUSION, PHYSICAL_CONSTRAINT, LOCATION, BEHAVIORAL_PREFERENCE.',
           },
@@ -651,6 +662,7 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
           },
           scope: {
             type: Type.STRING,
+            enum: ['profile', 'session'],
             description: '"profile" (duradouro, padrão) ou "session" (válido apenas hoje).',
           },
           supersedesQuery: {
@@ -1181,7 +1193,13 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
       const title = asString(args.title);
       const date = asString(args.date);
       const startTime = asString(args.startTime) ?? '08:00';
-      const endTime = asString(args.endTime) ?? '18:00';
+      const parsedStartForDefault = parseTimeToMinutes(startTime);
+      const defaultEndMin =
+        parsedStartForDefault !== null ? Math.min(23 * 60 + 59, parsedStartForDefault + 60) : 18 * 60;
+      const defaultEndTime = `${String(Math.floor(defaultEndMin / 60)).padStart(2, '0')}:${String(
+        defaultEndMin % 60,
+      ).padStart(2, '0')}`;
+      const endTime = asString(args.endTime) ?? defaultEndTime;
       const wantsWorkoutReschedule = Boolean(args.rescheduleTodayWorkout);
 
       if (!title || !date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
@@ -5316,7 +5334,50 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
         }
       }
       const nowIso = new Date().toISOString();
-      const summary = asString(args.summary) ?? (domain === 'physical' ? 'Confirmar condições físicas para treino' : 'Confirmar condições alimentares para dieta');
+      const lang = state.settings.language;
+      const localizedTitle =
+        domain === 'physical'
+          ? lang === 'it-IT'
+            ? 'Conferma prontezza fisica'
+            : lang === 'en-US'
+              ? 'Confirm physical readiness'
+              : 'Confirmar prontidão física'
+          : lang === 'it-IT'
+            ? 'Conferma prontezza alimentare'
+            : lang === 'en-US'
+              ? 'Confirm nutrition readiness'
+              : 'Confirmar prontidão alimentar';
+      const localizedDefaultSummary =
+        domain === 'physical'
+          ? lang === 'it-IT'
+            ? 'Confermare le condizioni fisiche per l’allenamento'
+            : lang === 'en-US'
+              ? 'Confirm physical conditions for training'
+              : 'Confirmar condições físicas para treino'
+          : lang === 'it-IT'
+            ? 'Confermare le condizioni alimentari per il piano nutrizionale'
+            : lang === 'en-US'
+              ? 'Confirm dietary conditions for your nutrition plan'
+              : 'Confirmar condições alimentares para dieta';
+      const localizedImpact =
+        domain === 'physical'
+          ? lang === 'it-IT'
+            ? 'Confermando, GUTO registra la tua condizione fisica e verifica l’allenamento rispetto a eventuali limitazioni (la scheda del Coach resta invariata).'
+            : lang === 'en-US'
+              ? 'By confirming, GUTO records your physical condition and validates your workout against any limitations (your Coach plan stays protected).'
+              : 'Ao confirmar, o GUTO registra sua condição física e valida a sessão de treino contra eventuais limitações (a ficha do Coach permanece preservada).'
+          : lang === 'it-IT'
+            ? 'Confermando, GUTO registra la tua prontezza alimentare e libera il piano rispettando tutte le restrizioni attive.'
+            : lang === 'en-US'
+              ? 'By confirming, GUTO records your nutrition readiness and unlocks your plan while respecting all active restrictions.'
+              : 'Ao confirmar, o GUTO registra sua prontidão alimentar e libera a dieta respeitando todas as restrições ativas.';
+      const localizedSuperseded =
+        lang === 'it-IT'
+          ? 'Sostituita da una nuova proposta di conferma di prontezza.'
+          : lang === 'en-US'
+            ? 'Replaced by a newer readiness confirmation proposal.'
+            : 'Substituída por nova proposta de confirmação de prontidão.';
+      const summary = asString(args.summary) ?? localizedDefaultSummary;
       const newProposalId = generateDeterministicId('prop-ready');
       const activeRestrictionIds =
         domain === 'food'
@@ -5326,15 +5387,9 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
       const proposal: PendingProposal = {
         id: newProposalId,
         type: 'confirm_safety_readiness',
-        title:
-          domain === 'physical'
-            ? 'Confirmar prontidão física'
-            : 'Confirmar prontidão alimentar',
+        title: localizedTitle,
         summary,
-        impactDetail:
-          domain === 'physical'
-            ? 'Ao confirmar, o GUTO registra sua condição física e valida a sessão de treino contra eventuais limitações (a ficha do Coach permanece preservada).'
-            : 'Ao confirmar, o GUTO registra sua prontidão alimentar e libera a dieta respeitando todas as restrições ativas.',
+        impactDetail: localizedImpact,
         payload: {
           domain,
           declarationKind,
@@ -5357,7 +5412,7 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
               ...p,
               status: 'rejected' as const,
               resolvedAt: nowIso,
-              invalidationReason: 'Substituída por nova proposta de confirmação de prontidão.',
+              invalidationReason: localizedSuperseded,
               supersededByProposalId: newProposalId,
             }
           : p,
@@ -5435,20 +5490,39 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
 
       const createdProposals: PendingProposal[] = [];
       const nowIso = new Date().toISOString();
+      const lang = nextState.settings.language;
       if (wantsPhysicalConfirmCard && resolveSafetyReadiness(nextState).physical !== 'confirmed') {
+        const trimmedLim = rawLimitations?.trim() ?? '';
         const prop: PendingProposal = {
           id: generateDeterministicId('prop-ready-phys'),
           type: 'confirm_safety_readiness',
-          title: 'Confirmar prontidão física',
-          summary: rawLimitations && rawLimitations.trim()
-            ? `Confirmar limitação física registrada: ${rawLimitations.trim()}`
-            : 'Confirmar que não há dores ou limitações físicas para liberar o treino.',
+          title:
+            lang === 'it-IT'
+              ? 'Conferma prontezza fisica'
+              : lang === 'en-US'
+                ? 'Confirm physical readiness'
+                : 'Confirmar prontidão física',
+          summary: trimmedLim
+            ? lang === 'it-IT'
+              ? `Confermare la limitazione fisica segnalata: ${trimmedLim}`
+              : lang === 'en-US'
+                ? `Confirm reported physical limitation: ${trimmedLim}`
+                : `Confirmar limitação física registrada: ${trimmedLim}`
+            : lang === 'it-IT'
+              ? 'Confermare che non ci sono dolori o limitazioni fisiche per sbloccare l’allenamento.'
+              : lang === 'en-US'
+                ? 'Confirm there is no pain or physical limitation to unlock your workout.'
+                : 'Confirmar que não há dores ou limitações físicas para liberar o treino.',
           impactDetail:
-            'Ao aprovar, sua prontidão física é confirmada e a sessão de treino é validada contra eventuais limitações.',
+            lang === 'it-IT'
+              ? 'Confermando, la tua prontezza fisica viene convalidata e l’allenamento controllato rispetto a eventuali limitazioni.'
+              : lang === 'en-US'
+                ? 'By approving, your physical readiness is confirmed and your workout is validated against any limitations.'
+                : 'Ao aprovar, sua prontidão física é confirmada e a sessão de treino é validada contra eventuais limitações.',
           payload: {
             domain: 'physical',
-            declarationKind: rawLimitations && rawLimitations.trim() ? 'restrictions_declared' : 'no_restrictions',
-            ...(rawLimitations !== undefined ? { limitations: rawLimitations.trim() } : {}),
+            declarationKind: trimmedLim ? 'restrictions_declared' : 'no_restrictions',
+            ...(rawLimitations !== undefined ? { limitations: trimmedLim } : {}),
           },
           status: 'pending',
           createdAt: nowIso,
@@ -5476,12 +5550,29 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
           const prop: PendingProposal = {
             id: newFoodPropId,
             type: 'confirm_safety_readiness',
-            title: 'Confirmar prontidão alimentar',
+            title:
+              lang === 'it-IT'
+                ? 'Conferma prontezza alimentare'
+                : lang === 'en-US'
+                  ? 'Confirm nutrition readiness'
+                  : 'Confirmar prontidão alimentar',
             summary: eatsEverything === true
-              ? 'Confirmar ausência de alergias ou restrições alimentares para liberar a dieta.'
-              : 'Confirmar condições alimentares declaradas para liberar a dieta segura.',
+              ? lang === 'it-IT'
+                ? 'Confermare assenza di allergie o restrizioni alimentari per sbloccare il piano.'
+                : lang === 'en-US'
+                  ? 'Confirm no food allergies or restrictions to unlock your nutrition plan.'
+                  : 'Confirmar ausência de alergias ou restrições alimentares para liberar a dieta.'
+              : lang === 'it-IT'
+                ? 'Confermare le condizioni alimentari dichiarate per sbloccare un piano sicuro.'
+                : lang === 'en-US'
+                  ? 'Confirm declared dietary conditions to unlock a safe nutrition plan.'
+                  : 'Confirmar condições alimentares declaradas para liberar a dieta segura.',
             impactDetail:
-              'Ao aprovar, sua prontidão alimentar é confirmada e a dieta é liberada respeitando restrições ativas.',
+              lang === 'it-IT'
+                ? 'Confermando, la tua prontezza alimentare viene convalidata nel rispetto di tutte le restrizioni attive.'
+                : lang === 'en-US'
+                  ? 'By approving, your nutrition readiness is confirmed while respecting all active restrictions.'
+                  : 'Ao aprovar, sua prontidão alimentar é confirmada e a dieta é liberada respeitando restrições ativas.',
             payload: {
               domain: 'food',
               declarationKind: eatsEverything === true ? 'no_restrictions' : 'restrictions_declared',
@@ -5604,20 +5695,39 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
 
       const createdProposals: PendingProposal[] = [];
       const nowIso = new Date().toISOString();
+      const lang = nextState.settings.language;
       if (wantsPhysicalConfirmCard && resolveSafetyReadiness(nextState).physical !== 'confirmed') {
+        const trimmedLim = rawLimitations?.trim() ?? '';
         const prop: PendingProposal = {
           id: generateDeterministicId('prop-ready-phys'),
           type: 'confirm_safety_readiness',
-          title: 'Confirmar prontidão física',
-          summary: rawLimitations && rawLimitations.trim()
-            ? `Confirmar limitação física registrada: ${rawLimitations.trim()}`
-            : 'Confirmar que não há dores ou limitações físicas para liberar o treino.',
+          title:
+            lang === 'it-IT'
+              ? 'Conferma prontezza fisica'
+              : lang === 'en-US'
+                ? 'Confirm physical readiness'
+                : 'Confirmar prontidão física',
+          summary: trimmedLim
+            ? lang === 'it-IT'
+              ? `Confermare la limitazione fisica segnalata: ${trimmedLim}`
+              : lang === 'en-US'
+                ? `Confirm reported physical limitation: ${trimmedLim}`
+                : `Confirmar limitação física registrada: ${trimmedLim}`
+            : lang === 'it-IT'
+              ? 'Confermare che non ci sono dolori o limitazioni fisiche per sbloccare l’allenamento.'
+              : lang === 'en-US'
+                ? 'Confirm there is no pain or physical limitation to unlock your workout.'
+                : 'Confirmar que não há dores ou limitações físicas para liberar o treino.',
           impactDetail:
-            'Ao aprovar, sua prontidão física é confirmada e a sessão de treino é validada contra eventuais limitações.',
+            lang === 'it-IT'
+              ? 'Confermando, la tua prontezza fisica viene convalidata e l’allenamento controllato rispetto a eventuali limitazioni.'
+              : lang === 'en-US'
+                ? 'By approving, your physical readiness is confirmed and your workout is validated against any limitations.'
+                : 'Ao aprovar, sua prontidão física é confirmada e a sessão de treino é validada contra eventuais limitações.',
           payload: {
             domain: 'physical',
-            declarationKind: rawLimitations && rawLimitations.trim() ? 'restrictions_declared' : 'no_restrictions',
-            ...(rawLimitations !== undefined ? { limitations: rawLimitations.trim() } : {}),
+            declarationKind: trimmedLim ? 'restrictions_declared' : 'no_restrictions',
+            ...(rawLimitations !== undefined ? { limitations: trimmedLim } : {}),
           },
           status: 'pending',
           createdAt: nowIso,
@@ -5645,12 +5755,29 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
           const prop: PendingProposal = {
             id: newFoodPropId,
             type: 'confirm_safety_readiness',
-            title: 'Confirmar prontidão alimentar',
+            title:
+              lang === 'it-IT'
+                ? 'Conferma prontezza alimentare'
+                : lang === 'en-US'
+                  ? 'Confirm nutrition readiness'
+                  : 'Confirmar prontidão alimentar',
             summary: eatsEverything === true
-              ? 'Confirmar ausência de alergias ou restrições alimentares para liberar a dieta.'
-              : 'Confirmar condições alimentares declaradas para liberar a dieta segura.',
+              ? lang === 'it-IT'
+                ? 'Confermare assenza di allergie o restrizioni alimentari per sbloccare il piano.'
+                : lang === 'en-US'
+                  ? 'Confirm no food allergies or restrictions to unlock your nutrition plan.'
+                  : 'Confirmar ausência de alergias ou restrições alimentares para liberar a dieta.'
+              : lang === 'it-IT'
+                ? 'Confermare le condizioni alimentari dichiarate per sbloccare un piano sicuro.'
+                : lang === 'en-US'
+                  ? 'Confirm declared dietary conditions to unlock a safe nutrition plan.'
+                  : 'Confirmar condições alimentares declaradas para liberar a dieta segura.',
             impactDetail:
-              'Ao aprovar, sua prontidão alimentar é confirmada e a dieta é liberada respeitando restrições ativas.',
+              lang === 'it-IT'
+                ? 'Confermando, la tua prontezza alimentare viene convalidata nel rispetto di tutte le restrizioni attive.'
+                : lang === 'en-US'
+                  ? 'By approving, your nutrition readiness is confirmed while respecting all active restrictions.'
+                  : 'Ao aprovar, sua prontidão alimentar é confirmada e a dieta é liberada respeitando restrições ativas.',
             payload: {
               domain: 'food',
               declarationKind: eatsEverything === true ? 'no_restrictions' : 'restrictions_declared',
@@ -5846,4 +5973,3 @@ export async function executeGutoCapabilityAsync(
   }
   return capability.execute(state, rawArgs ?? {}, runtime);
 }
-
