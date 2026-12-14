@@ -424,9 +424,11 @@ export async function runServerProactiveSweep(options?: {
               state: workingState,
               decisionClient: intelligence.decisionClient,
               voiceRunner: intelligence.v2VoiceRunner,
+              executorRunner: intelligence.v2ExecutorRunner,
               memoryPort: intelligence.memoryPort,
               weather,
               now,
+              enforceQuietHours,
             });
           } else {
             evaluatedCheck = await runProactiveCheck({

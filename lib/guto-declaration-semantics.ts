@@ -230,7 +230,7 @@ export function hasPhysicalSymptomDeclaration(declaration: string): boolean {
   return declarationClauses(declaration).some(
     (clause) =>
       isDirectDeclaration(clause) &&
-      /\b(?:dor|dores|doi|doendo|incomod\w*|pain|pains|hurt|hurts|hurting|ache|aches|aching|dolore|dolori|fa male)\b/u.test(
+      /\b(?:dor|dores|doi|doendo|incomod\w*|desconfort\w*|fisgad\w*|pontad\w*|latej\w*|inflamad\w*|pain|pains|hurt|hurts|hurting|ache|aches|aching|discomfort|sore|soreness|twinge|stiffness|stiff|dolore|dolori|fa male|fanno male|fastidi\w*|fitt[ae]|indolenzit\w*|infiamm\w*|bruciore)\b/u.test(
         clause,
       ),
   );

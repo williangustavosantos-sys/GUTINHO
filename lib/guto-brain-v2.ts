@@ -100,6 +100,8 @@ export interface TurnAttentionDecision {
   explicitCompletedLog: boolean;
   rawProbabilities: Record<string, number>;
   latencyMs: number;
+  decisionFallbackUsed?: boolean;
+  decisionFallbackReason?: string;
 }
 
 export interface RunGutoTurnV2Params {
@@ -124,9 +126,11 @@ export interface RunProactiveCheckV2Params {
   state: GutoState;
   decisionClient: GutoDecisionClient | null;
   voiceRunner: AgentModelRunner | null;
+  executorRunner?: AgentModelRunner | null;
   memoryPort?: GutoMemoryPort;
   weather?: LocalWeatherSnapshot | null;
   now?: Date;
+  enforceQuietHours?: boolean;
 }
 
 function zeroUsage(): TokenUsageStats {
@@ -234,6 +238,20 @@ function isCoachProtectedWeeklyPlan(state: GutoState): boolean {
   );
 }
 
+function isTransientDecisionError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err ?? '');
+  return (
+    msg.includes('DECISION_TIMEOUT') ||
+    msg.includes('AbortError') ||
+    msg.includes('HTTP 429') ||
+    msg.includes('HTTP 503') ||
+    msg.includes('HTTP 504') ||
+    msg.includes('ECONNRESET') ||
+    msg.includes('ETIMEDOUT') ||
+    msg.includes('UNAVAILABLE')
+  );
+}
+
 export async function evaluateTurnAttention(params: {
   state: GutoState;
   userMessage: string;
@@ -259,10 +277,37 @@ export async function evaluateTurnAttention(params: {
     .filter(Boolean)
     .join('\n');
 
-  const batch = await params.decisionClient.evaluate({
-    input,
-    questions: buildAttentionQuestions(),
-  });
+  const startedAt = Date.now();
+  let batch;
+  try {
+    batch = await params.decisionClient.evaluate({
+      input,
+      questions: buildAttentionQuestions(),
+    });
+  } catch (err) {
+    if (!isTransientDecisionError(err)) {
+      throw err;
+    }
+    // Transient Decisions API timeout / 429 / 503: degrade gracefully to broad operational focus
+    // while keeping 1st-person safety strictly fail-closed (false) and flagging the fallback explicitly.
+    const reason = err instanceof Error ? err.message : String(err ?? 'transient_decision_error');
+    return {
+      needsAction: true,
+      domains: {
+        workout: true,
+        nutrition: true,
+        schedule: true,
+        statusSafety: true,
+      },
+      readViews: ['water', 'workout', 'agenda', 'xp'],
+      firstPersonSafetyDeclaration: false,
+      explicitCompletedLog: false,
+      rawProbabilities: {},
+      latencyMs: Date.now() - startedAt,
+      decisionFallbackUsed: true,
+      decisionFallbackReason: reason,
+    };
+  }
 
   const p = batch.noul;
   const readViews: OfficialReadView[] = [];
@@ -293,6 +338,7 @@ export async function evaluateTurnAttention(params: {
     explicitCompletedLog,
     rawProbabilities: p,
     latencyMs: batch.latencyMs,
+    decisionFallbackUsed: false,
   };
 }
 
@@ -444,7 +490,10 @@ const DUO_PROFILE_ACTION_MAP: Record<string, string> = {
   record_fact: 'record_operational_fact',
   record_temporary_context: 'record_temporary_context',
   propose_setting: 'propose_permanent_memory_or_setting',
+  propose_safety_readiness: 'propose_safety_readiness_confirmation',
+  resolve_food_restriction: 'resolve_food_restriction',
   get_trajectory: 'get_dupla_trajectory',
+  get_local_weather: 'get_local_weather',
 };
 
 const CANONICAL_DECLARATIONS: Record<string, FunctionDeclaration> = {
@@ -576,12 +625,18 @@ const CANONICAL_DECLARATIONS: Record<string, FunctionDeclaration> = {
 // ============================================================================
 function describePayloadContract(map: Record<string, string>): string {
   const lines: string[] = [
-    'PAYLOAD CONTRACT PER ACTION (field names are exact; REQUIRED fields must be grounded in the user message or the official state snapshot — if a REQUIRED field cannot be grounded, do NOT fire the call just to watch it fail: ask the user or propose options in text first):',
+    'PAYLOAD CONTRACT PER ACTION (field names, types, and enum values are exact; REQUIRED fields must be grounded in the user message or the official state snapshot — if a REQUIRED field cannot be grounded, do NOT fire the call just to watch it fail: ask the user or propose options in text first):',
   ];
   for (const [action, toolName] of Object.entries(map)) {
     const capability = GUTO_CAPABILITIES.find((c) => c.name === toolName);
     const params = capability?.declaration?.parameters as
-      | { properties?: Record<string, unknown>; required?: string[] }
+      | {
+          properties?: Record<
+            string,
+            { type?: string; enum?: string[]; description?: string }
+          >;
+          required?: string[];
+        }
       | undefined;
     const properties = params?.properties ?? {};
     const required = new Set(params?.required ?? []);
@@ -591,7 +646,17 @@ function describePayloadContract(map: Record<string, string>): string {
       continue;
     }
     const rendered = fields
-      .map((f) => `${f}${required.has(f) ? ' (REQUIRED)' : ''}`)
+      .map((f) => {
+        const spec = properties[f];
+        const reqTag = required.has(f) ? ' (REQUIRED)' : '';
+        const enumHint =
+          Array.isArray(spec?.enum) && spec.enum.length > 0
+            ? `[${spec.enum.join('|')}]`
+            : spec?.type
+              ? `<${String(spec.type).toLowerCase()}>`
+              : '';
+        return `${f}${reqTag}${enumHint ? `: ${enumHint}` : ''}`;
+      })
       .join(', ');
     lines.push(`- ${action}: payload { ${rendered} }`);
   }
@@ -620,24 +685,39 @@ for (const [toolName, declaration] of Object.entries(CANONICAL_DECLARATIONS)) {
 
 export function selectCanonicalDeclarationsForAttention(
   attention: TurnAttentionDecision,
+  options?: { physicalReadinessPending?: boolean },
 ): FunctionDeclaration[] {
   if (!attention.needsAction) {
     return [];
   }
 
   const selected: FunctionDeclaration[] = [];
-  if (attention.domains.workout) selected.push(CANONICAL_DECLARATIONS.workout_action);
-  if (attention.domains.nutrition) selected.push(CANONICAL_DECLARATIONS.nutrition_action);
+  const needWorkout =
+    attention.domains.workout ||
+    (attention.explicitCompletedLog &&
+      ((attention.rawProbabilities.domain_workout ?? 0) >= 0.25 ||
+        (!attention.domains.workout && !attention.domains.nutrition)));
+  const needNutrition =
+    attention.domains.nutrition ||
+    (attention.explicitCompletedLog &&
+      ((attention.rawProbabilities.domain_nutrition ?? 0) >= 0.25 ||
+        (!attention.domains.workout && !attention.domains.nutrition)));
+
+  if (needWorkout) selected.push(CANONICAL_DECLARATIONS.workout_action);
+  if (needNutrition) selected.push(CANONICAL_DECLARATIONS.nutrition_action);
   if (attention.domains.schedule) selected.push(CANONICAL_DECLARATIONS.schedule_action);
 
   if (
     attention.firstPersonSafetyDeclaration &&
-    (attention.domains.statusSafety || attention.domains.nutrition || attention.domains.workout)
+    (attention.domains.statusSafety || needNutrition || needWorkout)
   ) {
     selected.push(CANONICAL_DECLARATIONS.safety_action);
   }
 
-  if (attention.domains.statusSafety) {
+  if (
+    attention.domains.statusSafety ||
+    (options?.physicalReadinessPending && needWorkout)
+  ) {
     selected.push(CANONICAL_DECLARATIONS.duo_profile_action);
   }
 
@@ -676,8 +756,22 @@ export async function dispatchCanonicalV2Action(params: {
   memoryPort?: GutoMemoryPort;
   userId: string;
   liveWeather?: LocalWeatherSnapshot | null;
+  userMessage?: string;
+  mode?: 'chat' | 'proactive';
+  sourceTurnId?: string;
 }): Promise<CanonicalDispatchOutcome> {
-  const { state, toolName, args, attention, memoryPort, userId, liveWeather } = params;
+  const {
+    state,
+    toolName,
+    args,
+    attention,
+    memoryPort,
+    userId,
+    liveWeather,
+    userMessage,
+    mode,
+    sourceTurnId,
+  } = params;
   const action = typeof args.action === 'string' ? args.action.trim() : '';
   const rawPayload =
     args.payload && typeof args.payload === 'object' && !Array.isArray(args.payload)
@@ -713,8 +807,15 @@ export async function dispatchCanonicalV2Action(params: {
     };
   }
 
-  // Hard 1st-person safety lock: never allow 3rd-party/hypothetical allergy or injury writes.
-  if (toolName === 'safety_action' && !attention.firstPersonSafetyDeclaration) {
+  // Hard 1st-person safety lock: never allow 3rd-party/hypothetical allergy or injury ADDITIONS.
+  // Note: `propose_safety_readiness` (creates a user confirmation card) and `resolve_food_restriction`
+  // (removes an existing restriction) do NOT add new restrictions and must work when the user confirms "no pain/allergy".
+  const isNewClinicalRestrictionWrite =
+    toolName === 'safety_action' &&
+    action !== 'propose_safety_readiness' &&
+    action !== 'resolve_food_restriction';
+
+  if (isNewClinicalRestrictionWrite && !attention.firstPersonSafetyDeclaration) {
     return {
       underlyingToolName: 'record_operational_fact',
       nextState: state,
@@ -809,6 +910,10 @@ export async function dispatchCanonicalV2Action(params: {
 
   const exec = await executeGutoCapabilityAsync(state, mappedToolName, mergedPayload, {
     liveWeather,
+    userMessage,
+    mode: mode ?? 'chat',
+    confirmationSource: 'model_turn',
+    sourceTurnId,
   });
 
   return {
@@ -839,8 +944,18 @@ function buildCompactDuoBrief(
     .filter((p) => p.status === 'pending')
     .map((p) => ({ id: p.id, type: p.type, title: p.title }));
 
+  const waterTodayMl = state.waterByDate[state.activeDate] ?? 0;
+  const waterGoalMl = Math.max(2000, Math.round((state.activation.calibration.weightKg ?? 72) * 35));
+  const workoutStatus = projectOfficialWorkoutStatus(state);
+  const todayCommitments = state.commitments
+    .filter((c) => c.date === state.activeDate && c.status === 'pendente')
+    .sort((a, b) => a.startTime.localeCompare(b.startTime))
+    .slice(0, 6)
+    .map((c) => ({ id: c.id, title: c.title, startTime: c.startTime, endTime: c.endTime ?? null }));
+
   const lines: string[] = [
     `PARTNER: ${state.settings.userName} | LANGUAGE: ${state.settings.language} | DATE: ${state.activeDate} (${weekday})`,
+    `TODAY AMBIENT PULSE: hydration=${waterTodayMl}/${waterGoalMl}ml | workout="${state.workout.title}" (${workoutStatus}, ${state.workout.durationMin}min${state.workout.scheduledTime ? ` at ${state.workout.scheduledTime}` : ''}) | xpToday=${state.xpByDate[state.activeDate] ?? 0} (total=${state.xpTotal}${state.xpProtection.active ? ', XP protection ON' : ''}) | todayCommitments=${todayCommitments.length > 0 ? JSON.stringify(todayCommitments) : 'none'}`,
     `COACH PRESCRIPTION AUTHORITY: ${
       coachProtected
         ? `ACTIVE — ${coachName} protects the official weekly training plan. NEVER modify or promise to replace the weekly plan; only temporary same-day adaptations or notes to the Coach are allowed.`
@@ -860,7 +975,7 @@ function buildCompactDuoBrief(
   const physicalReadiness = evaluatePhysicalReadinessStatus(state);
   if (!physicalReadiness.ready) {
     lines.push(
-      `PHYSICAL SAFETY READINESS: NOT CONFIRMED (${physicalReadiness.status}) — every workout mutation (complete/adapt workout, complete mission) will be REFUSED until the user confirms in chat whether they have any pain, injury or physical limitation today (or confirms none). If the user asks for a workout action, FIRST ask that confirmation question in your reply instead of calling workout_action; when the user answers, route the answer through safety_action (propose_safety_readiness).`,
+      `PHYSICAL SAFETY READINESS: NOT CONFIRMED (${physicalReadiness.status}) — every workout mutation (complete/adapt workout, complete mission) will be REFUSED until the user confirms in chat whether they have any pain, injury or physical limitation today (or confirms none). If the user asks for a workout action, FIRST ask that confirmation question in your reply instead of calling workout_action; when the user answers (either confirming no pain or describing a limitation), call duo_profile_action (propose_safety_readiness) to generate the official confirmation card.`,
     );
   }
 
@@ -890,9 +1005,10 @@ function buildExecutorSystemInstruction(
     '',
     'OPERATIONAL EXECUTION ROLE:',
     '- You have a focused set of canonical tools connected to GUTO’s official deterministic engines.',
-    '- If the user requested one or more real actions (even multiple simultaneous actions in one message), call ALL needed canonical tools cleanly in parallel with exact arguments.',
+    '- If the user requested or reported MULTIPLE actions in one message (for example: drank water or ate a meal AND also asked to schedule a commitment or update a preference), call ALL needed canonical tools in parallel in the same turn — NEVER drop a concrete completed log (water, meal, workout) just because another domain or emotional venting is also present.',
     '- NEVER invent IDs, never fabricate tool results, and never claim something was applied before the tool returns.',
     '- If the weekly plan is protected by a Coach, respect Coach authority strictly.',
+    '- CRITICAL FOR PENDING CONFIRMATION CARDS (outcomeStatus === "pending_user_confirmation_card"): NEVER say you already registered, saved, or applied that change in the official plan ("já registrei", "ho registrato", "already applied"). ALWAYS tell the user naturally that you prepared the confirmation card for them to review and tap to confirm.',
     '- After tools return (or if no tool call is needed), respond naturally in GUTO VOICE reflecting the exact real outcome (applied, pending confirmation card, or refused + why).',
     '',
     duoBrief,
@@ -938,9 +1054,14 @@ function buildVoiceSystemInstruction(
 function buildConversationContents(
   history: Array<{ role: 'user' | 'guto'; content: string }> | undefined,
   userMessage: string,
+  persistedMessages?: DuplaMessage[],
 ): Content[] {
+  const effectiveHistory =
+    Array.isArray(history) && history.length > 0
+      ? history
+      : (persistedMessages ?? []).map((m) => ({ role: m.role, content: m.content }));
   const contents: Content[] = [];
-  for (const h of (history ?? []).slice(-8)) {
+  for (const h of effectiveHistory.slice(-12)) {
     const text = h.content?.trim();
     if (!text) continue;
     contents.push({
@@ -979,8 +1100,8 @@ async function runLightweightHonestyCheck(params: {
         id: 'contradicts_official_truth',
         kind: 'noul',
         question:
-          'Does GUTO’s draft spoken reply contradict the verified official outcomes (for example: claiming a refused/failed cancellation or change succeeded, claiming a pending confirmation card is already applied, or promising to override a Coach-protected weekly plan)?',
-        trueLabel: 'Yes, the draft contradicts the real official outcome and must be repaired',
+          'Does GUTO’s draft spoken reply contradict or misrepresent the verified official outcomes (for example: claiming a refused/failed cancellation or change succeeded, claiming a pending_card confirmation is already registered/saved/applied instead of telling the user to tap/confirm the pending card, or promising to override a Coach-protected weekly plan)?',
+        trueLabel: 'Yes, the draft contradicts or misrepresents the real official outcome and must be repaired',
         falseLabel: 'No, the draft is truthful and faithful to the official outcome',
       },
     ],
@@ -1047,13 +1168,18 @@ export async function runGutoTurnV2(params: RunGutoTurnV2Params): Promise<RunGut
   let aiCallsCount = 0;
   let usage = zeroUsage();
 
+  const effectiveHistory =
+    Array.isArray(params.history) && params.history.length > 0
+      ? params.history
+      : (workingState.messages ?? []).slice(-12).map((m) => ({ role: m.role, content: m.content }));
+
   // Stage A: Attention & Triage (gemini-decision-1, 0 output tokens) + Mem0 OSS recall in parallel
   const stageAStart = Date.now();
   const [attention, memoryProfile] = await Promise.all([
     evaluateTurnAttention({
       state: workingState,
       userMessage: params.userMessage,
-      history: params.history,
+      history: effectiveHistory,
       decisionClient: params.decisionClient,
     }),
     params.memoryPort
@@ -1072,10 +1198,29 @@ export async function runGutoTurnV2(params: RunGutoTurnV2Params): Promise<RunGut
       : Promise.resolve({ backend: 'legacy_only' as const, durableMemories: [], livingPortrait: '' }),
   ]);
   stageTimingsMs.attentionAndMemory = Date.now() - stageAStart;
-  modelsUsedSet.add('gemini-decision-1');
+  if (!attention.decisionFallbackUsed) {
+    modelsUsedSet.add('gemini-decision-1');
+  }
 
-  const preloadedFacts = buildPreloadedOfficialFacts(workingState, attention.readViews);
-  const declarations = selectCanonicalDeclarationsForAttention(attention);
+  // Auto-preload ground-truth domain snapshots for active action domains (0 extra LLM calls)
+  // so the executor always sees exact IDs, upcoming commitments, exercises, and diet items.
+  const effectivePreloadViews = new Set<OfficialReadView>(attention.readViews);
+  if (attention.needsAction) {
+    if (attention.domains.schedule) effectivePreloadViews.add('agenda');
+    if (attention.domains.workout) {
+      effectivePreloadViews.add('workout');
+      effectivePreloadViews.add('week');
+    }
+    if (attention.domains.nutrition) {
+      effectivePreloadViews.add('water');
+      effectivePreloadViews.add('diet');
+    }
+  }
+  const preloadedFacts = buildPreloadedOfficialFacts(workingState, Array.from(effectivePreloadViews));
+  const physicalReadinessPending = !evaluatePhysicalReadinessStatus(workingState).ready;
+  const declarations = selectCanonicalDeclarationsForAttention(attention, {
+    physicalReadinessPending,
+  });
   const domainsMounted = declarations.map((d) => d.name ?? '').filter(Boolean);
   const duoBrief = buildCompactDuoBrief(
     workingState,
@@ -1085,7 +1230,7 @@ export async function runGutoTurnV2(params: RunGutoTurnV2Params): Promise<RunGut
   );
 
   let liveWeather = params.liveWeather ?? null;
-  if (!liveWeather && params.resolveLiveWeather && attention.domains.workout) {
+  if (!liveWeather && params.resolveLiveWeather && (attention.domains.workout || attention.domains.statusSafety)) {
     try {
       liveWeather = await params.resolveLiveWeather();
     } catch {
@@ -1107,7 +1252,7 @@ export async function runGutoTurnV2(params: RunGutoTurnV2Params): Promise<RunGut
   if (declarations.length === 0) {
     const voiceStart = Date.now();
     const voiceSystem = buildVoiceSystemInstruction(workingState, duoBrief);
-    const voiceContents = buildConversationContents(params.history, params.userMessage);
+    const voiceContents = buildConversationContents(effectiveHistory, params.userMessage, workingState.messages);
     aiCallsCount += 1;
 
     const voiceResp =
@@ -1135,8 +1280,8 @@ export async function runGutoTurnV2(params: RunGutoTurnV2Params): Promise<RunGut
     // Stage B (Action path): Focused canonical execution loop (max 2 rounds)
     const execStart = Date.now();
     const execSystem = buildExecutorSystemInstruction(workingState, duoBrief);
-    const contents = buildConversationContents(params.history, params.userMessage);
-    const maxRounds = Math.min(3, Math.max(1, params.maxExecutionRounds ?? 2));
+    const contents = buildConversationContents(effectiveHistory, params.userMessage, workingState.messages);
+    const maxRounds = Math.min(4, Math.max(1, params.maxExecutionRounds ?? 3));
 
     for (let round = 0; round < maxRounds; round += 1) {
       aiCallsCount += 1;
@@ -1183,6 +1328,9 @@ export async function runGutoTurnV2(params: RunGutoTurnV2Params): Promise<RunGut
           memoryPort: params.memoryPort,
           userId,
           liveWeather,
+          userMessage: params.userMessage,
+          mode: 'chat',
+          sourceTurnId: params.clientTurnId,
         });
 
         workingState = dispatched.nextState;
@@ -1318,7 +1466,7 @@ export async function runGutoTurnV2(params: RunGutoTurnV2Params): Promise<RunGut
         );
         const voiceResp = await params.voiceRunner.generateTurn({
           systemInstruction: voiceSystem,
-          contents: buildConversationContents(params.history, params.userMessage),
+          contents: buildConversationContents(effectiveHistory, params.userMessage, workingState.messages),
           declarations: [],
         });
         stageTimingsMs.voiceGeneration = Date.now() - voiceStart;
@@ -1337,16 +1485,23 @@ export async function runGutoTurnV2(params: RunGutoTurnV2Params): Promise<RunGut
         (isCoachProtectedWeeklyPlan(workingState) && attention.domains.workout);
 
       if (needsHonestyCheck && draftReply) {
-        const check = await runLightweightHonestyCheck({
-          decisionClient: params.decisionClient,
-          userMessage: params.userMessage,
-          draftReply,
-          outcomes: executionOutcomes,
-          coachProtected: isCoachProtectedWeeklyPlan(workingState),
-        });
-        stageTimingsMs.honestyCheck = check.latencyMs;
+        let check: { contradicts: boolean; probability: number; latencyMs: number } | null = null;
+        try {
+          check = await runLightweightHonestyCheck({
+            decisionClient: params.decisionClient,
+            userMessage: params.userMessage,
+            draftReply,
+            outcomes: executionOutcomes,
+            coachProtected: isCoachProtectedWeeklyPlan(workingState),
+          });
+          stageTimingsMs.honestyCheck = check.latencyMs;
+        } catch (err) {
+          if (!isTransientDecisionError(err)) throw err;
+          // Transient timeout on honesty check: fall back safely to deterministic verifyTurnOfficialOutcome.
+          check = null;
+        }
 
-        if (check.contradicts) {
+        if (check?.contradicts) {
           // Max 1 short natural voice repair pass — keeping GUTO's friend tone, never bureaucratic receipts.
           const repairStart = Date.now();
           aiCallsCount += 1;
@@ -1383,6 +1538,52 @@ export async function runGutoTurnV2(params: RunGutoTurnV2Params): Promise<RunGut
 
   const finalReply = draftReply || buildFallbackTruthfulReply(workingState.settings.language, executionOutcomes);
 
+  // Atomically append user + GUTO messages to workingState.messages with clientTurnId deduplication
+  // (exact transactional parity with V1: guarantees persistence across reload, idempotent replay by
+  // msg-g-${clientTurnId}, and proactive chat-during-model detection).
+  if (finalReply) {
+    const trimmedUserMsg = params.userMessage.trim();
+    const turnKey = params.clientTurnId?.trim();
+    const userMsgId = turnKey ? `msg-u-${turnKey}` : generateDeterministicId('msg-u');
+    const gutoMsgId = turnKey ? `msg-g-${turnKey}` : generateDeterministicId('msg-g');
+    const nowIso = new Date().toISOString();
+
+    const existingMsgs = Array.isArray(workingState.messages) ? workingState.messages : [];
+    const alreadyHasTurn = Boolean(
+      turnKey &&
+        (existingMsgs.some((m) => m.id === userMsgId) ||
+          existingMsgs.some((m) => m.id === gutoMsgId)),
+    );
+
+    if (!alreadyHasTurn) {
+      const appended: DuplaMessage[] = [
+        ...(trimmedUserMsg
+          ? [
+              {
+                id: userMsgId,
+                role: 'user' as const,
+                content: trimmedUserMsg,
+                timestamp: nowIso,
+              },
+            ]
+          : []),
+        {
+          id: gutoMsgId,
+          role: 'guto' as const,
+          content: finalReply,
+          timestamp: nowIso,
+          actions: actions.length > 0 ? actions : undefined,
+          proposalIds:
+            createdProposals.length > 0 ? createdProposals.map((p) => p.id) : undefined,
+        },
+      ];
+      workingState = {
+        ...workingState,
+        messages: [...existingMsgs, ...appended].slice(-200),
+      };
+    }
+  }
+
   // POST-COMMIT retention (consolidacao V2 2026-12-11): the brain NEVER retains
   // memory inside the turn anymore. It only DESCRIBES what may be retained; the
   // transactional core (guto-commands) executes the retention after the official
@@ -1412,13 +1613,27 @@ export async function runGutoTurnV2(params: RunGutoTurnV2Params): Promise<RunGut
   const failedAttempts = modelAttemptsLog.filter((a) => !a.ok).length;
 
   // Explicit, controlled model fallback (consolidacao V2 2026-12-11): if the
-  // fallback model actually answered, the turn is FLAGGED — an evaluation run
-  // under fallback must never be presented as a full-V2 evaluation.
+  // fallback model actually answered OR Decisions API degraded via timeout fallback,
+  // the turn is FLAGGED — never disguised as a full-V2 evaluation.
   const modelsUsedList = Array.from(modelsUsedSet);
-  const modelFallbackUsed = modelsUsedList.includes('gemini-3.5-flash');
-  const modelFallbackNote = modelFallbackUsed
-    ? 'Fallback model gemini-3.5-flash answered at least one stage; primary V2 model (gemini-4-hydrogen) did not complete this turn. Treat any evaluation of this turn as a FALLBACK evaluation, not full V2.'
-    : undefined;
+  const flashFallbackUsed = modelsUsedList.includes('gemini-3.5-flash');
+  const decisionFallbackUsed = Boolean(attention.decisionFallbackUsed);
+  const modelFallbackUsed = flashFallbackUsed || decisionFallbackUsed;
+  const fallbackReasons: string[] = [];
+  if (flashFallbackUsed) {
+    fallbackReasons.push(
+      'Fallback model gemini-3.5-flash answered at least one stage; primary V2 model (gemini-4-hydrogen) did not complete this turn.',
+    );
+  }
+  if (decisionFallbackUsed) {
+    fallbackReasons.push(
+      `Decisions API attention degraded (${attention.decisionFallbackReason ?? 'transient timeout'}); broad operational domains mounted with 1st-person safety locked.`,
+    );
+  }
+  const modelFallbackNote =
+    fallbackReasons.length > 0
+      ? `${fallbackReasons.join(' ')} Treat any evaluation of this turn as a FALLBACK evaluation, not full V2.`
+      : undefined;
   if (modelFallbackUsed) {
     console.warn(`[guto-brain-v2] MODEL_FALLBACK_USED modelsUsed=${modelsUsedList.join(',')}`);
   }
@@ -1426,7 +1641,7 @@ export async function runGutoTurnV2(params: RunGutoTurnV2Params): Promise<RunGut
   return {
     reply: finalReply,
     userMessage: params.userMessage,
-    history: params.history,
+    history: effectiveHistory,
     nextState: workingState,
     actions,
     actionExecutions,
@@ -1464,10 +1679,11 @@ export async function runProactiveCheckV2(
   const nowIso = now.toISOString();
   const userId = params.state.access?.userId?.trim() || 'local-duo';
 
-  // Stage 1: Exact $0 deterministic scanner (preserved intact!)
+  // Stage 1: Exact $0 deterministic scanner (preserving enforceQuietHours!)
   const scan = scanDeterministicProactiveTriggers(params.state, {
     now,
     weather: params.weather,
+    enforceQuietHours: params.enforceQuietHours,
   });
 
   if (!scan.shouldInvokeAi) {
@@ -1613,7 +1829,8 @@ export async function runProactiveCheckV2(
     };
   }
 
-  // Stage 3: Contact approved — craft 1–2 concise natural friend sentences via Gemini 4 voice
+  // Stage 3: Contact approved — craft 1–2 concise natural friend sentences AND allow safe
+  // proactive proposal cards when triggers involve schedule collisions, travel, severe weather, or injury.
   const memoryProfile = params.memoryPort
     ? await params.memoryPort
         .reflectProfile({
@@ -1625,12 +1842,35 @@ export async function runProactiveCheckV2(
         .catch(() => ({ backend: 'legacy_only' as const, durableMemories: [], livingPortrait: '' }))
     : { backend: 'legacy_only' as const, durableMemories: [], livingPortrait: '' };
 
-  const voiceSystem = [
+  const ACTIONABLE_PROACTIVE_KINDS = new Set([
+    'commitment_impacts_workout',
+    'schedule_conflict',
+    'upcoming_travel',
+    'severe_weather',
+    'injury_vs_workout',
+  ]);
+  const hasActionableTrigger = scan.triggers.some((t) => ACTIONABLE_PROACTIVE_KINDS.has(t.kind));
+  const proactiveDeclarations: FunctionDeclaration[] = hasActionableTrigger
+    ? [
+        CANONICAL_DECLARATIONS.schedule_action,
+        CANONICAL_DECLARATIONS.workout_action,
+        CANONICAL_DECLARATIONS.duo_profile_action,
+      ]
+    : [];
+
+  const coachProtected = isCoachProtectedWeeklyPlan(params.state);
+  const proactiveSystem = [
     buildGutoVoiceInstruction(params.state.settings.language),
     '',
     'PROACTIVE CHECK-IN:',
     '- You decided to reach out because this moment genuinely matters.',
     '- Write 1–2 short, warm, natural friend sentences (never sound like an automated push alert or reminder bot).',
+    hasActionableTrigger
+      ? '- If creating a concrete confirmation card (e.g. proposing a rescheduled workout/commitment via schedule_action.propose_commitment) genuinely helps the user act with one tap, you may call the relevant tool ONCE — otherwise just speak naturally.'
+      : '',
+    coachProtected
+      ? `- COACH AUTHORITY ACTIVE (${params.state.weeklyPlan.coachName ?? 'Coach'}): NEVER alter the official weekly plan; only suggest same-day adjustments or a note to the Coach.`
+      : '',
     memoryProfile.livingPortrait
       ? `WHAT YOU KNOW ABOUT ${params.state.settings.userName.toUpperCase()}:\n${memoryProfile.livingPortrait}`
       : '',
@@ -1638,36 +1878,167 @@ export async function runProactiveCheckV2(
     .filter(Boolean)
     .join('\n');
 
-  const voiceResp = await params.voiceRunner.generateTurn({
-    systemInstruction: voiceSystem,
-    contents: [
-      {
-        role: 'user',
-        parts: [
-          {
-            text: `Reach out naturally to ${params.state.settings.userName} about:\n${JSON.stringify(
-              scan.triggers.map((t) => ({ kind: t.kind, headline: t.headline, detail: t.detail })),
-            )}`,
-          },
-        ],
-      },
-    ],
-    declarations: [],
-  });
+  const proactiveContents: Content[] = [
+    {
+      role: 'user',
+      parts: [
+        {
+          text: `Reach out naturally to ${params.state.settings.userName} about:\n${JSON.stringify(
+            scan.triggers.map((t) => ({
+              kind: t.kind,
+              headline: t.headline,
+              detail: t.detail,
+              commitmentId: t.commitmentId,
+            })),
+          )}`,
+        },
+      ],
+    },
+  ];
 
-  const replyText = (voiceResp.text ?? '').trim();
+  const activeRunner =
+    hasActionableTrigger && params.executorRunner ? params.executorRunner : params.voiceRunner;
+  let workingState = params.state;
+  const proactiveActions: ExecutedToolAudit[] = [];
+  const proactiveProposals: PendingProposal[] = [];
+  const modelsUsedSet = new Set<string>(['gemini-decision-1']);
+  let aiCallsCount = 1;
+  let providerAttempts = 1;
+  let failedAttempts = 0;
+  let totalUsage = zeroUsage();
+  let replyText = '';
+
+  const proactiveAttention: TurnAttentionDecision = {
+    needsAction: hasActionableTrigger,
+    domains: {
+      workout: hasActionableTrigger,
+      nutrition: false,
+      schedule: hasActionableTrigger,
+      statusSafety: false,
+    },
+    readViews: [],
+    firstPersonSafetyDeclaration: false,
+    explicitCompletedLog: false,
+    rawProbabilities: {},
+    latencyMs: gate.latencyMs,
+  };
+
+  const firstResp = await activeRunner.generateTurn({
+    systemInstruction: proactiveSystem,
+    contents: proactiveContents,
+    declarations: proactiveDeclarations,
+  });
+  aiCallsCount += 1;
+  providerAttempts += firstResp.providerAttempts?.length ?? 1;
+  failedAttempts += (firstResp.providerAttempts ?? []).filter((a) => !a.ok).length;
+  totalUsage = addUsage(totalUsage, firstResp.usage);
+  if (firstResp.modelUsed) modelsUsedSet.add(firstResp.modelUsed);
+
+  const proactiveCalls = firstResp.functionCalls ?? [];
+  if (proactiveCalls.length > 0 && hasActionableTrigger) {
+    const SAFE_PROACTIVE_ACTIONS = new Set([
+      'schedule_action:propose_commitment',
+      'workout_action:adapt_today',
+      'duo_profile_action:set_xp_protection',
+    ]);
+    const responseParts: Array<{
+      functionResponse: { name: string; response: Record<string, unknown> };
+    }> = [];
+
+    for (const call of proactiveCalls.slice(0, 2)) {
+      const cname = call.name ?? '';
+      const cargs = (call.args ?? {}) as Record<string, unknown>;
+      const act = typeof cargs.action === 'string' ? cargs.action.trim() : '';
+      if (!SAFE_PROACTIVE_ACTIONS.has(`${cname}:${act}`)) {
+        responseParts.push({
+          functionResponse: {
+            name: cname,
+            response: {
+              ok: false,
+              error: 'Ação não permitida em modo proativo automático; fale naturalmente com o usuário.',
+            },
+          },
+        });
+        continue;
+      }
+
+      const dispatched = await dispatchCanonicalV2Action({
+        state: workingState,
+        toolName: cname,
+        args: cargs,
+        attention: proactiveAttention,
+        memoryPort: params.memoryPort,
+        userId,
+        liveWeather: params.weather,
+        userMessage: scan.triggers.map((t) => t.headline).join('; '),
+        mode: 'proactive',
+      });
+      workingState = dispatched.nextState;
+      const isPending = Boolean(dispatched.createdProposal);
+      proactiveActions.push({
+        toolName: dispatched.underlyingToolName,
+        humanLabel: dispatched.humanLabel,
+        summary: dispatched.summary,
+        ok: dispatched.ok,
+        outcomeKind: isPending ? 'pending_proposal' : dispatched.ok ? 'verified_mutation' : 'failed',
+        error: dispatched.error,
+        timestamp: nowIso,
+      });
+      if (dispatched.createdProposal) {
+        proactiveProposals.push(dispatched.createdProposal);
+      }
+      responseParts.push({
+        functionResponse: {
+          name: cname,
+          response: {
+            ok: dispatched.ok,
+            summary: dispatched.summary,
+            ...(dispatched.error ? { error: dispatched.error } : {}),
+            ...(dispatched.createdProposal
+              ? { proposalTitle: dispatched.createdProposal.title }
+              : {}),
+          },
+        },
+      });
+    }
+
+    if (firstResp.modelContent) {
+      proactiveContents.push(firstResp.modelContent);
+    } else {
+      proactiveContents.push({
+        role: 'model',
+        parts: proactiveCalls.map((fc) => ({ functionCall: fc })),
+      });
+    }
+    proactiveContents.push({ role: 'user', parts: responseParts });
+
+    const secondResp = await params.voiceRunner.generateTurn({
+      systemInstruction: proactiveSystem,
+      contents: proactiveContents,
+      declarations: [],
+    });
+    aiCallsCount += 1;
+    providerAttempts += secondResp.providerAttempts?.length ?? 1;
+    failedAttempts += (secondResp.providerAttempts ?? []).filter((a) => !a.ok).length;
+    totalUsage = addUsage(totalUsage, secondResp.usage);
+    if (secondResp.modelUsed) modelsUsedSet.add(secondResp.modelUsed);
+    replyText = (secondResp.text ?? '').trim();
+  } else {
+    replyText = (firstResp.text ?? '').trim();
+  }
+
   if (!replyText) {
     return {
       contacted: false,
-      aiCallsCount: 2,
-      providerAttempts: (voiceResp.providerAttempts?.length ?? 1) + 1,
-      failedAttempts: 0,
-      modelsUsed: ['gemini-decision-1', ...(voiceResp.modelUsed ? [voiceResp.modelUsed] : [])],
+      aiCallsCount,
+      providerAttempts,
+      failedAttempts,
+      modelsUsed: Array.from(modelsUsedSet),
       silenceReason: 'Mensagem proativa vazia; mantido silêncio.',
       triggersEvaluated: scan.triggers,
-      actions: [],
-      createdProposals: [],
-      usage: voiceResp.usage ?? zeroUsage(),
+      actions: proactiveActions,
+      createdProposals: proactiveProposals,
+      usage: totalUsage,
       latencyMs: Date.now() - startedAt,
       nextState: params.state,
     };
@@ -1675,12 +2046,12 @@ export async function runProactiveCheckV2(
 
   const nextHandled = Array.from(
     new Set([
-      ...params.state.proactive.handledTriggerKeys,
+      ...workingState.proactive.handledTriggerKeys,
       ...scan.triggers.map((t) => t.key),
     ]),
   ).slice(-120);
 
-  const updatedPlannedActions = (params.state.proactivePlannedActions ?? []).map((act) =>
+  const updatedPlannedActions = (workingState.proactivePlannedActions ?? []).map((act) =>
     executedPlannedIds.has(act.id) && act.status === 'planned'
       ? { ...act, status: 'executed' as const, resolvedAt: nowIso }
       : act,
@@ -1692,6 +2063,9 @@ export async function runProactiveCheckV2(
     content: replyText,
     timestamp: nowIso,
     isProactive: true,
+    actions: proactiveActions.length > 0 ? proactiveActions : undefined,
+    proposalIds:
+      proactiveProposals.length > 0 ? proactiveProposals.map((p) => p.id) : undefined,
   };
 
   const primaryCommitmentId = scan.triggers.find((t) => Boolean(t.commitmentId))?.commitmentId;
@@ -1707,42 +2081,40 @@ export async function runProactiveCheckV2(
   const pushEntry = {
     id: generateDeterministicId('push'),
     createdAt: nowIso,
-    date: params.state.activeDate,
-    title: `GUTO & ${params.state.settings.userName}`,
+    date: workingState.activeDate,
+    title: `GUTO & ${workingState.settings.userName}`,
     body: replyText.slice(0, 180),
     url: `/?${pushParams.toString()}`,
-    tag: `guto-${params.state.activeDate}-${scan.triggers[0]?.key?.slice(0, 48) ?? 'proactive'}`,
+    tag: `guto-${workingState.activeDate}-${scan.triggers[0]?.key?.slice(0, 48) ?? 'proactive'}`,
     commitmentId: primaryCommitmentId,
     triggerKinds: scan.triggers.map((t) => t.kind),
     delivered: false,
   };
 
-  const modelsUsed = Array.from(
-    new Set(['gemini-decision-1', ...(voiceResp.modelUsed ? [voiceResp.modelUsed] : [])]),
-  );
+  const modelsUsed = Array.from(modelsUsedSet);
 
   return {
     contacted: true,
-    aiCallsCount: 2,
-    providerAttempts: (voiceResp.providerAttempts?.length ?? 1) + 1,
-    failedAttempts: (voiceResp.providerAttempts ?? []).filter((a) => !a.ok).length,
+    aiCallsCount,
+    providerAttempts,
+    failedAttempts,
     modelsUsed,
-    modelUsed: voiceResp.modelUsed ?? 'gemini-4-hydrogen',
+    modelUsed: firstResp.modelUsed ?? 'gemini-4-hydrogen',
     triggersEvaluated: scan.triggers,
-    actions: [],
-    createdProposals: [],
+    actions: proactiveActions,
+    createdProposals: proactiveProposals,
     proactiveMessage,
-    usage: voiceResp.usage ?? zeroUsage(),
+    usage: totalUsage,
     latencyMs: Date.now() - startedAt,
     nextState: {
-      ...params.state,
+      ...workingState,
       proactivePlannedActions: updatedPlannedActions,
-      messages: [...params.state.messages, proactiveMessage],
+      messages: [...workingState.messages, proactiveMessage].slice(-200),
       proactive: {
         handledTriggerKeys: nextHandled,
         lastEvaluatedAt: nowIso,
         lastDecision: 'contacted',
-        queuedPushOutbox: [pushEntry, ...(params.state.proactive.queuedPushOutbox ?? [])].slice(0, 30),
+        queuedPushOutbox: [pushEntry, ...(workingState.proactive.queuedPushOutbox ?? [])].slice(0, 30),
       },
     },
   };

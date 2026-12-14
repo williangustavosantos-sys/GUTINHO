@@ -2982,6 +2982,7 @@ export interface HonestTransactionalTurnOutcome<TTurnResult extends Transactiona
   replyWasGoverned: boolean;
   bufferedDeltas: string[];
   rawResult?: TTurnResult;
+  memoryRetention?: { attempted: boolean; ok: boolean; error?: string };
 }
 
 /**
@@ -3158,15 +3159,21 @@ export async function executeHonestTransactionalTurn<
   // oficial confirmado e fala pos-verificada — a retencao de memoria do turno
   // vencedor e executada. Tentativas descartadas por conflito de revisao nunca
   // chegam aqui; replay idempotente tambem nao retem de novo.
+  let memoryRetention: { attempted: boolean; ok: boolean; error?: string } | undefined;
   if (
     outcome.persisted &&
     !outcome.idempotentReplayFromTx &&
     outcome.result.pendingMemoryRetention &&
     params.onCommittedRetention
   ) {
-    await params
-      .onCommittedRetention(outcome.result.pendingMemoryRetention)
-      .catch(() => undefined);
+    try {
+      await params.onCommittedRetention(outcome.result.pendingMemoryRetention);
+      memoryRetention = { attempted: true, ok: true };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err ?? 'unknown');
+      console.error('[guto-commands] Post-commit Mem0 retention failed:', err);
+      memoryRetention = { attempted: true, ok: false, error: msg.slice(0, 300) };
+    }
   }
 
   return {
@@ -3183,6 +3190,7 @@ export async function executeHonestTransactionalTurn<
     latencyMs: outcome.result.latencyMs,
     replyWasGoverned: postVerified.replyWasGoverned || preCommitReplyWasGoverned,
     bufferedDeltas,
+    memoryRetention,
     rawResult: outcome.result,
   };
 }
@@ -3283,6 +3291,15 @@ export async function executeHonestTransactionalStreamTurn<
       officialOutcome: outcome.officialOutcome,
       idempotentReplay: outcome.idempotentReplay,
       modelsUsed: outcome.modelsUsed,
+      modelFallbackUsed: Boolean(
+        (outcome.rawResult as { modelFallbackUsed?: boolean } | undefined)?.modelFallbackUsed,
+      ),
+      ...((outcome.rawResult as { modelFallbackNote?: string } | undefined)?.modelFallbackNote
+        ? {
+            modelFallbackNote: (outcome.rawResult as { modelFallbackNote?: string })
+              .modelFallbackNote,
+          }
+        : {}),
       latencyMs: outcome.latencyMs,
       ...(outcome.officialOutcome.stageTimingsMs
         ? { stageTimingsMs: outcome.officialOutcome.stageTimingsMs }
@@ -3291,6 +3308,7 @@ export async function executeHonestTransactionalStreamTurn<
       streamedChunks,
       attempts: outcome.attempts,
       persisted: outcome.persisted || outcome.idempotentReplay,
+      ...(outcome.memoryRetention ? { memoryRetention: outcome.memoryRetention } : {}),
     });
 
     return {
