@@ -5,7 +5,14 @@ import {
   type GoogleGenAI,
   ThinkingLevel,
 } from '@google/genai';
-import { getGeminiServerClient } from './gemini-server';
+import {
+  classifyKeyRotationReason,
+  getActiveGeminiApiKey,
+  getGeminiServerClient,
+  getGeminiServerClientForKey,
+  listRotatedHealthyGeminiApiKeys,
+  markGeminiApiKeyDepleted,
+} from './gemini-server';
 import {
   createGeminiModelRunner,
   type AgentModelRunner,
@@ -28,11 +35,6 @@ export const GUTO_V2_HYDROGEN_MODEL = 'gemini-4-hydrogen';
 export const GUTO_V2_NEON_MODEL = 'gemini-4-neon';
 export const GUTO_V2_FALLBACK_MODEL = 'gemini-3.5-flash';
 
-/**
- * Temporary comparison & rollback flag for GUTO Brain V2.
- * Preserves V1 untouched when unset so every existing regression test and route
- * remains reversible until founder sign-off.
- */
 export function isGutoBrainV2Enabled(env: NodeJS.ProcessEnv = process.env): boolean {
   const raw = env.GUTO_BRAIN_V2?.trim().toLowerCase();
   return raw === '1' || raw === 'true' || raw === 'yes' || raw === 'on';
@@ -60,6 +62,21 @@ function isRetryableOrUnavailableModelError(err: unknown): boolean {
     msg.includes('ETIMEDOUT') ||
     msg.includes('MODEL_TIMEOUT')
   );
+}
+
+function isTransientCapacityError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err ?? '');
+  return (
+    msg.includes('503') ||
+    msg.includes('UNAVAILABLE') ||
+    msg.includes('high demand') ||
+    msg.includes('overloaded') ||
+    msg.includes('ECONNRESET')
+  );
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 function withTimeout<T>(promise: Promise<T>, ms: number, model: string): Promise<T> {
@@ -94,42 +111,72 @@ function extractUsage(meta?: {
   };
 }
 
-/**
- * Creates a clean Gemini 4 model runner for GUTO V2.
- * - Uses `gemini-4-hydrogen` (and optionally `gemini-4-neon` when available without
- *   extra paid contracts) with ThinkingLevel.LOW or ThinkingLevel.MEDIUM.
- * - NEVER passes `temperature: 0` (which degrades Gemini 4 reasoning and tone).
- */
 export function createGemini4ModelRunner(
   ai: GoogleGenAI,
   options: {
     models: string[];
     thinkingLevel: ThinkingLevel;
     timeoutMs?: number;
+    resolveApiKeys?: () => string[];
   },
 ): AgentModelRunner {
-  const timeoutMs = options.timeoutMs ?? 45_000;
+  const timeoutMs = options.timeoutMs ?? 75_000;
 
   async function runChain<T>(
-    invoke: (model: string) => Promise<T>,
+    invoke: (client: GoogleGenAI, model: string) => Promise<T>,
   ): Promise<{ result: T; modelUsed: string; providerAttempts: ProviderAttemptRecord[] }> {
     const attempts: ProviderAttemptRecord[] = [];
     let lastErr: unknown;
     for (let i = 0; i < options.models.length; i += 1) {
       const model = options.models[i];
-      const started = Date.now();
-      try {
-        const result = await withTimeout(invoke(model), timeoutMs, model);
-        attempts.push({ model, ok: true, latencyMs: Date.now() - started });
-        return { result, modelUsed: model, providerAttempts: attempts };
-      } catch (err) {
-        const message = err instanceof Error ? err.message : String(err ?? 'unknown');
-        attempts.push({ model, ok: false, error: message, latencyMs: Date.now() - started });
-        lastErr = err;
-        const hasNext = i < options.models.length - 1;
-        if (!hasNext || !isRetryableOrUnavailableModelError(err)) {
-          throw err;
+      const keys = options.resolveApiKeys ? options.resolveApiKeys() : [];
+      const keyCandidates = keys.length > 0 ? keys : ['__default__'];
+
+      for (let kIdx = 0; kIdx < keyCandidates.length; kIdx += 1) {
+        const keyCandidate = keyCandidates[kIdx];
+        const client =
+          keyCandidate === '__default__' ? ai : getGeminiServerClientForKey(keyCandidate);
+        const maxTransientAttempts = 2;
+        let rotateNextKey = false;
+
+        for (let tAttempt = 0; tAttempt < maxTransientAttempts; tAttempt += 1) {
+          const started = Date.now();
+          try {
+            const result = await withTimeout(invoke(client, model), timeoutMs, model);
+            attempts.push({ model, ok: true, latencyMs: Date.now() - started });
+            return { result, modelUsed: model, providerAttempts: attempts };
+          } catch (err) {
+            const message = err instanceof Error ? err.message : String(err ?? 'unknown');
+            attempts.push({ model, ok: false, error: message, latencyMs: Date.now() - started });
+            lastErr = err;
+            const rotReason =
+              keyCandidate !== '__default__' ? classifyKeyRotationReason(err) : null;
+            if (rotReason) {
+              markGeminiApiKeyDepleted(keyCandidate, rotReason);
+              rotateNextKey = true;
+              break;
+            }
+            if (isTransientCapacityError(err) && tAttempt < maxTransientAttempts - 1) {
+              await sleep(1_500);
+              continue;
+            }
+            break;
+          }
         }
+
+        if (rotateNextKey && kIdx < keyCandidates.length - 1) {
+          continue;
+        }
+        if (isTransientCapacityError(lastErr) && kIdx < keyCandidates.length - 1) {
+          // Try next configured project key on the EXACT SAME primary model before falling back.
+          continue;
+        }
+        break;
+      }
+
+      const hasNextModel = i < options.models.length - 1;
+      if (!hasNextModel || !isRetryableOrUnavailableModelError(lastErr)) {
+        throw lastErr;
       }
     }
     throw lastErr instanceof Error ? lastErr : new Error('Nenhum modelo Gemini 4 respondeu.');
@@ -150,8 +197,8 @@ export function createGemini4ModelRunner(
     groundedTurnProtocol: false,
 
     async generateTurn({ systemInstruction, contents, declarations, allowWebSearch }): Promise<AgentTurnModelResponse> {
-      const { result, modelUsed, providerAttempts } = await runChain((model) =>
-        ai.models.generateContent({
+      const { result, modelUsed, providerAttempts } = await runChain((client, model) =>
+        client.models.generateContent({
           model,
           contents,
           config: {
@@ -180,8 +227,8 @@ export function createGemini4ModelRunner(
       allowWebSearch,
       onTextDelta,
     }): Promise<AgentTurnModelResponse> {
-      const { result, modelUsed, providerAttempts } = await runChain(async (model) => {
-        const stream = await ai.models.generateContentStream({
+      const { result, modelUsed, providerAttempts } = await runChain(async (client, model) => {
+        const stream = await client.models.generateContentStream({
           model,
           contents,
           config: {
@@ -230,19 +277,10 @@ export function createGemini4ModelRunner(
   };
 }
 
-/**
- * Composicao unica da inteligencia substituivel. Rotas e scheduler
- * consomem somente estas interfaces; o provedor concreto (hoje
- * Google/Gemini) fica confinado aos adaptadores. Trocar a
- * inteligencia aprovada = trocar esta fabrica, sem tocar prompts,
- * memoria, guardas, estado ou persistencia (unicos).
- */
 export interface GutoIntelligence {
-  /** V1 runner (preserved intact while GUTO_BRAIN_V2 is off). */
   modelRunner: AgentModelRunner;
   structuredRunner: GutoStructuredRunner;
   embeddingClient: GutoEmbeddingClient;
-  /** V2 Google ecosystem components (Gemini Decision 1, Gemini 4 Hydrogen/Neon, Mem0 OSS). */
   decisionClient: GutoDecisionClient;
   v2ExecutorRunner: AgentModelRunner;
   v2VoiceRunner: AgentModelRunner;
@@ -252,29 +290,36 @@ export interface GutoIntelligence {
 
 export function getGutoIntelligence(): GutoIntelligence | null {
   const ai = getGeminiServerClient();
-  const apiKey = process.env.GEMINI_API_KEY?.trim() ?? '';
+  const apiKey = getActiveGeminiApiKey();
   if (!ai || !apiKey) return null;
 
   const allowNeon = isGeminiNeonEnabled();
+  const resolveApiKeys = () => listRotatedHealthyGeminiApiKeys();
 
   return {
     modelRunner: createGeminiModelRunner(ai),
     structuredRunner: createGeminiStructuredRunner(ai),
     embeddingClient: createGeminiEmbeddingClient(ai),
-    decisionClient: createGeminiDecisionClient(apiKey),
+    decisionClient: createGeminiDecisionClient(resolveApiKeys),
     v2ExecutorRunner: createGemini4ModelRunner(ai, {
       models: [GUTO_V2_HYDROGEN_MODEL, GUTO_V2_FALLBACK_MODEL],
-      thinkingLevel: ThinkingLevel.MEDIUM,
+      thinkingLevel: ThinkingLevel.LOW,
+      timeoutMs: 75_000,
+      resolveApiKeys,
     }),
     v2VoiceRunner: createGemini4ModelRunner(ai, {
       models: [GUTO_V2_HYDROGEN_MODEL, GUTO_V2_FALLBACK_MODEL],
-      thinkingLevel: ThinkingLevel.LOW,
+      thinkingLevel: ThinkingLevel.MINIMAL,
+      timeoutMs: 75_000,
+      resolveApiKeys,
     }),
     v2DeepRunner: createGemini4ModelRunner(ai, {
       models: allowNeon
         ? [GUTO_V2_NEON_MODEL, GUTO_V2_HYDROGEN_MODEL, GUTO_V2_FALLBACK_MODEL]
         : [GUTO_V2_HYDROGEN_MODEL, GUTO_V2_FALLBACK_MODEL],
-      thinkingLevel: ThinkingLevel.MEDIUM,
+      thinkingLevel: ThinkingLevel.LOW,
+      timeoutMs: 75_000,
+      resolveApiKeys,
     }),
     memoryPort: getGutoMemoryPort(),
   };

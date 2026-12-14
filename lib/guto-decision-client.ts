@@ -16,6 +16,8 @@
  */
 
 
+import { classifyKeyRotationReason, markGeminiApiKeyDepleted } from './gemini-server';
+
 export const GUTO_DECISION_MODEL = 'gemini-decision-1';
 
 export type DecisionQuestionSpec =
@@ -114,7 +116,12 @@ function toApiQuestion(spec: DecisionQuestionSpec): Record<string, unknown> {
   };
 }
 
-export function createGeminiDecisionClient(apiKey: string): GutoDecisionClient {
+export function createGeminiDecisionClient(
+  apiKeyOrResolver: string | (() => string[]),
+  options?: { timeoutMs?: number },
+): GutoDecisionClient {
+  const timeoutMs = options?.timeoutMs ?? 12_000;
+
   return {
     async evaluate({ input, questions }) {
       const started = Date.now();
@@ -127,22 +134,66 @@ export function createGeminiDecisionClient(apiKey: string): GutoDecisionClient {
         apiQuestions[spec.id] = toApiQuestion(spec);
       }
 
-      const resp = await fetch('https://generativelanguage.googleapis.com/v1beta/decisions', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-goog-api-key': apiKey,
-          'User-Agent': 'aistudio-build',
-        },
-        body: JSON.stringify({ model: GUTO_DECISION_MODEL, input, questions: apiQuestions }),
-      });
-
-      if (!resp.ok) {
-        const bodyText = await resp.text().catch(() => '');
-        throw new Error(`Gemini Decisions API HTTP ${resp.status}: ${bodyText.slice(0, 240)}`);
+      const keys =
+        typeof apiKeyOrResolver === 'function'
+          ? apiKeyOrResolver()
+          : [apiKeyOrResolver].filter(Boolean);
+      if (keys.length === 0) {
+        throw new Error('Gemini Decisions API key not configured.');
       }
 
-      const data = (await resp.json()) as RawDecisionsResponse;
+      let lastErr: unknown;
+      let data: RawDecisionsResponse | null = null;
+
+      for (let kIdx = 0; kIdx < keys.length; kIdx += 1) {
+        const key = keys[kIdx];
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), timeoutMs);
+        let resp: Response;
+        try {
+          resp = await fetch('https://generativelanguage.googleapis.com/v1beta/decisions', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'x-goog-api-key': key,
+              'User-Agent': 'aistudio-build',
+            },
+            body: JSON.stringify({ model: GUTO_DECISION_MODEL, input, questions: apiQuestions }),
+            signal: controller.signal,
+          });
+        } catch (err) {
+          clearTimeout(timer);
+          if (err instanceof Error && err.name === 'AbortError') {
+            throw new Error(`DECISION_TIMEOUT (${timeoutMs}ms) on ${GUTO_DECISION_MODEL}`);
+          }
+          throw err;
+        } finally {
+          clearTimeout(timer);
+        }
+
+        if (!resp.ok) {
+          const bodyText = await resp.text().catch(() => '');
+          const httpErr = new Error(
+            `Gemini Decisions API HTTP ${resp.status}: ${bodyText.slice(0, 240)}`,
+          );
+          lastErr = httpErr;
+          const rotReason = classifyKeyRotationReason(httpErr);
+          if (rotReason) {
+            markGeminiApiKeyDepleted(key, rotReason);
+            if (kIdx < keys.length - 1) {
+              continue;
+            }
+          }
+          throw httpErr;
+        }
+
+        data = (await resp.json()) as RawDecisionsResponse;
+        break;
+      }
+
+      if (!data) {
+        throw lastErr instanceof Error ? lastErr : new Error('Gemini Decisions API failed.');
+      }
       const answers = data.answers ?? {};
       const noul: Record<string, number> = {};
       const choice: Record<string, DecisionChoiceOutcome> = {};
