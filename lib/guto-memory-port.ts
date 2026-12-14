@@ -14,9 +14,17 @@
  *    swapped in without changing the agent or transactional core.
  */
 
+import { ThinkingLevel } from '@google/genai';
 import { Memory } from 'mem0ai/oss';
 import type { MemoryConfig, MemoryItem, SearchResult } from 'mem0ai/oss';
 import { isCloudSqlConfigured } from '@/src/db';
+import {
+  classifyKeyRotationReason,
+  getActiveGeminiApiKey,
+  getGeminiServerClientForKey,
+  listRotatedHealthyGeminiApiKeys,
+  markGeminiApiKeyDepleted,
+} from './gemini-server';
 import type { GutoState } from './guto-types';
 
 export const GUTO_MEM0_COLLECTION = 'guto_mem0_memories';
@@ -136,9 +144,10 @@ export interface GutoMemoryPort {
 }
 
 export const GUTO_MEM0_CUSTOM_INSTRUCTIONS = [
-  'You are extracting relational, personal, routine, preference, motivation, and life-context memories for GUTO (a loyal digital best friend).',
+  'You are extracting durable relational, personal, routine, preference, motivation, and life-context memories for GUTO (a loyal digital best friend).',
   'ONLY store facts about the user themselves (1st-person). NEVER attribute a third party fact (such as a brother, friend, partner, or coworker allergy, injury, or preference) to the user.',
   'NEVER store hypothetical questions or negated statements as active user constraints.',
+  'DO NOT store routine single-event water logs, meal calorie entries, or generic greetings (those live in GUTO official daily telemetry, not relational memory).',
   'Keep each memory concise, specific, and in the same language the user used.',
   'Focus on what helps GUTO know the person better over time: routines, emotional triggers, preferred training style, life events, goals, values, work/study rhythms, and what motivates or frustrates them.',
   'When the user updates or corrects an earlier preference or life situation, supersede the outdated memory rather than keeping contradictions.',
@@ -150,11 +159,15 @@ function buildPostgresConnectionString(env: NodeJS.ProcessEnv): string | null {
   const password = env.SQL_PASSWORD;
   const dbName = env.SQL_DB_NAME?.trim();
   if (!host || !user || !password || !dbName) return null;
-  const port = Number(env.SQL_PORT ?? env.PGPORT ?? '5432');
-  const safePort = Number.isFinite(port) && port > 0 ? port : 5432;
   const encodedUser = encodeURIComponent(user);
   const encodedPassword = encodeURIComponent(password);
   const encodedDb = encodeURIComponent(dbName);
+  // Cloud SQL Auth Proxy mounts a Unix socket directory (e.g. /app/cloudsql/... or /cloudsql/...).
+  if (host.startsWith('/')) {
+    return `postgresql://${encodedUser}:${encodedPassword}@localhost/${encodedDb}?host=${encodeURIComponent(host)}`;
+  }
+  const port = Number(env.SQL_PORT ?? env.PGPORT ?? '5432');
+  const safePort = Number.isFinite(port) && port > 0 ? port : 5432;
   return `postgresql://${encodedUser}:${encodedPassword}@${host}:${safePort}/${encodedDb}`;
 }
 
@@ -478,8 +491,395 @@ export function patchGoogleEmbedderBatch(real: Mem0BackendLike): boolean {
   return true;
 }
 
+interface PatchablePgVector {
+  constructor?: { name?: string };
+  collectionName?: string;
+  config?: { connectionString?: string; ssl?: unknown };
+  client?: {
+    connect?: () => Promise<void>;
+    query?: (sql: string, params?: unknown[]) => Promise<{ rows: Array<Record<string, unknown>> }>;
+    end?: () => Promise<void>;
+  };
+  _initPromise?: Promise<void> | null;
+  _doInitialize?: () => Promise<void>;
+  initialize?: () => Promise<void>;
+  __gutoReadOnlyDdlPatched?: boolean;
+}
+
+function patchSinglePgVectorInstance(vs: PatchablePgVector | undefined): boolean {
+  if (
+    !vs ||
+    vs.__gutoReadOnlyDdlPatched ||
+    typeof vs._doInitialize !== 'function' ||
+    !vs.collectionName ||
+    !vs.config?.connectionString
+  ) {
+    return Boolean(vs?.__gutoReadOnlyDdlPatched);
+  }
+  if (vs.constructor?.name && vs.constructor.name !== 'PGVector') {
+    return false;
+  }
+
+  vs.__gutoReadOnlyDdlPatched = true;
+  const originalDoInitialize = vs._doInitialize.bind(vs);
+  const previousInitPromise = vs._initPromise ?? null;
+  if (previousInitPromise) {
+    previousInitPromise.catch(() => undefined);
+  }
+  vs._initPromise = null;
+
+  vs._doInitialize = async () => {
+    if (previousInitPromise) {
+      await previousInitPromise.catch(() => undefined);
+    }
+
+    let clientUsable = false;
+    if (vs.client && typeof vs.client.query === 'function') {
+      try {
+        await vs.client.query('SELECT 1');
+        clientUsable = true;
+      } catch {
+        try {
+          await vs.client.end?.();
+        } catch {
+          // Ignore close error on broken client.
+        }
+        vs.client = undefined;
+      }
+    }
+
+    if (!clientUsable) {
+      const pgMod = await import('pg');
+      const ClientCtor =
+        pgMod.Client ??
+        (pgMod as unknown as { default?: { Client?: typeof pgMod.Client } }).default?.Client;
+      if (!ClientCtor) {
+        return originalDoInitialize();
+      }
+      const client = new ClientCtor({
+        connectionString: vs.config!.connectionString,
+        ...(vs.config!.ssl !== undefined ? { ssl: vs.config!.ssl as boolean } : {}),
+      });
+      await client.connect();
+      vs.client = client as unknown as typeof vs.client;
+    }
+
+    const check = await vs.client!.query!(
+      `SELECT to_regclass('public.memory_migrations') AS mig, to_regclass($1) AS col`,
+      [`public.${vs.collectionName}`],
+    );
+    const row = check.rows?.[0] ?? {};
+    if (row.mig && row.col) {
+      return;
+    }
+
+    try {
+      await vs.client?.end?.();
+    } catch {
+      // Ignore close error before falling through.
+    }
+    vs.client = undefined;
+    return originalDoInitialize();
+  };
+
+  return true;
+}
+
+/**
+ * Cloud SQL restricted-role compatibility for mem0ai/oss PGVector:
+ * Handles `vectorStore`, `_ensureInitialized()`, and lazy `getEntityStore()` so
+ * restricted Cloud SQL roles (`ai_studio_app_user`) skip DDL when tables exist.
+ */
+export function patchPgVectorReadOnlyDdl(real: Mem0BackendLike): boolean {
+  const instance = real as unknown as {
+    config?: { vectorStore?: { provider?: string } };
+    vectorStore?: PatchablePgVector;
+    _entityStore?: PatchablePgVector;
+    _initPromise?: Promise<void>;
+    _initError?: Error;
+    _ensureInitialized?: () => Promise<void>;
+    _initializeTelemetry?: () => Promise<void>;
+    getEntityStore?: () => Promise<PatchablePgVector>;
+  };
+
+  const patchedPrimary = patchSinglePgVectorInstance(instance.vectorStore);
+
+  if (typeof instance._ensureInitialized === 'function') {
+    const originalEnsure = instance._ensureInitialized.bind(instance);
+    instance._ensureInitialized = async () => {
+      if (instance._initPromise) {
+        await instance._initPromise.catch(() => undefined);
+      }
+      if (instance.vectorStore) {
+        patchSinglePgVectorInstance(instance.vectorStore);
+        await instance.vectorStore.initialize?.();
+        instance._initError = undefined;
+        try {
+          await instance._initializeTelemetry?.();
+        } catch {
+          // Telemetry is non-critical.
+        }
+        return;
+      }
+      try {
+        await originalEnsure();
+      } catch (err) {
+        const vsNow: PatchablePgVector | undefined = instance.vectorStore as PatchablePgVector | undefined;
+        if (vsNow && patchSinglePgVectorInstance(vsNow)) {
+          await vsNow.initialize?.();
+          instance._initError = undefined;
+          return;
+        }
+        throw err;
+      }
+    };
+  }
+
+  if (typeof instance.getEntityStore === 'function') {
+    const originalGetEntityStore = instance.getEntityStore.bind(instance);
+    instance.getEntityStore = async () => {
+      if (instance._entityStore) {
+        patchSinglePgVectorInstance(instance._entityStore);
+        await instance._entityStore.initialize?.();
+        return instance._entityStore;
+      }
+      try {
+        return await originalGetEntityStore();
+      } catch (err) {
+        const esNow: PatchablePgVector | undefined = instance._entityStore as PatchablePgVector | undefined;
+        if (esNow && patchSinglePgVectorInstance(esNow)) {
+          await esNow.initialize?.();
+          return esNow;
+        }
+        throw err;
+      }
+    };
+  }
+
+  return patchedPrimary || instance.config?.vectorStore?.provider === 'pgvector';
+}
+
+const MEM0_EMBEDDING_CANDIDATE_MODELS = [
+  GUTO_MEM0_EMBEDDING_MODEL,
+  'gemini-embedding-2-preview',
+  'gemini-embedding-001',
+] as const;
+
+let resolvedMem0EmbeddingModel: string | null = null;
+
+export function patchGoogleEmbedderResilience(real: Mem0BackendLike): boolean {
+  const instance = real as unknown as {
+    embedder?: {
+      apiKey?: string;
+      model?: string;
+      embeddingDims?: number;
+      embed?: (text: string) => Promise<number[]>;
+      embedBatch?: (texts: string[]) => Promise<number[][]>;
+      constructor?: { name?: string };
+    };
+  };
+  const emb = instance.embedder;
+  if (!emb || emb.constructor?.name !== 'GoogleEmbedder' || typeof emb.embed !== 'function') {
+    return false;
+  }
+  if (!emb.apiKey) {
+    return false;
+  }
+
+  const configuredModel = emb.model || GUTO_MEM0_EMBEDDING_MODEL;
+  const dims = emb.embeddingDims ?? GUTO_MEM0_EMBEDDING_DIMS;
+
+  emb.embed = async (text: string): Promise<number[]> => {
+    const modelsToTry = resolvedMem0EmbeddingModel
+      ? [
+          resolvedMem0EmbeddingModel,
+          ...MEM0_EMBEDDING_CANDIDATE_MODELS.filter((m) => m !== resolvedMem0EmbeddingModel),
+        ]
+      : [
+          configuredModel,
+          ...MEM0_EMBEDDING_CANDIDATE_MODELS.filter((m) => m !== configuredModel),
+        ];
+
+    const healthyKeys = listRotatedHealthyGeminiApiKeys();
+    const keys = healthyKeys.length > 0 ? healthyKeys : [emb.apiKey!];
+    let lastErr: unknown;
+
+    for (const model of modelsToTry) {
+      for (let kIdx = 0; kIdx < keys.length; kIdx += 1) {
+        const key = keys[kIdx];
+        try {
+          const client = getGeminiServerClientForKey(key);
+          const response = await client.models.embedContent({
+            model,
+            contents: text,
+            config: { outputDimensionality: dims },
+          });
+          const vec = response.embeddings?.[0]?.values;
+          if (vec && vec.length > 0) {
+            resolvedMem0EmbeddingModel = model;
+            emb.model = model;
+            return vec;
+          }
+          throw new Error(`Empty embedding returned by ${model}`);
+        } catch (err) {
+          lastErr = err;
+          const rotReason = classifyKeyRotationReason(err);
+          if (rotReason) {
+            markGeminiApiKeyDepleted(key, rotReason);
+            if (kIdx < keys.length - 1) continue;
+          }
+          const msg = err instanceof Error ? err.message : String(err ?? '');
+          if (msg.includes('404') || msg.includes('NOT_FOUND') || msg.includes('not found')) {
+            break;
+          }
+          throw err;
+        }
+      }
+    }
+    throw lastErr instanceof Error ? lastErr : new Error('Mem0 GoogleEmbedder failed on all candidate models.');
+  };
+
+  emb.embedBatch = async (texts: string[]) => {
+    const out: number[][] = [];
+    for (const text of texts) {
+      out.push(await emb.embed!(text));
+    }
+    return out;
+  };
+  return true;
+}
+
+export function patchGoogleLlmResilience(real: Mem0BackendLike): boolean {
+  const instance = real as unknown as {
+    llm?: {
+      apiKey?: string;
+      model?: string;
+      generateResponse?: (
+        messages: Array<{ role: string; content: unknown }>,
+        responseFormat?: { type?: string },
+        tools?: Array<{ function: { name: string; description?: string; parameters?: Record<string, unknown> } }>,
+      ) => Promise<unknown>;
+      constructor?: { name?: string };
+    };
+  };
+  const llm = instance.llm;
+  if (!llm || llm.constructor?.name !== 'GoogleLLM' || typeof llm.generateResponse !== 'function') {
+    return false;
+  }
+  if (!llm.apiKey) {
+    return false;
+  }
+
+  const model = llm.model || GUTO_MEM0_LLM_MODEL;
+
+  llm.generateResponse = async (messages, responseFormat, tools) => {
+    const systemParts: string[] = [];
+    const contents: Array<{ role: 'user' | 'model'; parts: Array<{ text: string }> }> = [];
+    for (const msg of messages) {
+      const text = typeof msg.content === 'string' ? msg.content : JSON.stringify(msg.content);
+      if (msg.role === 'system') {
+        systemParts.push(text);
+      } else {
+        contents.push({
+          role: msg.role === 'assistant' ? 'model' : 'user',
+          parts: [{ text }],
+        });
+      }
+    }
+    if (contents.length === 0) {
+      contents.push({ role: 'user', parts: [{ text: systemParts.join('\n\n') || 'Extract memories.' }] });
+    }
+
+    const config: Record<string, unknown> = {};
+    if (systemParts.length > 0) {
+      config.systemInstruction = systemParts.join('\n\n');
+    }
+    if (tools && tools.length > 0) {
+      config.tools = [
+        {
+          functionDeclarations: tools.map((tool) => ({
+            name: tool.function.name,
+            description: tool.function.description,
+            parameters: tool.function.parameters,
+          })),
+        },
+      ];
+    }
+    if (responseFormat?.type === 'json_object') {
+      config.responseMimeType = 'application/json';
+    }
+    if (model.startsWith('gemini-4')) {
+      config.thinkingConfig = { thinkingLevel: ThinkingLevel.LOW };
+    }
+
+    const healthyKeys = listRotatedHealthyGeminiApiKeys();
+    const keys = healthyKeys.length > 0 ? healthyKeys : [llm.apiKey!];
+    let lastErr: unknown;
+
+    for (let kIdx = 0; kIdx < keys.length; kIdx += 1) {
+      const key = keys[kIdx];
+      let rotateKey = false;
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        try {
+          const client = getGeminiServerClientForKey(key);
+          const completion = await client.models.generateContent({
+            model,
+            contents,
+            config: config as never,
+          });
+          if (completion.functionCalls && completion.functionCalls.length > 0) {
+            return {
+              content: completion.text || '',
+              role: 'assistant',
+              toolCalls: completion.functionCalls.map((call) => ({
+                name: call.name,
+                arguments: JSON.stringify(call.args),
+              })),
+            };
+          }
+          const raw = (completion.text ?? '').trim();
+          const cleaned = raw.replace(/^```json\s*/i, '').replace(/\s*```$/, '').trim();
+          return cleaned;
+        } catch (err) {
+          lastErr = err;
+          const rotReason = classifyKeyRotationReason(err);
+          if (rotReason) {
+            markGeminiApiKeyDepleted(key, rotReason);
+            rotateKey = true;
+            break;
+          }
+          const msg = err instanceof Error ? err.message : String(err ?? '');
+          const isTransient =
+            msg.includes('503') ||
+            msg.includes('UNAVAILABLE') ||
+            msg.includes('high demand') ||
+            msg.includes('overloaded') ||
+            msg.includes('ECONNRESET');
+          if (isTransient && attempt < 2) {
+            await new Promise((r) => setTimeout(r, 1_500 * (attempt + 1)));
+            continue;
+          }
+          if (isTransient && kIdx < keys.length - 1) {
+            rotateKey = true;
+            break;
+          }
+          throw err;
+        }
+      }
+      if (rotateKey && kIdx < keys.length - 1) {
+        continue;
+      }
+    }
+    throw lastErr instanceof Error ? lastErr : new Error('Mem0 GoogleLLM failed.');
+  };
+  return true;
+}
+
 export function adaptRealMem0Backend(real: Mem0BackendLike): Mem0BackendLike {
   patchGoogleEmbedderBatch(real);
+  patchGoogleEmbedderResilience(real);
+  patchGoogleLlmResilience(real);
+  patchPgVectorReadOnlyDdl(real);
   return {
     add: (messages, config) => {
       const { timestamp: _ts, expirationDate: _exp, ...rest } = config ?? ({} as Record<string, unknown>);
@@ -502,7 +902,7 @@ export function adaptRealMem0Backend(real: Mem0BackendLike): Mem0BackendLike {
 
 export function createMem0OssMemoryPort(options: CreateMem0PortOptions = {}): GutoMemoryPort {
   const env = options.env ?? process.env;
-  const apiKey = options.apiKey ?? env.GEMINI_API_KEY?.trim() ?? '';
+  const apiKey = options.apiKey ?? getActiveGeminiApiKey(env);
 
   let backend: Mem0BackendLike | null = options.backend ?? null;
   let backendKind: GutoMemoryBackendKind =
@@ -539,8 +939,8 @@ export function createMem0OssMemoryPort(options: CreateMem0PortOptions = {}): Gu
           .filter((item) => item?.memory && belongsToDuo(item, duoId))
           .map((item) => mapMem0Item(item, duoId));
         return mergeAndDedupeMemories(mem0Items, legacy, topK);
-      } catch {
-        // Non-fatal: preserve existing confirmed memories if external vector/LLM call fails.
+      } catch (err) {
+        console.error('[guto-mem0] recall failed; falling back to legacy bridge:', err);
         return legacy.slice(0, topK);
       }
     },
@@ -629,7 +1029,8 @@ export function createMem0OssMemoryPort(options: CreateMem0PortOptions = {}): Gu
           .filter((item) => item?.memory && belongsToDuo(item, duoId))
           .map((item) => mapMem0Item(item, duoId));
         return mergeAndDedupeMemories(mem0Items, legacy, topK);
-      } catch {
+      } catch (err) {
+        console.error('[guto-mem0] listAll failed; falling back to legacy bridge:', err);
         return legacy.slice(0, topK);
       }
     },
@@ -666,11 +1067,27 @@ export function createMem0OssMemoryPort(options: CreateMem0PortOptions = {}): Gu
     },
 
     async reflectProfile({ userId, query, state, topK = 8 }) {
-      const durableMemories = await this.recall({ userId, query, state, topK });
+      const [contextual, coreAll] = await Promise.all([
+        query.trim()
+          ? this.recall({ userId, query, state, topK: Math.max(4, Math.ceil(topK * 0.65)) })
+          : Promise.resolve([]),
+        this.listAll({ userId, state, topK: Math.max(6, topK) }),
+      ]);
+      // Combine query-relevant memories (priority) with core durable Duo facts from getAll
+      // so short/emotional messages never lose the person's identity or ongoing context.
+      const combined: GutoRecalledMemory[] = [];
+      const seen = new Set<string>();
+      for (const item of [...contextual, ...coreAll]) {
+        const key = normalizeForDedupe(item.text);
+        if (!key || seen.has(key)) continue;
+        seen.add(key);
+        combined.push(item);
+        if (combined.length >= topK) break;
+      }
       return {
         backend: backendKind,
-        durableMemories,
-        livingPortrait: buildLivingPortrait(durableMemories),
+        durableMemories: combined,
+        livingPortrait: buildLivingPortrait(combined),
       };
     },
   };
@@ -722,7 +1139,7 @@ let cachedApiKey = '';
  * Reinitializes automatically if `GEMINI_API_KEY` changes at runtime.
  */
 export function getGutoMemoryPort(): GutoMemoryPort {
-  const key = process.env.GEMINI_API_KEY?.trim() ?? '';
+  const key = getActiveGeminiApiKey();
   if (!cachedPort || cachedApiKey !== key) {
     cachedApiKey = key;
     cachedPort = createMem0OssMemoryPort({ apiKey: key });

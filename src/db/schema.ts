@@ -10,6 +10,7 @@ import {
   serial,
   text,
   timestamp,
+  uuid,
   vector,
 } from 'drizzle-orm/pg-core';
 
@@ -219,6 +220,50 @@ export const commandIdempotencyKeys = pgTable(
     index('idx_pg_idem_user_created').on(table.userId, table.createdAt),
   ],
 );
+
+/**
+ * Official Mem0 OSS PGVector relational memory table (`guto_mem0_memories`).
+ */
+export const gutoMem0Memories = pgTable(
+  'guto_mem0_memories',
+  {
+    id: uuid('id').primaryKey(),
+    vector: vector('vector', { dimensions: 768 }),
+    payload: jsonb('payload'),
+  },
+  (table) => [
+    index('guto_mem0_memories_hnsw_idx').using(
+      'hnsw',
+      table.vector.op('vector_cosine_ops'),
+    ),
+  ],
+);
+
+/**
+ * Official Mem0 OSS PGVector entity-boost vector store table (`guto_mem0_memories_entities`).
+ */
+export const gutoMem0MemoryEntities = pgTable(
+  'guto_mem0_memories_entities',
+  {
+    id: uuid('id').primaryKey(),
+    vector: vector('vector', { dimensions: 768 }),
+    payload: jsonb('payload'),
+  },
+  (table) => [
+    index('guto_mem0_memories_entities_hnsw_idx').using(
+      'hnsw',
+      table.vector.op('vector_cosine_ops'),
+    ),
+  ],
+);
+
+/**
+ * Official Mem0 OSS PGVector migrations metadata table (`memory_migrations`).
+ */
+export const memoryMigrations = pgTable('memory_migrations', {
+  id: serial('id').primaryKey(),
+  userId: text('user_id').notNull().unique(),
+});
 
 export const duplasRelations = relations(duplas, ({ many }) => ({
   episodes: many(cognitiveEpisodes),
