@@ -111,7 +111,7 @@ export function createCleanOnboardingState(params?: {
       completed: false,
       currentStep: 1,
       inviteEmail: params?.inviteEmail ?? '',
-      inviteCode: params?.inviteCode ?? 'GUTO-BETA',
+      inviteCode: params?.inviteCode ?? '',
       healthDataAccepted: false,
       termsAccepted: false,
       calibration: defaultCalibration,

@@ -994,7 +994,10 @@ export default function GutoApp({
 
   const handleStepChange = (step: OnboardingStep) => {
     if (latestStateRef.current.access.userId === 'pending-onboarding') {
-      setState((prev) => ({ ...prev, activation: { ...prev.activation, currentStep: step } }));
+      // Invite gate: the provisional pre-account state cannot advance past
+      // step 2 (invite) — later steps require the redeemed invite + account.
+      const clampedStep = Math.min(step, 2) as OnboardingStep;
+      setState((prev) => ({ ...prev, activation: { ...prev.activation, currentStep: clampedStep } }));
       return;
     }
     void dispatchServerCommand({ type: 'update_onboarding', step });
@@ -1014,7 +1017,8 @@ export default function GutoApp({
           healthDataAccepted: true,
           termsAccepted: true,
           consentAcceptedAt: new Date().toISOString(),
-          currentStep: 4,
+          // Invite gate: provisional state stays at step 2 (invite) at most.
+          currentStep: 2,
         },
       }));
       return;
@@ -1027,7 +1031,8 @@ export default function GutoApp({
       setState((prev) => ({
         ...prev,
         settings: { ...prev.settings, userName: name },
-        activation: { ...prev.activation, currentStep: 5 },
+        // Invite gate: provisional state stays at step 2 (invite) at most.
+        activation: { ...prev.activation, currentStep: 2 },
       }));
       return;
     }

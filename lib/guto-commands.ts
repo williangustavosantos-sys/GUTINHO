@@ -1605,6 +1605,31 @@ export async function executeAuthoritativeDuoCommand(params: {
         }
 
         case 'update_onboarding': {
+          // Invite gate (structural): the provisional pre-account state
+          // ('pending-onboarding') has NOT redeemed an invite code and has no
+          // real account, so it can never reach the final activation step (6)
+          // nor complete activation. Earlier steps are local pre-account
+          // collection and are not blocked here.
+          const reachesFinalActivationStep =
+            cmd.step === 6 ||
+            (Boolean(cmd.calibration && cmd.objective) && (cmd.step ?? 6) === 6);
+          if (
+            serverState.access.userId === 'pending-onboarding' &&
+            reachesFinalActivationStep
+          ) {
+            return {
+              nextState: serverState,
+              shouldPersist: false,
+              result: {
+                ok: false,
+                xpAwarded: 0,
+                error:
+                  'Ativação final exige o resgate do código de convite e a criação da conta: o estado provisório (pending-onboarding) não pode avançar para a etapa 6.',
+                message:
+                  'Ativação final exige o resgate do código de convite e a criação da conta: o estado provisório (pending-onboarding) não pode avançar para a etapa 6.',
+              },
+            };
+          }
           let next: GutoState = serverState;
           if (cmd.replayActivation) {
             next = {
@@ -2982,7 +3007,15 @@ export interface HonestTransactionalTurnOutcome<TTurnResult extends Transactiona
   replyWasGoverned: boolean;
   bufferedDeltas: string[];
   rawResult?: TTurnResult;
-  memoryRetention?: { attempted: boolean; ok: boolean; error?: string };
+  memoryRetention?: {
+    attempted: boolean;
+    ok: boolean;
+    error?: string;
+    /** How many memories the post-commit retention actually stored (from retain()'s return). */
+    storedCount?: number;
+    /** Why retention stored nothing, when the retention layer reported a skip reason. */
+    skippedReason?: string;
+  };
 }
 
 /**
@@ -3005,7 +3038,10 @@ export async function executeHonestTransactionalTurn<
   /** Executed exactly once, AFTER the official commit is confirmed, with the winning attempt's retention payload. Never fires for discarded attempts or idempotent replays. */
   onCommittedRetention?: (
     retention: NonNullable<TransactionalTurnPayload['pendingMemoryRetention']>,
-  ) => Promise<void>;
+  ) => Promise<
+    | { storedCount?: number; stored?: unknown[]; skippedReason?: string }
+    | void
+  >;
   runTurn: (
     officialState: GutoState,
     callbacks: {
@@ -3159,7 +3195,15 @@ export async function executeHonestTransactionalTurn<
   // oficial confirmado e fala pos-verificada — a retencao de memoria do turno
   // vencedor e executada. Tentativas descartadas por conflito de revisao nunca
   // chegam aqui; replay idempotente tambem nao retem de novo.
-  let memoryRetention: { attempted: boolean; ok: boolean; error?: string } | undefined;
+  let memoryRetention:
+    | {
+        attempted: boolean;
+        ok: boolean;
+        error?: string;
+        storedCount?: number;
+        skippedReason?: string;
+      }
+    | undefined;
   if (
     outcome.persisted &&
     !outcome.idempotentReplayFromTx &&
@@ -3167,8 +3211,21 @@ export async function executeHonestTransactionalTurn<
     params.onCommittedRetention
   ) {
     try {
-      await params.onCommittedRetention(outcome.result.pendingMemoryRetention);
-      memoryRetention = { attempted: true, ok: true };
+      const retentionResult = await params.onCommittedRetention(
+        outcome.result.pendingMemoryRetention,
+      );
+      memoryRetention = {
+        attempted: true,
+        ok: true,
+        ...(typeof retentionResult?.storedCount === 'number'
+          ? { storedCount: retentionResult.storedCount }
+          : Array.isArray(retentionResult?.stored)
+            ? { storedCount: retentionResult.stored.length }
+            : {}),
+        ...(retentionResult?.skippedReason
+          ? { skippedReason: retentionResult.skippedReason }
+          : {}),
+      };
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err ?? 'unknown');
       console.error('[guto-commands] Post-commit Mem0 retention failed:', err);
@@ -3213,7 +3270,10 @@ export async function executeHonestTransactionalStreamTurn<
   requireVerifiedMutation?: boolean;
   onCommittedRetention?: (
     retention: NonNullable<TransactionalTurnPayload['pendingMemoryRetention']>,
-  ) => Promise<void>;
+  ) => Promise<
+    | { storedCount?: number; stored?: unknown[]; skippedReason?: string }
+    | void
+  >;
   runTurn: (
     officialState: GutoState,
     callbacks: {

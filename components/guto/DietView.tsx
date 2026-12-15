@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   AlertTriangle,
   Apple,
@@ -35,6 +35,10 @@ import {
   DEMONSTRATIVE_NUTRITION_TABLE,
   calculateFoodSubstitution,
 } from '@/lib/guto-nutrition-kb';
+import {
+  quickLogInitialMacroFields,
+  suggestQuickLogMacros,
+} from '@/lib/guto-diet-quick-log';
 import type { GutoState, MealCategory, MealEntry } from '@/lib/guto-types';
 
 interface DietViewProps {
@@ -160,10 +164,45 @@ export default function DietView({
 
   const [name, setName] = useState('');
   const [category, setCategory] = useState<MealCategory>('almoco');
-  const [calories, setCalories] = useState('520');
-  const [protein, setProtein] = useState('42');
-  const [carbs, setCarbs] = useState('54');
-  const [fat, setFat] = useState('14');
+  // Quick-log macros start EMPTY (never example values): the only values
+  // that may appear here come from the catalog suggestion below or from
+  // the user typing them.
+  const quickLogInitialFields = quickLogInitialMacroFields();
+  const [calories, setCalories] = useState(quickLogInitialFields.calories);
+  const [protein, setProtein] = useState(quickLogInitialFields.protein);
+  const [carbs, setCarbs] = useState(quickLogInitialFields.carbs);
+  const [fat, setFat] = useState(quickLogInitialFields.fat);
+  // Once the user edits any macro by hand, catalog suggestions stop
+  // overwriting their numbers for this entry.
+  const macrosManuallyEditedRef = useRef(false);
+
+  const applyQuickLogSuggestion = (nextName: string) => {
+    if (macrosManuallyEditedRef.current) return;
+    const suggestion = suggestQuickLogMacros(nextName);
+    if (suggestion) {
+      setCalories(suggestion.fields.calories);
+      setProtein(suggestion.fields.protein);
+      setCarbs(suggestion.fields.carbs);
+      setFat(suggestion.fields.fat);
+    } else {
+      // No catalog match: clear any stale suggestion so a previous
+      // food's macros are never recorded for a different food.
+      const emptyFields = quickLogInitialMacroFields();
+      setCalories(emptyFields.calories);
+      setProtein(emptyFields.protein);
+      setCarbs(emptyFields.carbs);
+      setFat(emptyFields.fat);
+    }
+  };
+
+  const handleQuickLogNameChange = (nextName: string) => {
+    setName(nextName);
+    applyQuickLogSuggestion(nextName);
+  };
+
+  const markMacrosManuallyEdited = () => {
+    macrosManuallyEditedRef.current = true;
+  };
   const [time, setTime] = useState('13:00');
 
   // Never open an active recommendation detail sheet while the diet prescription is suspended for safety
@@ -225,6 +264,13 @@ export default function DietView({
     });
 
     setName('');
+    // Reset name AND all macros: nothing is inherited by the next log.
+    const resetFields = quickLogInitialMacroFields();
+    setCalories(resetFields.calories);
+    setProtein(resetFields.protein);
+    setCarbs(resetFields.carbs);
+    setFat(resetFields.fat);
+    macrosManuallyEditedRef.current = false;
     setDietSubTab('plano');
     setSelectedSlotCategory(category);
   };
@@ -773,7 +819,7 @@ export default function DietView({
               type="text"
               placeholder={p2.dietQuickLogPlaceholder}
               value={name}
-              onChange={(e) => setName(e.target.value)}
+              onChange={(e) => handleQuickLogNameChange(e.target.value)}
               required
               className="w-full rounded-xl bg-white dark:bg-slate-900 border border-cyan-200 dark:border-slate-700 px-3 py-2 text-xs text-[#0D2235] dark:text-white"
             />
@@ -806,7 +852,10 @@ export default function DietView({
                   type="number"
                   min={0}
                   value={calories}
-                  onChange={(e) => setCalories(e.target.value)}
+                  onChange={(e) => {
+                    markMacrosManuallyEdited();
+                    setCalories(e.target.value);
+                  }}
                   className="mt-0.5 w-full rounded-xl bg-white dark:bg-slate-900 border border-cyan-200 dark:border-slate-700 px-2 py-1.5 font-mono text-xs text-[#0D2235] dark:text-white"
                 />
               </label>
@@ -816,7 +865,10 @@ export default function DietView({
                   type="number"
                   min={0}
                   value={protein}
-                  onChange={(e) => setProtein(e.target.value)}
+                  onChange={(e) => {
+                    markMacrosManuallyEdited();
+                    setProtein(e.target.value);
+                  }}
                   className="mt-0.5 w-full rounded-xl bg-white dark:bg-slate-900 border border-cyan-200 dark:border-slate-700 px-2 py-1.5 font-mono text-xs text-[#0D2235] dark:text-white"
                 />
               </label>
@@ -826,7 +878,10 @@ export default function DietView({
                   type="number"
                   min={0}
                   value={carbs}
-                  onChange={(e) => setCarbs(e.target.value)}
+                  onChange={(e) => {
+                    markMacrosManuallyEdited();
+                    setCarbs(e.target.value);
+                  }}
                   className="mt-0.5 w-full rounded-xl bg-white dark:bg-slate-900 border border-cyan-200 dark:border-slate-700 px-2 py-1.5 font-mono text-xs text-[#0D2235] dark:text-white"
                 />
               </label>
@@ -836,7 +891,10 @@ export default function DietView({
                   type="number"
                   min={0}
                   value={fat}
-                  onChange={(e) => setFat(e.target.value)}
+                  onChange={(e) => {
+                    markMacrosManuallyEdited();
+                    setFat(e.target.value);
+                  }}
                   className="mt-0.5 w-full rounded-xl bg-white dark:bg-slate-900 border border-cyan-200 dark:border-slate-700 px-2 py-1.5 font-mono text-xs text-[#0D2235] dark:text-white"
                 />
               </label>

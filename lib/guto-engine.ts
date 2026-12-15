@@ -4971,7 +4971,7 @@ export function validateGutoStateSnapshot(raw: unknown): GutoState | null {
         inviteCode:
           typeof rawActivation.inviteCode === 'string' && rawActivation.inviteCode.trim()
             ? rawActivation.inviteCode
-            : 'GUTO-BETA',
+            : '',
         healthDataAccepted: Boolean(rawActivation.healthDataAccepted),
         termsAccepted: Boolean(rawActivation.termsAccepted),
         consentAcceptedAt:

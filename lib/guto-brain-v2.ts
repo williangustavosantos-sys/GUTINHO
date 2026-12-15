@@ -51,6 +51,7 @@ import {
   evaluatePhysicalReadinessStatus,
   generateDeterministicId,
   projectOfficialWorkoutStatus,
+  resolveSafetyReadiness,
 } from './guto-engine';
 import { collectAllConfirmedFoodExclusions } from './guto-memory';
 import { type GutoMemoryPort } from './guto-memory-port';
@@ -98,6 +99,8 @@ export interface TurnAttentionDecision {
   readViews: OfficialReadView[];
   firstPersonSafetyDeclaration: boolean;
   explicitCompletedLog: boolean;
+  /** True when the user explicitly asks GUTO to save/remember personal information, or declares personal information they expect GUTO to remember. */
+  explicitMemoryRequest?: boolean;
   rawProbabilities: Record<string, number>;
   latencyMs: number;
   decisionFallbackUsed?: boolean;
@@ -153,9 +156,18 @@ function buildAttentionQuestions(): DecisionQuestionSpec[] {
       id: 'needs_action',
       kind: 'noul',
       question:
-        'Does the user ask or imply an operational action (logging water/food, modifying/completing/adapting workout, scheduling/canceling/rescheduling a commitment, resolving a pending proposal, updating profile/safety constraints, running a food/exercise lookup or substitution)?',
+        'Does the user ask or imply an operational action (logging water/food, modifying/completing/adapting workout, scheduling/canceling/rescheduling a commitment, resolving a pending proposal, updating profile/safety constraints, running a food/exercise lookup or substitution, or saving/remembering a personal or relational fact that the user explicitly asks GUTO to keep or declares as personal information they expect GUTO to remember)?',
       trueLabel: 'Yes, an operational tool action or proposal is needed',
       falseLabel: 'No, this is pure conversation, venting, emotional support, reflection, or a simple status/read question',
+    },
+    {
+      id: 'explicit_memory_request',
+      kind: 'noul',
+      question:
+        'Does the user explicitly ask GUTO to save, keep, or remember something personal about themselves, or declare personal information (such as a name, codename, identity detail, preference, routine, or life fact) with the expectation that GUTO will remember it in the future?',
+      trueLabel: 'Yes, the user explicitly wants this personal information retained as relational memory',
+      falseLabel:
+        'No explicit request or expectation to remember personal information (a mere casual mention, third-party information, or a hypothetical does not count)',
     },
     {
       id: 'explicit_completed_log',
@@ -187,7 +199,7 @@ function buildAttentionQuestions(): DecisionQuestionSpec[] {
       id: 'domain_status_safety',
       kind: 'noul',
       question:
-        'Does this turn involve updating user profile/calibration, XP protection, safety readiness confirmation, personal operational facts, or physical/food constraints?',
+        'Does this turn involve updating user profile/calibration, XP protection, safety readiness confirmation, personal operational facts, saving relational/personal memories the user asked GUTO to remember, or physical/food constraints?',
     },
     {
       id: 'read_water',
@@ -302,6 +314,7 @@ export async function evaluateTurnAttention(params: {
       readViews: ['water', 'workout', 'agenda', 'xp'],
       firstPersonSafetyDeclaration: false,
       explicitCompletedLog: false,
+      explicitMemoryRequest: false,
       rawProbabilities: {},
       latencyMs: Date.now() - startedAt,
       decisionFallbackUsed: true,
@@ -323,9 +336,13 @@ export async function evaluateTurnAttention(params: {
 
   const explicitCompletedLog =
     (p.explicit_completed_log ?? 0) >= THRESHOLD_NEEDS_ACTION;
+  const explicitMemoryRequest =
+    (p.explicit_memory_request ?? 0) >= THRESHOLD_NEEDS_ACTION;
   return {
     needsAction:
-      (p.needs_action ?? 0) >= THRESHOLD_NEEDS_ACTION || explicitCompletedLog,
+      (p.needs_action ?? 0) >= THRESHOLD_NEEDS_ACTION ||
+      explicitCompletedLog ||
+      explicitMemoryRequest,
     domains: {
       workout: (p.domain_workout ?? 0) >= THRESHOLD_DOMAIN_FOCUS,
       nutrition: (p.domain_nutrition ?? 0) >= THRESHOLD_DOMAIN_FOCUS,
@@ -336,6 +353,7 @@ export async function evaluateTurnAttention(params: {
     firstPersonSafetyDeclaration:
       (p.first_person_safety_declaration ?? 0) >= THRESHOLD_FIRST_PERSON_SAFETY,
     explicitCompletedLog,
+    explicitMemoryRequest,
     rawProbabilities: p,
     latencyMs: batch.latencyMs,
     decisionFallbackUsed: false,
@@ -488,6 +506,7 @@ const DUO_PROFILE_ACTION_MAP: Record<string, string> = {
   update_calibration: 'update_calibration_profile',
   set_xp_protection: 'set_xp_protection',
   record_fact: 'record_operational_fact',
+  record_relational_memory: 'record_relational_memory',
   record_temporary_context: 'record_temporary_context',
   propose_setting: 'propose_permanent_memory_or_setting',
   propose_safety_readiness: 'propose_safety_readiness_confirmation',
@@ -581,7 +600,7 @@ const CANONICAL_DECLARATIONS: Record<string, FunctionDeclaration> = {
   duo_profile_action: {
     name: 'duo_profile_action',
     description:
-      'Update non-safety profile settings, toggle XP protection, record personal operational facts (goal, preference, location), record temporary life context, or propose permanent settings.',
+      'Update non-safety profile settings, toggle XP protection, record personal operational facts (goal, preference, location), record a relational/personal memory the user explicitly asks GUTO to remember (record_relational_memory), record temporary life context, or propose permanent settings.',
     parameters: {
       type: Type.OBJECT,
       properties: {
@@ -714,8 +733,14 @@ export function selectCanonicalDeclarationsForAttention(
     selected.push(CANONICAL_DECLARATIONS.safety_action);
   }
 
+  const explicitMemoryRequest =
+    attention.explicitMemoryRequest === true ||
+    (attention.rawProbabilities.explicit_memory_request ?? 0) >=
+      THRESHOLD_NEEDS_ACTION;
+
   if (
     attention.domains.statusSafety ||
+    explicitMemoryRequest ||
     (options?.physicalReadinessPending && needWorkout)
   ) {
     selected.push(CANONICAL_DECLARATIONS.duo_profile_action);
@@ -1443,6 +1468,115 @@ export async function runGutoTurnV2(params: RunGutoTurnV2Params): Promise<RunGut
     }
 
     stageTimingsMs.execution = Date.now() - execStart;
+
+    // D6 SAFETY-CARD GUARANTEE (deterministic; Beta 1 conclusao 2026-12-14):
+    // the voice once announced a safety confirmation card that the executor
+    // never created (pending physical readiness + limitation declared in
+    // calibration, first turn). The gate itself held (no workout prescribed),
+    // but a promised card must EXIST. So, at the end of the execution phase
+    // and BEFORE any voice composition, if a readiness domain is still
+    // pending_confirmation AND a limitation/restriction is declared (in the
+    // post-execution state OR as a 1st-person safety declaration this turn)
+    // AND no confirm_safety_readiness proposal is pending for that domain,
+    // the brain itself creates the proposal through the SAME official path
+    // the executor uses (dispatchCanonicalV2Action -> safety_action /
+    // propose_safety_readiness -> propose_safety_readiness_confirmation).
+    // No new lexicon, no text review layer, no second implementation.
+    {
+      const readinessNow = resolveSafetyReadiness(workingState);
+      const physicalLimitationsNow = collectActivePhysicalLimitations(workingState);
+      const foodExclusionsNow = collectAllConfirmedFoodExclusions(workingState);
+      const inTurnSafetySignal = attention.firstPersonSafetyDeclaration;
+      const guaranteeDomains: Array<"physical" | "food"> = [];
+      if (
+        readinessNow.physical === "pending_confirmation" &&
+        (physicalLimitationsNow.length > 0 ||
+          (inTurnSafetySignal && !attention.domains.nutrition))
+      ) {
+        guaranteeDomains.push("physical");
+      }
+      if (
+        readinessNow.food === "pending_confirmation" &&
+        (foodExclusionsNow.length > 0 ||
+          (inTurnSafetySignal && attention.domains.nutrition))
+      ) {
+        guaranteeDomains.push("food");
+      }
+      for (const guaranteeDomain of guaranteeDomains) {
+        const alreadyPending = workingState.proposals.some(
+          (p) =>
+            p.type === "confirm_safety_readiness" &&
+            p.status === "pending" &&
+            p.payload.domain === guaranteeDomain,
+        );
+        if (alreadyPending) continue;
+        const declaredText =
+          guaranteeDomain === "physical"
+            ? physicalLimitationsNow.join("; ")
+            : foodExclusionsNow.join(", ");
+        const guaranteeSummary =
+          declaredText || params.userMessage.trim().slice(0, 180);
+        const guaranteeDispatch = await dispatchCanonicalV2Action({
+          state: workingState,
+          toolName: "safety_action",
+          args: {
+            action: "propose_safety_readiness",
+            payload: {
+              domain: guaranteeDomain,
+              declarationKind: "restrictions_declared",
+              summary: guaranteeSummary,
+              ...(guaranteeDomain === "physical" && declaredText
+                ? { limitations: declaredText }
+                : {}),
+              ...(guaranteeDomain === "food" && declaredText
+                ? { naoComoText: declaredText }
+                : {}),
+            },
+          },
+          attention,
+          memoryPort: params.memoryPort,
+          userId,
+          liveWeather,
+          userMessage: params.userMessage,
+          mode: "chat",
+          sourceTurnId: params.clientTurnId,
+        });
+        if (!guaranteeDispatch.ok || !guaranteeDispatch.createdProposal) continue;
+        workingState = guaranteeDispatch.nextState;
+        createdProposals.push(guaranteeDispatch.createdProposal);
+        const guaranteeAudit: ExecutedToolAudit = {
+          toolName: guaranteeDispatch.underlyingToolName,
+          humanLabel: guaranteeDispatch.humanLabel,
+          summary: guaranteeDispatch.summary,
+          ok: true,
+          outcomeKind: "pending_proposal",
+          timestamp: new Date().toISOString(),
+          xpAwarded: guaranteeDispatch.xpAwarded,
+        };
+        actions.push(guaranteeAudit);
+        params.onToolAction?.(guaranteeAudit);
+        actionExecutions.push({
+          toolName: guaranteeDispatch.underlyingToolName,
+          ok: true,
+          outcomeKind: "pending_proposal",
+          summary: guaranteeDispatch.summary,
+          data: guaranteeDispatch.data,
+        });
+        toolTraces.push({
+          round: maxRounds,
+          toolName: guaranteeDispatch.underlyingToolName,
+          args: { action: "propose_safety_readiness", domain: guaranteeDomain, guarantee: "d6_safety_card" },
+          ok: true,
+          summary: guaranteeDispatch.summary,
+        });
+        executionOutcomes.push({
+          tool: guaranteeDispatch.underlyingToolName,
+          status: "pending_card",
+          summary: guaranteeDispatch.summary,
+          proposalTitle: guaranteeDispatch.createdProposal.title,
+        });
+      }
+    }
 
     // Stage C: Render natural post-commit voice if executor ended on tool calls or produced empty draft
     if (!draftReply || executionOutcomes.length > 0) {

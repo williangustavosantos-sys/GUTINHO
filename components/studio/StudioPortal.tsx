@@ -28,6 +28,7 @@ import type {
   WeeklyPlanDay,
 } from '@/lib/guto-types';
 import CoachExerciseEditor from './CoachExerciseEditor';
+import { validateCustomExerciseSubmission } from '@/lib/guto-custom-exercise-validation';
 
 type StudioRoleTab = 'admin' | 'empresa' | 'coach' | 'banco';
 
@@ -100,10 +101,10 @@ export default function StudioPortal() {
   } | null>(null);
   const [customExName, setCustomExName] = useState('');
   const [customExGroup, setCustomExGroup] = useState('peito');
-  const [customExVideoUrl, setCustomExVideoUrl] = useState('/exercise/visuals/custom/meu-exercicio.mp4');
-  const [customExDuration, setCustomExDuration] = useState(18);
-  const [customExSizeMb, setCustomExSizeMb] = useState(4.5);
-  const [customExHeight, setCustomExHeight] = useState(720);
+  const [customExVideoUrl, setCustomExVideoUrl] = useState('');
+  const [customExDuration, setCustomExDuration] = useState('');
+  const [customExSizeMb, setCustomExSizeMb] = useState('');
+  const [customExHeight, setCustomExHeight] = useState('');
 
   const loadDirectory = async (selectUserId?: string) => {
     setLoading(true);
@@ -633,6 +634,22 @@ export default function StudioPortal() {
     e.preventDefault();
     setErrorBanner(null);
     setStatusBanner(null);
+    const durationSec = Number(customExDuration);
+    const fileSizeMb = Number(customExSizeMb);
+    const resolutionHeight = Number(customExHeight);
+    const validationError = validateCustomExerciseSubmission({
+      name: customExName,
+      muscleGroup: customExGroup,
+      videoUrl: customExVideoUrl,
+      durationSec,
+      fileSizeMb,
+      resolutionHeight,
+      hasAudio: false,
+    });
+    if (validationError) {
+      setErrorBanner(validationError);
+      return;
+    }
     const res = await fetch('/api/studio/exercises', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -641,9 +658,9 @@ export default function StudioPortal() {
         name: customExName,
         muscleGroup: customExGroup,
         videoUrl: customExVideoUrl,
-        durationSec: customExDuration,
-        fileSizeMb: customExSizeMb,
-        resolutionHeight: customExHeight,
+        durationSec,
+        fileSizeMb,
+        resolutionHeight,
         hasAudio: false,
       }),
     });
@@ -653,6 +670,10 @@ export default function StudioPortal() {
       return;
     }
     setCustomExName('');
+    setCustomExVideoUrl('');
+    setCustomExDuration('');
+    setCustomExSizeMb('');
+    setCustomExHeight('');
     setStatusBanner('Exercício personalizado enviado para aprovação do Admin no Banco GUTO.');
     await loadBancoGuto();
   };
@@ -1869,8 +1890,10 @@ export default function StudioPortal() {
                         type="number"
                         max={30}
                         min={1}
+                        required
+                        placeholder="Ex.: 18"
                         value={customExDuration}
-                        onChange={(e) => setCustomExDuration(Number(e.target.value) || 15)}
+                        onChange={(e) => setCustomExDuration(e.target.value)}
                         className="mt-0.5 w-full rounded-lg bg-white dark:bg-slate-900 border border-cyan-200 dark:border-slate-700 px-2 py-1 font-mono"
                       />
                     </label>
@@ -1881,8 +1904,10 @@ export default function StudioPortal() {
                         step="0.1"
                         max={12}
                         min={0.1}
+                        required
+                        placeholder="Ex.: 4.5"
                         value={customExSizeMb}
-                        onChange={(e) => setCustomExSizeMb(Number(e.target.value) || 5)}
+                        onChange={(e) => setCustomExSizeMb(e.target.value)}
                         className="mt-0.5 w-full rounded-lg bg-white dark:bg-slate-900 border border-cyan-200 dark:border-slate-700 px-2 py-1 font-mono"
                       />
                     </label>
@@ -1892,8 +1917,10 @@ export default function StudioPortal() {
                         type="number"
                         max={720}
                         min={240}
+                        required
+                        placeholder="Ex.: 720"
                         value={customExHeight}
-                        onChange={(e) => setCustomExHeight(Number(e.target.value) || 720)}
+                        onChange={(e) => setCustomExHeight(e.target.value)}
                         className="mt-0.5 w-full rounded-lg bg-white dark:bg-slate-900 border border-cyan-200 dark:border-slate-700 px-2 py-1 font-mono"
                       />
                     </label>

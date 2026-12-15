@@ -93,7 +93,13 @@ export async function POST(req: NextRequest) {
       expectedRevision,
       onCommittedRetention: async (retention) => {
         // Retencao Mem0 SOMENTE apos o commit oficial confirmado (consolidacao V2).
-        await intelligence.memoryPort.retain(retention);
+        const retentionResult = await intelligence.memoryPort.retain(retention);
+        return {
+          storedCount: retentionResult.stored.length,
+          ...(retentionResult.skippedReason
+            ? { skippedReason: retentionResult.skippedReason }
+            : {}),
+        };
       },
       runTurn: async (officialServerState: GutoState) => {
         const city = officialServerState.activation.calibration.city?.trim() ?? '';

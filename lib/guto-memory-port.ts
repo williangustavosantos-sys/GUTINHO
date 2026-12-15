@@ -151,6 +151,7 @@ export const GUTO_MEM0_CUSTOM_INSTRUCTIONS = [
   'Keep each memory concise, specific, and in the same language the user used.',
   'Focus on what helps GUTO know the person better over time: routines, emotional triggers, preferred training style, life events, goals, values, work/study rhythms, and what motivates or frustrates them.',
   'When the user updates or corrects an earlier preference or life situation, supersede the outdated memory rather than keeping contradictions.',
+  'When the user explicitly asks for something to be saved or remembered, that content must be retained.',
 ].join(' ');
 
 function buildPostgresConnectionString(env: NodeJS.ProcessEnv): string | null {

@@ -123,10 +123,13 @@ export function createGemini4ModelRunner(
   const timeoutMs = options.timeoutMs ?? 75_000;
 
   async function runChain<T>(
-    invoke: (client: GoogleGenAI, model: string) => Promise<T>,
+    invoke: (client: GoogleGenAI, model: string, thinkingLevel: ThinkingLevel) => Promise<T>,
   ): Promise<{ result: T; modelUsed: string; providerAttempts: ProviderAttemptRecord[] }> {
     const attempts: ProviderAttemptRecord[] = [];
     let lastErr: unknown;
+    // Effective thinking level for this chain: starts at the configured level and is
+    // downgraded to LOW (once) if the provider rejects the configured level.
+    let effectiveThinkingLevel = options.thinkingLevel;
     for (let i = 0; i < options.models.length; i += 1) {
       const model = options.models[i];
       const keys = options.resolveApiKeys ? options.resolveApiKeys() : [];
@@ -142,13 +145,28 @@ export function createGemini4ModelRunner(
         for (let tAttempt = 0; tAttempt < maxTransientAttempts; tAttempt += 1) {
           const started = Date.now();
           try {
-            const result = await withTimeout(invoke(client, model), timeoutMs, model);
+            const result = await withTimeout(
+              invoke(client, model, effectiveThinkingLevel),
+              timeoutMs,
+              model,
+            );
             attempts.push({ model, ok: true, latencyMs: Date.now() - started });
             return { result, modelUsed: model, providerAttempts: attempts };
           } catch (err) {
             const message = err instanceof Error ? err.message : String(err ?? 'unknown');
             attempts.push({ model, ok: false, error: message, latencyMs: Date.now() - started });
             lastErr = err;
+            if (
+              effectiveThinkingLevel !== ThinkingLevel.LOW &&
+              /Thinking level .* is not supported/i.test(message)
+            ) {
+              // Provider rejected the configured thinking level (e.g. MINIMAL on
+              // gemini-4-hydrogen): downgrade to LOW and retry the SAME model/key
+              // once, without consuming a transient-capacity attempt.
+              effectiveThinkingLevel = ThinkingLevel.LOW;
+              tAttempt -= 1;
+              continue;
+            }
             const rotReason =
               keyCandidate !== '__default__' ? classifyKeyRotationReason(err) : null;
             if (rotReason) {
@@ -197,14 +215,14 @@ export function createGemini4ModelRunner(
     groundedTurnProtocol: false,
 
     async generateTurn({ systemInstruction, contents, declarations, allowWebSearch }): Promise<AgentTurnModelResponse> {
-      const { result, modelUsed, providerAttempts } = await runChain((client, model) =>
+      const { result, modelUsed, providerAttempts } = await runChain((client, model, thinkingLevel) =>
         client.models.generateContent({
           model,
           contents,
           config: {
             systemInstruction,
             tools: buildTools(declarations, allowWebSearch),
-            thinkingConfig: { thinkingLevel: options.thinkingLevel },
+            thinkingConfig: { thinkingLevel },
           },
         }),
       );
@@ -227,14 +245,14 @@ export function createGemini4ModelRunner(
       allowWebSearch,
       onTextDelta,
     }): Promise<AgentTurnModelResponse> {
-      const { result, modelUsed, providerAttempts } = await runChain(async (client, model) => {
+      const { result, modelUsed, providerAttempts } = await runChain(async (client, model, thinkingLevel) => {
         const stream = await client.models.generateContentStream({
           model,
           contents,
           config: {
             systemInstruction,
             tools: buildTools(declarations, allowWebSearch),
-            thinkingConfig: { thinkingLevel: options.thinkingLevel },
+            thinkingConfig: { thinkingLevel },
           },
         });
 
@@ -309,7 +327,7 @@ export function getGutoIntelligence(): GutoIntelligence | null {
     }),
     v2VoiceRunner: createGemini4ModelRunner(ai, {
       models: [GUTO_V2_HYDROGEN_MODEL, GUTO_V2_FALLBACK_MODEL],
-      thinkingLevel: ThinkingLevel.MINIMAL,
+      thinkingLevel: ThinkingLevel.LOW,
       timeoutMs: 75_000,
       resolveApiKeys,
     }),

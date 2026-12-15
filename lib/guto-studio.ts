@@ -33,6 +33,7 @@ import {
   hasMaterialPendingFoodSafetyBlock,
 } from './guto-memory';
 import { runWithServerRevisionReevaluation } from './guto-commands';
+import { validateCustomExerciseSubmission } from './guto-custom-exercise-validation';
 import { validateExercisesMediaPrescribability } from './guto-exercise-catalog';
 import { interpretFoodDeclarationsSemantically } from './guto-food-safety';
 import {
@@ -456,7 +457,7 @@ export async function redeemInviteCode(params: {
     }
   | { ok: false; status: number; error: string }
 > {
-  const code = params.inviteCode.trim().toUpperCase();
+  const code = (typeof params.inviteCode === 'string' ? params.inviteCode : '').trim().toUpperCase();
   const email = params.email.trim().toLowerCase();
   const password = typeof params.password === 'string' ? params.password : '';
   const language: AppLanguage = params.language ?? 'pt-BR';
@@ -2330,16 +2331,6 @@ export async function detachStudentToIndividual(params: {
 /**
  * BANCO GUTO — Submissão de exercício personalizado por Coach (MP4 ≤30s, ≤12MB, ≤720p, sem áudio).
  */
-const ALLOWED_CUSTOM_MUSCLE_GROUPS = new Set<CustomExerciseSubmission['muscleGroup']>([
-  'aquecimento',
-  'peito',
-  'costas',
-  'ombro',
-  'bracos',
-  'pernas',
-  'abdomen',
-]);
-
 export async function submitCustomExerciseByCoach(params: {
   coachId: string;
   coachName: string;
@@ -2360,30 +2351,17 @@ export async function submitCustomExerciseByCoach(params: {
   const name = params.name.trim();
   const normalizedGroup = params.muscleGroup.trim().toLowerCase() as CustomExerciseSubmission['muscleGroup'];
   const videoUrl = params.videoUrl.trim();
-  if (!name || !normalizedGroup || !videoUrl) {
-    return { ok: false, status: 400, error: 'Nome, grupo muscular e caminho do vídeo MP4 são obrigatórios.' };
-  }
-  if (!ALLOWED_CUSTOM_MUSCLE_GROUPS.has(normalizedGroup)) {
-    return {
-      ok: false,
-      status: 400,
-      error: 'Grupo muscular inválido. Use aquecimento, peito, costas, ombro, bracos, pernas ou abdomen.',
-    };
-  }
-  if (!videoUrl.toLowerCase().endsWith('.mp4')) {
-    return { ok: false, status: 400, error: 'O vídeo personalizado deve estar no formato MP4.' };
-  }
-  if (params.durationSec <= 0 || params.durationSec > 30) {
-    return { ok: false, status: 400, error: 'Duração máxima permitida: 30 segundos.' };
-  }
-  if (params.fileSizeMb <= 0 || params.fileSizeMb > 12) {
-    return { ok: false, status: 400, error: 'Tamanho máximo permitido: 12 MB.' };
-  }
-  if (params.resolutionHeight <= 0 || params.resolutionHeight > 720) {
-    return { ok: false, status: 400, error: 'Resolução máxima permitida: 720p.' };
-  }
-  if (params.hasAudio) {
-    return { ok: false, status: 400, error: 'O vídeo do exercício deve ser enviado SEM áudio.' };
+  const validationError = validateCustomExerciseSubmission({
+    name,
+    muscleGroup: normalizedGroup,
+    videoUrl,
+    durationSec: params.durationSec,
+    fileSizeMb: params.fileSizeMb,
+    resolutionHeight: params.resolutionHeight,
+    hasAudio: params.hasAudio,
+  });
+  if (validationError) {
+    return { ok: false, status: 400, error: validationError };
   }
 
   return withStudioLock(async () => {
