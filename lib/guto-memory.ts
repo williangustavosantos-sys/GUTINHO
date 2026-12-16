@@ -1744,7 +1744,46 @@ export function mergeStructuredFoodRestrictions(
       base.push(next);
     }
   }
-  return base;
+  // CONTR-05 (auditoria sobre 7896d20): saneamento de duplicados
+  // PRÉ-EXISTENTES. O merge acima reconcilia apenas o PRIMEIRO registro
+  // ativo de cada alvo; estados já afetados por duplicações antigas (ex.:
+  // ovo como alergia E como preferência, ambos confirmados) mantinham os
+  // dois registros vivos para sempre. Aqui, por alvo normalizado, sobra UM
+  // registro canônico ativo — o de maior proteção (confirmado > pendente;
+  // alergia > intolerância > demais; protectiveSafetyHold conta) — e os
+  // demais são retraídos com nota de mescla (o histórico é preservado,
+  // nada é apagado). O canônico herda o protectiveSafetyHold de qualquer
+  // duplicado.
+  const rankRestriction = (item: FoodRestrictionItem): number =>
+    (item.status === 'confirmed' ? 4 : item.status === 'pending_clarification' ? 2 : 0) +
+    (item.classification === 'allergy' ? 3 : item.classification === 'intolerance' ? 2 : 0) +
+    (item.protectiveSafetyHold ? 1 : 0);
+  const canonicalIdxByTarget = new Map<string, number>();
+  const holdByTarget = new Map<string, boolean>();
+  base.forEach((item, i) => {
+    if (item.status === 'retracted') return;
+    holdByTarget.set(item.normalizedTarget, Boolean(holdByTarget.get(item.normalizedTarget) || item.protectiveSafetyHold));
+    const current = canonicalIdxByTarget.get(item.normalizedTarget);
+    if (current === undefined || rankRestriction(item) > rankRestriction(base[current])) {
+      canonicalIdxByTarget.set(item.normalizedTarget, i);
+    }
+  });
+  return base.map((item, i) => {
+    if (item.status === 'retracted') return item;
+    const canonicalIdx = canonicalIdxByTarget.get(item.normalizedTarget);
+    if (canonicalIdx === i) {
+      return holdByTarget.get(item.normalizedTarget) && !item.protectiveSafetyHold
+        ? { ...item, protectiveSafetyHold: true, updatedAt: nowIso }
+        : item;
+    }
+    return {
+      ...item,
+      status: 'retracted' as const,
+      divergenceNote:
+        item.divergenceNote ?? 'Registro duplicado mesclado ao registro canônico do mesmo alimento (reconciliação CONTR-05).',
+      updatedAt: nowIso,
+    };
+  });
 }
 
 export function isProtectedHealthRestriction(

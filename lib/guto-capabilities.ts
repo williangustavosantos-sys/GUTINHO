@@ -5603,8 +5603,13 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
         const activeFoodRestrictions = (state.foodRestrictions ?? []).filter(
           (r) => r.status !== 'retracted',
         );
+        // CONTR-05: a identidade da restrição é o ALVO, não o par
+        // (alvo, classificação reinterpretada). Exigir coincidência exata
+        // de classificação bloqueava o card mesmo com o alimento já
+        // registrado sob outra classificação — a classificação ARMAZENADA
+        // é a autoridade e prevalece no merge/confirmação (DOT-03).
         if (runtime?.requireFactEvidence && naoComoText && parseNaoComoRestrictions(naoComoText, 'chat').some((item) =>
-          !activeFoodRestrictions.some((stored) => stored.normalizedTarget === item.normalizedTarget && stored.classification === item.classification))) {
+          !activeFoodRestrictions.some((stored) => stored.normalizedTarget === item.normalizedTarget))) {
           return { nextState: state, result: { ok: false, summary: 'Card inclui restrição que ainda não foi registrada',
             error: 'Registre primeiro a declaração própria com citação exata para que a proteção preceda o card.' } };
         }
