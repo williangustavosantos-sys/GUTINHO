@@ -4281,7 +4281,7 @@ export function commitProposal(
         // Sem missão materializada para o dia, a confirmação materializa a
         // missão oficial resolvida na criação do card (ex.: HYDRATION em dia
         // de descanso) — mesmo efeito da aplicação direta anterior.
-        const materialized = payload.opportunisticMission as GutoState['dailyMissions'][number];
+        const materialized = payload.opportunisticMission as NonNullable<GutoState['dailyMissions']>[number];
         missions.push(
           note
             ? {
