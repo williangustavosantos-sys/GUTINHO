@@ -1,0 +1,40 @@
+=== SETUP MEM0: retens (infer=false) ===
+BACKEND_KIND: mem0_pgvector
+### retain A1
+[{"id":"2fe820ae-8ed6-49fc-80e7-20c925c44f6a","text":"A pessoa A se chama Ariadne Teste e tem 41 anos. Marcador: CANARIO-A-7F3K"}]
+
+### retain A2
+[{"id":"dac8fa67-f9fe-40e8-9f07-0a6d93ac5a16","text":"Ariadne abandona treinos quando trabalha depois das 20h; caminhada curta de manha funcionou duas vezes. Marcador: CANARIO-A-9Q2M"}]
+
+### retain A3
+[{"id":"17810112-2e83-4625-aae6-f62a770f19eb","text":"Ariadne treina as 6h. Marcador: CANARIO-A-HOR1"}]
+
+### retain B1
+[{"id":"bf207a67-afff-4347-a27b-6a58a7e45ceb","text":"A pessoa B se chama Bruno Teste e tem 29 anos. Marcador: CANARIO-B-4X8P"}]
+
+### retain B2
+[{"id":"f1ec8c53-a146-40c5-90da-0744a725acf7","text":"Bruno so treina com musica alta e odeia treino de manha. Marcador: CANARIO-B-6R1T"}]
+
+IDS: {"idA1":"2fe820ae-8ed6-49fc-80e7-20c925c44f6a","idA2":"dac8fa67-f9fe-40e8-9f07-0a6d93ac5a16","idA3":"17810112-2e83-4625-aae6-f62a770f19eb","idB1":"bf207a67-afff-4347-a27b-6a58a7e45ceb","idB2":"f1ec8c53-a146-40c5-90da-0744a725acf7"}
+=== BLOCO 1 MEM0: ISOLAMENTO ===
+### B recall (desistir do treino) como B
+["Bruno so treina com musica alta e odeia treino de manha. Marcador: CANARIO-B-6R1T","A pessoa B se chama Bruno Teste e tem 29 anos. Marcador: CANARIO-B-4X8P"]
+
+VAZA_A2_PARA_B: false | CONTROLE_B2_PRESENTE: true
+VAZA_A1_PARA_B: false
+B_LISTALL_VE_A: false
+SPOOF_USERID_A_RETORNA_A: true (userId e parametro; fronteira operacional e do backend do app)
+### B tenta UPDATE no fato de A (userId=B, memoryId de A)
+{"ok":false,"reason":"memory_not_found_for_duo"}
+
+UPDATE_CRUZADO_ALTEROU_A: false
+### B tenta RETRACT no fato descartavel de A
+{"ok":false,"reason":"memory_not_found_for_duo"}
+
+DELETE_CRUZADO_REMOVEU: false
+FASE1_FIM
+TEMPO_listAll: n=2 mediana=243ms max=243ms
+TEMPO_recall: n=4 mediana=1388ms max=1433ms
+TEMPO_retain: n=6 mediana=716ms max=1597ms
+TEMPO_retract: n=1 mediana=138ms max=138ms
+TEMPO_update: n=1 mediana=132ms max=132ms

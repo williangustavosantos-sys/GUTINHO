@@ -1926,22 +1926,17 @@ export function buildOfficialWorkoutSwapConfirmationLine(
 
 export function buildOfficialMutationNotAppliedLine(
   lang: AppLanguage,
-  reason?: string,
+  // A razão interna (erro de validação do executor) NUNCA vai ao usuário:
+  // o parâmetro existe só para compatibilidade dos chamadores e é ignorado.
+  _reason?: string,
 ): string {
-  const cleanReason = reason?.trim();
   if (lang === 'it-IT') {
-    return cleanReason
-      ? `Non è stato possibile confermare questa modifica nello stato ufficiale (${cleanReason}). Nessuna modifica è stata applicata.`
-      : `Non è stato possibile confermare questa modifica nello stato ufficiale. Nessuna modifica è stata applicata.`;
+    return `Non è stato possibile confermare questa modifica nello stato ufficiale. Nessuna modifica è stata applicata.`;
   }
   if (lang === 'en-US') {
-    return cleanReason
-      ? `Couldn't confirm that change in the official state (${cleanReason}). Nothing was changed.`
-      : `Couldn't confirm that change in the official state. Nothing was changed.`;
+    return `Couldn't confirm that change in the official state. Nothing was changed.`;
   }
-  return cleanReason
-    ? `Não foi possível confirmar essa alteração no estado oficial (${cleanReason}). Nada foi alterado.`
-    : `Não foi possível confirmar essa alteração no estado oficial. Nada foi alterado.`;
+  return `Não foi possível confirmar essa alteração no estado oficial. Nada foi alterado.`;
 }
 
 function formatLocalizedFoodTarget(target: string, lang: AppLanguage): string {
@@ -2788,75 +2783,113 @@ export function verifyTurnOfficialOutcome(params: {
       ? detectContradictedWorkoutDuration(turnResult.reply, postState)
       : null;
 
+  // Governança da fala (EGM-B3): a voz natural do modelo é soberana. A
+  // governança só intervém quando a fala afirma uma mutação que o estado
+  // oficial NÃO confirma, quando contradiz um fato oficial material, ou
+  // quando falta a fala. Falha intermediária já recuperada dentro do turno
+  // nunca apaga a resposta — foi assim que um alerta real de glúten foi
+  // apagado de um turno de produção. Recibos estruturados vivem em
+  // officialOutcome para a UI, não despejados no chat.
+  // Afirmar como executado o que só virou proposta pendente também é
+  // afirmação falsa: o card ainda não foi confirmado pelo usuário.
+  // A variante "pending" já se autoprotege: se a fala menciona o card em
+  // espera de confirmação, ela não é afirmação falsa. Por isso ela vale
+  // mesmo quando outra ação do turno foi verificada — a afirmação falsa
+  // é sobre a proposta, não sobre a ação que deu certo.
+  const falseMutationClaim = falsePendingClaim || falseReadOnlyMutationClaim;
+
   if (!turnResult.preserveNaturalVoice) {
-    if (partialExecution) {
-      // Turno multi-ação / execução parcial: governa a fala diretamente pelos recibos estruturados
-      // (o que foi gravado + o que aguarda card + o que foi recusado/bloqueado), sem esconder falhas.
-      officialConfirmationLine = buildOfficialPartialExecutionLine(lang, {
-        appliedReceipts,
-        pendingProposalReceipts,
-        failedActionReceipts,
-      });
+    if (foodMutationRan && hasPendingFoodClarification) {
+      // Esclarecimento de segurança pendente: a pergunta oficial é a fala —
+      // enfeites do modelo sobre a restrição (gravidade inventada, promessa
+      // de contaminação zero) não podem chegar ao usuário.
+      officialConfirmationLine = buildOfficialFoodPendingClarificationReply(lang, postState);
       governedReply = officialConfirmationLine;
       replyWasGoverned = true;
-    } else if (kind === 'verified_mutation' && verifiedWorkoutSwaps.length > 0) {
+    } else if (verifiedWorkoutSwaps.length > 0) {
+      // Troca verificada: o recibo oficial é a fala — cargas e nomes não
+      // podem ser parafraseados pelo modelo (segurança de carga).
       officialConfirmationLine = buildOfficialWorkoutSwapConfirmationLine(
         lang,
         verifiedWorkoutSwaps[0],
       );
       governedReply = officialConfirmationLine;
       replyWasGoverned = true;
-    } else if (kind === 'verified_mutation' && foodMutationRan && hasPendingFoodClarification) {
-      officialConfirmationLine = buildOfficialFoodPendingClarificationReply(lang, postState);
-      governedReply = officialConfirmationLine;
-      replyWasGoverned = true;
-    } else if (kind === 'failed' || kind === 'unknown') {
-      officialConfirmationLine = buildOfficialMutationNotAppliedLine(lang, firstFailureReason);
+    } else if (
+      falseMutationClaim &&
+      pendingProposalsCount > 0 &&
+      (failedActionsCount > 0 || verifiedMutationsCount === 0)
+    ) {
+      // A fala vendeu como feito o que só virou proposta (e algo mais
+      // falhou no turno): a linha do card é a fala honesta.
+      officialConfirmationLine = buildOfficialPendingProposalReply(
+        lang,
+        verifiedPendingProposals,
+      );
       governedReply = officialConfirmationLine;
       replyWasGoverned = true;
     } else if (
-      kind === 'pending_proposal' &&
-      verifiedWorkoutSwaps.length === 0 &&
-      (inWorkoutOperationContext ||
-        falsePendingClaim ||
-        !PENDING_CONFIRMATION_CUE_RE.test(normalizeText(turnResult.reply)))
+      falseMutationClaim &&
+      pendingProposalsCount === 0 &&
+      (verifiedMutationsCount === 0 || unverifiedWorkoutOperation || unverifiedRequiredMutation)
     ) {
-      officialConfirmationLine = buildOfficialPendingProposalReply(
-        lang,
-        verifiedPendingProposals.length > 0
-          ? verifiedPendingProposals
-          : Array.isArray(turnResult.createdProposals)
-            ? turnResult.createdProposals
-            : [],
-      );
+      officialConfirmationLine = buildOfficialMutationNotAppliedLine(lang);
       governedReply = officialConfirmationLine;
       replyWasGoverned = true;
-    } else if (kind === 'read_only' && verifiedMutationsCount === 0 && falseReadOnlyMutationClaim) {
-      officialConfirmationLine = buildOfficialMutationNotAppliedLine(
-        lang,
-        lang === 'en-US'
-          ? 'no official change was persisted in this turn'
-          : lang === 'it-IT'
-            ? 'nessuna modifica ufficiale è stata salvata in questo turno'
-            : 'nenhuma alteração oficial foi gravada neste turno',
-      );
-      governedReply = officialConfirmationLine;
-      replyWasGoverned = true;
-    } else if (contradictedDuration && verifiedMutationsCount === 0) {
+    } else if (contradictedDuration) {
       officialConfirmationLine = buildOfficialWorkoutDurationCorrectionLine(lang, {
         sessionTitle: contradictedDuration.sessionTitle,
         officialMinutes: contradictedDuration.officialMinutes,
       });
       governedReply = officialConfirmationLine;
       replyWasGoverned = true;
-    } else if (verifiedWorkoutSwaps.length === 0 && alternativesRan) {
-      officialConfirmationLine = buildOfficialAlternativesReply(lang, alternativesExec?.data);
+    } else if (
+      (unverifiedWorkoutOperation || unverifiedRequiredMutation) &&
+      verifiedMutationsCount === 0 &&
+      pendingProposalsCount === 0
+    ) {
+      // Sinal ESTRUTURAL (não lexical): o turno é de operação/mutação
+      // exigida e nada foi verificado — nenhuma confirmação pode sair.
+      officialConfirmationLine = buildOfficialMutationNotAppliedLine(lang);
       governedReply = officialConfirmationLine;
       replyWasGoverned = true;
-    } else if (verifiedWorkoutSwaps.length === 0 && workoutContextRan) {
-      officialConfirmationLine = buildOfficialWorkoutContextReply(lang, postState);
+    } else if ((kind === 'failed' || kind === 'unknown') && !governedReply.trim()) {
+      officialConfirmationLine = buildOfficialMutationNotAppliedLine(lang);
       governedReply = officialConfirmationLine;
       replyWasGoverned = true;
+    }
+
+    if (!replyWasGoverned) {
+      // Acréscimos curtos e factuais — nunca substituem a fala.
+      const appends: string[] = [];
+      if (
+        pendingProposalsCount > 0 &&
+        !PENDING_CONFIRMATION_CUE_RE.test(normalizeText(governedReply))
+      ) {
+        appends.push(buildOfficialPendingProposalReply(lang, verifiedPendingProposals));
+      }
+      // Mutação verificada cujo dado oficial (ex.: ml de água) a fala não
+      // carregou: anexa o resumo oficial da ação, sem despejar recibos.
+      const replyNumbers = new Set(
+        (normalizeText(governedReply).match(/\d+(?:[.,]\d+)?/g) ?? []).map((n) =>
+          n.replace(',', '.'),
+        ),
+      );
+      for (const receipt of appliedReceipts.slice(0, 2)) {
+        const summary = (receipt.summary || '').trim();
+        if (!summary) continue;
+        const summaryNumbers = (summary.match(/\d+(?:[.,]\d+)?/g) ?? []).map((n) =>
+          n.replace(',', '.'),
+        );
+        if (summaryNumbers.length && !summaryNumbers.some((n) => replyNumbers.has(n))) {
+          appends.push(summary.endsWith('.') ? summary : `${summary}.`);
+        }
+      }
+      if (appends.length) {
+        governedReply = [governedReply.trim(), ...appends].filter(Boolean).join(' ');
+        officialConfirmationLine = governedReply;
+        replyWasGoverned = true;
+      }
     }
   }
 
@@ -2911,17 +2944,32 @@ export function verifyTurnOfficialOutcome(params: {
     // restore the draft's operational assertions after the official readback.
     const dialogue = turnResult.groundedTurnProtocol && kind !== 'failed' && kind !== 'unknown' && turnResult.contextualDialogue?.trim();
     if (parts.length) {
-      const prefix = kind === 'read_only' ? ''
-        : kind === 'pending_proposal' && !partialExecution
-          ? buildOfficialPendingProposalReply(lang, verifiedPendingProposals)
-          : officialConfirmationLine ?? buildOfficialPartialExecutionLine(lang, { appliedReceipts, pendingProposalReceipts, failedActionReceipts });
-      governedReply = [prefix, ...parts, dialogue].filter(Boolean).join(' ');
-      officialConfirmationLine = governedReply;
-      replyWasGoverned = true;
-    } else if (!replyWasGoverned && kind === 'verified_mutation' && appliedReceipts.length) {
-      governedReply = [buildOfficialPartialExecutionLine(lang, { appliedReceipts, pendingProposalReceipts, failedActionReceipts }), dialogue].filter(Boolean).join(' ');
-      officialConfirmationLine = governedReply;
-      replyWasGoverned = true;
+      if (kind === 'read_only') {
+        // Turno de leitura: a renderização oficial substitui a fala — o
+        // modelo pode errar números; os valores exibidos são os oficiais.
+        governedReply = [...parts, dialogue].filter(Boolean).join(' ');
+        officialConfirmationLine = governedReply;
+        replyWasGoverned = true;
+      } else {
+        // Turno com escrita: compõe fatos oficiais SEM descartar a fala do
+        // modelo e sem despejar recibos de falha no chat.
+        const appliedLine = appliedReceipts.length
+          ? appliedReceipts.map((r) => r.summary || r.toolName).join('; ') + '.'
+          : '';
+        const base =
+          governedReply.trim() && governedReply.trim() !== (dialogue ?? '')
+            ? governedReply.trim()
+            : '';
+        const composed = [
+          base,
+          appliedLine && !base.includes(appliedLine) ? appliedLine : '',
+          ...parts,
+          dialogue && dialogue !== base ? dialogue : '',
+        ].filter(Boolean);
+        governedReply = composed.join(' ');
+        officialConfirmationLine = governedReply;
+        replyWasGoverned = true;
+      }
     }
   }
 

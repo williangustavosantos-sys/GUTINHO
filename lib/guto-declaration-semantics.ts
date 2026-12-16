@@ -249,7 +249,7 @@ export function hasUnexecutedMutationClaim(
   if (!text) return false;
   const negated = text
     .replace(
-      /\b(?:nao|nem|not|nor|non|ne|ainda\s+nao|haven't|have\s+not|didn't|did\s+not)\s+(?:ja\s+|ho\s+|have\s+)?(?:anotei|agendei|marquei|remarquei|mudei|alterei|corrigi|cancelei|retirei|removi|confirmei|atualizei|adicionei|inclui|ajustei|salvei|registrei|programei|criei|preparei|montei|coloquei|apliquei|subi|aumentei|reduzi|troquei|scheduled|changed|cancelled|canceled|saved|updated|added|put|applied|logged|recorded|booked|moved|increased|reduced|removed)\b/gu,
+      /\b(?:nao|nem|not|nor|non|ne|ainda\s+nao|haven't|have\s+not|didn't|did\s+not)\s+(?:ja\s+|ho\s+|have\s+)?(?:anotei|agendei|marquei|remarquei|mudei|alterei|corrigi|cancelei|retirei|removi|confirmei|atualizei|adicionei|inclui|ajustei|salvei|registrei|programei|criei|preparei|montei|coloquei|apliquei|subi|aumentei|reduzi|troquei|movi|encurtei|diminui|scheduled|changed|cancelled|canceled|saved|updated|added|put|applied|logged|recorded|booked|moved|increased|reduced|removed)\b/gu,
       '',
     )
     .replace(
@@ -258,7 +258,7 @@ export function hasUnexecutedMutationClaim(
     );
 
   return (
-    /\b(?:agendei|marquei|remarquei|mudei|alterei|corrigi|cancelei|retirei|removi|confirmei|atualizei|atualizad[oa]|adicionei|adicionad[oa]|inclui|incluid[oa]|ajustei|ajustad[oa]|salvei|registrei|programei|coloquei|apliquei|subi|aumentei|reduzi|troquei|ho\s+(?:fissato|spostato|cancellato|aggiornato|salvato|aggiunto|messo|inserito|registrato|modificato|applicato|aumentato|ridotto|rimosso)|i(?:'ve|\s+have)?\s+(?:scheduled|changed|cancelled|canceled|updated|saved|booked|added|put|placed|logged|recorded|applied|adjusted|moved|increased|reduced|removed)|ficou\s+(?:agendado|marcado|alterado|cancelado|salvo|registrado|atualizado))\b/u.test(
+    /\b(?:agendei|marquei|remarquei|mudei|alterei|corrigi|cancelei|retirei|removi|confirmei|atualizei|atualizad[oa]|adicionei|adicionad[oa]|inclui|incluid[oa]|ajustei|ajustad[oa]|salvei|registrei|programei|coloquei|apliquei|subi|aumentei|reduzi|troquei|movi|movid[oa]|encurtei|encurtad[oa]|diminui|diminuid[oa]|ho\s+(?:fissato|spostato|cancellato|aggiornato|salvato|aggiunto|messo|inserito|registrato|modificato|applicato|aumentato|ridotto|rimosso|scambiato|cambiato|sostituito)|i(?:'ve|\s+have)?\s+(?:scheduled|changed|cancelled|canceled|updated|saved|booked|added|put|placed|logged|recorded|applied|adjusted|moved|swapped|increased|reduced|removed)|ficou\s+(?:agendado|marcado|alterado|cancelado|salvo|registrado|atualizado))\b/u.test(
       negated,
     ) ||
     /(?:^|[.!?]\s+)(?:updated|changed|saved|booked|scheduled|logged|applied|recorded)\s+(?:your|the|a|this)\s+(?:proposal|card|workout|training|plan|diet|load|weight|hydration|water|xp|calendar|schedule|commitment|restriction)\b/u.test(

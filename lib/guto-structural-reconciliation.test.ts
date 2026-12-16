@@ -282,9 +282,14 @@ test('1A. Multi-action partial execution emits structured receipts, versions, an
     physicalSafetyVersion: 1,
   });
   assert.equal(verification.replyWasGoverned, true);
-  assert.match(verification.governedReply, /Aplicado no estado oficial/i);
-  assert.match(verification.governedReply, /Aguardando confirmação no card/i);
-  assert.match(verification.governedReply, /Não aplicado/i);
+  // Contrato EGM-B3: a fala afirmava como feito o que falhou (treino
+  // encurtado) e o que só virou proposta (plano movido) — a governança
+  // substitui a fala por UMA linha factual do card pendente, sem despejar
+  // recibos nem razões internas no chat (os recibos vivem em officialOutcome).
+  assert.match(verification.governedReply, /aguardando sua confirmação no card/i);
+  assert.doesNotMatch(verification.governedReply, /encurtei o treino/i);
+  assert.doesNotMatch(verification.governedReply, /Aplicado no estado oficial/i);
+  assert.doesNotMatch(verification.governedReply, /Não aplicado:/i);
 });
 
 test('1B. State-diff verifier rejects phantom write claim when postState did not actually change', () => {

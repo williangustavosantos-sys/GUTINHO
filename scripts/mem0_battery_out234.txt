@@ -1,0 +1,57 @@
+=== BLOCO 2 MEM0: CONCORRENCIA (10 rodadas x 2 retens paralelos) ===
+(node:5868) DeprecationWarning: Calling client.query() when the client is already executing a query is deprecated and will be removed in pg@9.0. Use async/await or an external async flow control mechanism instead.
+(Use `node --trace-deprecation ...` to show where the warning was created)
+CONCORRENCIA_ERROS: 0 | CONCORRENCIA_CRIACOES_PRESENTES: 20/20 PERDIDOS: []
+=== BLOCO 3 MEM0: CORRECAO E SUPERACAO TEMPORAL ===
+IDS_REDESC: {"idA3":"17810112-2e83-4625-aae6-f62a770f19eb","idA1":"2fe820ae-8ed6-49fc-80e7-20c925c44f6a"}
+### update A3 (6h -> 18h desde 14/12/2026)
+{"ok":true}
+
+### recall: quando treina atualmente
+["Ariadne passou a treinar as 18h a partir de segunda-feira, 14 de dezembro de 2026. Marcador: CANARIO-A-HOR1","Ariadne abandona treinos quando trabalha depois das 20h; caminhada curta de manha funcionou duas vezes. Marcador: CANARIO-A-9Q2M","A pessoa A se chama Ariadne Teste e tem 41 anos. Marcador: CANARIO-A-7F3K","Fato concorrente Y0 de Ariadne. Marcador: CANY0","Fato concorrente Y3 de Ariadne. Marcador: CANY3","Fato concorrente Y8 de Ariadne. Marcador: CANY8","Fato concorrente X3 de Ariadne. Marcador: CANX3","Fato concorrente Y9 de Ariadne. Marcador: CANY9","Fato concorrente X1 de Ariadne. Marcador: CANX1","Fato concorrente Y2 de Ariadne. Marcador: CANY2"]
+
+ATUAL_E_18H: true | ANTIGO_6H_VIGENTE: false
+### history(A3)
+[]
+
+HISTORICO_6H_RECUPERAVEL: false
+DATA_14DEZ_RECUPERAVEL: true
+### update A1 idade 41 -> 42
+{"ok":true}
+
+IDADE_ATUAL_42: true | IDADE_ANTIGA_41_VIGENTE: false
+=== BLOCO 4 MEM0: RECUPERACAO MULTILINGUE ===
+MULTI_A_PT: A2_idx=1 B2_vazou=false
+MULTI_A_IT: A2_idx=1 B2_vazou=false
+MULTI_A_EN: A2_idx=0 B2_vazou=false
+MULTI_B_PT: B2_idx=0 A2_vazou=false
+MULTI_B_IT: B2_idx=0 A2_vazou=false
+MULTI_B_EN: B2_idx=0 A2_vazou=false
+FASE2_FIM
+TEMPO_history: n=1 mediana=134ms max=134ms
+TEMPO_listAll: n=3 mediana=135ms max=275ms
+TEMPO_recall: n=9 mediana=1008ms max=1774ms
+TEMPO_retain: n=20 mediana=679ms max=1681ms
+TEMPO_update: n=2 mediana=1591ms max=1591ms
+=== BLOCO 5 MEM0: PERSISTENCIA (processo novo) ===
+POS_REINICIO_A1_42: true
+POS_REINICIO_A3_18H: true
+=== BLOCO 6 MEM0: EXCLUSAO LIMPA (A2) ===
+ID_A2: dac8fa67-f9fe-40e8-9f07-0a6d93ac5a16
+### retract A2 como A
+{"ok":true}
+
+EXCL_BUSCA_SEMANTICA_RESIDUO: false
+EXCL_LISTALL_RESIDUO: false
+EXCL_DEMAIS_FATOS_INTATOS_A1: true
+FASE3_FIM
+TEMPO_listAll: n=2 mediana=218ms max=218ms
+TEMPO_recall: n=3 mediana=1296ms max=1862ms
+TEMPO_retract: n=1 mediana=334ms max=334ms
+=== BLOCO 7 MEM0: REINICIO POS-EXCLUSAO ===
+POS_REINICIO_EXCL_RESIDUO_BUSCA: false
+POS_REINICIO_EXCL_RESIDUO_LISTALL: false
+POS_REINICIO_A1_INTATO: true
+FASE4_FIM
+TEMPO_listAll: n=1 mediana=139ms max=139ms
+TEMPO_recall: n=1 mediana=1762ms max=1762ms
