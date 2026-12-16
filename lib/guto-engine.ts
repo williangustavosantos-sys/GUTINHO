@@ -1088,6 +1088,98 @@ export interface DietSafetyStatus {
  * Combina prontidão alimentar (`safetyReadiness.food`), `dietPlan.safetyBlocked`,
  * pendências alimentares não esclarecidas e validação ao vivo de todos os slots.
  */
+/**
+ * CONTR-09 (item 9 do fundador): investigação e recuperação de débitos de
+ * XP cobrados por missões que a Dupla não tinha como cumprir.
+ *
+ * Assinatura detectável a partir do estado oficial: missão FAILED com
+ * xpDelta negativo num dia ANTERIOR à confirmação de prontidão do portão
+ * que bloqueava a superfície de missões na interface então vigente
+ * (antes da correção DOT-02, a tela de segurança física substituía TODA a
+ * vista de missões; a de segurança alimentar, a sua):
+ * - missão que não é WORKOUT cobrada antes de physicalConfirmedAt;
+ * - missão DIET cobrada antes de foodConfirmedAt;
+ * - missão WORKOUT cobrada antes de physicalConfirmedAt (o motor já a
+ *   protegia — se existe, é débito indevido por definição).
+ * Débitos em dia de prontidão já confirmada são penalizações legítimas do
+ * desenho econômico por domínio e NÃO são tocados. Sem data de
+ * confirmação (portão ainda pendente), todo débito com a assinatura é
+ * candidato.
+ */
+export interface UndueXpDebit {
+  operationalDay: string;
+  missionType: string;
+  xpDelta: number;
+  gate: 'physical' | 'food';
+  gateConfirmedAt?: string;
+}
+
+export function detectUndueXpDebits(state: GutoState): UndueXpDebit[] {
+  const physicalDay = state.safetyReadiness?.physicalConfirmedAt?.slice(0, 10);
+  const foodDay = state.safetyReadiness?.foodConfirmedAt?.slice(0, 10);
+  const out: UndueXpDebit[] = [];
+  for (const mission of state.dailyMissions ?? []) {
+    if (mission.status !== 'FAILED' || (mission.xpDelta ?? 0) >= 0) continue;
+    const day = mission.operationalDay;
+    if (mission.type === 'DIET' && (!foodDay || day < foodDay)) {
+      out.push({ operationalDay: day, missionType: mission.type, xpDelta: mission.xpDelta ?? 0, gate: 'food', gateConfirmedAt: state.safetyReadiness?.foodConfirmedAt });
+      continue;
+    }
+    if (!physicalDay || day < physicalDay) {
+      out.push({ operationalDay: day, missionType: mission.type, xpDelta: mission.xpDelta ?? 0, gate: 'physical', gateConfirmedAt: state.safetyReadiness?.physicalConfirmedAt });
+    }
+  }
+  return out;
+}
+
+/**
+ * Recuperação (só executar com a regra aprovada pelo fundador): credita de
+ * volta cada débito indevido no PRÓPRIO dia da cobrança (xpTotal e
+ * xpByDate coerentes), converte a entrada do ledger em PROTECTED com
+ * xpDelta 0 — a mesma forma que o motor usa para dias protegidos — e
+ * preserva o valor original na razão e no log de auditoria de decisões.
+ * Penalizações legítimas não são alteradas. Idempotente: depois da
+ * recuperação, detectUndueXpDebits devolve vazio.
+ */
+export function recoverUndueXpDebits(state: GutoState): { nextState: GutoState; recovered: UndueXpDebit[] } {
+  const recovered = detectUndueXpDebits(state);
+  if (!recovered.length) return { nextState: state, recovered };
+  const keys = new Set(recovered.map((r) => `${r.operationalDay}:${r.missionType}`));
+  let next: GutoState = {
+    ...state,
+    dailyMissions: (state.dailyMissions ?? []).map((mission) => {
+      if (!keys.has(`${mission.operationalDay}:${mission.type}`) || mission.status !== 'FAILED') return mission;
+      const debit = recovered.find((r) => r.operationalDay === mission.operationalDay && r.missionType === mission.type);
+      return {
+        ...mission,
+        status: 'PROTECTED' as const,
+        xpDelta: 0,
+        protectedReason: `Débito revertido (CONTR-09): missão ${mission.type} cobrada em ${mission.operationalDay} antes da confirmação de prontidão (${debit?.gate === 'food' ? 'alimentar' : 'física'}), quando a superfície de missões estava bloqueada pela tela de segurança. Valor original: ${mission.xpDelta} XP.`,
+      };
+    }),
+  };
+  for (const debit of recovered) {
+    const credit = -debit.xpDelta;
+    next = {
+      ...next,
+      xpTotal: next.xpTotal + credit,
+      xpByDate: {
+        ...next.xpByDate,
+        [debit.operationalDay]: (next.xpByDate[debit.operationalDay] ?? 0) + credit,
+      },
+    };
+    next = appendDecisionAudit(next, {
+      toolName: 'recover_undue_xp_debit',
+      humanLabel: 'Débito de XP indevido revertido',
+      summary: `Missão ${debit.missionType} de ${debit.operationalDay}: ${debit.xpDelta} XP revertidos (portão ${debit.gate === 'food' ? 'alimentar' : 'físico'} confirmado em ${debit.gateConfirmedAt ?? 'pendente'}).`,
+      ok: true,
+      timestamp: new Date().toISOString(),
+      xpAwarded: credit,
+    });
+  }
+  return { nextState: next, recovered };
+}
+
 export function evaluateDietPlanSafetyStatus(state: GutoState): DietSafetyStatus {
   const isPro = isProfessionalProtectedDietPlan(state.dietPlan);
   const readiness = resolveSafetyReadiness(state);
