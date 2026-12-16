@@ -1331,8 +1331,8 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
           title: { type: Type.STRING, description: 'Título claro.' },
           date: { type: Type.STRING, description: 'Data YYYY-MM-DD.' },
           endDate: { type: Type.STRING, description: 'Opcional: último dia YYYY-MM-DD quando o compromisso dura vários dias (ex.: viagem — ida em date, volta em endDate).' },
-          startTime: { type: Type.STRING, description: 'Início HH:MM.' },
-          endTime: { type: Type.STRING, description: 'Término HH:MM.' },
+          startTime: { type: Type.STRING, description: 'Início HH:MM — SOMENTE se a pessoa disse o horário. Se ela não disse, OMITA: o card mostrará "horário a definir" em vez de um horário inventado.' },
+          endTime: { type: Type.STRING, description: 'Término HH:MM — SOMENTE se a pessoa disse. Nunca estime duração (ex.: +1h) por conta própria; omita quando desconhecido.' },
           category: { type: Type.STRING, description: 'viagem, trabalho, saude, pessoal ou estudo.' },
           priority: { type: Type.STRING, description: 'alta, media ou baixa.' },
           targetProposalId: { type: Type.STRING, description: 'ID exato da proposta pendente (obrigatório em revise_proposal).' },
@@ -1354,14 +1354,12 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
       const title = asString(args.title);
       const date = asString(args.date);
       const endDate = asString(args.endDate);
-      const startTime = asString(args.startTime) ?? '08:00';
-      const parsedStartForDefault = parseTimeToMinutes(startTime);
-      const defaultEndMin =
-        parsedStartForDefault !== null ? Math.min(23 * 60 + 59, parsedStartForDefault + 60) : 18 * 60;
-      const defaultEndTime = `${String(Math.floor(defaultEndMin / 60)).padStart(2, '0')}:${String(
-        defaultEndMin % 60,
-      ).padStart(2, '0')}`;
-      const endTime = asString(args.endTime) ?? defaultEndTime;
+      // DOT-05: horário só existe se a PESSOA o disse. Sem startTime, a
+      // proposta nasce sem horário (o card mostra "horário a definir");
+      // sem endTime, o término fica desconhecido. Fabricar 08:00 e somar
+      // +1h apresentava hipótese como horário do evento.
+      const providedStartTime = asString(args.startTime);
+      const providedEndTime = asString(args.endTime);
       const wantsWorkoutReschedule = Boolean(args.rescheduleTodayWorkout);
 
       if (!title || !date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
@@ -1384,15 +1382,39 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
           },
         };
       }
-      const startMin = parseTimeToMinutes(startTime);
-      const endMin = parseTimeToMinutes(endTime);
-      if (startMin === null || endMin === null || endMin <= startMin) {
+      const startMin = providedStartTime !== null ? parseTimeToMinutes(providedStartTime) : null;
+      const endMin = providedEndTime !== null ? parseTimeToMinutes(providedEndTime) : null;
+      if (
+        (providedStartTime !== null && startMin === null) ||
+        (providedEndTime !== null && endMin === null) ||
+        (startMin !== null && endMin !== null && endMin <= startMin)
+      ) {
         return {
           nextState: state,
           result: {
             ok: false,
             summary: 'Horário inválido',
             error: 'Use HH:MM com término após o início.',
+          },
+        };
+      }
+      if (mode === 'reschedule' && startMin === null) {
+        return {
+          nextState: state,
+          result: {
+            ok: false,
+            summary: 'Reagendamento exige o novo horário',
+            error: 'Para reagendar, informe o novo startTime dito pela pessoa — reagendar para um horário inventado não é permitido.',
+          },
+        };
+      }
+      if (wantsWorkoutReschedule && startMin === null) {
+        return {
+          nextState: state,
+          result: {
+            ok: false,
+            summary: 'Remarcar o treino exige o horário',
+            error: 'Para remarcar a sessão de hoje, informe o startTime dito pela pessoa.',
           },
         };
       }
@@ -1464,8 +1486,32 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
 
       const category: CommitmentCategory =
         rawCategory ?? inferredFromTitle ?? inheritedCategory ?? 'pessoal';
-      const formattedStart = formatMinutesToTime(startMin);
-      const formattedEnd = formatMinutesToTime(endMin);
+      // Revisão de card herda os horários já apresentados no card original
+      // quando a revisão não traz horários novos (não são invenção: já
+      // estavam no card que a pessoa viu).
+      const inheritPayload =
+        mode === 'revise_proposal' && targetProposalId
+          ? (state.proposals.find((p) => p.id === targetProposalId)?.payload ?? null)
+          : null;
+      const effStartMin =
+        startMin ??
+        (inheritPayload && typeof inheritPayload.startTime === 'string'
+          ? parseTimeToMinutes(inheritPayload.startTime)
+          : null);
+      const effEndMin =
+        endMin ??
+        (inheritPayload && typeof inheritPayload.endTime === 'string'
+          ? parseTimeToMinutes(inheritPayload.endTime)
+          : null);
+      const timeUnknown = effStartMin === null;
+      const endUnknown = !timeUnknown && effEndMin === null;
+      const formattedStart = effStartMin !== null ? formatMinutesToTime(effStartMin) : null;
+      const formattedEnd = effEndMin !== null ? formatMinutesToTime(effEndMin) : null;
+      const timeLabel = timeUnknown
+        ? 'horário a definir'
+        : endUnknown
+          ? `a partir das ${formattedStart}, término a definir`
+          : `${formattedStart}–${formattedEnd}`;
 
       const hasExecutableTodayWorkout =
         date === state.activeDate &&
@@ -1507,15 +1553,15 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
         id: newProposalId,
         type: mode === 'reschedule' ? 'reschedule_commitment' : 'schedule_commitment',
         title: proposalTitle,
-        summary: `${title} em ${endDate ? `${date} a ${endDate}` : date} (${formattedStart}–${formattedEnd})`,
+        summary: `${title} em ${endDate ? `${date} a ${endDate}` : date} (${timeLabel})`,
         impactDetail: proposalImpactDetail,
         payload: {
           commitmentId: commitmentId ?? undefined,
           title,
           date,
           ...(endDate ? { endDate } : {}),
-          startTime: formattedStart,
-          endTime: formattedEnd,
+          ...(formattedStart ? { startTime: formattedStart } : { timeUnknown: true }),
+          ...(formattedEnd ? { endTime: formattedEnd } : formattedStart ? { endTimeUnknown: true } : {}),
           category,
           priority,
           ...(canRescheduleWorkoutSession
@@ -1545,8 +1591,8 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
           summary: canRescheduleWorkoutSession
             ? `PROPOSTA PENDENTE (aguarda confirmação no card): salvar "${title}" na Agenda e remarcar a sessão oficial de hoje para ${formattedStart} (${date}, id: ${proposal.id}).`
             : blockedBySessionPermission
-              ? `PROPOSTA PENDENTE DE SUGESTÃO (aguarda confirmação no card; sessão oficial bloqueada pelo Coach e mantida às ${state.workout.scheduledTime}): "${title}" em ${date} (${formattedStart}–${formattedEnd}, id: ${proposal.id}).`
-              : `PROPOSTA PENDENTE (ainda NÃO salva no Percurso; aguarda confirmação do usuário no card): "${title}" em ${date} (${formattedStart}–${formattedEnd}, id: ${proposal.id}).`,
+              ? `PROPOSTA PENDENTE DE SUGESTÃO (aguarda confirmação no card; sessão oficial bloqueada pelo Coach e mantida às ${state.workout.scheduledTime}): "${title}" em ${date} (${timeLabel}, id: ${proposal.id}).`
+              : `PROPOSTA PENDENTE (ainda NÃO salva no Percurso; aguarda confirmação do usuário no card): "${title}" em ${date} (${timeLabel}, id: ${proposal.id}).`,
           proposalCreated: proposal,
           data: {
             proposalId: proposal.id,

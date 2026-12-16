@@ -447,7 +447,7 @@ test('Scenario 5: Server persistence enforces optimistic concurrency (RevisionCo
           {
             id: 's1',
             name: 'propose_commitment_change',
-            args: { mode: 'schedule', title: 'Viagem SP', date: thursday, category: 'viagem' },
+            args: { mode: 'schedule', title: 'Viagem SP', date: thursday, category: 'viagem', startTime: '09:00', endTime: '18:00' },
           },
         ],
         modelContent: {
@@ -457,7 +457,7 @@ test('Scenario 5: Server persistence enforces optimistic concurrency (RevisionCo
               functionCall: {
                 id: 's1',
                 name: 'propose_commitment_change',
-                args: { mode: 'schedule', title: 'Viagem SP', date: thursday, category: 'viagem' },
+                args: { mode: 'schedule', title: 'Viagem SP', date: thursday, category: 'viagem', startTime: '09:00', endTime: '18:00' },
               },
             },
           ],

@@ -3057,8 +3057,19 @@ export function commitProposal(
     const endDateRaw = typeof payload.endDate === 'string' ? payload.endDate : undefined;
     const endDate =
       endDateRaw && /^\d{4}-\d{2}-\d{2}$/.test(endDateRaw) && endDateRaw >= date ? endDateRaw : undefined;
-    const startTime = String(payload.startTime ?? '09:00');
-    const endTime = String(payload.endTime ?? '10:00');
+    // DOT-05: confirmar proposta sem horário NÃO inventa 09:00–10:00. O
+    // compromisso oficial exige horário real dito pela pessoa; sem ele, a
+    // confirmação é recusada e a proposta segue pendente até ser definido.
+    if (typeof payload.startTime !== 'string' || typeof payload.endTime !== 'string') {
+      return {
+        ok: false,
+        nextState: state,
+        message:
+          'Este compromisso está sem horário definido (início e/ou término). Defina o horário antes de confirmar — nenhum horário será inventado.',
+      };
+    }
+    const startTime = payload.startTime;
+    const endTime = payload.endTime;
     const category = (payload.category as CommitmentCategory) ?? 'pessoal';
     const priority = (payload.priority as CommitmentPriority) ?? 'alta';
     const notes = typeof payload.notes === 'string' ? payload.notes : undefined;
