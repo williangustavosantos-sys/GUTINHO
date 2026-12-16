@@ -6,6 +6,7 @@ import {
   getLocalizedWeekdayName,
   deriveEquipmentAvailability,
   enforceEquipmentAvailability,
+  findEquipmentConflicts,
   hasNoEquipmentDeclaration,
 } from './guto-plans';
 import { getCommitmentCardCopy } from './guto-i18n';
@@ -4201,6 +4202,104 @@ export function commitProposal(
       message: postFood.suspended
         ? postFood.reason ?? 'Prontidão alimentar registrada, mas a dieta permanece suspensa por segurança.'
         : 'Prontidão alimentar confirmada pelo usuário — dieta segura liberada.',
+    };
+  }
+
+  if (proposal.type === 'adapt_today_workout') {
+    // FLOORPLAN-CARDS (decisão do fundador, 16/12/2026): a adaptação da sessão
+    // de hoje negociada no chat só vira verdade oficial após a confirmação no
+    // card. Aplica-se EXATAMENTE a sessão calculada na proposta, revalidada
+    // contra o estado atual (dia, identidade da sessão, autoridade, ambiente).
+    const storedWorkout = payload.workout as WorkoutSession | undefined;
+    const sessionDate = typeof payload.sessionDate === 'string' ? payload.sessionDate : '';
+    const isOpportunistic = payload.opportunistic === true;
+    const rejectStale = (reason: string) => ({
+      ok: false,
+      nextState: rejectProposal(state, proposalId, reason, undefined, 'rejected'),
+      message: reason,
+    });
+    if (!storedWorkout || typeof storedWorkout !== 'object' || !Array.isArray(storedWorkout.exercises)) {
+      return { ok: false, nextState: state, message: 'Dados inválidos na proposta de adaptação do treino.' };
+    }
+    if (sessionDate !== state.activeDate) {
+      return rejectStale(
+        `Adaptação obsoleta: o card era para a sessão de ${sessionDate || 'outro dia'} e hoje é ${state.activeDate}. A sessão atual não foi alterada.`,
+      );
+    }
+    if (state.workout.status === 'concluido') {
+      return rejectStale('A sessão de hoje já foi concluída; a adaptação proposta não se aplica mais e nada foi alterado.');
+    }
+    if (isOpportunistic) {
+      if (state.workout.status !== 'descanso' && state.workout.exercises.length > 0) {
+        return rejectStale('A sessão de hoje mudou após a criação deste card; a sessão oportunista proposta não se aplica mais.');
+      }
+    } else if (state.workout.id !== storedWorkout.id) {
+      return rejectStale('Adaptação obsoleta: a sessão de hoje mudou após a criação deste card. Reavalie antes de confirmar.');
+    }
+    const sessionAuth = authorizePrescriptionChange({
+      state: working,
+      domain: 'workout',
+      changeKind: 'session_adaptation',
+      actor: { role: 'student' },
+    });
+    if (!sessionAuth.allowed) {
+      return { ok: false, nextState: state, message: sessionAuth.reason };
+    }
+    const commitAvailability = deriveEquipmentAvailability(
+      typeof payload.temporaryEnvironment === 'string' && payload.temporaryEnvironment
+        ? payload.temporaryEnvironment
+        : working.activation.calibration.trainingLocation,
+    );
+    if (commitAvailability.mode !== 'unrestricted' && storedWorkout.prescribedBy !== 'coach') {
+      const conflicts = findEquipmentConflicts(storedWorkout.exercises, commitAvailability);
+      if (conflicts.length > 0) {
+        return {
+          ok: false,
+          nextState: state,
+          message: `Adaptação não aplicada: ${conflicts.map((e) => e.name).join(', ')} não é executável no ambiente atual. Reavalie a adaptação.`,
+        };
+      }
+    }
+    const appliedChanges = Array.isArray(payload.changes)
+      ? (payload.changes as string[])
+      : [storedWorkout.adaptationReason ?? 'sessão adaptada'];
+    let applied: GutoState = { ...working, workout: storedWorkout };
+    if (isOpportunistic && typeof payload.opportunisticNote === 'string') {
+      const note = payload.opportunisticNote;
+      applied = {
+        ...applied,
+        dailyMissions: (applied.dailyMissions ?? []).map((m) =>
+          m.operationalDay === sessionDate
+            ? { ...m, opportunisticActivities: Array.from(new Set([...(m.opportunisticActivities ?? []), note])) }
+            : m,
+        ),
+      };
+    }
+    applied = appendCoachAdaptationAlert(applied, {
+      date: sessionDate,
+      kind: 'workout_adapted',
+      originalTitle: typeof payload.baseTitle === 'string' ? payload.baseTitle : storedWorkout.title,
+      summary: `Sessão de hoje adaptada após confirmação no card: ${appliedChanges.join(' e ')}.`,
+      appliedChanges,
+      preservesOriginalPrescription: true,
+    });
+    applied = appendDecisionAudit(applied, {
+      toolName: 'commit_proposal',
+      humanLabel: 'Treino adaptado hoje',
+      summary: `Adaptação da sessão de hoje confirmada no card e aplicada: ${appliedChanges.join(' e ')} (${storedWorkout.durationMin} min).`,
+      ok: true,
+      timestamp: nowIso,
+      xpAwarded: 0,
+    });
+    return {
+      ok: true,
+      nextState: applied,
+      message:
+        state.settings.language === 'it-IT'
+          ? `Fatto: allenamento di oggi adattato (${storedWorkout.durationMin} min).`
+          : state.settings.language === 'en-US'
+            ? `Done: today's workout adapted (${storedWorkout.durationMin} min).`
+            : `Pronto: treino de hoje adaptado (${storedWorkout.durationMin} min).`,
     };
   }
 

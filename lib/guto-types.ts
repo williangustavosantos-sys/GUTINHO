@@ -471,7 +471,8 @@ export type ProposalType =
   | 'save_permanent_memory'
   | 'update_weekly_plan'
   | 'retract_food_restriction'
-  | 'confirm_safety_readiness';
+  | 'confirm_safety_readiness'
+  | 'adapt_today_workout';
 
 export interface PendingProposal {
   id: string;

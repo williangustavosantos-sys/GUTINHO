@@ -1792,11 +1792,12 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
     humanLabel: 'Treino consultado',
     declaration: {
       name: 'get_workout_context',
-      description: 'Contexto de treino unificado. view=today (padrão): treino oficial de hoje e riscos biomecânicos. view=week: plano semanal oficial. view=progression: avalia a progressão de um exercício executado (campos de progressão obrigatórios).',
+      description: 'Contexto de treino unificado. view=today (padrão): treino oficial de hoje e riscos biomecânicos. view=week: plano semanal oficial. view=progression: avalia a progressão de um exercício executado (campos de progressão obrigatórios). date (YYYY-MM-DD, opcional): consulta endereçada a uma data passada — devolve a sessão daquela data no histórico oficial e o feedback de exercício daquele dia; sem registro, a ausência é explícita (nunca devolve os dados de hoje).',
       parameters: {
         type: Type.OBJECT,
         properties: {
           view: { type: Type.STRING, enum: ['today', 'week', 'progression'], description: 'Qual leitura de treino executar.' },
+          date: { type: Type.STRING, description: 'Data YYYY-MM-DD da sessão a consultar no histórico (ex.: a terça passada). Omitir para hoje.' },
           exerciseName: { type: Type.STRING, description: 'Progressão: nome do exercício executado.' },
           repRangeLow: { type: Type.NUMBER, description: 'Progressão: limite inferior da faixa alvo de repetições.' },
           repRangeHigh: { type: Type.NUMBER, description: 'Progressão: limite superior da faixa alvo de repetições.' },
@@ -1817,6 +1818,87 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
       if (args?.view === 'progression') {
         return executeGutoCapability(state, 'evaluate_exercise_progression', args, runtime);
       }
+      // FLOORPLAN-D2 (decisão do fundador, 16/12/2026): consulta endereçada
+      // por data — "a remada de terça" lê a sessão DAQUELA data no histórico
+      // oficial + o feedback registrado naquele dia. Sem registro, a ausência
+      // é explícita; nunca devolve os dados de hoje no lugar.
+      const requestedDate = asString(args?.date);
+      if (requestedDate && requestedDate !== state.activeDate) {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(requestedDate)) {
+          return {
+            nextState: state,
+            result: { ok: false, summary: 'Data inválida', error: 'Use date no formato YYYY-MM-DD.' },
+          };
+        }
+        const historyEntry = state.workoutHistory.find((h) => h.date === requestedDate) ?? null;
+        const dayFeedback = (state.exerciseFeedbackHistory ?? []).filter((f) => f.date === requestedDate);
+        const dayMission = (state.dailyMissions ?? []).find((m) => m.operationalDay === requestedDate) ?? null;
+        const missionData = dayMission ? { type: dayMission.type, status: dayMission.status, xpDelta: dayMission.xpDelta ?? 0 } : null;
+        if (!historyEntry && dayFeedback.length === 0) {
+          return {
+            nextState: state,
+            result: {
+              ok: true,
+              humanLabel: 'Treino consultado',
+              summary: `Sem registro de treino em ${requestedDate}: nenhuma sessão foi registrada nessa data.`,
+              data: {
+                outcomeKind: 'read_only',
+                date: requestedDate,
+                found: false,
+                session: null,
+                feedback: [],
+                mission: missionData,
+              },
+            },
+          };
+        }
+        return {
+          nextState: state,
+          result: {
+            ok: true,
+            humanLabel: 'Treino consultado',
+            summary: historyEntry
+              ? `Em ${requestedDate}: "${historyEntry.title}" (${historyEntry.status}, ${historyEntry.durationMin} min${historyEntry.adapted ? ', sessão adaptada' : ''}). ${dayFeedback.length} feedback(s) de exercício registrado(s) nesse dia.`
+              : `Em ${requestedDate}: sem sessão no histórico, mas ${dayFeedback.length} feedback(s) de exercício registrado(s).`,
+            data: {
+              outcomeKind: 'read_only',
+              date: requestedDate,
+              found: true,
+              session: historyEntry
+                ? {
+                    id: historyEntry.id,
+                    title: historyEntry.title,
+                    status: historyEntry.status,
+                    durationMin: historyEntry.durationMin,
+                    baseDurationMin: historyEntry.baseDurationMin,
+                    adapted: historyEntry.adapted,
+                    adaptationSummary: historyEntry.adaptationSummary ?? null,
+                    completedSets: historyEntry.completedSets,
+                    totalSets: historyEntry.totalSets,
+                    tonnageKg: historyEntry.tonnageKg,
+                  }
+                : null,
+              feedback: dayFeedback.map((f) => ({
+                exerciseName: f.exerciseName,
+                difficulty: f.difficulty,
+                cause: f.cause,
+                pain: f.pain,
+                painRegion: f.painRegion ?? null,
+                sourceSessionId: f.sourceSessionId ?? null,
+                provenanceStatus: f.provenanceStatus ?? null,
+                sets: f.sets.map((set) => ({
+                  setNumber: set.setNumber,
+                  loadKg: set.loadKg,
+                  reps: set.reps,
+                  completed: set.completed,
+                })),
+              })),
+              mission: missionData,
+            },
+          },
+        };
+      }
+
       const summary = calculateWorkoutSummary(state.workout);
       const activeExercise =
         state.workout.exercises.find((e) => e.id === state.workout.activeExerciseId) ??
@@ -2092,11 +2174,11 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
   {
     name: 'adapt_today_workout',
     domain: 'training',
-    permission: 'safe_autonomous',
-    humanLabel: 'Treino adaptado hoje',
+    permission: 'requires_consent',
+    humanLabel: 'Adaptação do treino de hoje (card)',
     declaration: {
       name: 'adapt_today_workout',
-      description: 'Adapta APENAS o treino de hoje (tempo e/ou troca de exercício), ou cria uma sessão oportunista segura e autorizada (opportunistic=true) em dia de hidratação/descanso sem apagar a missão oficial nem gerar XP extra.',
+      description: 'Prepara a adaptação APENAS do treino de hoje (tempo e/ou troca de exercício), ou de uma sessão oportunista segura (opportunistic=true) em dia de hidratação/descanso, e apresenta CARD de confirmação: a sessão oficial só muda quando o usuário confirmar o card. A ficha semanal nunca é alterada e não há XP extra.',
       parameters: {
         type: Type.OBJECT,
         properties: {
@@ -2167,25 +2249,69 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
               },
             };
           }
+          // FLOORPLAN-CARDS (decisão do fundador, 16/12/2026): criar sessão
+          // oportunista também é alteração material da sessão de hoje — vira
+          // CARD; sessão e nota na missão só se aplicam na confirmação.
+          const oppWorkout = opp.nextState.workout;
+          const beforeMission = (state.dailyMissions ?? []).find((m) => m.operationalDay === state.activeDate);
+          const afterMission = (opp.nextState.dailyMissions ?? []).find((m) => m.operationalDay === state.activeDate);
+          const beforeNotes = new Set(beforeMission?.opportunisticActivities ?? []);
+          const newNote = (afterMission?.opportunisticActivities ?? []).find((n) => !beforeNotes.has(n));
+          const oppProposalId = generateDeterministicId('prop');
+          let oppProposalsState = state;
+          for (const p of state.proposals.filter(
+            (p) => p.status === 'pending' && p.type === 'adapt_today_workout' && p.payload.sessionDate === state.activeDate,
+          )) {
+            oppProposalsState = rejectProposal(
+              oppProposalsState,
+              p.id,
+              'Substituída por nova proposta de adaptação da sessão de hoje.',
+              oppProposalId,
+              'superseded',
+            );
+          }
+          const oppProposal: PendingProposal = {
+            id: oppProposalId,
+            type: 'adapt_today_workout',
+            title: 'Sessão oportunista de hoje',
+            summary: `Criar "${oppWorkout.title}" (${oppWorkout.durationMin} min) hoje, preservando a missão oficial do dia.`,
+            impactDetail: 'A sessão só é criada depois da sua confirmação. A missão oficial do dia não muda e não há XP extra.',
+            payload: {
+              sessionDate: state.activeDate,
+              workout: oppWorkout,
+              changes: [`sessão oportunista "${oppWorkout.title}" (${oppWorkout.durationMin} min)`],
+              baseTitle: state.workout.title,
+              opportunistic: true,
+              ...(newNote ? { opportunisticNote: newNote } : {}),
+              ...(asString(args.temporaryEnvironment) ? { temporaryEnvironment: asString(args.temporaryEnvironment) } : {}),
+            },
+            status: 'pending',
+            createdAt: new Date().toISOString(),
+            originSource: 'chat',
+          };
           return {
-            nextState: opp.nextState,
+            nextState: { ...oppProposalsState, proposals: [oppProposal, ...oppProposalsState.proposals] },
             result: {
               ok: true,
-              humanLabel: 'Sessão oportunista criada',
-              summary: opp.message ?? 'Sessão oportunista criada.',
+              humanLabel: 'Aguardando confirmação',
+              summary: `PROPOSTA PENDENTE (aguarda confirmação no card): sessão oportunista "${oppWorkout.title}" (${oppWorkout.durationMin} min) — ainda NÃO criada. A missão oficial do dia segue preservada.`,
+              proposalCreated: oppProposal,
               xpAwarded: 0,
               data: {
-                outcomeKind: 'verified_mutation',
-                appliedToState: true,
+                outcomeKind: 'pending_proposal',
+                appliedToState: false,
+                requiresUserConfirmation: true,
+                executionStatus: 'pending_user_confirmation',
+                proposalId: oppProposal.id,
                 opportunistic: true,
-                sessionId: opp.nextState.workout.id,
-                exerciseCount: opp.nextState.workout.exercises.length,
-                durationMin: opp.nextState.workout.durationMin,
-                officialMissionType: resolveOfficialDailyMission(opp.nextState).type,
+                sessionId: oppWorkout.id,
+                exerciseCount: oppWorkout.exercises.length,
+                durationMin: oppWorkout.durationMin,
+                officialMissionType: resolveOfficialDailyMission(state).type,
                 xpDelta: 0,
                 preservesOriginalWeeklyPlan: true,
-            environmentScope: asString(args.temporaryEnvironment) ? 'temporary' : 'habitual',
-            habitualEnvironment: state.activation.calibration.trainingLocation,
+                environmentScope: asString(args.temporaryEnvironment) ? 'temporary' : 'habitual',
+                habitualEnvironment: state.activation.calibration.trainingLocation,
               },
             },
           };
@@ -2416,56 +2542,73 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
         adaptationReason: changes.join(' e '),
       };
       const summary = `Sessão de hoje adaptada: ${changes.join(' e ')}.`;
-      let nextState = appendDecisionAudit(
-        { ...state, workout: finalWorkout },
-        {
-          toolName: 'adapt_today_workout',
-          humanLabel: 'Treino adaptado hoje',
-          summary,
-          ok: true,
-          outcomeKind: 'verified_mutation',
-          timestamp: new Date().toISOString(),
-          xpAwarded: 0,
-        },
-      );
-      nextState = appendCoachAdaptationAlert(nextState, {
-        date: state.activeDate,
-        kind: 'workout_adapted',
-        originalTitle: state.workout.title,
-        summary,
-        appliedChanges: changes,
-        preservesOriginalPrescription: true,
-      });
-
-      // Checa o RESTANTE da sessão quanto a riscos biomecânicos (ex: Desenvolvimento com halteres sob dor no ombro!)
+      // FLOORPLAN-CARDS (decisão do fundador, 16/12/2026): a adaptação
+      // calculada vira CARD (proposta adapt_today_workout com a sessão exata).
+      // A sessão oficial, o alerta ao Coach e a auditoria só acontecem na
+      // confirmação, via commitProposal — com revalidação de dia, identidade
+      // da sessão, autoridade profissional e ambiente.
       const remainingRisks = scanSessionBiomechanicalRisks(
         finalWorkout.exercises,
         activeLimitations,
       );
-
+      const adaptProposalId = generateDeterministicId('prop');
+      let adaptProposalsState = state;
+      for (const p of state.proposals.filter(
+        (p) => p.status === 'pending' && p.type === 'adapt_today_workout' && p.payload.sessionDate === state.activeDate,
+      )) {
+        adaptProposalsState = rejectProposal(
+          adaptProposalsState,
+          p.id,
+          'Substituída por nova proposta de adaptação da sessão de hoje.',
+          adaptProposalId,
+          'superseded',
+        );
+      }
+      const adaptProposal: PendingProposal = {
+        id: adaptProposalId,
+        type: 'adapt_today_workout',
+        title: 'Adaptar treino de hoje',
+        summary,
+        impactDetail: 'A sessão de hoje só muda depois da sua confirmação. A ficha semanal não é alterada.',
+        payload: {
+          sessionDate: state.activeDate,
+          workout: finalWorkout,
+          changes,
+          baseTitle: state.workout.title,
+          ...(temporaryEnvironment ? { temporaryEnvironment } : {}),
+          environmentScope: temporaryEnvironment ? 'temporary' : 'habitual',
+        },
+        status: 'pending',
+        createdAt: new Date().toISOString(),
+        originSource: 'chat',
+      };
       return {
-        nextState,
+        nextState: { ...adaptProposalsState, proposals: [adaptProposal, ...adaptProposalsState.proposals] },
         result: {
           ok: true,
-          humanLabel: 'Treino adaptado hoje',
-          summary,
+          humanLabel: 'Aguardando confirmação',
+          summary: `PROPOSTA PENDENTE (aguarda confirmação no card): ${summary} A sessão atual não foi alterada.`,
+          proposalCreated: adaptProposal,
           xpAwarded: 0,
           data: {
-            outcomeKind: 'verified_mutation',
-            appliedToState: true,
+            outcomeKind: 'pending_proposal',
+            appliedToState: false,
+            requiresUserConfirmation: true,
+            executionStatus: 'pending_user_confirmation',
+            proposalId: adaptProposal.id,
             sessionId: finalWorkout.id,
             sessionDate: finalWorkout.date,
             durationMin: finalWorkout.durationMin,
             baseDurationMin: finalWorkout.baseDurationMin,
             scheduledTime: finalWorkout.scheduledTime ?? null,
             status: finalWorkout.status,
-            missionCompleted: finalWorkout.status === 'concluido',
+            missionCompleted: false,
             xpDelta: 0,
             prescribedByCoach: finalWorkout.prescribedBy === 'coach',
             preservesOriginalWeeklyPlan: true,
-            environmentScope: asString(args.temporaryEnvironment) ? 'temporary' : 'habitual',
+            environmentScope: temporaryEnvironment ? 'temporary' : 'habitual',
             habitualEnvironment: state.activation.calibration.trainingLocation,
-            coachAlertLogged: true,
+            coachAlertLogged: false,
             originalExerciseId: replacedExerciseId ?? null,
             replacedExercise: replacedExerciseName ?? null,
             activeReplacementExercise: activeReplacementName ?? null,
@@ -5160,12 +5303,12 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
   {
     name: 'cancel_or_reschedule_commitment',
     domain: 'core',
-    permission: 'safe_autonomous',
-    humanLabel: 'Agenda atualizada em cascata',
+    permission: 'requires_consent',
+    humanLabel: 'Alteração de compromisso (card)',
     declaration: {
       name: 'cancel_or_reschedule_commitment',
       description:
-        'Cancela ou remarca um compromisso real da agenda (ex: viagem cancelada, reunião movida), invalidando automaticamente todas as ações proativas dependentes e avisos futuros para o GUTO não agir sobre planos antigos.',
+        'Cancela ou remarca um compromisso real da agenda (ex: viagem cancelada, reunião movida). ALTERAÇÃO MATERIAL: para compromisso OFICIAL confirmado, cria CARD de confirmação (proposta) — o cancelamento/remarcação e a cascata sobre ações dependentes só acontecem quando o usuário confirmar o card. action=\"complete\" (registrar desfecho) segue direto, assim como cancelar uma proposta ainda pendente.',
       parameters: {
         type: Type.OBJECT,
         properties: {
@@ -5285,39 +5428,89 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
           },
         };
       }
-      const res = cancelOrRescheduleCommitmentWithCascade(state, {
-        commitmentId: matched.id,
-        action,
-        nextDate: asString(args.newDate) ?? undefined,
-        nextStartTime: asString(args.newStartTime) ?? undefined,
-        nextEndTime: asString(args.newEndTime) ?? undefined,
-        clearTime: args.clearTime === true,
-        reason: asString(args.reason) ?? undefined,
-      });
-      if (!res.ok) {
+      // FLOORPLAN-CARDS (decisão do fundador, 16/12/2026): cancelar/remarcar
+      // compromisso OFICIAL pelo chat é alteração material — vira CARD
+      // (proposta reschedule_commitment; cancelamento com cancel=true). A
+      // cascata só executa na confirmação, via commitProposal. Registrar
+      // desfecho (complete) e cancelar proposta pendente seguem diretos.
+      const newDate = asString(args.newDate) ?? undefined;
+      const newStartTime = asString(args.newStartTime) ?? undefined;
+      const newEndTime = asString(args.newEndTime) ?? undefined;
+      const clearTime = args.clearTime === true;
+      if (action === 'reschedule' && !newDate && !newStartTime && !newEndTime && !clearTime) {
         return {
           nextState: state,
-          result: { ok: false, summary: 'Compromisso não encontrado', error: res.message },
+          result: {
+            ok: false,
+            summary: 'Remarcação sem mudança informada',
+            error: 'Para remarcar, informe a nova data e/ou o novo horário dito pela pessoa.',
+          },
         };
       }
-      const nextState = appendDecisionAudit(res.nextState, {
-        toolName: 'cancel_or_reschedule_commitment',
-        humanLabel: action === 'cancel' ? 'Compromisso cancelado' : 'Compromisso remarcado',
-        summary: res.message,
-        ok: true,
-        timestamp: new Date().toISOString(),
-      });
+      const card = getCommitmentCardCopy(state.settings.language);
+      const nowIso = new Date().toISOString();
+      const proposalId = generateDeterministicId('prop');
+      let proposalsState = state;
+      for (const p of state.proposals.filter(
+        (p) => p.status === 'pending' && p.type === 'reschedule_commitment' && p.payload.commitmentId === matched.id,
+      )) {
+        proposalsState = rejectProposal(
+          proposalsState,
+          p.id,
+          'Substituída por nova proposta de alteração do mesmo compromisso.',
+          proposalId,
+          'superseded',
+        );
+      }
+      const reasonText = asString(args.reason);
+      const proposal: PendingProposal = {
+        id: proposalId,
+        type: 'reschedule_commitment',
+        title:
+          action === 'cancel'
+            ? `${card.cancelPrefix}${matched.title}`
+            : `${card.reschedulePrefix}${matched.title}`,
+        summary:
+          action === 'cancel'
+            ? `${matched.title} ${card.dateConnector} ${matched.date} (${matched.startTime}–${matched.endTime})`
+            : `${matched.title} ${card.dateConnector} ${newDate ?? matched.date} (${newStartTime ?? matched.startTime}–${newEndTime ?? (clearTime ? card.timeUnknownLabel : matched.endTime)})`,
+        impactDetail: card.impactDefault,
+        payload: {
+          commitmentId: matched.id,
+          title: matched.title,
+          ...(action === 'cancel'
+            ? { cancel: true }
+            : {
+                ...(newDate ? { date: newDate } : {}),
+                ...(newStartTime ? { startTime: newStartTime } : {}),
+                ...(newEndTime ? { endTime: newEndTime } : {}),
+                ...(clearTime ? { clearTime: true } : {}),
+              }),
+          ...(reasonText ? { reason: reasonText } : {}),
+        },
+        status: 'pending',
+        createdAt: nowIso,
+        originSource: 'chat',
+        dependsOnCommitmentId: matched.id,
+      };
       return {
-        nextState,
+        nextState: { ...state, proposals: [proposal, ...proposalsState.proposals] },
         result: {
           ok: true,
-          humanLabel: action === 'cancel' ? 'Compromisso cancelado' : 'Compromisso remarcado',
-          summary: res.message,
+          humanLabel: 'Aguardando confirmação',
+          summary:
+            action === 'cancel'
+              ? `PROPOSTA PENDENTE (aguarda confirmação no card): cancelar "${matched.title}" (${matched.date}). O compromisso segue oficial até a confirmação.`
+              : `PROPOSTA PENDENTE (aguarda confirmação no card): remarcar "${matched.title}" para ${newDate ?? matched.date}. O compromisso segue na data atual até a confirmação.`,
+          proposalCreated: proposal,
           data: {
+            proposalId: proposal.id,
+            requiresUserConfirmation: true,
+            appliedToState: false,
+            executionStatus: 'pending_user_confirmation',
             commitmentId: matched.id,
             title: matched.title,
-            invalidatedProactiveCount: res.invalidatedActionsCount,
-            invalidatedProposalsCount: res.invalidatedProposalsCount,
+            action,
           },
         },
       };
