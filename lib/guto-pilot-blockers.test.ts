@@ -455,7 +455,11 @@ test('Blocker 2 & 3: Proposals never claim applied, multi-card reschedule never 
     reason: 'Aula de italiano cancelada, mas vou manter o treino na quinta',
   });
   assert.equal(cancelRes.result.ok, true);
-  const afterCancel = cancelRes.nextState;
+  // FLOORPLAN-CARDS: cancelar pelo chat cria o card; a cascata (ações
+  // proativas, memórias, cognitiveMap) executa na confirmação do card.
+  const cancelCommit = commitProposal(cancelRes.nextState, cancelRes.result.data?.proposalId as string);
+  assert.equal(cancelCommit.ok, true, cancelCommit.message);
+  const afterCancel = cancelCommit.nextState;
 
   const cancelledCmt = afterCancel.commitments.find((c) => c.title === 'Aula de italiano');
   assert.equal(cancelledCmt?.status, 'cancelado');
@@ -917,10 +921,14 @@ test('Nina Audit 2: Confirmed weekly scheduledTime persists to WorkoutSession, e
   });
   assert.equal(cancelThu.result.ok, true);
 
-  const thuActionsAfter = (cancelThu.nextState.proactivePlannedActions ?? []).filter(
+  // FLOORPLAN-CARDS: a invalidação das ações de quinta só ocorre quando o
+  // card de cancelamento é confirmado; sábado permanece planejado.
+  const cancelThuCommit = commitProposal(cancelThu.nextState, cancelThu.result.data?.proposalId as string);
+  assert.equal(cancelThuCommit.ok, true, cancelThuCommit.message);
+  const thuActionsAfter = (cancelThuCommit.nextState.proactivePlannedActions ?? []).filter(
     (a) => a.commitmentId === thuCmt.id,
   );
-  const satActionsAfter = (cancelThu.nextState.proactivePlannedActions ?? []).filter(
+  const satActionsAfter = (cancelThuCommit.nextState.proactivePlannedActions ?? []).filter(
     (a) => a.commitmentId === satCmt.id,
   );
   assert.ok(thuActionsAfter.length > 0);
@@ -973,24 +981,28 @@ test('Nina Audit 3: Refuses adapting empty/rest session into 18-min workout, and
     reason: 'Banco de supino ocupado',
   });
   assert.equal(swapRes.result.ok, true);
-  assert.equal(swapRes.result.data?.appliedToState, true);
+  // FLOORPLAN-CARDS: a troca nasce como card — nada aplicado antes de confirmar.
+  assert.equal(swapRes.result.data?.appliedToState, false);
+  assert.equal(swapRes.result.data?.requiresUserConfirmation, true);
   assert.equal(swapRes.result.data?.preservesOriginalWeeklyPlan, true);
   assert.ok(swapRes.result.data?.activeReplacementCatalogId, 'Swapped exercise must carry official catalogId for MP4 video');
+  const swapCommit = commitProposal(swapRes.nextState, swapRes.result.data?.proposalId as string);
+  assert.equal(swapCommit.ok, true, swapCommit.message);
 
-  const updatedFirst = swapRes.nextState.workout.exercises[0];
+  const updatedFirst = swapCommit.nextState.workout.exercises[0];
   assert.notEqual(updatedFirst.name, originalSessionFirstName);
   assert.ok(/halter/i.test(updatedFirst.name));
   assert.ok(updatedFirst.catalogId);
 
   // Original Coach weeklyPlan must remain completely untouched
   assert.equal(
-    swapRes.nextState.weeklyPlan.days.find((d) => !d.isRestDay)?.exercises[0]?.name,
+    swapCommit.nextState.weeklyPlan.days.find((d) => !d.isRestDay)?.exercises[0]?.name,
     originalWeeklyFirstExercise,
   );
 
   // Persist & reload from repository to confirm swap survives reload
   const testUserId = `nina-swap-${Date.now()}`;
-  await serverFileGutoRepository.save(testUserId, swapRes.nextState);
+  await serverFileGutoRepository.save(testUserId, swapCommit.nextState);
   const reloaded = await serverFileGutoRepository.load(testUserId);
   assert.ok(reloaded);
   assert.equal(reloaded.workout.exercises[0]?.name, updatedFirst.name);
