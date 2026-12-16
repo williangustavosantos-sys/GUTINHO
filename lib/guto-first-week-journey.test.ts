@@ -250,10 +250,13 @@ test('Dupla A (GUTO interno): bloqueia prescrição pós-Pacto, exige card ofici
     repository: repo,
   });
   assert.equal(confirmedPhysical.ok, true);
-  assert.deepEqual(resolveSafetyReadiness(confirmedPhysical.state), {
-    physical: 'confirmed',
-    food: 'pending_confirmation',
-  });
+  // FIN-6: a confirmação oficial grava a origem temporal verificável
+  // (physicalConfirmedAt) — o classificador de XP depende dela.
+  const readinessAfterConfirm = resolveSafetyReadiness(confirmedPhysical.state);
+  assert.equal(readinessAfterConfirm.physical, 'confirmed');
+  assert.equal(readinessAfterConfirm.food, 'pending_confirmation');
+  assert.equal(typeof readinessAfterConfirm.physicalConfirmedAt, 'string');
+  assert.ok(!Number.isNaN(Date.parse(readinessAfterConfirm.physicalConfirmedAt as string)));
   assert.equal(evaluatePhysicalReadinessStatus(confirmedPhysical.state).ready, true);
   assert.equal(evaluateDietPlanSafetyStatus(confirmedPhysical.state).suspended, true);
   assert.equal(confirmedPhysical.state.dietPlan.slots.length, 0);

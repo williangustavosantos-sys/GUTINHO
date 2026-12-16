@@ -16,7 +16,7 @@ function item(partial: Partial<FoodRestrictionItem> & { normalizedTarget: string
   return {
     id: `fr-${partial.normalizedTarget}`,
     rawText: partial.normalizedTarget,
-    classification: 'exclusion',
+    classification: 'ethical',
     status: 'confirmed',
     source: 'calibration',
     recordedAt: '2026-12-10T09:00:00.000Z',
@@ -40,7 +40,7 @@ test('FIN-4: atualização alimentar não apaga exclusão confirmada fora do sub
   const state: GutoState = {
     ...base,
     foodRestrictions: [
-      item({ normalizedTarget: 'figado', classification: 'exclusion' }),
+      item({ normalizedTarget: 'figado', classification: 'ethical' }),
       item({ normalizedTarget: 'gluten', classification: 'allergy' }),
     ],
     activation: {

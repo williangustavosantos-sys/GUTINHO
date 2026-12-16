@@ -843,11 +843,13 @@ export function stampReadinessConfirmation(
     prevStamp: string | undefined,
   ): string | undefined =>
     status === 'confirmed' ? (prevStatus === 'confirmed' && prevStamp ? prevStamp : nowIso) : undefined;
+  const physicalConfirmedAt = stampFor(next.physical, prev?.physical, prev?.physicalConfirmedAt);
+  const foodConfirmedAt = stampFor(next.food, prev?.food, prev?.foodConfirmedAt);
   return {
     physical: next.physical,
     food: next.food,
-    physicalConfirmedAt: stampFor(next.physical, prev?.physical, prev?.physicalConfirmedAt),
-    foodConfirmedAt: stampFor(next.food, prev?.food, prev?.foodConfirmedAt),
+    ...(physicalConfirmedAt ? { physicalConfirmedAt } : {}),
+    ...(foodConfirmedAt ? { foodConfirmedAt } : {}),
   };
 }
 

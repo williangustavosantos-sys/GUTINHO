@@ -39,7 +39,7 @@ function makeState(trainingLocation: string, prescribedBy?: WorkoutSession['pres
     title: 'Full Body A',
     durationMin: 40,
     baseDurationMin: 40,
-    status: 'planejado',
+    status: 'pendente',
     prescribedBy: prescribedBy ?? 'guto',
     exercises: [
       exercise('ex-h1', 'Remada com halteres', 'halteres'),

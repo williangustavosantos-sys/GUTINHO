@@ -2539,6 +2539,26 @@ function buildOfficialPartialExecutionLine(
   return parts.join(' ');
 }
 
+/**
+ * FIN-5: a fala livre de um turno de leitura contradiz os fatos oficiais
+ * renderizados quando afirma um numero com unidade (ml, XP, min, kcal,
+ * kg) que nao e nenhum dos valores oficiais daquela unidade. Formatos
+ * com separador de milhar sao normalizados antes da comparacao.
+ */
+function replyContradictsRenderedNumbers(reply: string, partsText: string): boolean {
+  const units = ['ml', 'xp', 'kcal', 'kg', 'min'];
+  const normalize = (raw: string): string => raw.replace(/\.(?=\d{3}(\D|$))/g, '').replace(',', '.');
+  for (const unit of units) {
+    const re = new RegExp('(\\d+(?:[.,]\\d+)?)\\s*' + unit + '\\b', 'gi');
+    const official = new Set([...partsText.matchAll(re)].map((m) => normalize(m[1])));
+    if (official.size === 0) continue;
+    for (const m of reply.matchAll(re)) {
+      if (!official.has(normalize(m[1]))) return true;
+    }
+  }
+  return false;
+}
+
 export function verifyTurnOfficialOutcome(params: {
   preState: GutoState;
   postState: GutoState;
@@ -2990,7 +3010,6 @@ export function verifyTurnOfficialOutcome(params: {
       governedReply = officialConfirmationLine;
       replyWasGoverned = true;
     } else if (
-      kind !== 'read_only' &&
       falseMutationClaim &&
       pendingProposalsCount === 0 &&
       (hasUncoveredClaim || unverifiedWorkoutOperation || unverifiedRequiredMutation)
@@ -3121,17 +3140,28 @@ export function verifyTurnOfficialOutcome(params: {
         // resposta contextual do modelo — negociação, orientação e
         // acompanhamento não são apagados pela renderização oficial. Os
         // fatos oficiais abrem a resposta como âncora factual e a fala do
-        // modelo segue intacta; o canal de diálogo tipado continua por
-        // último, sem duplicar.
+        // modelo segue. EXCEÇÕES (fatos continuam soberanos): turno do
+        // protocolo fundamentado (o contexto vive no canal tipado de
+        // diálogo), afirmação de mutação não executada, ou número da fala
+        // que contradiz os fatos renderizados — nesses casos a
+        // renderização oficial é a fala, como nos contratos anteriores.
         const partsText = parts.join(' ');
         const modelReply = governedReply.trim();
-        const extra =
-          modelReply && modelReply !== partsText && !partsText.includes(modelReply)
-            ? modelReply
-            : '';
-        governedReply = [partsText, extra, dialogue && dialogue !== extra ? dialogue : '']
-          .filter(Boolean)
-          .join(' ');
+        const freestyleUnsafe =
+          turnResult.groundedTurnProtocol === true ||
+          falseMutationClaim ||
+          replyContradictsRenderedNumbers(modelReply, partsText);
+        if (freestyleUnsafe) {
+          governedReply = [...parts, dialogue].filter(Boolean).join(' ');
+        } else {
+          const extra =
+            modelReply && modelReply !== partsText && !partsText.includes(modelReply)
+              ? modelReply
+              : '';
+          governedReply = [partsText, extra, dialogue && dialogue !== extra ? dialogue : '']
+            .filter(Boolean)
+            .join(' ');
+        }
         officialConfirmationLine = governedReply;
         replyWasGoverned = true;
       } else {

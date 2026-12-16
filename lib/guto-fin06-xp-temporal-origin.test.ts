@@ -7,7 +7,7 @@ import {
   stampReadinessConfirmation,
   updateCalibrationProfileAndReevaluate,
 } from './guto-engine';
-import type { DailyMissionState, GutoState } from './guto-types';
+import type { GutoState } from './guto-types';
 
 // FIN-6 (vistoria longitudinal sobre 48869ad): os campos temporais do
 // classificador de débitos de XP (physicalConfirmedAt/foodConfirmedAt)
@@ -16,6 +16,8 @@ import type { DailyMissionState, GutoState } from './guto-types';
 // sustenta veredito. Correção: toda escrita oficial de safetyReadiness
 // carimba a confirmação; a recuperação preserva o ledger e nunca vira
 // mérito (missão protegida, não concluída).
+
+type Mission = NonNullable<GutoState['dailyMissions']>[number];
 
 test('FIN-6: carimbo nasce na confirmação oficial, persiste e limpa ao re-pendenciar', () => {
   const t1 = '2026-12-10T09:00:00.000Z';
@@ -42,7 +44,7 @@ test('FIN-6: o fluxo oficial de confirmação grava a origem no estado', () => {
     ...s0,
     safetyReadiness: { physical: 'pending_confirmation', food: 'pending_confirmation' },
   };
-  const nextState = updateCalibrationProfileAndReevaluate(pending, { confirmPhysicalReadiness: true }, {});
+  const nextState = updateCalibrationProfileAndReevaluate(pending, { confirmPhysicalReadiness: true });
   assert.equal(nextState.safetyReadiness?.physical, 'confirmed');
   const stamp = nextState.safetyReadiness?.physicalConfirmedAt;
   assert.ok(stamp, 'a confirmação oficial deixa origem verificável no estado');
@@ -53,21 +55,15 @@ test('FIN-6: o fluxo oficial de confirmação grava a origem no estado', () => {
   );
 });
 
-function mission(over: Partial<DailyMissionState>): DailyMissionState {
+function mission(over: Partial<Mission>): Mission {
   return {
-    id: 'm-fin06',
-    type: 'HYDRATION',
-    label: 'Hidratação',
-    description: '',
-    target: 2000,
-    unit: 'ml',
-    xpReward: 10,
-    status: 'FAILED',
-    xpDelta: -15,
     operationalDay: '2026-12-11',
-    progress: 0,
+    type: 'HYDRATION',
+    status: 'FAILED',
+    validationMode: 'REAL_VALIDATION',
+    xpDelta: -15,
     ...over,
-  } as DailyMissionState;
+  };
 }
 
 test('FIN-6: sem carimbo oficial não há veredito temporal; com carimbo, a janela vale', () => {
@@ -77,9 +73,7 @@ test('FIN-6: sem carimbo oficial não há veredito temporal; com carimbo, a jane
     ...base,
     activeDate: '2026-12-16',
     dailyMissions: [debit],
-    recentDailyMissions: [debit],
     waterByDate: {},
-    mealsByDate: {},
     // Legado: confirmado sem carimbo — origem não verificável.
     safetyReadiness: { physical: 'confirmed', food: 'confirmed' },
   };
@@ -101,12 +95,13 @@ test('FIN-6: sem carimbo oficial não há veredito temporal; com carimbo, a jane
   // Recuperação preserva o ledger e NÃO cria mérito: protegida, não concluída.
   const { nextState, recovered } = recoverUndueXpDebits(stampedState);
   assert.equal(recovered.length, 1);
-  const after = nextState.dailyMissions.find((m) => m.id === 'm-fin06');
+  const missions = nextState.dailyMissions ?? [];
+  const after = missions.find((m) => m.operationalDay === '2026-12-11' && m.type === 'HYDRATION');
   assert.equal(after?.status, 'PROTECTED');
   assert.equal(after?.xpDelta, 0);
   assert.match(after?.protectedReason ?? '', /-15/, 'o valor original fica registrado no histórico');
   assert.equal(
-    nextState.dailyMissions.some((m) => m.status === 'COMPLETED'),
+    missions.some((m) => m.status === 'COMPLETED'),
     false,
     'restituição nunca vira mérito novo',
   );

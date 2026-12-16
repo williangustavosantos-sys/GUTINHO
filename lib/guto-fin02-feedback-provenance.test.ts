@@ -85,7 +85,7 @@ test('FIN-2: feedback sobre sessão histórica é vinculado a ELA, não à sess�
     workout: {
       ...base.workout,
       id: 'wk-today',
-      status: 'planejado',
+      status: 'pendente',
       exercises: [exercise('ex-1', 'Remada com halteres')],
     },
   };
@@ -115,7 +115,7 @@ test('FIN-2: sessão histórica inexistente não ganha vínculo inventado', () =
     workout: {
       ...base.workout,
       id: 'wk-today',
-      status: 'planejado',
+      status: 'pendente',
       exercises: [exercise('ex-1', 'Remada com halteres')],
     },
   };
@@ -136,7 +136,7 @@ test('FIN-2: feedback real sem séries é registrado, mas não recalcula progres
     workout: {
       ...base.workout,
       id: 'wk-today',
-      status: 'planejado',
+      status: 'pendente',
       exercises: [exercise('ex-1', 'Remada com halteres')],
     },
   };
