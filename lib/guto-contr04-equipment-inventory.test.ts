@@ -66,3 +66,53 @@ test('CONTR-04: inventário limitado substitui pelo permitido, nunca pelo ausent
   assert.notEqual(out[0].equipment, 'barra');
   assert.ok(out[0].equipment === 'halteres' || out[0].equipment === 'peso_corporal', out[0].equipment);
 });
+
+test('CONTR-04R: inventário restritivo vence o lugar e negação exclui o item', () => {
+  // Reprodução 1 da auditoria: academia de hotel com inventário declarado.
+  const hotel = deriveEquipmentAvailability('Na academia do hotel só tenho halteres');
+  assert.equal(hotel.mode, 'limited', 'inventário restritivo não vira irrestrito por causa da palavra academia');
+  if (hotel.mode === 'limited') {
+    assert.ok(hotel.allowed.includes('halteres'));
+    assert.ok(!hotel.allowed.includes('barra'));
+    assert.ok(!hotel.allowed.includes('maquina'));
+  }
+  // Reprodução 2: equipamento sob negação é indisponível.
+  const en = deriveEquipmentAvailability('In hotel I have no bench, only dumbbells');
+  assert.equal(en.mode, 'limited');
+  if (en.mode === 'limited') {
+    assert.ok(en.allowed.includes('halteres'));
+    assert.ok(!en.allowed.includes('banco'), 'banco estava sob negação e não entra no inventário');
+  }
+  // Negações em PT e mistas.
+  const pt = deriveEquipmentAvailability('Sem banco, só halteres e barra');
+  assert.equal(pt.mode, 'limited');
+  if (pt.mode === 'limited') {
+    assert.ok(!pt.allowed.includes('banco'));
+    assert.ok(pt.allowed.includes('halteres'));
+    assert.ok(pt.allowed.includes('barra'));
+  }
+  assert.deepEqual(deriveEquipmentAvailability('Não tenho halteres, só uma faixa elástica'), {
+    mode: 'bodyweight_only',
+    reason: 'inventory_without_equipment',
+  });
+  // Sem inventário restritivo, o lugar continua irrestrito.
+  assert.equal(deriveEquipmentAvailability('Academia do hotel').mode, 'unrestricted');
+  assert.equal(deriveEquipmentAvailability('Treino na academia').mode, 'unrestricted');
+});
+
+test('CONTR-04R: a prescrição validada respeita o inventário do hotel', () => {
+  const availability = deriveEquipmentAvailability('Na academia do hotel só tenho halteres');
+  const exercises = [
+    { id: 'ex1', name: 'Supino com halteres', equipment: 'halteres' },
+    { id: 'ex2', name: 'Agachamento com barra', equipment: 'barra' },
+    { id: 'ex3', name: 'Supino no banco', equipment: 'banco' },
+  ] as unknown as WorkoutExercise[];
+  const out = enforceEquipmentAvailability(exercises, availability, 'pt-BR');
+  for (const ex of out) {
+    assert.ok(
+      !ex.equipment || ex.equipment === 'halteres' || ex.equipment === 'peso_corporal',
+      `exercício incompatível sobreviveu: ${ex.name} (${ex.equipment})`,
+    );
+  }
+  assert.ok(out.some((e) => e.equipment === 'halteres'), 'o exercício com o equipamento disponível permanece');
+});

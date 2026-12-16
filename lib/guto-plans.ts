@@ -255,6 +255,18 @@ const INVENTORY_TAG_PATTERNS: Array<{ tag: EquipmentType; pattern: RegExp }> = [
   { tag: 'maquina', pattern: /(maquina|macchina|machine)/u },
 ];
 
+/**
+ * A menção de equipamento está sob negação quando o segmento que a
+ * precede (desde o início ou desde a última vírgula/ponto-e-vírgula)
+ * contém um marcador de negação (não/sem/nunca, no/not/never, non/senza).
+ */
+function isNegatedEquipmentMention(env: string, index: number): boolean {
+  const before = env.slice(0, index);
+  const segmentStart = Math.max(before.lastIndexOf(','), before.lastIndexOf(';')) + 1;
+  const segment = before.slice(segmentStart);
+  return /\b(nao|nunca|sem|no|not|never|non|senza)\b/u.test(segment);
+}
+
 export function deriveEquipmentAvailability(
   trainingLocation: string | undefined | null,
 ): EquipmentAvailability {
@@ -265,13 +277,24 @@ export function deriveEquipmentAvailability(
   }
   const restrictive = /(^|\s)(so|somente|apenas|only|solo|solamente|just)(\s|$)/u.test(env);
   if (!restrictive) return { mode: 'unrestricted' };
-  if (/(academia|palestra|gym)/u.test(env)) return { mode: 'unrestricted' };
-  const allowed = new Set<EquipmentType>(['peso_corporal']);
+  // CONTR-04R (auditoria sobre ae2ea86): o inventário restritivo vence o
+  // lugar — "na academia do hotel só tenho halteres" NÃO é irrestrito — e
+  // equipamento citado sob NEGAÇÃO é indisponível, não disponível
+  // ("I have no bench, only dumbbells" não inclui banco). A interpretação
+  // semântica separa disponível de indisponível; quem valida a prescrição
+  // continua sendo enforceEquipmentAvailability.
+  const available = new Set<EquipmentType>(['peso_corporal']);
+  let mentionedAny = false;
   for (const { tag, pattern } of INVENTORY_TAG_PATTERNS) {
-    if (pattern.test(env)) allowed.add(tag);
+    for (const m of env.matchAll(new RegExp(pattern.source, 'gu'))) {
+      mentionedAny = true;
+      if (!isNegatedEquipmentMention(env, m.index ?? 0)) available.add(tag);
+    }
   }
-  if (allowed.size === 1) return { mode: 'bodyweight_only', reason: 'inventory_without_equipment' };
-  return { mode: 'limited', allowed: [...allowed] };
+  if (available.size > 1) return { mode: 'limited', allowed: [...available] };
+  if (mentionedAny) return { mode: 'bodyweight_only', reason: 'inventory_without_equipment' };
+  if (/(academia|palestra|gym)/u.test(env)) return { mode: 'unrestricted' };
+  return { mode: 'bodyweight_only', reason: 'inventory_without_equipment' };
 }
 
 /**
