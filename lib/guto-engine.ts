@@ -819,6 +819,38 @@ export function resolveSafetyReadiness(state: GutoState): SafetyReadinessState {
   };
 }
 
+/**
+ * FIN-6 (vistoria longitudinal): os carimbos physicalConfirmedAt /
+ * foodConfirmedAt — dos quais o classificador de débitos de XP
+ * (classifyXpDebits) deriva as janelas de prontidão — NÃO eram escritos
+ * por nenhum código de produção: existiam só no tipo e em fixtures de
+ * teste. Sem origem oficial, janela temporal nenhuma é verificável.
+ * Agora toda escrita oficial de safetyReadiness passa por aqui: a
+ * transição para 'confirmed' carimba o instante oficial da confirmação
+ * (preservado enquanto a confirmação é contínua; renovado quando uma
+ * nova confirmação sucede um período pendente), e voltar a pendente
+ * limpa o carimbo — a janela da pendência atual não tem fronteira
+ * oficial inventada.
+ */
+export function stampReadinessConfirmation(
+  prev: SafetyReadinessState | undefined,
+  next: { physical: DomainReadinessStatus; food: DomainReadinessStatus },
+  nowIso: string,
+): SafetyReadinessState {
+  const stampFor = (
+    status: DomainReadinessStatus,
+    prevStatus: DomainReadinessStatus | undefined,
+    prevStamp: string | undefined,
+  ): string | undefined =>
+    status === 'confirmed' ? (prevStatus === 'confirmed' && prevStamp ? prevStamp : nowIso) : undefined;
+  return {
+    physical: next.physical,
+    food: next.food,
+    physicalConfirmedAt: stampFor(next.physical, prev?.physical, prev?.physicalConfirmedAt),
+    foodConfirmedAt: stampFor(next.food, prev?.food, prev?.foodConfirmedAt),
+  };
+}
+
 export interface PhysicalReadinessStatus {
   ready: boolean;
   status: DomainReadinessStatus | 'paused_for_safety';
@@ -4382,10 +4414,11 @@ export function applyInitialCalibration(
   return {
     ...state,
     duoCreatedAt: isFreshBirth ? state.activeDate : state.duoCreatedAt,
-    safetyReadiness: {
-      physical: nextPhysicalReadiness,
-      food: nextFoodReadiness,
-    },
+    safetyReadiness: stampReadinessConfirmation(
+      prevReadiness,
+      { physical: nextPhysicalReadiness, food: nextFoodReadiness },
+      nowIso,
+    ),
     activation: {
       ...state.activation,
       calibration,
@@ -5019,10 +5052,11 @@ export function updateCalibrationProfileAndReevaluate(
     timezone: nextTz,
     foodSafetyVersion: nextFoodSafetyVersion,
     physicalSafetyVersion: nextPhysicalSafetyVersion,
-    safetyReadiness: {
-      physical: nextPhysicalReadiness,
-      food: nextFoodReadiness,
-    },
+    safetyReadiness: stampReadinessConfirmation(
+      state.safetyReadiness,
+      { physical: nextPhysicalReadiness, food: nextFoodReadiness },
+      nowIso,
+    ),
     settings: {
       ...state.settings,
       ...(nextTargets ?? {}),
