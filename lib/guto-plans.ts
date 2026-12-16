@@ -948,9 +948,12 @@ export function buildPersonalizedDietPlan(params: {
   // limites por item); o que não fechar é reportado com os números reais
   // em targetClosure, sem fingir adequação.
   const targetKcal = Math.max(0, Math.round(settings.dailyCalories));
+  const targetProtein = Math.max(0, Math.round(settings.proteinGrams));
   const sumSlots = (ss: PrescribedMealSlot[]) => ({
     kcal: ss.reduce((acc, slot) => acc + slot.items.reduce((x, i) => x + i.calories, 0), 0),
     protein: ss.reduce((acc, slot) => acc + slot.items.reduce((x, i) => x + i.proteinGrams, 0), 0),
+    carbs: ss.reduce((acc, slot) => acc + slot.items.reduce((x, i) => x + i.carbsGrams, 0), 0),
+    fat: ss.reduce((acc, slot) => acc + slot.items.reduce((x, i) => x + i.fatGrams, 0), 0),
   });
   const rescaleItem = (item: PrescribedFoodItem, factor: number): PrescribedFoodItem => {
     const grams = Math.max(20, Math.min(450, Math.round((item.grams * factor) / 5) * 5));
@@ -967,21 +970,67 @@ export function buildPersonalizedDietPlan(params: {
   let closedSlots = slots;
   let totals = sumSlots(closedSlots);
   const toleranceKcal = Math.max(60, Math.round(targetKcal * 0.04));
-  for (let iter = 0; iter < 8 && totals.kcal > 0 && Math.abs(totals.kcal - targetKcal) > toleranceKcal; iter += 1) {
-    const factor = Math.max(0.85, Math.min(1.18, targetKcal / totals.kcal));
-    closedSlots = closedSlots.map((slot) => ({
-      ...slot,
-      items: slot.items.map((i) => rescaleItem(i, factor)),
-    }));
+  const toleranceProtein = Math.max(8, Math.round(targetProtein * 0.06));
+  // FIX-D: o fechamento mira calorias E proteína (o macronutriente com meta
+  // oficial independente). Calorias: escalonamento global das porções.
+  // Proteína: escalonamento só dos itens densos em proteína (>=30% da
+  // energia do item), para não distorcer o restante do plano. Carboidrato
+  // e gordura são medidos e reportados em targetClosure.
+  const isProteinDense = (item: PrescribedFoodItem) =>
+    item.calories > 0 && (item.proteinGrams * 4) / item.calories >= 0.3;
+  for (let iter = 0; iter < 14 && totals.kcal > 0; iter += 1) {
+    const kcalOff = Math.abs(totals.kcal - targetKcal) > toleranceKcal;
+    const proteinOff = targetProtein > 0 && Math.abs(totals.protein - targetProtein) > toleranceProtein;
+    if (!kcalOff && !proteinOff) break;
+    if (kcalOff) {
+      const factor = Math.max(0.85, Math.min(1.18, targetKcal / totals.kcal));
+      closedSlots = closedSlots.map((slot) => ({
+        ...slot,
+        items: slot.items.map((i) => rescaleItem(i, factor)),
+      }));
+    } else {
+      // Ajuste de proteína NEUTRO em energia: os itens densos se movem em
+      // direção à meta e os demais compensam a diferença de kcal no mesmo
+      // passo — sem isso, as duas fases se anulam (sobe proteína, estoura
+      // kcal; corrige kcal, a proteína volta).
+      const factor = Math.max(0.7, Math.min(1.4, targetProtein / Math.max(1, totals.protein)));
+      const denseKcal = closedSlots.reduce(
+        (acc, slot) => acc + slot.items.reduce((x, i) => x + (isProteinDense(i) ? i.calories : 0), 0),
+        0,
+      );
+      const nonDenseKcal = Math.max(0, totals.kcal - denseKcal);
+      const kcalDelta = (factor - 1) * denseKcal;
+      const compensation =
+        nonDenseKcal > 0 ? Math.max(0.7, Math.min(1.4, (nonDenseKcal - kcalDelta) / nonDenseKcal)) : 1;
+      closedSlots = closedSlots.map((slot) => ({
+        ...slot,
+        items: slot.items.map((i) => rescaleItem(i, isProteinDense(i) ? factor : compensation)),
+      }));
+    }
     totals = sumSlots(closedSlots);
   }
+  const kcalClosed = totals.kcal > 0 && Math.abs(totals.kcal - targetKcal) <= toleranceKcal;
+  const proteinClosed = targetProtein === 0 || Math.abs(totals.protein - targetProtein) <= toleranceProtein;
   const targetClosure: DietTargetClosure = {
     targetKcal,
     achievedKcal: totals.kcal,
     gapKcal: totals.kcal - targetKcal,
-    targetProteinGrams: Math.max(0, Math.round(settings.proteinGrams)),
+    targetProteinGrams: targetProtein,
     achievedProteinGrams: totals.protein,
-    closed: totals.kcal > 0 && Math.abs(totals.kcal - targetKcal) <= toleranceKcal,
+    targetCarbsGrams: Math.max(0, Math.round(settings.carbsGrams)),
+    achievedCarbsGrams: totals.carbs,
+    targetFatGrams: Math.max(0, Math.round(settings.fatGrams)),
+    achievedFatGrams: totals.fat,
+    macrosClosed: proteinClosed,
+    limitation:
+      kcalClosed && proteinClosed
+        ? undefined
+        : !kcalClosed && !proteinClosed
+          ? 'calories+protein'
+          : !kcalClosed
+            ? 'calories'
+            : 'protein',
+    closed: kcalClosed && proteinClosed,
   };
 
   return {

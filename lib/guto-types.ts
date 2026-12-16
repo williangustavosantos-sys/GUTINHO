@@ -207,6 +207,15 @@ export interface DietTargetClosure {
   gapKcal: number;
   targetProteinGrams: number;
   achievedProteinGrams: number;
+  /** FIX-D: carboidrato e gordura medidos e reportados contra as metas. */
+  targetCarbsGrams?: number;
+  achievedCarbsGrams?: number;
+  targetFatGrams?: number;
+  achievedFatGrams?: number;
+  /** Proteína dentro da tolerância da meta oficial. */
+  macrosClosed?: boolean;
+  /** Dimensão que NÃO fechou ('calories' | 'protein' | 'calories+protein') — limitação explícita, nunca adequação fingida. */
+  limitation?: string;
   closed: boolean;
 }
 
