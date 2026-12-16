@@ -554,15 +554,18 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
       parameters: {
         type: Type.OBJECT,
         properties: {
-          view: { type: Type.STRING, enum: ['agenda'], description: 'agenda: apenas compromissos oficiais e cards pendentes.' },
+          view: { type: Type.STRING, enum: ['agenda', 'trajectory'], description: 'agenda: apenas compromissos oficiais e cards pendentes. trajectory: Pacto, XP, estágio e sequência da Dupla.' },
           topicQuery: { type: Type.STRING, description: 'Filtro opcional por tema.' },
           date: { type: Type.STRING, description: 'Data YYYY-MM-DD opcional.' },
         },
       },
     },
-    execute: (state, args) => {
+    execute: (state, args, runtime) => {
       const topicQuery = asString(args.topicQuery) ?? undefined;
       const targetDate = asString(args.date) ?? state.activeDate;
+      if (args.view === 'trajectory') {
+        return executeGutoCapability(state, 'get_dupla_trajectory', {}, runtime);
+      }
       if (args.view === 'agenda') return {
         nextState: state,
         result: { ok: true, summary: 'Agenda consultada', data: { view: 'agenda', date: targetDate,
@@ -1605,10 +1608,31 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
     humanLabel: 'Treino consultado',
     declaration: {
       name: 'get_workout_context',
-      description: 'Lê treino oficial de hoje (exercícios, séries, cargas, duração) e riscos biomecânicos da sessão.',
-      parameters: { type: Type.OBJECT, properties: {} },
+      description: 'Contexto de treino unificado. view=today (padrão): treino oficial de hoje e riscos biomecânicos. view=week: plano semanal oficial. view=progression: avalia a progressão de um exercício executado (campos de progressão obrigatórios).',
+      parameters: {
+        type: Type.OBJECT,
+        properties: {
+          view: { type: Type.STRING, enum: ['today', 'week', 'progression'], description: 'Qual leitura de treino executar.' },
+          exerciseName: { type: Type.STRING, description: 'Progressão: nome do exercício executado.' },
+          repRangeLow: { type: Type.NUMBER, description: 'Progressão: limite inferior da faixa alvo de repetições.' },
+          repRangeHigh: { type: Type.NUMBER, description: 'Progressão: limite superior da faixa alvo de repetições.' },
+          difficulty: { type: Type.STRING, description: 'Progressão: FACIL, BOA, PESADA ou DOR.' },
+          cause: { type: Type.STRING, description: 'Progressão: se PESADA, training ou user_state.' },
+          pain: { type: Type.BOOLEAN, description: 'Progressão: houve dor articular preocupante.' },
+          painRegion: { type: Type.STRING, description: 'Progressão: região da dor, se houver.' },
+          isLowerBody: { type: Type.BOOLEAN, description: 'Progressão: exercício de membros inferiores.' },
+          sets: { type: Type.ARRAY, items: { type: Type.OBJECT, properties: {} }, description: 'Progressão: séries executadas.' },
+        },
+      },
     },
-    execute: (state) => {
+    execute: (state, args, runtime) => {
+      // Fusão (Est.1): visões absorvidas delegam aos executores preservados.
+      if (args?.view === 'week') {
+        return executeGutoCapability(state, 'get_weekly_plan', {}, runtime);
+      }
+      if (args?.view === 'progression') {
+        return executeGutoCapability(state, 'evaluate_exercise_progression', args, runtime);
+      }
       const summary = calculateWorkoutSummary(state.workout);
       const activeExercise =
         state.workout.exercises.find((e) => e.id === state.workout.activeExerciseId) ??
@@ -1673,13 +1697,23 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
       parameters: {
         type: Type.OBJECT,
         properties: {
+          mode: { type: Type.STRING, enum: ['alternatives', 'catalog'], description: 'alternatives (padrão): substitutos para um exercício da sessão. catalog: busca livre no catálogo de exercícios (query/muscleGroup/location/avoidPainRegion/limit).' },
           sourceExerciseName: { type: Type.STRING, description: 'Exercício a substituir (default: ativo).' },
           unavailableEquipment: { type: Type.STRING, description: 'barra, halteres, maquina, cabo, peso_corporal ou banco.' },
           extraLimitation: { type: Type.STRING, description: 'Limitação relatada agora.' },
+          query: { type: Type.STRING, description: 'Catálogo: nome, apelido ou padrão de movimento buscado.' },
+          muscleGroup: { type: Type.STRING, description: 'Catálogo: grupo muscular (chest, back, shoulders, quads, hamstrings, glutes, calves, biceps, triceps, core).' },
+          location: { type: Type.STRING, description: 'Catálogo: ambiente gym, home ou park.' },
+          avoidPainRegion: { type: Type.STRING, description: 'Catálogo: região articular a proteger (shoulder, knee, lower_back, wrist, elbow, hip, ankle).' },
+          limit: { type: Type.NUMBER, description: 'Catálogo: máximo de exercícios retornados (padrão 8).' },
         },
       },
     },
-    execute: (state, args) => {
+    execute: (state, args, runtime) => {
+      // Fusão (Est.1): mode=catalog delega ao executor preservado do catálogo.
+      if (args?.mode === 'catalog') {
+        return executeGutoCapability(state, 'lookup_exercise_catalog', args, runtime);
+      }
       const lang = state.settings.language;
       const activeEx =
         state.workout.exercises.find((e) => e.id === state.workout.activeExerciseId) ??
@@ -3131,19 +3165,50 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
     humanLabel: 'Proposta de alteração na dieta',
     declaration: {
       name: 'propose_official_diet_change',
-      description: 'Cria Card de Confirmação para trocar PERMANENTEMENTE um item do plano oficial. Os gramas substitutos são calculados e validados pelo aplicativo.',
+      description: 'Dieta oficial unificada. action=swap (padrão): Card de Confirmação para trocar PERMANENTEMENTE um item do plano (gramas calculados e validados pelo app; exige mealCategory/originalFood/substituteFood). action=rebalance: recalcula o saldo do resto do dia após refeição fora do plano (extraPlannedCalories/extraPlannedProteinGrams). action=optimize: solver gera o plano diário completo ou reorganiza o resto do dia (mode + extraConsumed*).',
       parameters: {
         type: Type.OBJECT,
         properties: {
-          mealCategory: { type: Type.STRING, description: 'cafe, almoco, lanche ou jantar.' },
-          originalFood: { type: Type.STRING, description: 'Alimento atual na dieta oficial.' },
-          substituteFood: { type: Type.STRING, description: 'Novo alimento da tabela.' },
-          substituteGrams: { type: Type.NUMBER, description: 'Opcional: se informado, passa por validação fisiológica estrita.' },
+          action: { type: Type.STRING, enum: ['swap', 'rebalance', 'optimize'], description: 'Qual operação de dieta executar.' },
+          mealCategory: { type: Type.STRING, description: 'swap: cafe, almoco, lanche ou jantar.' },
+          originalFood: { type: Type.STRING, description: 'swap: alimento atual na dieta oficial.' },
+          substituteFood: { type: Type.STRING, description: 'swap: novo alimento da tabela.' },
+          substituteGrams: { type: Type.NUMBER, description: 'swap opcional: se informado, passa por validação fisiológica estrita.' },
+          mode: { type: Type.STRING, description: 'optimize: rebalance_remaining_day ou full_day_plan.' },
+          extraConsumedCalories: { type: Type.NUMBER, description: 'optimize: calorias de refeição fora do plano ainda não registrada.' },
+          extraConsumedProtein: { type: Type.NUMBER, description: 'optimize: proteína (g) dessa refeição.' },
+          extraConsumedCarbs: { type: Type.NUMBER, description: 'optimize: carboidratos (g) dessa refeição.' },
+          extraConsumedFat: { type: Type.NUMBER, description: 'optimize: gordura (g) dessa refeição.' },
+          extraExclusions: { type: Type.ARRAY, items: { type: Type.STRING }, description: 'optimize: alimentos a excluir do plano gerado.' },
+          extraPlannedCalories: { type: Type.NUMBER, description: 'rebalance: calorias estimadas da refeição fora do plano.' },
+          extraPlannedProteinGrams: { type: Type.NUMBER, description: 'rebalance: proteína estimada da refeição fora do plano.' },
         },
-        required: ['mealCategory', 'originalFood', 'substituteFood'],
       },
     },
+    executeAsync: async (state, args, runtime) => {
+      // Fusão (Est.1): optimize/rebalance delegam aos executores preservados.
+      const dietAction = asString(args.action) ?? 'swap';
+      if (dietAction === 'optimize') {
+        return executeGutoCapabilityAsync(state, 'optimize_nutrition_plan', args, runtime);
+      }
+      if (dietAction === 'rebalance') {
+        return executeGutoCapabilityAsync(state, 'rebalance_remaining_day_nutrition', args, runtime);
+      }
+      return executeGutoCapability(state, 'propose_official_diet_change', args, runtime);
+    },
     execute: (state, args) => {
+      const dietActionSync = asString(args.action) ?? 'swap';
+      if (dietActionSync === 'rebalance' || dietActionSync === 'optimize') {
+        return {
+          nextState: state,
+          result: {
+            ok: false,
+            summary:
+              'propose_official_diet_change (rebalance/optimize) requer execução assíncrona (executeGutoCapabilityAsync).',
+            error: 'Use executeGutoCapabilityAsync para as ações rebalance/optimize da dieta.',
+          },
+        };
+      }
       const mealCategory = asString(args.mealCategory) as MealCategory | null;
       const originalFood = asString(args.originalFood);
       const substituteFood = asString(args.substituteFood);
@@ -4752,7 +4817,7 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
           },
           action: {
             type: Type.STRING,
-            description: '"cancel" para cancelar ou "reschedule" para remarcar.',
+            description: '\"cancel\" para cancelar, \"reschedule\" para remarcar ou \"complete\" para marcar como concluído.',
           },
           newDate: {
             type: Type.STRING,
@@ -4774,7 +4839,17 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
         required: ['commitmentIdOrTitle', 'action'],
       },
     },
-    execute: (state, args) => {
+    execute: (state, args, runtime) => {
+      // Fusão (Est.1): action=complete delega ao executor preservado de status.
+      if (asString(args.action) === 'complete') {
+        const ref = asString(args.commitmentIdOrTitle) ?? '';
+        return executeGutoCapability(
+          state,
+          'resolve_commitment_status',
+          { commitmentId: ref, titleQuery: ref, status: 'concluido' },
+          runtime,
+        );
+      }
       const commitmentIdOrTitle = asString(args.commitmentIdOrTitle);
       const action = asString(args.action) === 'reschedule' ? 'reschedule' : 'cancel';
       if (!commitmentIdOrTitle) {
@@ -5936,6 +6011,15 @@ const HIDDEN_LEGACY_TOOLS = new Set([
   'unlock_capabilities',
   'query_cognitive_map',
   'get_imported_routine',
+  // Fusão (Est.1): absorvidas pelas canônicas com discriminador — os
+  // executores seguem chamáveis pelo nome; só a declaração foi fundida.
+  'get_weekly_plan',
+  'evaluate_exercise_progression',
+  'lookup_exercise_catalog',
+  'resolve_commitment_status',
+  'optimize_nutrition_plan',
+  'rebalance_remaining_day_nutrition',
+  'get_dupla_trajectory',
 ]);
 
 export const GUTO_FUNCTION_DECLARATIONS: FunctionDeclaration[] = GUTO_CAPABILITIES.filter(
