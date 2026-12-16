@@ -73,5 +73,5 @@ test('DOT-06: get_dupla_trajectory devolve o histórico oficial de missões', as
   assert.equal(found.type, 'HYDRATION');
   assert.equal(found.status, 'COMPLETED');
   assert.equal(found.xpDelta, 30);
-  assert.ok((out.result.data?.completedMissionsCount ?? 0) >= 1);
+  assert.ok(Number(out.result.data?.completedMissionsCount ?? 0) >= 1);
 });
