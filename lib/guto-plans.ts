@@ -1,5 +1,5 @@
 import { computeMacrosForGrams, lookupFoodInTable } from './guto-nutrition-kb';
-import { extractLimitationFlags, lookupExerciseInKb, normalizeText } from './guto-training-kb';
+import { DEMONSTRATIVE_TRAINING_KB, extractLimitationFlags, lookupExerciseInKb, normalizeText } from './guto-training-kb';
 import { getExerciseName, ValidatedExerciseCatalog } from './guto-exercise-catalog';
 import {
   filterUnifiedCatalogByFacts,
@@ -228,6 +228,91 @@ function makeExerciseFromKb(params: {
 export function hasNoEquipmentDeclaration(trainingLocation: string | undefined | null): boolean {
   const env = normalizeText(trainingLocation || '');
   return /(sem equipamento|senza attrezz|no equipment|without equipment|corpo libero|corpo livre|bodyweight|peso do corpo)/u.test(env);
+}
+
+/**
+ * CONTR-04 (auditoria sobre 7896d20): disponibilidade de equipamentos é um
+ * INVENTÁRIO, não um booleano de ausência. O detector anterior só reconhecia
+ * a declaração de ausência ("sem equipamentos"); quem declara um inventário
+ * restritivo positivo ("só cadeira e chão", "só uma faixa elástica leve",
+ * "só halteres") não era detectado e recebia prescrição impossível.
+ * Modelo: sem sinal explícito, comportamento histórico (irrestrito); com
+ * ausência declarada ou inventário restritivo, a prescrição só pode usar o
+ * que a pessoa TEM (peso corporal é sempre disponível; itens fora do
+ * catálogo de exercícios — cadeira, chão, faixa — sustentam peso corporal).
+ */
+export type EquipmentAvailability =
+  | { mode: 'unrestricted' }
+  | { mode: 'bodyweight_only'; reason: 'absence_declared' | 'inventory_without_equipment' }
+  | { mode: 'limited'; allowed: EquipmentType[] };
+
+const INVENTORY_TAG_PATTERNS: Array<{ tag: EquipmentType; pattern: RegExp }> = [
+  { tag: 'halteres', pattern: /(haltere|halter|dumbbell|manubri)/u },
+  { tag: 'barra', pattern: /(barra(?! fixa)|bilanciere|barbell)/u },
+  { tag: 'banco', pattern: /(banco|panca|bench)/u },
+  { tag: 'cabo', pattern: /(cabo|cavo|cable|polia)/u },
+  { tag: 'maquina', pattern: /(maquina|macchina|machine)/u },
+];
+
+export function deriveEquipmentAvailability(
+  trainingLocation: string | undefined | null,
+): EquipmentAvailability {
+  const env = normalizeText(trainingLocation || '');
+  if (!env) return { mode: 'unrestricted' };
+  if (hasNoEquipmentDeclaration(trainingLocation)) {
+    return { mode: 'bodyweight_only', reason: 'absence_declared' };
+  }
+  const restrictive = /(^|\s)(so|somente|apenas|only|solo|solamente|just)(\s|$)/u.test(env);
+  if (!restrictive) return { mode: 'unrestricted' };
+  if (/(academia|palestra|gym)/u.test(env)) return { mode: 'unrestricted' };
+  const allowed = new Set<EquipmentType>(['peso_corporal']);
+  for (const { tag, pattern } of INVENTORY_TAG_PATTERNS) {
+    if (pattern.test(env)) allowed.add(tag);
+  }
+  if (allowed.size === 1) return { mode: 'bodyweight_only', reason: 'inventory_without_equipment' };
+  return { mode: 'limited', allowed: [...allowed] };
+}
+
+/**
+ * Invariante de disponibilidade: nenhum exercício fora do inventário
+ * declarado permanece — substituído por exercício do mesmo padrão de
+ * movimento com equipamento permitido; sem alternativa no inventário, cai
+ * para o equivalente de peso corporal; sem equivalente, é removido.
+ */
+export function enforceEquipmentAvailability(
+  exercises: WorkoutExercise[],
+  availability: EquipmentAvailability,
+  language: AppLanguage,
+): WorkoutExercise[] {
+  if (availability.mode === 'unrestricted') return exercises;
+  if (availability.mode === 'bodyweight_only') return enforceNoEquipmentExercises(exercises, language);
+  const allowed = new Set<EquipmentType>(availability.allowed);
+  const out: WorkoutExercise[] = [];
+  for (const ex of exercises) {
+    if (!ex.equipment || allowed.has(ex.equipment)) {
+      out.push(ex);
+      continue;
+    }
+    const alt = ex.movementPattern
+      ? DEMONSTRATIVE_TRAINING_KB.find(
+          (k) => k.movementPattern === ex.movementPattern && allowed.has(k.equipment) && k.id !== ex.kbId,
+        )
+      : undefined;
+    const fallbackId =
+      alt?.id ?? (ex.movementPattern ? BODYWEIGHT_FALLBACK_BY_PATTERN[ex.movementPattern] : undefined);
+    if (!fallbackId) continue;
+    out.push(
+      makeExerciseFromKb({
+        id: ex.id,
+        kbId: fallbackId,
+        setsCount: ex.sets.length || 3,
+        reps: ex.sets[0]?.reps ?? 10,
+        weightKg: alt ? (ex.sets[0]?.weightKg ?? 0) : 0,
+        language,
+      }),
+    );
+  }
+  return out;
 }
 
 const BODYWEIGHT_FALLBACK_BY_PATTERN: Record<string, string> = {
@@ -489,9 +574,11 @@ export function buildPersonalizedWeeklyPlan(params: {
   // Invariante final (DOT-04): ambiente sem equipamento ⇒ plano inteiro só
   // com peso corporal, qualquer que tenha sido a escolha de slot acima
   // (inclui os exercícios fixos dos dias Upper, como a elevação no cabo).
-  const guardedDays = noEquipment
-    ? days.map((d) => ({ ...d, exercises: enforceNoEquipmentExercises(d.exercises, lang) }))
-    : days;
+  const availability = deriveEquipmentAvailability(calibration.trainingLocation);
+  const guardedDays =
+    availability.mode !== 'unrestricted'
+      ? days.map((d) => ({ ...d, exercises: enforceEquipmentAvailability(d.exercises, availability, lang) }))
+      : days;
 
   return {
     updatedAt: new Date().toISOString(),
@@ -509,7 +596,7 @@ export function buildWorkoutSessionForDate(
   weeklyPlan: WeeklyTrainingPlan,
   dateIso: string,
   objective: FitnessObjective,
-  options?: { noEquipment?: boolean; language?: AppLanguage },
+  options?: { noEquipment?: boolean; availability?: EquipmentAvailability; language?: AppLanguage },
 ): WorkoutSession {
   const dow = getDayOfWeekIndex(dateIso);
   const planDay = weeklyPlan.days.find((d) => d.dayOfWeek === dow) ?? weeklyPlan.days[1];
@@ -547,9 +634,12 @@ export function buildWorkoutSessionForDate(
     weeklyPlan.prescribedBy === 'coach' ||
     weeklyPlan.lockedByProfessional === true ||
     weeklyPlan.modality === 'professional';
+  const sessionAvailability =
+    options?.availability ??
+    (options?.noEquipment ? ({ mode: 'bodyweight_only', reason: 'absence_declared' } as EquipmentAvailability) : undefined);
   const freshExercises: WorkoutExercise[] =
-    options?.noEquipment && !isProfessionalPlan
-      ? enforceNoEquipmentExercises(materialized, options.language ?? 'pt-BR')
+    sessionAvailability && sessionAvailability.mode !== 'unrestricted' && !isProfessionalPlan
+      ? enforceEquipmentAvailability(materialized, sessionAvailability, options?.language ?? 'pt-BR')
       : materialized;
 
   return {
