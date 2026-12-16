@@ -64,7 +64,7 @@ import {
   upsertOperationalFact,
 } from './guto-memory';
 import { interpretFoodDeclarationsSemantically } from './guto-food-safety';
-import { hasPhysicalSymptomDeclaration, interpretFoodDeclaration, isDirectDeclaration, isDurablePhysicalConstraintDeclaration } from './guto-declaration-semantics';
+import { hasPhysicalSymptomDeclaration, interpretFoodDeclaration, isDirectDeclaration, isDurablePhysicalConstraintDeclaration, isNegatedConditionDeclaration } from './guto-declaration-semantics';
 import {
   buildPersonalizedDietPlan,
   getDayOfWeekIndex,
@@ -267,6 +267,31 @@ function executeRecordOperationalFactSync(
       },
     };
   }
+  // Polaridade negativa da condição: "não tenho dor/alergia" declara AUSÊNCIA.
+  // Nunca grava fato de saúde — nem pelo caminho com evidência (a citação é a
+  // própria negação) nem pelo legado. Fail-closed e sem lista de doenças.
+  if (
+    (rawType === 'FOOD_CONSTRAINT' || rawType === 'FOOD_EXCLUSION' || rawType === 'PHYSICAL_CONSTRAINT') &&
+    !resolveOnly &&
+    isNegatedConditionDeclaration(runtime?.userMessage ?? summary)
+  ) {
+    return {
+      nextState: state,
+      result: {
+        ok: true,
+        humanLabel: 'Condição negada — nada gravado',
+        summary:
+          'A fala nega a condição; nenhuma restrição ou limitação foi gravada no perfil oficial.',
+        data: {
+          outcomeKind: 'read_only',
+          appliedToState: false,
+          ignoredAsNonRestriction: true,
+          assertionState: 'ABSENT',
+          factType: rawType,
+        },
+      },
+    };
+  }
   // Se a interpretação semântica concluiu que a fala não contém nenhuma restrição alimentar
   // (ex.: pergunta comum sobre alimentação), não gravar fato nem inventar restrição.
   if (
@@ -299,7 +324,10 @@ function executeRecordOperationalFactSync(
   // are refused here (preference belongs to BEHAVIORAL_PREFERENCE).
   if (rawType === 'PHYSICAL_CONSTRAINT' && !resolveOnly && runtime?.userMessage?.trim()) {
     const declaration = runtime.userMessage;
-    if (!isDurablePhysicalConstraintDeclaration(declaration)) {
+    // Com evidência (citação validada + assertion do modelo), a semântica é do
+    // modelo: condição declarada é duradoura salvo scope='session' explícito.
+    // A heurística de lista fechada só governa o caminho legado sem evidência.
+    if (!runtime?.factEvidence && !isDurablePhysicalConstraintDeclaration(declaration)) {
       if (extractLimitationFlags([declaration]).length === 0 || !hasPhysicalSymptomDeclaration(declaration)) {
         return {
           nextState: state,
@@ -5898,9 +5926,17 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
   },
 ];
 
-// Ferramentas legadas mantidas apenas para retrocompatibilidade direta em executeGutoCapability,
-// não expostas ao modelo Gemini (substituídas por record_operational_fact + record_relational_memory e montagem integral).
-const HIDDEN_LEGACY_TOOLS = new Set(['record_temporary_context', 'unlock_capabilities']);
+// Ferramentas NÃO expostas ao modelo (executores preservados para chamadas diretas/testes):
+// - record_temporary_context, unlock_capabilities: legadas (substituídas por record_operational_fact
+//   + record_relational_memory e pela montagem integral de domínios, sem desbloqueio).
+// - query_cognitive_map: camada cognitiva congelada fora do caminho do chat (Missão Beta 1, Est.1).
+// - get_imported_routine: rotina do vendor AGPL (OpenGym) — sai das declarações até a decisão do Est.2.
+const HIDDEN_LEGACY_TOOLS = new Set([
+  'record_temporary_context',
+  'unlock_capabilities',
+  'query_cognitive_map',
+  'get_imported_routine',
+]);
 
 export const GUTO_FUNCTION_DECLARATIONS: FunctionDeclaration[] = GUTO_CAPABILITIES.filter(
   (cap) => cap.domain !== 'proactive' && !HIDDEN_LEGACY_TOOLS.has(cap.name),

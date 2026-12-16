@@ -37,6 +37,29 @@ export function isDirectDeclaration(clause: string): boolean {
   );
 }
 
+/**
+ * Polaridade negativa da CONDIÇÃO (não da capacidade): "não tenho dor",
+ * "não sinto dor", "sem dor", "non ho dolore", "no pain" declaram AUSÊNCIA
+ * da condição — nunca podem gravar limitação nem restrição. Conjunto fechado
+ * e estável de formas de negação PT/IT/EN (não é lista de doenças nem de
+ * sintomas): exige a negação de ter/sentir + menção à condição, ou a forma
+ * direta "sem dor/senza dolore/no pain".
+ */
+export function isNegatedConditionDeclaration(text: string): boolean {
+  const norm = normalizeDeclaration(text);
+  if (/\b(?:sem|senza)\s+(?:dor|dolore|limitacao|pain)\b/u.test(norm)) return true;
+  if (/\bno\s+pain\b/u.test(norm)) return true;
+  const negatesHaving =
+    /\b(?:nao\s+(?:tenho|sinto|estou\s+com)|non\s+(?:ho|sento|provo)|i\s+(?:don'?t|do\s+not)\s+(?:have|feel)|nunca\s+tive)\b/u.test(
+      norm,
+    );
+  const mentionsCondition =
+    /\b(?:dor|pain|dolore|limitacao|lesao|injur|sintoma|symptom|alergi|allerg|intoler|restricao|problem)\b/u.test(
+      norm,
+    );
+  return negatesHaving && mentionsCondition;
+}
+
 function scopedOperator<T>(
   text: string,
   position: number,
