@@ -414,7 +414,12 @@ export default function MissionView({
     }
   };
 
-  if (!physicalReadiness.ready) {
+  // A tela de segurança física substitui a Missão apenas quando a missão
+  // oficial do dia É o treino. Com a prontidão pendente, o resolvedor oficial
+  // atribui HYDRATION ao dia — esconder essa missão atrás da tela de segurança
+  // a tornava impossível de concluir, mas a virada de dia cobrava -20 XP por
+  // ela (DOT-02). Acessibilidade da missão é por tipo, como na elegibilidade.
+  if (!physicalReadiness.ready && officialMission.type === 'WORKOUT') {
     const isPausedForSafety = physicalReadiness.status === 'paused_for_safety';
     return (
       <div
@@ -537,7 +542,10 @@ export default function MissionView({
     );
   }
 
-  if (isRestDay) {
+  // Dia de descanso OU missão oficial de hidratação (inclui o dia de treino
+  // com prontidão física pendente, em que o resolvedor atribui HYDRATION):
+  // a missão de hidratação é sempre exibida e concluível.
+  if (isRestDay || officialMission.type === 'HYDRATION') {
     const hydrationDone = officialMission.status === 'COMPLETED';
     return (
       <div className="flex-1 min-h-0 flex flex-col justify-between gap-3 overflow-hidden">
