@@ -4,6 +4,7 @@ import {
   buildWorkoutSessionForDate,
   getDayOfWeekIndex,
   getLocalizedWeekdayName,
+  hasNoEquipmentDeclaration,
 } from './guto-plans';
 import { createCleanOnboardingState, createInitialGutoState, shiftIsoDate } from './guto-seed';
 import {
@@ -1751,6 +1752,10 @@ export function advanceStateToDate(state: GutoState, targetDate: string): GutoSt
     workingAfterPenalty.weeklyPlan,
     targetDate,
     workingAfterPenalty.settings.objective,
+    {
+      noEquipment: hasNoEquipmentDeclaration(workingAfterPenalty.activation.calibration.trainingLocation),
+      language: workingAfterPenalty.settings.language,
+    },
   );
   const physicalConfirmedForNextDay = resolveSafetyReadiness(workingAfterPenalty).physical === 'confirmed';
   const rawNextWorkout: WorkoutSession = physicalConfirmedForNextDay
@@ -4515,7 +4520,11 @@ export function updateCalibrationProfileAndReevaluate(
       : materialChange &&
           (nextObjective !== state.settings.objective ||
             nextCal.fitnessLevel !== prevCal.fitnessLevel ||
-            nextCal.limitations !== prevCal.limitations)
+            nextCal.limitations !== prevCal.limitations ||
+            // DOT-04: mudar o ambiente declarado (ex.: passar a treinar em
+            // casa sem equipamentos) regenera o plano do GUTO — o plano
+            // antigo não pode continuar prescrevendo o que não existe mais.
+            nextCal.trainingLocation !== prevCal.trainingLocation)
         ? buildPersonalizedWeeklyPlan({
             calibration: nextCal,
             objective: nextObjective,
@@ -4556,11 +4565,10 @@ export function updateCalibrationProfileAndReevaluate(
   const nextFoodReadiness: DomainReadinessStatus =
     confirmFoodReadiness === true && !hasPendingFoodBlock ? 'confirmed' : prevReadiness.food;
 
-  const builtTodayWorkout = buildWorkoutSessionForDate(
-    nextWeeklyPlan,
-    state.activeDate,
-    nextObjective,
-  );
+  const builtTodayWorkout = buildWorkoutSessionForDate(nextWeeklyPlan, state.activeDate, nextObjective, {
+    noEquipment: hasNoEquipmentDeclaration(nextCal.trainingLocation),
+    language: state.settings.language,
+  });
   const nextWorkout: WorkoutSession =
     nextPhysicalReadiness !== 'confirmed'
       ? {

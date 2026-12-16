@@ -394,6 +394,42 @@ export const DEMONSTRATIVE_TRAINING_KB: ReadonlyArray<ExerciseKnowledgeRecord> =
     cue: 'Empurre o cabo à frente resistindo à rotação do tronco sem dor lombar.',
     demonstrativeNote: 'Proteção ativa de tronco para quem tem sensibilidade lombar.',
   },
+  // PUXAR HORIZONTAL — PESO CORPORAL (ambientes sem equipamento, DOT-04)
+  {
+    id: 'remada-invertida-corporal',
+    name: 'Remada invertida (mesa ou borda firme)',
+    aliases: ['remada invertida', 'remada australiana', 'inverted row', 'rematore inverso', 'rematore australiano'],
+    primaryMuscle: 'Costas',
+    secondaryMuscles: ['Bíceps', 'Core'],
+    movementPattern: 'horizontal_pull',
+    equipment: 'peso_corporal',
+    objectives: ['hipertrofia', 'recomposicao', 'definicao', 'performance'],
+    jointStress: [],
+    shoulderFriendly: true,
+    kneeFriendly: true,
+    loadRatioVsBarbell: 0,
+    defaultRestSeconds: 60,
+    cue: 'Corpo reto como uma prancha sob a mesa; puxe o peito até a borda mantendo os cotovelos próximos ao corpo.',
+    demonstrativeNote: 'Puxada horizontal com o peso do corpo — alternativa sem equipamento para remadas com halter/barra.',
+  },
+  // EMPURRAR VERTICAL — PESO CORPORAL (ambientes sem equipamento, DOT-04)
+  {
+    id: 'flexao-pike-ombros',
+    name: 'Flexão pike (ombros)',
+    aliases: ['flexao pike', 'pike push up', 'pike push-up', 'piegamenti pike', 'flessione pike'],
+    primaryMuscle: 'Ombros',
+    secondaryMuscles: ['Tríceps', 'Peitoral'],
+    movementPattern: 'vertical_push',
+    equipment: 'peso_corporal',
+    objectives: ['hipertrofia', 'recomposicao', 'definicao', 'performance'],
+    jointStress: ['punho'],
+    shoulderFriendly: false,
+    kneeFriendly: true,
+    loadRatioVsBarbell: 0,
+    defaultRestSeconds: 60,
+    cue: 'Quadril alto em V invertido e pés firmes; desça a cabeça entre as mãos com controle e empurre o chão.',
+    demonstrativeNote: 'Empurrar vertical com o peso do corpo — alternativa sem equipamento para desenvolvimento/elevação lateral.',
+  },
 ];
 
 export function normalizeText(text: string): string {

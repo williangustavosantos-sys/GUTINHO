@@ -219,6 +219,61 @@ function makeExerciseFromKb(params: {
 }
 
 /**
+ * O ambiente declarado declara AUSÊNCIA de equipamento? Formas estáveis
+ * PT/IT/EN (radicais, não frases de exemplo): "sem equipamentos", "senza
+ * attrezzatura/attrezzi", "no/without equipment", "a corpo libero",
+ * "bodyweight". Disponibilidade de equipamento é fato do ambiente —
+ * distinto de contraindicação física (DOT-04).
+ */
+export function hasNoEquipmentDeclaration(trainingLocation: string | undefined | null): boolean {
+  const env = normalizeText(trainingLocation || '');
+  return /(sem equipamento|senza attrezz|no equipment|without equipment|corpo libero|corpo livre|bodyweight|peso do corpo)/u.test(env);
+}
+
+const BODYWEIGHT_FALLBACK_BY_PATTERN: Record<string, string> = {
+  horizontal_push: 'flexao-inclinada-controle',
+  horizontal_pull: 'remada-invertida-corporal',
+  vertical_push: 'flexao-pike-ombros',
+  vertical_pull: 'remada-invertida-corporal',
+  knee_dominant: 'agachamento-peso-corporal',
+  hip_hinge: 'elevacao-pelvica',
+  core_stability: 'prancha-isometrica',
+};
+
+/**
+ * Invariante DOT-04: num ambiente sem equipamento, nenhum exercício que
+ * exija barra/halteres/máquina/cabo/banco pode permanecer na prescrição —
+ * é substituído pelo equivalente de peso corporal do mesmo padrão de
+ * movimento, preservando séries e repetições. Sem alternativa conhecida,
+ * o exercício é removido (sessão menor é válida; exercício impossível, não).
+ */
+export function enforceNoEquipmentExercises(
+  exercises: WorkoutExercise[],
+  language: AppLanguage,
+): WorkoutExercise[] {
+  const out: WorkoutExercise[] = [];
+  for (const ex of exercises) {
+    if (!ex.equipment || ex.equipment === 'peso_corporal') {
+      out.push(ex);
+      continue;
+    }
+    const fallbackId = ex.movementPattern ? BODYWEIGHT_FALLBACK_BY_PATTERN[ex.movementPattern] : undefined;
+    if (!fallbackId) continue;
+    out.push(
+      makeExerciseFromKb({
+        id: ex.id,
+        kbId: fallbackId,
+        setsCount: ex.sets.length || 3,
+        reps: ex.sets[0]?.reps ?? 10,
+        weightKg: 0,
+        language,
+      }),
+    );
+  }
+  return out;
+}
+
+/**
  * Constrói uma semana de treinamento inicial coerente com calibragem real:
  * - Local (casa vs academia)
  * - Nível (parado/voltando = 3x Full Body; treinando/avancado = 4x Upper/Lower)
@@ -236,7 +291,9 @@ export function buildPersonalizedWeeklyPlan(params: {
   const lang = params.language ?? 'pt-BR';
   const scheduledTime = params.preferredTime ?? '07:30';
   const envNorm = normalizeText(calibration.trainingLocation || '');
+  const noEquipment = hasNoEquipmentDeclaration(calibration.trainingLocation);
   const isHome =
+    noEquipment ||
     envNorm.includes('casa') ||
     envNorm.includes('home') ||
     envNorm.includes('sem equipamento') ||
@@ -266,13 +323,19 @@ export function buildPersonalizedWeeklyPlan(params: {
     : hasShoulder
       ? 'supino-maquina-convergente'
       : 'supino-halteres-neutro';
-  const pullH = isHome
-    ? 'remada-unilateral-halter'
-    : hasLumbar
-      ? 'remada-maquina-peito-apoiado'
-      : 'remada-curvada-barra';
-  const pushV = isHome || hasShoulder ? 'elevacao-lateral-cabo' : 'desenvolvimento-halteres';
-  const pullV = isHome ? 'remada-unilateral-halter' : 'puxada-frontal-neutra';
+  const pullH = noEquipment
+    ? 'remada-invertida-corporal'
+    : isHome
+      ? 'remada-unilateral-halter'
+      : hasLumbar
+        ? 'remada-maquina-peito-apoiado'
+        : 'remada-curvada-barra';
+  const pushV = noEquipment
+    ? 'flexao-pike-ombros'
+    : isHome || hasShoulder
+      ? 'elevacao-lateral-cabo'
+      : 'desenvolvimento-halteres';
+  const pullV = noEquipment ? 'remada-invertida-corporal' : isHome ? 'remada-unilateral-halter' : 'puxada-frontal-neutra';
   const kneeEx = isHome
     ? 'agachamento-peso-corporal'
     : hasKnee || hasLumbar
@@ -423,11 +486,18 @@ export function buildPersonalizedWeeklyPlan(params: {
     ];
   }
 
+  // Invariante final (DOT-04): ambiente sem equipamento ⇒ plano inteiro só
+  // com peso corporal, qualquer que tenha sido a escolha de slot acima
+  // (inclui os exercícios fixos dos dias Upper, como a elevação no cabo).
+  const guardedDays = noEquipment
+    ? days.map((d) => ({ ...d, exercises: enforceNoEquipmentExercises(d.exercises, lang) }))
+    : days;
+
   return {
     updatedAt: new Date().toISOString(),
     prescribedBy: 'guto_initial',
     sourceLabel: labels.source,
-    days,
+    days: guardedDays,
   };
 }
 
@@ -439,6 +509,7 @@ export function buildWorkoutSessionForDate(
   weeklyPlan: WeeklyTrainingPlan,
   dateIso: string,
   objective: FitnessObjective,
+  options?: { noEquipment?: boolean; language?: AppLanguage },
 ): WorkoutSession {
   const dow = getDayOfWeekIndex(dateIso);
   const planDay = weeklyPlan.days.find((d) => d.dayOfWeek === dow) ?? weeklyPlan.days[1];
@@ -460,7 +531,7 @@ export function buildWorkoutSessionForDate(
     };
   }
 
-  const freshExercises: WorkoutExercise[] = planDay.exercises.map((ex) => ({
+  const materialized: WorkoutExercise[] = planDay.exercises.map((ex) => ({
     ...ex,
     adaptedFromName: undefined,
     sets: ex.sets.map((s) => ({
@@ -468,6 +539,18 @@ export function buildWorkoutSessionForDate(
       completed: false,
     })),
   }));
+  // Reutilização do plano (DOT-04): um plano gerado antes da correção — ou
+  // gerado sem conhecer o ambiente — não pode materializar sessão com
+  // equipamento que a pessoa declarou não ter. Plano de profissional
+  // (coach/bloqueado) é autoridade do profissional e não é alterado aqui.
+  const isProfessionalPlan =
+    weeklyPlan.prescribedBy === 'coach' ||
+    weeklyPlan.lockedByProfessional === true ||
+    weeklyPlan.modality === 'professional';
+  const freshExercises: WorkoutExercise[] =
+    options?.noEquipment && !isProfessionalPlan
+      ? enforceNoEquipmentExercises(materialized, options.language ?? 'pt-BR')
+      : materialized;
 
   return {
     id: `wk-${dateIso}-d${dow}`,
