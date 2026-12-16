@@ -824,9 +824,9 @@ test('[Mem0 OSS] Isolamento estrito por Dupla, preservação de legado e retraç
 // ============================================================================
 // REVERSIBILITY FLAG
 // ============================================================================
-test('[Reversibilidade] GUTO_BRAIN_V2 fica desligada por padrão e liga apenas sob demanda', () => {
+test('[Congelado] GUTO_BRAIN_V2 nunca liga no Beta 1 (kill switch da Missão, Est.1)', () => {
   assert.equal(isGutoBrainV2Enabled({ NODE_ENV: 'test' }), false);
   assert.equal(isGutoBrainV2Enabled({ NODE_ENV: 'test', GUTO_BRAIN_V2: '0' }), false);
-  assert.equal(isGutoBrainV2Enabled({ NODE_ENV: 'test', GUTO_BRAIN_V2: '1' }), true);
-  assert.equal(isGutoBrainV2Enabled({ NODE_ENV: 'test', GUTO_BRAIN_V2: 'true' }), true);
+  assert.equal(isGutoBrainV2Enabled({ NODE_ENV: 'test', GUTO_BRAIN_V2: '1' }), false);
+  assert.equal(isGutoBrainV2Enabled({ NODE_ENV: 'test', GUTO_BRAIN_V2: 'true' }), false);
 });

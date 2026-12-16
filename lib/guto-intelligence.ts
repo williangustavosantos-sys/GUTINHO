@@ -36,8 +36,13 @@ export const GUTO_V2_NEON_MODEL = 'gemini-4-neon';
 export const GUTO_V2_FALLBACK_MODEL = 'gemini-3.5-flash';
 
 export function isGutoBrainV2Enabled(env: NodeJS.ProcessEnv = process.env): boolean {
-  const raw = env.GUTO_BRAIN_V2?.trim().toLowerCase();
-  return raw === '1' || raw === 'true' || raw === 'yes' || raw === 'on';
+  // CONGELADO (Missão Beta 1, Est.1, 2026-12-16): o brain-v2 (Decisions API +
+  // Mem0 + segundo portão de honestidade) está FORA do caminho do Beta 1,
+  // independentemente de GUTO_BRAIN_V2. O cérebro oficial é o V1
+  // (runGutoTurn + runner @google/genai grounded). Reativar exige decisão
+  // nova do fundador e remoção deliberada deste kill switch.
+  void env;
+  return false;
 }
 
 export function isGeminiNeonEnabled(env: NodeJS.ProcessEnv = process.env): boolean {

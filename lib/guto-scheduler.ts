@@ -376,7 +376,16 @@ export async function runServerProactiveSweep(options?: {
           (cogMap?.learnings.some((l) => l.status !== 'retracted') ?? false) &&
           (!lastRemMs || now.getTime() - lastRemMs >= 7 * 86_400_000);
 
-        if (options?.runCognitiveConsolidation !== false && intelligence && (hasPendingCognitive || remDue)) {
+        // CONGELADO (Missão Beta 1, Est.1): consolidação cognitiva, síntese REM
+        // e backfill de embeddings NÃO rodam no Beta 1 (exigem GUTO_COGNITIVE_JOBS=1
+        // explícito, além da opção da chamada). Sem consolidação, o backfill de
+        // embeddings abaixo também não dispara (contadores permanecem 0).
+        if (
+          process.env.GUTO_COGNITIVE_JOBS === '1' &&
+          options?.runCognitiveConsolidation !== false &&
+          intelligence &&
+          (hasPendingCognitive || remDue)
+        ) {
           const consolidationMode = remDue && !hasPendingCognitive ? 'rem_review' : 'incremental';
           const consolidated = await runCognitiveConsolidationWithGemini({
             state: workingState,
