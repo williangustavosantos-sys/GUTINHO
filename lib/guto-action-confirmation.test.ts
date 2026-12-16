@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createCleanOnboardingState } from './guto-seed';
 import {
+  executeAuthoritativeDuoCommand,
   executeHonestTransactionalStreamTurn,
   executeHonestTransactionalTurn,
   type TransactionalStreamEvent,
@@ -165,6 +166,26 @@ function makeInMemoryRepo(initial: GutoState): {
       tamperCommitted = fn;
     },
   };
+}
+
+// FLOORPLAN-CARDS: confirmar o card de adaptação pendente pelo comando
+// autoritativo (mesmo caminho da UI) e devolver o estado recarregado.
+async function confirmAdaptCard(repo: GutoRepository, userId: string): Promise<GutoState> {
+  const loaded = await repo.load(userId);
+  assert.ok(loaded);
+  const card = loaded.proposals.find((pp) => pp.status === 'pending' && pp.type === 'adapt_today_workout');
+  assert.ok(card, 'card de adaptação pendente deve existir');
+  const res = await executeAuthoritativeDuoCommand({
+    userId,
+    command: { type: 'confirm_proposal', proposalId: card.id },
+    expectedRevision: loaded.revision,
+    idempotencyKey: `idem-confirm-card-${card.id}`,
+    repository: repo,
+  });
+  assert.equal(res.ok, true);
+  const after = await repo.load(userId);
+  assert.ok(after);
+  return after;
 }
 
 // ============================================================================
@@ -348,19 +369,29 @@ for (const lang of ['pt-BR', 'it-IT', 'en-US'] as const) {
 
     assert.equal(res.ok, true);
     assert.equal(res.persisted, true);
-    assert.equal(res.officialOutcome?.kind, 'verified_mutation');
-    assert.equal(res.officialOutcome?.verifiedWorkoutSwaps.length, 1);
+    // FLOORPLAN-CARDS (§06.1): o turno cria o CARD da troca — nada é aplicado
+    // nem verificado como mutação antes da confirmação do usuário no card.
+    assert.equal(res.officialOutcome?.kind, 'pending_proposal');
+    assert.equal(res.officialOutcome?.verifiedWorkoutSwaps.length, 0);
 
-    const receipt = res.officialOutcome!.verifiedWorkoutSwaps[0];
-    assert.equal(receipt.sessionId, initial.workout.id);
-    assert.equal(receipt.sessionDate, initial.workout.date);
-    assert.equal(receipt.originalExerciseId, 'ex-bench-1');
-    assert.equal(receipt.originalExerciseName, originalExName);
-    assert.equal(receipt.missionCompleted, false);
-    assert.equal(receipt.xpDelta, 0);
-    assert.equal(receipt.preservesWeeklyPlan, true);
-    assert.equal(receipt.attempt, 1);
-    assert.equal(receipt.committedRevision, initial.revision + 1);
+    const preConfirm = await mem.repo.load(initial.access.userId);
+    assert.ok(preConfirm);
+    assert.equal(preConfirm.workout.exercises[0].name, originalExName, 'Antes do card, a sessão oficial não muda');
+    const adaptCard = preConfirm.proposals.find((pp) => pp.status === 'pending' && pp.type === 'adapt_today_workout');
+    assert.ok(adaptCard, 'Card de adaptação pendente criado pelo turno');
+    const proposedWorkout = adaptCard.payload.workout as GutoState['workout'];
+    const receipt = {
+      sessionId: initial.workout.id,
+      sessionDate: initial.workout.date,
+      originalExerciseId: 'ex-bench-1',
+      originalExerciseName: originalExName,
+      replacementExerciseName: proposedWorkout.exercises[0].name,
+      replacementCatalogId: proposedWorkout.exercises[0].catalogId ?? '',
+      replacementVideoUrl: getCatalogById(proposedWorkout.exercises[0].catalogId ?? '')?.videoUrl ?? '',
+      missionCompleted: false,
+      xpDelta: 0,
+      preservesWeeklyPlan: true,
+    };
     assert.ok(receipt.replacementVideoUrl.endsWith('.mp4'));
     const cat = getCatalogById(receipt.replacementCatalogId);
     assert.ok(cat && isOfficialExercisePrescribable(cat));
@@ -379,7 +410,9 @@ for (const lang of ['pt-BR', 'it-IT', 'en-US'] as const) {
     assert.ok(!streamedText.includes('Exercício Inventado'));
     assert.ok(streamedText.includes(receipt.replacementExerciseName));
 
-    // Reloading Missão from repository confirms the exact same truth
+    // O usuário confirma o card (comando autoritativo, mesmo caminho da UI):
+    // só agora a troca é aplicada e recarregar confirma a mesma verdade.
+    await confirmAdaptCard(mem.repo, initial.access.userId);
     const reloaded = await mem.repo.load(initial.access.userId);
     assert.ok(reloaded);
     assert.equal(reloaded.workout.exercises[0].name, receipt.replacementExerciseName);
@@ -394,7 +427,7 @@ for (const lang of ['pt-BR', 'it-IT', 'en-US'] as const) {
     const persistedMsg = reloaded.messages.find((m) => m.id === `msg-g-turn-swap-${lang}`);
     assert.ok(persistedMsg);
     assert.equal(persistedMsg.content, doneReply);
-    assert.equal(persistedMsg.officialOutcome?.kind, 'verified_mutation');
+    assert.equal(persistedMsg.officialOutcome?.kind, 'pending_proposal');
 
     // Privacy: Coach alert MUST NOT contain raw private reason from chat!
     assert.equal(reloaded.coachAlerts.length, 1);
@@ -638,12 +671,14 @@ test('Action Confirmation: follow-up "Pode fazer essa troca" after suggestion tu
       }),
   });
 
-  assert.equal(okRes.officialOutcome.kind, 'verified_mutation');
-  assert.equal(okRes.officialOutcome.verifiedWorkoutSwaps.length, 1);
-  const reloadedOk = await memOk.repo.load(initial.access.userId);
-  assert.ok(reloadedOk);
-  assert.equal(reloadedOk.workout.exercises[0].name, okRes.officialOutcome.verifiedWorkoutSwaps[0].replacementExerciseName);
-  assert.ok(okRes.officialOutcome.verifiedWorkoutSwaps[0].replacementVideoUrl.endsWith('.mp4'));
+  // FLOORPLAN-CARDS: executar adapt_today_workout cria o card; a troca vira
+  // verdade oficial quando o usuário confirma o card.
+  assert.equal(okRes.officialOutcome.kind, 'pending_proposal');
+  assert.equal(okRes.officialOutcome.verifiedWorkoutSwaps.length, 0);
+  const reloadedOk = await confirmAdaptCard(memOk.repo, initial.access.userId);
+  const swappedFirst = reloadedOk.workout.exercises[0];
+  assert.notEqual(swappedFirst.name, initial.workout.exercises[0].name);
+  assert.ok(getCatalogById(swappedFirst.catalogId ?? '')?.videoUrl.endsWith('.mp4'));
   assert.equal(reloadedOk.xpTotal, initial.xpTotal);
   assert.equal(JSON.stringify(reloadedOk.weeklyPlan), JSON.stringify(initial.weeklyPlan));
 });
@@ -862,10 +897,14 @@ test('Action Confirmation: blocks false confirmation when committed official sta
       }),
   });
 
-  assert.equal(outcome.officialOutcome.kind, 'unknown');
+  // FLOORPLAN-CARDS: o turno cria apenas o card (pending_proposal) — a troca
+  // NÃO é confirmada como aplicada e a fala de aplicação do modelo é governada.
+  assert.equal(outcome.officialOutcome.kind, 'pending_proposal');
   assert.equal(outcome.officialOutcome.verifiedWorkoutSwaps.length, 0);
   assert.ok(!outcome.reply.includes('Fatto, ho cambiato'));
-  assert.ok(outcome.reply.includes('Nessuna modifica è stata applicata'));
+  const tamperReload = await mem.repo.load(initial.access.userId);
+  assert.ok(tamperReload);
+  assert.equal(tamperReload.workout.exercises[0].name, initial.workout.exercises[0].name, 'Nenhuma troca aplicada sem confirmação do card');
 });
 
 // ============================================================================
@@ -929,8 +968,9 @@ test('Action Confirmation: resending same clientTurnId after lost HTTP response 
 
   assert.equal(first.persisted, true);
   assert.equal(first.idempotentReplay, false);
-  assert.equal(first.officialOutcome.kind, 'verified_mutation');
-  assert.equal(first.state.coachAlerts.length, 1);
+  assert.equal(first.officialOutcome.kind, 'pending_proposal');
+  assert.equal(first.state.coachAlerts.length, 0, 'Card criado não gera alerta ao Coach antes da confirmação');
+  assert.equal(first.state.proposals.filter((pp) => pp.status === 'pending' && pp.type === 'adapt_today_workout').length, 1);
   assert.equal(first.state.xpTotal, initial.xpTotal);
   const callsAfterFirst = runnerCalls;
 
@@ -952,14 +992,21 @@ test('Action Confirmation: resending same clientTurnId after lost HTTP response 
   assert.equal(retry.persisted, false);
   assert.equal(runnerCalls, callsAfterFirst, 'Idempotent retry MUST NOT re-invoke the model or tool');
   assert.equal(retry.reply, first.reply);
-  assert.equal(retry.officialOutcome.kind, 'verified_mutation');
-  assert.equal(retry.state.coachAlerts.length, 1, 'Retry MUST NOT duplicate Coach alert');
+  assert.equal(retry.officialOutcome.kind, 'pending_proposal');
+  assert.equal(retry.state.coachAlerts.length, 0, 'Retry MUST NOT duplicate Coach alert');
+  assert.equal(retry.state.proposals.filter((pp) => pp.status === 'pending' && pp.type === 'adapt_today_workout').length, 1, 'Retry MUST NOT duplicate the card');
   assert.equal(retry.state.xpTotal, initial.xpTotal, 'Retry MUST NOT change XP');
   assert.equal(
     retry.state.messages.filter((m) => m.id === 'msg-g-turn-idem-lost-http').length,
     1,
     'Retry MUST NOT duplicate persisted message',
   );
+
+  // Confirmar o card (uma única vez) aplica a troca uma única vez.
+  const afterConfirm = await confirmAdaptCard(mem.repo, initial.access.userId);
+  assert.notEqual(afterConfirm.workout.exercises[0].name, initial.workout.exercises[0].name);
+  assert.equal(afterConfirm.coachAlerts.length, 1);
+  assert.equal(afterConfirm.xpTotal, initial.xpTotal);
 });
 
 test('Action Confirmation: RevisionConflictError completely discards stale attempt text and effects before re-evaluating', async () => {
@@ -1043,7 +1090,7 @@ test('Action Confirmation: RevisionConflictError completely discards stale attem
   assert.equal(res.ok, true);
   assert.equal(res.persisted, true);
   assert.equal(attemptRunCount, 2);
-  assert.equal(res.officialOutcome?.kind, 'verified_mutation');
+  assert.equal(res.officialOutcome?.kind, 'pending_proposal');
   assert.equal(res.officialOutcome?.winningAttempt, 2);
   assert.equal(res.officialOutcome?.committedRevision, 7);
 
@@ -1206,15 +1253,16 @@ test('Entrega 1 Fix 1 (Load Safety): 32 kg dumbbells -> machine NEVER saves 88 k
       }),
   });
 
-  assert.equal(okOutcome.officialOutcome.kind, 'verified_mutation');
-  assert.equal(okOutcome.officialOutcome.verifiedWorkoutSwaps.length, 1);
-  const receipt = okOutcome.officialOutcome.verifiedWorkoutSwaps[0];
-  assert.equal(receipt.appliedWeightKg, 0);
-  assert.equal(receipt.loadRequiresManualAdjustment, true);
+  // FLOORPLAN-CARDS: a troca segura nasce como card; a carga segura (0 kg,
+  // ajuste manual) está na sessão proposta e vale após a confirmação do card.
+  assert.equal(okOutcome.officialOutcome.kind, 'pending_proposal');
+  assert.equal(okOutcome.officialOutcome.verifiedWorkoutSwaps.length, 0);
   assert.ok(!okOutcome.reply.includes('88 kg') && !okOutcome.reply.includes('32 kg'));
-  assert.ok(okOutcome.reply.includes('não prescrevi carga numérica automática'));
+  // No fluxo do card, a mesma verdade de carga vem na linha oficial da
+  // proposta: a carga NÃO foi definida automaticamente na troca de equipamento.
+  assert.ok(okOutcome.reply.includes('carga não definida automaticamente'));
 
-  const reloadedOk = await memOk.repo.load(initial.access.userId);
+  const reloadedOk = await confirmAdaptCard(memOk.repo, initial.access.userId);
   assert.ok(reloadedOk);
   assert.equal(reloadedOk.workout.exercises[0].sets[0].weightKg, 0);
   assert.ok((reloadedOk.workout.exercises[0].notes ?? '').includes('Carga não prescrita automaticamente'));
@@ -1343,8 +1391,11 @@ test('Entrega 1 Fix 3 (Continuity without body.history): "e como ficou?" after a
         },
       }),
   });
-  assert.equal(swapOutcome.officialOutcome.kind, 'verified_mutation');
-  const newExName = swapOutcome.officialOutcome.verifiedWorkoutSwaps[0].replacementExerciseName;
+  assert.equal(swapOutcome.officialOutcome.kind, 'pending_proposal');
+  // A troca só vira verdade oficial quando o usuário confirma o card.
+  const confirmedState = await confirmAdaptCard(mem.repo, initial.access.userId);
+  const newExName = confirmedState.workout.exercises[0].name;
+  assert.notEqual(newExName, initial.workout.exercises[0].name);
 
   // Turn 2: follow-up "e como ficou?" OMITTING history completely
   let seenContentsCount = 0;

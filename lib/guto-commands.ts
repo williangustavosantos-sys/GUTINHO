@@ -1874,6 +1874,7 @@ function proposalTypeClaimDomains(type: string): MutationClaimDomain[] {
     case 'reschedule_commitment':
       return ['agenda'];
     case 'update_weekly_plan':
+    case 'adapt_today_workout':
       return ['workout'];
     case 'update_official_diet':
       return ['diet'];
@@ -3022,10 +3023,12 @@ export function verifyTurnOfficialOutcome(params: {
     } else if (
       falseMutationClaim &&
       pendingProposalsCount > 0 &&
-      uncoveredClaimIsPending
+      (uncoveredClaimIsPending || hasUncoveredClaim)
     ) {
-      // A fala vendeu como feito o que só virou proposta (e algo mais
-      // falhou no turno): a linha do card é a fala honesta.
+      // A fala vendeu como feito o que só virou proposta: a linha do card é
+      // a fala honesta. Vale para afirmação de domínio descoberto E para a
+      // afirmação genérica ("troquei!") sem nenhuma mutação verificada no
+      // turno — hasUncoveredClaim cobre os dois casos.
       officialConfirmationLine = buildOfficialPendingProposalReply(
         lang,
         verifiedPendingProposals,
