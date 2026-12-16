@@ -706,11 +706,15 @@ test('Pilot 2: Multi-day progression (advanceStateToDate) preserves original pre
     reason: 'Só 20 min na segunda',
   });
   assert.equal(adapted.result.ok, true);
-  assert.equal(adapted.nextState.workout.durationMin, 20);
-  assert.equal(adapted.nextState.coachAlerts.some((a) => a.kind === 'workout_adapted'), true);
+  // FLOORPLAN-CARDS: a adaptação nasce como card; confirmar aplica 20 min e
+  // registra o alerta ao Coach.
+  const committedAdapt = commitProposal(adapted.nextState, adapted.result.data?.proposalId as string);
+  assert.equal(committedAdapt.ok, true, committedAdapt.message);
+  assert.equal(committedAdapt.nextState.workout.durationMin, 20);
+  assert.equal(committedAdapt.nextState.coachAlerts.some((a) => a.kind === 'workout_adapted'), true);
 
   // Advance to Day 2 (Tuesday): MUST load fresh Tuesday session (NOT Monday's 20-min adapted session!)
-  const tuesday = advanceStateToDate(adapted.nextState, '2026-05-12');
+  const tuesday = advanceStateToDate(committedAdapt.nextState, '2026-05-12');
   assert.equal(tuesday.activeDate, '2026-05-12');
   assert.notEqual(tuesday.workout.durationMin, 20);
   assert.equal(tuesday.workout.status, 'pendente');

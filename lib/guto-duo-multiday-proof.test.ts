@@ -248,6 +248,10 @@ test('Step 4 Multi-Day 2-Duo Journey (SQLite WAL + Restart + Isolation Control +
     });
     assert.equal(adaptedRes.result.ok, true);
     duoA = adaptedRes.nextState;
+    // FLOORPLAN-CARDS: confirmar o card aplica a adaptação preservando a ficha.
+    const adaptCommit = commitProposal(duoA, adaptedRes.result.data?.proposalId as string);
+    assert.equal(adaptCommit.ok, true, adaptCommit.message);
+    duoA = adaptCommit.nextState;
     assert.equal(duoA.workout.durationMin, 20);
     assert.equal(duoA.workout.baseDurationMin, origDuration);
     assert.equal(duoA.weeklyPlan.coachName, 'Coach Bruno');
@@ -335,6 +339,12 @@ test('Step 4 Multi-Day 2-Duo Journey (SQLite WAL + Restart + Isolation Control +
     });
     assert.equal(cancelRes.result.ok, true);
     duoA = cancelRes.nextState;
+    // FLOORPLAN-CARDS: o cancelamento nasce como card; a cascata executa na
+    // confirmação do card.
+    assert.equal(duoA.commitments[0].status, 'pendente', 'antes do card, a viagem segue oficial');
+    const cancelCommit = commitProposal(duoA, cancelRes.result.data?.proposalId as string);
+    assert.equal(cancelCommit.ok, true, cancelCommit.message);
+    duoA = cancelCommit.nextState;
     assert.equal(duoA.commitments[0].status, 'cancelado');
     assert.ok((duoA.proactivePlannedActions ?? []).every((a) => a.status !== 'planned'));
 

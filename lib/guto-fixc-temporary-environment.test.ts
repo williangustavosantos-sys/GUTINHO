@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createCleanOnboardingState } from './guto-seed';
-import { applyInitialCalibration, completeActivationPacto } from './guto-engine';
+import { applyInitialCalibration, completeActivationPacto, commitProposal } from './guto-engine';
 import { executeGutoCapability } from './guto-capabilities';
 import type { GutoState, WorkoutExercise, WorkoutSession } from './guto-types';
 
@@ -66,11 +66,14 @@ test('FIX-C: ambiente temporário governa a sessão de hoje sem tocar no habitua
     temporaryEnvironment: 'Academia do hotel, só halteres',
   });
   assert.equal(res.result.ok, true, res.result.error);
-  const equipments = res.nextState.workout.exercises.map((e) => e.equipment);
-  assert.ok(!equipments.includes('barra'), 'a barra do ambiente habitual não entra na sessão do hotel');
   assert.equal(res.result.data?.environmentScope, 'temporary');
-  assert.equal(res.nextState.activation.calibration.trainingLocation, HABITUAL, 'o ambiente habitual permanece o de origem');
-  assert.equal(res.nextState.settings.gymEnvironment, gymBefore, 'settings.gymEnvironment intocado');
+  // FLOORPLAN-CARDS: a sessão do hotel só vira oficial após confirmar o card.
+  const committed = commitProposal(res.nextState, res.result.data?.proposalId as string);
+  assert.equal(committed.ok, true, committed.message);
+  const equipments = committed.nextState.workout.exercises.map((e) => e.equipment);
+  assert.ok(!equipments.includes('barra'), 'a barra do ambiente habitual não entra na sessão do hotel');
+  assert.equal(committed.nextState.activation.calibration.trainingLocation, HABITUAL, 'o ambiente habitual permanece o de origem');
+  assert.equal(committed.nextState.settings.gymEnvironment, gymBefore, 'settings.gymEnvironment intocado');
 });
 
 test('FIX-C: sem ambiente temporário, vale o habitual (a barra permanece)', () => {

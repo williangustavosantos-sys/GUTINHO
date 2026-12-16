@@ -115,11 +115,21 @@ test('Scenario 1: Multi-intent turn (Thursday travel + no rice + 20min workout) 
   assert.equal(turn1.aiCallsCount, 2);
   assert.equal(turn1.providerAttempts, 2);
   assert.equal(turn1.failedAttempts, 0);
-  assert.equal(turn1.nextState.workout.durationMin, 20);
+  // FLOORPLAN-CARDS: a adaptação do treino agora nasce como card — no turno
+  // a sessão oficial NÃO muda; há DOIS cards pendentes (viagem + adaptação).
+  assert.equal(turn1.nextState.workout.durationMin, 55);
   assert.equal(turn1.nextState.workout.baseDurationMin, 55);
   assert.equal(turn1.nextState.xpTotal, base.xpTotal, 'Workout adaptation must NOT award duplicate XP');
-  assert.equal(turn1.createdProposals.length, 1);
-  assert.equal(turn1.createdProposals[0].type, 'schedule_commitment');
+  assert.equal(turn1.createdProposals.length, 2);
+  assert.deepEqual(
+    turn1.createdProposals.map((p) => p.type).sort(),
+    ['adapt_today_workout', 'schedule_commitment'],
+  );
+  const adaptCard = turn1.createdProposals.find((p) => p.type === 'adapt_today_workout');
+  const afterCard = commitProposal(turn1.nextState, adaptCard!.id);
+  assert.equal(afterCard.ok, true, afterCard.message);
+  assert.equal(afterCard.nextState.workout.durationMin, 20);
+  assert.equal(afterCard.nextState.workout.baseDurationMin, 55);
   assert.equal(
     turn1.nextState.commitments.some((c) => c.title === 'Viagem'),
     false,
@@ -280,9 +290,17 @@ test('Scenario 2: Explicit revise_proposal(targetProposalId) updates targeted tr
   });
 
   const pendingProps = t2.nextState.proposals.filter((p) => p.status === 'pending');
-  assert.equal(pendingProps.length, 1);
-  assert.equal(pendingProps[0].payload.date, friday);
-  assert.equal(t2.nextState.workout.durationMin, 25);
+  // FLOORPLAN-CARDS: além do card revisado da viagem, a adaptação do treino
+  // de hoje também é um card pendente — a sessão oficial não muda no turno.
+  const tripCards = pendingProps.filter((p) => p.type === 'schedule_commitment' || p.type === 'reschedule_commitment');
+  assert.equal(tripCards.length, 1);
+  assert.equal(tripCards[0].payload.date, friday);
+  const adaptCard2 = pendingProps.find((p) => p.type === 'adapt_today_workout');
+  assert.ok(adaptCard2, 'a adaptação de hoje virou card pendente');
+  assert.notEqual(t2.nextState.workout.durationMin, 25);
+  const afterAdapt2 = commitProposal(t2.nextState, adaptCard2!.id);
+  assert.equal(afterAdapt2.ok, true, afterAdapt2.message);
+  assert.equal(afterAdapt2.nextState.workout.durationMin, 25);
 });
 
 test('Scenario 3: Failed tool execution & honest provider attempt telemetry never hide failures', async () => {

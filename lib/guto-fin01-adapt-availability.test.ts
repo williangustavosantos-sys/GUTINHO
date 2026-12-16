@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createCleanOnboardingState } from './guto-seed';
-import { applyInitialCalibration, completeActivationPacto } from './guto-engine';
+import { applyInitialCalibration, completeActivationPacto, commitProposal } from './guto-engine';
 import { executeGutoCapability } from './guto-capabilities';
 import type { GutoState, WorkoutExercise, WorkoutSession } from './guto-types';
 
@@ -64,11 +64,16 @@ test('FIN-1: reduzir 40→15 min não mantém exercício fora do inventário dec
   const state = makeState('Só halteres em casa');
   const res = executeGutoCapability(state, 'adapt_today_workout', { availableMinutes: 15 });
   assert.equal(res.result.ok, true, res.result.error);
-  assert.equal(res.nextState.workout.durationMin, 15);
-  const equipments = res.nextState.workout.exercises.map((e) => e.equipment);
+  // FLOORPLAN-CARDS: a adaptação nasce como proposta; a sessão oficial só
+  // muda após a confirmação do card (commitProposal).
+  assert.equal(res.nextState.workout.durationMin, 40, 'antes do card, a sessão oficial não muda');
+  const committed = commitProposal(res.nextState, res.result.data?.proposalId as string);
+  assert.equal(committed.ok, true, committed.message);
+  assert.equal(committed.nextState.workout.durationMin, 15);
+  const equipments = committed.nextState.workout.exercises.map((e) => e.equipment);
   assert.ok(!equipments.includes('barra'), 'a barra não pode sobreviver à adaptação fora do inventário');
   assert.ok(equipments.includes('halteres'), 'os halteres declarados permanecem');
-  for (const ex of res.nextState.workout.exercises) {
+  for (const ex of committed.nextState.workout.exercises) {
     assert.ok(
       !ex.equipment || ex.equipment === 'halteres' || ex.equipment === 'peso_corporal',
       `exercício incompatível sobreviveu: ${ex.name} (${ex.equipment})`,
@@ -80,13 +85,15 @@ test('FIN-1: ambiente só peso corporal remove halteres e barra na adaptação',
   const state = makeState('Só cadeira e chão');
   const res = executeGutoCapability(state, 'adapt_today_workout', { availableMinutes: 15 });
   assert.equal(res.result.ok, true, res.result.error);
-  for (const ex of res.nextState.workout.exercises) {
+  const committed = commitProposal(res.nextState, res.result.data?.proposalId as string);
+  assert.equal(committed.ok, true, committed.message);
+  for (const ex of committed.nextState.workout.exercises) {
     assert.ok(
       !ex.equipment || ex.equipment === 'peso_corporal',
       `exercício incompatível sobreviveu: ${ex.name} (${ex.equipment})`,
     );
   }
-  assert.ok(res.nextState.workout.exercises.length > 0, 'a sessão adaptada continua executável');
+  assert.ok(committed.nextState.workout.exercises.length > 0, 'a sessão adaptada continua executável');
 });
 
 test('FIN-1: sessão prescrita por Coach não é reescrita; o conflito é reportado', () => {
@@ -96,7 +103,9 @@ test('FIN-1: sessão prescrita por Coach não é reescrita; o conflito é report
   // sem reescrever a prescrição: nos dois casos, a barra do Coach não some
   // em silêncio por regra de equipamento.
   if (res.result.ok) {
-    const names = res.nextState.workout.exercises.map((e) => e.name);
+    // A sessão proposta (payload do card) preserva a prescrição do Coach.
+    const proposed = res.result.proposalCreated?.payload.workout as WorkoutSession;
+    const names = proposed.exercises.map((e) => e.name);
     assert.ok(names.includes('Agachamento com barra'), 'a prescrição do Coach não é reescrita pela disponibilidade');
     assert.ok(
       (res.result.data?.equipmentConflicts as string[] | undefined)?.includes('Agachamento com barra'),

@@ -4,6 +4,7 @@ import { isolateTestDataDir } from './guto-test-data-dir';
 const TEST_DATA_DIR = isolateTestDataDir('guto-model-provider-');
 import { createInitialGutoState } from './guto-seed';
 import { runGutoTurn } from './guto-agent';
+import { commitProposal } from './guto-engine';
 import {
   asAgentModelRunner,
   classifyModelProviderError,
@@ -93,8 +94,14 @@ test('M06 two synthetic normalized runners drive the same authorized action and 
       userMessage: 'Hoje só tenho 20 minutos para treinar',
       modelRunner: asAgentModelRunner(runner),
     });
-    assert.equal(turn.nextState.workout.durationMin, 20, `runner ${label}`);
-    assert.equal(turn.nextState.workout.baseDurationMin, 55, `runner ${label}`);
+    // FLOORPLAN-CARDS: o turno cria o card da adaptação; a sessão oficial
+    // muda na confirmação do card.
+    const adaptCard = turn.nextState.proposals.find((pp) => pp.status === 'pending' && pp.type === 'adapt_today_workout');
+    assert.ok(adaptCard, `runner ${label}: card de adaptação criado`);
+    const confirmed = commitProposal(turn.nextState, adaptCard!.id);
+    assert.equal(confirmed.ok, true, `runner ${label}: ${confirmed.message}`);
+    assert.equal(confirmed.nextState.workout.durationMin, 20, `runner ${label}`);
+    assert.equal(confirmed.nextState.workout.baseDurationMin, 55, `runner ${label}`);
     assert.equal(turn.aiCallsCount, 2, `runner ${label}`);
   }
 
