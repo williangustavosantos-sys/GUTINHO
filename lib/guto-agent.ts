@@ -461,6 +461,20 @@ export function buildPromptLayers(
       .join(', ') || 'sem sessões';
   const activeCommitmentsCount = (state.commitments ?? []).filter((c) => c.status !== 'cancelado').length;
 
+  // Histórico recente de missões diárias (DOT-06): o desfecho de cada dia
+  // (tipo, status, XP) vive em state.dailyMissions, mas não chegava ao
+  // dossiê — ao resumir a semana, o modelo só via a água de HOJE e omitia
+  // missões concluídas em dias anteriores (ex.: hidratação concluída com
+  // +30 XP). Conclusão de missão é fato próprio, distinto do volume de
+  // água do dia atual (0 ml hoje não apaga a missão concluída de ontem).
+  const recentDailyMissions = (state.dailyMissions ?? [])
+    .filter((m) => m.status !== 'OPEN')
+    .slice(-7)
+    .reverse()
+    .map(
+      (m) =>
+        `${m.operationalDay} ${m.type} ${m.status}${typeof m.xpDelta === 'number' ? ` ${m.xpDelta > 0 ? '+' : ''}${m.xpDelta}XP` : ''}`,
+    );
   const completedHistory = (state.workoutHistory ?? []).filter((h) => h.status === 'concluido');
   const recentWorkouts = (state.workoutHistory ?? []).slice(0, 3).map((h) => ({
     date: h.date,
@@ -604,6 +618,7 @@ export function buildPromptLayers(
       const m = resolveOfficialDailyMission(state);
       return `${m.type} (${m.status}${m.outcome ? `, ${m.outcome}` : ''}${(m.opportunisticActivities?.length ?? 0) > 0 ? ', +oportunista' : ''})`;
     })(),
+    ...(recentDailyMissions.length > 0 ? { recentDailyMissions } : {}),
     xpReserve: state.xpTotal,
     streakDays: streak,
     stage: stage.label,

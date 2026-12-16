@@ -4597,7 +4597,7 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
     humanLabel: 'Trajetória consultada',
     declaration: {
       name: 'get_dupla_trajectory',
-      description: 'Consulta Pacto, reserva de XP, proteção de XP, estágio (Baby/Teen/Adult/Supreme) e sequência.',
+      description: 'Consulta Pacto, reserva de XP, proteção de XP, estágio (Baby/Teen/Adult/Supreme), sequência e o histórico recente de missões diárias (tipo, status e XP por dia) — a fonte oficial para responder "o que eu concluí/registrei" sobre dias anteriores.',
       parameters: { type: Type.OBJECT, properties: {} },
     },
     execute: (state) => {
@@ -4617,6 +4617,20 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
             stage,
             streakDays: streak,
             validatedWorkoutsCount: state.validatedWorkoutDates.length,
+            // DOT-06: histórico oficial de missões — conclusão de missão é
+            // fato próprio (status + XP do dia), distinto do volume de água
+            // ou do treino de hoje.
+            recentDailyMissions: (state.dailyMissions ?? [])
+              .slice(-14)
+              .reverse()
+              .map((m) => ({
+                date: m.operationalDay,
+                type: m.type,
+                status: m.status,
+                xpDelta: m.xpDelta ?? 0,
+                ...(m.protectedReason ? { protectedReason: m.protectedReason } : {}),
+              })),
+            completedMissionsCount: (state.dailyMissions ?? []).filter((m) => m.status === 'COMPLETED').length,
           },
         },
       };
