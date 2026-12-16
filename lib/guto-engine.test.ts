@@ -369,7 +369,8 @@ test('applyInitialCalibration calculates Mifflin-St Jeor macros and persists per
 
   assert.equal(calibrated.settings.objective, 'definicao');
   assert.ok(calibrated.settings.dailyCalories >= 1500 && calibrated.settings.dailyCalories <= 2100);
-  assert.ok(calibrated.settings.proteinGrams >= 120);
+  // Motor único (Est.2): proteína vem do envelope V2 (1.85 g/kg em definição) = 118 g para 64 kg.
+  assert.equal(calibrated.settings.proteinGrams, 118);
   assert.equal(calibrated.settings.gymEnvironment, 'Academia do condomínio');
   assert.equal(
     calibrated.memories.some((m) => m.category === 'restricao' && m.content.includes('amendoim')),

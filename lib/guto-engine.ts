@@ -27,6 +27,7 @@ import {
 } from './guto-memory';
 import {
   UNIFIED_FOOD_CATALOG,
+  calculateNutritionTargetV2,
   validateDietPlanAgainstRestrictions,
 } from './guto-highs-nutrition';
 import {
@@ -3879,6 +3880,39 @@ export function invalidateContradictedSafetyProposals(
  * plano alimentar demonstrativo adequados ao perfil, e garante que uma nova Dupla
  * NUNCA herde dados fictícios de Lucas (0 XP, zero refeições/compromissos/memórias antigas).
  */
+/** Frequência semanal derivada do plano oficial (mesma regra do first-contact e do optimize). */
+export function weeklyFrequencyFromPlan(plan: GutoState['weeklyPlan']): number {
+  return plan.days.filter((d) => !d.isRestDay).length || 3;
+}
+
+/**
+ * MOTOR CALÓRICO ÚNICO (Missão Beta 1, Est.2): TODAS as metas de settings
+ * nascem de calculateNutritionTargetV2 — calibragem inicial, atualização de
+ * perfil, first-contact e Estúdio convergem para o mesmo envelope com pisos
+ * por sexo e ajustes percentuais por objetivo. Nada de fórmula inline paralela.
+ */
+export function computeOfficialSettingsTargets(params: {
+  calibration: BodyCalibration;
+  objective: FitnessObjective;
+  weeklyFrequency: number;
+}): Pick<GutoState['settings'], 'dailyCalories' | 'proteinGrams' | 'carbsGrams' | 'fatGrams' | 'waterMl'> {
+  const envelope = calculateNutritionTargetV2({
+    sex: params.calibration.sex,
+    age: params.calibration.age,
+    weightKg: params.calibration.weightKg,
+    heightCm: params.calibration.heightCm,
+    weeklyFrequency: params.weeklyFrequency,
+    objective: params.objective,
+  });
+  return {
+    dailyCalories: envelope.calories.target,
+    proteinGrams: envelope.proteinGrams.target,
+    carbsGrams: envelope.carbsGrams.target,
+    fatGrams: envelope.fatGrams.target,
+    waterMl: Math.max(2000, Math.round((params.calibration.weightKg * 35) / 100) * 100),
+  };
+}
+
 export function applyInitialCalibration(
   state: GutoState,
   calibration: BodyCalibration,
@@ -3888,36 +3922,12 @@ export function applyInitialCalibration(
   const height = Math.max(120, Math.min(230, Number(calibration.heightCm) || 175));
   const age = Math.max(14, Math.min(95, Math.round(Number(calibration.age) || 26)));
 
-  const bmr =
-    calibration.sex === 'feminino'
-      ? 10 * weight + 6.25 * height - 5 * age - 161
-      : 10 * weight + 6.25 * height - 5 * age + 5;
-
-  const activityMultiplier =
-    calibration.fitnessLevel === 'parado'
-      ? 1.32
-      : calibration.fitnessLevel === 'voltando'
-        ? 1.45
-        : calibration.fitnessLevel === 'avancado'
-          ? 1.68
-          : 1.55;
-
-  const tdee = bmr * activityMultiplier;
-  const objectiveOffset =
-    objective === 'definicao'
-      ? -350
-      : objective === 'hipertrofia'
-        ? 250
-        : objective === 'performance'
-          ? 180
-          : 0;
-
-  const dailyCalories = Math.max(1350, Math.round((tdee + objectiveOffset) / 10) * 10);
-  const proteinGrams = Math.round(weight * (objective === 'definicao' ? 2.1 : 1.9));
-  const fatGrams = Math.round(weight * 0.8);
-  const remainingKcal = Math.max(200, dailyCalories - proteinGrams * 4 - fatGrams * 9);
-  const carbsGrams = Math.round(remainingKcal / 4);
-  const waterMl = Math.max(2000, Math.round((weight * 35) / 100) * 100);
+  const { dailyCalories, proteinGrams, carbsGrams, fatGrams, waterMl } =
+    computeOfficialSettingsTargets({
+      calibration: { ...calibration, weightKg: weight, heightCm: height, age },
+      objective,
+      weeklyFrequency: weeklyFrequencyFromPlan(state.weeklyPlan),
+    });
 
   const nowIso = new Date().toISOString();
   const isFreshBirth = !state.activation.completed;
@@ -4476,6 +4486,24 @@ export function updateCalibrationProfileAndReevaluate(
 
   const isProWorkout = isProfessionalProtectedWeeklyPlan(state.weeklyPlan);
   const isProDiet = isProfessionalProtectedDietPlan(state.dietPlan);
+  // MOTOR ÚNICO também na atualização: peso/altura/idade/objetivo/nível mudaram
+  // ⇒ metas recalculadas pelo mesmo envelope V2 (dieta profissional prescrita
+  // preserva as metas do profissional — ele é o autor do orçamento).
+  const targetsAffected =
+    nextObjective !== state.settings.objective ||
+    nextCal.weightKg !== prevCal.weightKg ||
+    nextCal.heightCm !== prevCal.heightCm ||
+    nextCal.age !== prevCal.age ||
+    nextCal.fitnessLevel !== prevCal.fitnessLevel;
+  const nextTargets =
+    targetsAffected && !isProDiet
+      ? computeOfficialSettingsTargets({
+          calibration: nextCal,
+          objective: nextObjective,
+          weeklyFrequency: weeklyFrequencyFromPlan(state.weeklyPlan),
+        })
+      : null;
+  const effectiveSettings = nextTargets ? { ...state.settings, ...nextTargets } : state.settings;
 
   const nextWeeklyPlan =
     materialChange && isProWorkout
@@ -4594,7 +4622,7 @@ export function updateCalibrationProfileAndReevaluate(
               prevReadiness.food !== 'confirmed')
           ? buildPersonalizedDietPlan({
               calibration: nextCal,
-              settings: state.settings,
+              settings: effectiveSettings,
               confirmedExclusions: activeExclusionTokens,
             })
           : currentDietViolatesNewRestrictions
@@ -4659,6 +4687,7 @@ export function updateCalibrationProfileAndReevaluate(
     },
     settings: {
       ...state.settings,
+      ...(nextTargets ?? {}),
       userName: nextUserName,
       objective: nextObjective,
       gymEnvironment: nextCal.trainingLocation || state.settings.gymEnvironment,
