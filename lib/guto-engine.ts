@@ -6,6 +6,7 @@ import {
   getLocalizedWeekdayName,
   hasNoEquipmentDeclaration,
 } from './guto-plans';
+import { getCommitmentCardCopy } from './guto-i18n';
 import { createCleanOnboardingState, createInitialGutoState, shiftIsoDate } from './guto-seed';
 import {
   CANONICAL_EVOLUTION_THRESHOLDS,
@@ -3064,8 +3065,8 @@ export function commitProposal(
       return {
         ok: false,
         nextState: state,
-        message:
-          'Este compromisso está sem horário definido (início e/ou término). Defina o horário antes de confirmar — nenhum horário será inventado.',
+        // DOT-07: mensagem operacional no idioma da conversa.
+        message: getCommitmentCardCopy(state.settings.language).noTimeDefinedMessage,
       };
     }
     const startTime = payload.startTime;
@@ -3184,6 +3185,10 @@ export function commitProposal(
         ? `Confirmado: "${newItem.title}" salvo na Agenda e sessão oficial de hoje remarcada para ${startTime}.`
         : blockedWorkoutRescheduleReason
           ? `Confirmado apenas como sugestão na Agenda (${startTime}–${endTime}): o treino oficial segue às ${working.workout.scheduledTime} (${blockedWorkoutRescheduleReason}).`
+          : state.settings.language === 'it-IT'
+            ? `Confermato: "${newItem.title}" salvato nel Percorso (${newItem.date}${newItem.endDate ? ` – ${newItem.endDate}` : ''}).`
+          : state.settings.language === 'en-US'
+            ? `Confirmed: "${newItem.title}" saved in your Journey (${newItem.date}${newItem.endDate ? ` – ${newItem.endDate}` : ''}).`
           : `Confirmado: "${newItem.title}" salvo no Percurso (${newItem.date}${newItem.endDate ? ` a ${newItem.endDate}` : ''}).`,
     };
   }

@@ -672,12 +672,12 @@ export function buildPromptLayers(
         ].join('\n')
       : [
           'REGRAS OPERACIONAIS:',
-          '- HONESTIDADE: só confirme recibos aplicados. Card pendente não é mudança; não contradiga o estado oficial.',
-          '- SEGURANÇA ALIMENTAR: ausência de info não é ausência de alergia — nunca crie `no_restrictions`/`eatsEverything=true` sem declaração explícita. Perguntas não são restrições; respeite `pendingFoodClarifications` e `dietSafety.status="suspended"`.',
-          '- MISSÃO E XP: 1 missão oficial/dia (+30 XP) só com `userDeclarationQuote` explícito. Oportunista = 0 XP; água/refeições/agenda = 0 XP.',
-          '- AGENDA: proposta ≠ compromisso. Desistência/recusa explícita encerra o card por ID mesmo se também houver consulta. Dependências: IDs. Correção: revise_proposal.',
-          '- LEITURA: água/dieta get_nutrition_plan, XP get_dupla_trajectory, treino get_workout_context/get_weekly_plan, agenda query_memory_and_journey(view=agenda). Consultas diretas completas: completeWithReadback=true. Alergia/dor: fato operacional e card de segurança, não memória geral.',
-          '- PRESCRIÇÃO: respeite `workoutAuth` (adapte só a sessão de hoje se permitido, preservando a ficha do profissional) e use ferramentas sem inventar dados.',
+          '- HONESTIDADE: só confirme recibos aplicados. Card pendente não é mudança; não contradiga o estado oficial. Preferência registrada não é aplicada: não afirme aplicação sem mecanismo no estado.',
+          '- SEGURANÇA ALIMENTAR: ausência de info não é ausência de alergia: nunca crie `no_restrictions`/`eatsEverything=true` sem declaração explícita. Perguntas não são restrições; respeite `pendingFoodClarifications` e `dietSafety.status="suspended"`.',
+          '- MISSÃO E XP: 1 missão oficial/dia (+30 XP) só com `userDeclarationQuote` explícito; oportunista, água, refeições e agenda = 0 XP.',
+          '- AGENDA: proposta ≠ compromisso. Desistência/recusa explícita encerra o card por ID, mesmo havendo consulta junto. Dependências: IDs. Correção: revise_proposal.',
+          '- LEITURA: água/dieta get_nutrition_plan, XP get_dupla_trajectory, treino get_workout_context/get_weekly_plan, agenda query_memory_and_journey(view=agenda). Leitura completa: completeWithReadback=true. Alergia/dor: fato operacional e card de segurança, não memória geral.',
+          '- PRESCRIÇÃO: respeite `workoutAuth` (só a sessão de hoje, se permitido, ficha do profissional preservada); nunca invente dados.',
         ].join('\n');
 
   const fullSystemInstruction = [

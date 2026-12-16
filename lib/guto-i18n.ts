@@ -164,7 +164,7 @@ const ACTIVATION_COPY: Record<AppLanguage, ActivationCopy> = {
     pactoTitle: 'Tem certeza?',
     pactoDesc: 'Este é o nascimento real da nossa Dupla. Treino, dieta e rotina calibrados do zero para a sua realidade.',
     holdToActivate: 'SEGURE PARA ATIVAR',
-    holdPrompt: 'Pressione e segure o ícone por 1,3 segundos.',
+    holdPrompt: 'Pressione e segure o ícone por 2 segundos.',
     holdInterrupted: 'Continue pressionando até fechar o anel luminoso.',
     pactoCalibratedPrefix: 'Sua meta diária foi calibrada em',
     pactoProtSuffix: 'g prot',
@@ -256,7 +256,7 @@ const ACTIVATION_COPY: Record<AppLanguage, ActivationCopy> = {
     pactoTitle: 'Ci sei?',
     pactoDesc: 'Questa è la nascita reale della nostra coppia. Allenamento, dieta e routine calibrati da zero per te.',
     holdToActivate: 'TIENI PREMUTO',
-    holdPrompt: 'Tieni premuto l’icona per 1,3 secondi.',
+    holdPrompt: 'Tieni premuto l’icona per 2 secondi.',
     holdInterrupted: 'Continua a tenere premuto finché il cerchio si chiude.',
     pactoCalibratedPrefix: 'Il tuo target giornaliero è calibrato su',
     pactoProtSuffix: 'g prot',
@@ -348,7 +348,7 @@ const ACTIVATION_COPY: Record<AppLanguage, ActivationCopy> = {
     pactoTitle: 'Ready for this?',
     pactoDesc: 'This is the real birth of our Duo. Training, nutrition, and rhythm calibrated from scratch for your reality.',
     holdToActivate: 'HOLD TO ACTIVATE',
-    holdPrompt: 'Press and hold the icon for 1.3 seconds.',
+    holdPrompt: 'Press and hold the icon for 2 seconds.',
     holdInterrupted: 'Keep holding until the light ring closes.',
     pactoCalibratedPrefix: 'Your daily target is calibrated to',
     pactoProtSuffix: 'g prot',
@@ -406,6 +406,88 @@ export function getProposalRejectionLine(language: AppLanguage, title: string): 
   if (language === 'it-IT') return `Va bene, non ho salvato "${title}". Restiamo così.`;
   if (language === 'en-US') return `Got it, I didn't save "${title}". Keeping everything as is.`;
   return `Beleza, não salvei "${title}". Seguimos sem alterar nada.`;
+}
+
+/**
+ * Textos do CARD de compromisso (proposta e confirmação) no idioma da
+ * conversa (DOT-07): o card é superfície do usuário — não pode sair em
+ * PT-BR dentro de conversas em italiano ou inglês.
+ */
+export interface CommitmentCardCopy {
+  confirmPrefix: string;
+  reschedulePrefix: string;
+  revisedPrefix: string;
+  dateConnector: string;
+  timeUnknownLabel: string;
+  startKnownEndUnknownLabel: (start: string) => string;
+  rescheduleWorkoutTitle: (start: string, title: string) => string;
+  suggestionTitle: (start: string, workoutTime: string) => string;
+  impactDefault: string;
+  impactRescheduleWorkout: (from: string, to: string) => string;
+  impactSuggestionBlocked: (reason: string, workoutTime: string) => string;
+  confirmedInJourney: (title: string, date: string, range: string) => string;
+  noTimeDefinedMessage: string;
+}
+
+export function getCommitmentCardCopy(language: AppLanguage): CommitmentCardCopy {
+  if (language === 'it-IT') {
+    return {
+      confirmPrefix: 'Conferma nel Percorso: ',
+      reschedulePrefix: 'Ripianifica: ',
+      revisedPrefix: 'Conferma (aggiornato): ',
+      dateConnector: 'il',
+      timeUnknownLabel: 'orario da definire',
+      startKnownEndUnknownLabel: (start) => `dalle ${start}, fine da definire`,
+      rescheduleWorkoutTitle: (start, title) => `Sposta l'allenamento di oggi alle ${start}: ${title}`,
+      suggestionTitle: (start, workoutTime) => `Suggerimento di orario nel Percorso (${start}) — l'allenamento ufficiale resta alle ${workoutTime}`,
+      impactDefault: 'Entra ufficialmente nel Percorso solo dopo la tua conferma.',
+      impactRescheduleWorkout: (from, to) =>
+        `Entra nel Percorso e cambia l'orario della sessione di oggi (${from} → ${to}) solo dopo la tua conferma. La scheda settimanale del professionista resta intatta.`,
+      impactSuggestionBlocked: (reason, workoutTime) =>
+        `Adattamento non consentito (${reason}). Questa scheda salva solo un suggerimento di orario nel Percorso — non sposta l'allenamento ufficiale delle ${workoutTime}.`,
+      confirmedInJourney: (title, date, range) => `${title} confermato nel Percorso (${date} · ${range}).`,
+      noTimeDefinedMessage:
+        'Questo impegno non ha ancora un orario definito (inizio e/o fine). Definisci l’orario prima di confermare — non verrà inventato nessun orario.',
+    };
+  }
+  if (language === 'en-US') {
+    return {
+      confirmPrefix: 'Confirm in Journey: ',
+      reschedulePrefix: 'Reschedule: ',
+      revisedPrefix: 'Confirm (updated): ',
+      dateConnector: 'on',
+      timeUnknownLabel: 'time to be defined',
+      startKnownEndUnknownLabel: (start) => `from ${start}, end to be defined`,
+      rescheduleWorkoutTitle: (start, title) => `Move today's workout to ${start}: ${title}`,
+      suggestionTitle: (start, workoutTime) => `Schedule suggestion in Journey (${start}) — official workout stays at ${workoutTime}`,
+      impactDefault: 'It only becomes official in your Journey after you confirm.',
+      impactRescheduleWorkout: (from, to) =>
+        `It joins the Journey and moves today's session (${from} → ${to}) only after you confirm. The professional's weekly plan stays untouched.`,
+      impactSuggestionBlocked: (reason, workoutTime) =>
+        `Session adaptation not allowed (${reason}). This card only saves a schedule suggestion in the Journey — it does not move the official ${workoutTime} workout.`,
+      confirmedInJourney: (title, date, range) => `${title} confirmed in your Journey (${date} · ${range}).`,
+      noTimeDefinedMessage:
+        'This commitment has no defined time yet (start and/or end). Set the time before confirming — no time will be invented.',
+    };
+  }
+  return {
+    confirmPrefix: 'Confirmar no Percurso: ',
+    reschedulePrefix: 'Reagendar: ',
+    revisedPrefix: 'Confirmar (atualizado): ',
+    dateConnector: 'em',
+    timeUnknownLabel: 'horário a definir',
+    startKnownEndUnknownLabel: (start) => `a partir das ${start}, término a definir`,
+    rescheduleWorkoutTitle: (start, title) => `Remarcar treino de hoje para ${start}: ${title}`,
+    suggestionTitle: (start, workoutTime) => `Sugestão de horário na Agenda (${start}) — treino oficial segue às ${workoutTime}`,
+    impactDefault: 'Só entra oficialmente no Percurso depois que você confirmar.',
+    impactRescheduleWorkout: (from, to) =>
+      `Só entra na Agenda e altera o horário da sessão de hoje (${from} → ${to}) depois que você confirmar. A ficha semanal do profissional permanece intacta.`,
+    impactSuggestionBlocked: (reason, workoutTime) =>
+      `Permissão de adaptação bloqueada (${reason}). Este card salva apenas uma sugestão de horário na Agenda — não remarca o treino oficial das ${workoutTime}.`,
+    confirmedInJourney: (title, date, range) => `${title} confirmado no Percurso (${date} · ${range}).`,
+    noTimeDefinedMessage:
+      'Este compromisso está sem horário definido (início e/ou término). Defina o horário antes de confirmar — nenhum horário será inventado.',
+  };
 }
 
 export interface Phase2Copy {

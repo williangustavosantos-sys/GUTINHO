@@ -1,5 +1,6 @@
 import { resolveTurnSourceSpan, sourceSpanSchema, type TurnSourceSpan } from './guto-turn-intents';
 import { OFFICIAL_READBACK_TOOLS } from './guto-action-readback';
+import { getCommitmentCardCopy } from './guto-i18n';
 import { Type, type FunctionDeclaration } from '@google/genai';
 import {
   adaptWorkoutForMinutes,
@@ -1507,10 +1508,12 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
       const endUnknown = !timeUnknown && effEndMin === null;
       const formattedStart = effStartMin !== null ? formatMinutesToTime(effStartMin) : null;
       const formattedEnd = effEndMin !== null ? formatMinutesToTime(effEndMin) : null;
+      // DOT-07: o card é superfície do usuário — textos no idioma da conversa.
+      const card = getCommitmentCardCopy(state.settings.language);
       const timeLabel = timeUnknown
-        ? 'horário a definir'
+        ? card.timeUnknownLabel
         : endUnknown
-          ? `a partir das ${formattedStart}, término a definir`
+          ? card.startKnownEndUnknownLabel(formattedStart as string)
           : `${formattedStart}–${formattedEnd}`;
 
       const hasExecutableTodayWorkout =
@@ -1534,26 +1537,26 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
       );
 
       const proposalTitle = canRescheduleWorkoutSession
-        ? `Remarcar treino de hoje para ${formattedStart}: ${title}`
+        ? card.rescheduleWorkoutTitle(formattedStart as string, title)
         : blockedBySessionPermission
-          ? `Sugestão de horário na Agenda (${formattedStart}) — treino oficial segue às ${state.workout.scheduledTime}`
+          ? card.suggestionTitle(formattedStart as string, state.workout.scheduledTime)
           : mode === 'reschedule'
-            ? `Reagendar: ${title}`
+            ? `${card.reschedulePrefix}${title}`
             : mode === 'revise_proposal'
-              ? `Confirmar (atualizado): ${title}`
-              : `Confirmar no Percurso: ${title}`;
+              ? `${card.revisedPrefix}${title}`
+              : `${card.confirmPrefix}${title}`;
 
       const proposalImpactDetail = canRescheduleWorkoutSession
-        ? `Só entra na Agenda e altera o horário da sessão de hoje (${state.workout.scheduledTime} → ${formattedStart}) depois que você confirmar. A ficha semanal do profissional permanece intacta.`
+        ? card.impactRescheduleWorkout(state.workout.scheduledTime, formattedStart as string)
         : blockedBySessionPermission
-          ? `Permissão de adaptação bloqueada (${sessionAuth?.reason ?? 'Coach não autorizou alterar a sessão'}). Este card salva apenas uma sugestão de horário na Agenda — não remarca o treino oficial das ${state.workout.scheduledTime}.`
-          : 'Só entra oficialmente no Percurso depois que você confirmar.';
+          ? card.impactSuggestionBlocked(sessionAuth?.reason ?? 'Coach não autorizou alterar a sessão', state.workout.scheduledTime)
+          : card.impactDefault;
 
       const proposal: PendingProposal = {
         id: newProposalId,
         type: mode === 'reschedule' ? 'reschedule_commitment' : 'schedule_commitment',
         title: proposalTitle,
-        summary: `${title} em ${endDate ? `${date} a ${endDate}` : date} (${timeLabel})`,
+        summary: `${title} ${card.dateConnector} ${endDate ? `${date}–${endDate}` : date} (${timeLabel})`,
         impactDetail: proposalImpactDetail,
         payload: {
           commitmentId: commitmentId ?? undefined,
