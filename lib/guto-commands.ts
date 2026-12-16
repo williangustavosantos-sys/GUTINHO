@@ -2020,6 +2020,37 @@ export function buildOfficialMutationNotAppliedLine(
   return `Não foi possível confirmar essa alteração no estado oficial. Nada foi alterado.`;
 }
 
+/**
+ * FIX-B (auditoria sobre 4ed9f37): a linha genérica "Nada foi alterado" saía
+ * mesmo quando o turno tinha mutação oficialmente verificada — apagando da
+ * resposta uma operação real. A resposta distingue as três classes:
+ * realizadas (recibos oficiais), pendentes (linha do card) e não aplicadas
+ * (a outra alteração mencionada). Sem nada verificado nem pendente, a linha
+ * genérica permanece exata.
+ */
+export function buildScopedOutcomeReply(
+  lang: AppLanguage,
+  appliedSummaries: string[],
+  pendingProposals: unknown[],
+): string {
+  const verified = appliedSummaries.map((x) => (x ?? '').trim()).filter(Boolean);
+  if (verified.length === 0 && pendingProposals.length === 0) {
+    return buildOfficialMutationNotAppliedLine(lang);
+  }
+  const parts = [...verified];
+  if (pendingProposals.length > 0) {
+    parts.push(buildOfficialPendingProposalReply(lang, pendingProposals));
+  }
+  parts.push(
+    lang === 'it-IT'
+      ? 'L’altra modifica menzionata non è stata applicata.'
+      : lang === 'en-US'
+        ? 'The other change mentioned was not applied.'
+        : 'A outra alteração mencionada não foi aplicada.',
+  );
+  return parts.join(' ');
+}
+
 function formatLocalizedFoodTarget(target: string, lang: AppLanguage): string {
   const key = target.trim().toLowerCase();
   const labels: Record<string, { 'pt-BR': string; 'it-IT': string; 'en-US': string }> = {
@@ -3006,7 +3037,7 @@ export function verifyTurnOfficialOutcome(params: {
       // turno de leitura nunca recebe a linha genérica de operação
       // recusada — menção conversacional a card numa resposta de consulta
       // não é afirmação de mutação.)
-      officialConfirmationLine = buildOfficialMutationNotAppliedLine(lang);
+      officialConfirmationLine = buildScopedOutcomeReply(lang, appliedReceipts.map((r) => r.summary), verifiedPendingProposals);
       governedReply = officialConfirmationLine;
       replyWasGoverned = true;
     } else if (
@@ -3014,7 +3045,7 @@ export function verifyTurnOfficialOutcome(params: {
       pendingProposalsCount === 0 &&
       (hasUncoveredClaim || unverifiedWorkoutOperation || unverifiedRequiredMutation)
     ) {
-      officialConfirmationLine = buildOfficialMutationNotAppliedLine(lang);
+      officialConfirmationLine = buildScopedOutcomeReply(lang, appliedReceipts.map((r) => r.summary), verifiedPendingProposals);
       governedReply = officialConfirmationLine;
       replyWasGoverned = true;
     } else if (contradictedWaterClaim) {
@@ -3023,7 +3054,7 @@ export function verifyTurnOfficialOutcome(params: {
       const intakeReceipt = appliedReceipts.find(
         (r) => (r.effectiveToolName ?? r.toolName) === 'log_daily_intake',
       );
-      officialConfirmationLine = intakeReceipt?.summary ?? buildOfficialMutationNotAppliedLine(lang);
+      officialConfirmationLine = intakeReceipt?.summary ?? buildScopedOutcomeReply(lang, appliedReceipts.map((r) => r.summary), verifiedPendingProposals);
       governedReply = officialConfirmationLine;
       replyWasGoverned = true;
     } else if (contradictedDuration) {
@@ -3045,7 +3076,7 @@ export function verifyTurnOfficialOutcome(params: {
       governedReply = officialConfirmationLine;
       replyWasGoverned = true;
     } else if ((kind === 'failed' || kind === 'unknown') && !governedReply.trim()) {
-      officialConfirmationLine = buildOfficialMutationNotAppliedLine(lang);
+      officialConfirmationLine = buildScopedOutcomeReply(lang, appliedReceipts.map((r) => r.summary), verifiedPendingProposals);
       governedReply = officialConfirmationLine;
       replyWasGoverned = true;
     }

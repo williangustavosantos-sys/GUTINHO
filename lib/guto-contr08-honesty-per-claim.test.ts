@@ -81,7 +81,11 @@ test('CONTR-08: água verificada NÃO mascara afirmação falsa sobre o treino',
   const v = verify(s, nextState, reply, [exec]);
   assert.equal(v.replyWasGoverned, true, 'a afirmação sem recibo do mesmo domínio precisa ser governada');
   assert.notEqual(v.governedReply, reply);
-  assert.match(v.governedReply, /Nada foi alterado/);
+  // FIX-B: a água verificada é dita como realizada; só a troca falsa é
+  // negada — "Nada foi alterado" não pode apagar uma operação real.
+  assert.match(v.governedReply, /Água: \+500 ml/);
+  assert.match(v.governedReply, /A outra alteração mencionada não foi aplicada\./);
+  assert.doesNotMatch(v.governedReply, /Nada foi alterado/);
 });
 
 test('CONTR-08: afirmação coberta pelo recibo do mesmo domínio preserva a voz natural', () => {
@@ -197,7 +201,11 @@ test('CONTR-08R: card afirmado sem proposta pendente no estado é afirmação fa
   const reply = 'Registrei sua água e te enviei o card de confirmação.';
   const v = verify(s, nextState, reply, [exec]);
   assert.equal(v.replyWasGoverned, true);
-  assert.match(v.governedReply, /Nada foi alterado/);
+  // FIX-B: o card inexistente é negado, mas a água verificada continua
+  // dita como realizada — "Nada foi alterado" apagaria uma operação real.
+  assert.match(v.governedReply, /Água: \+500 ml/);
+  assert.match(v.governedReply, /A outra alteração mencionada não foi aplicada\./);
+  assert.doesNotMatch(v.governedReply, /Nada foi alterado/);
 });
 
 test('CONTR-08R: card afirmado com proposta pendente real é preservado', () => {
