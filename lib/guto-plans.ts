@@ -14,8 +14,10 @@ import type {
   EquipmentType,
   FitnessObjective,
   GoalSettings,
+  DietTargetClosure,
   OfficialDietPlan,
   PrescribedFoodItem,
+  PrescribedMealSlot,
   WeeklyPlanDay,
   WeeklyTrainingPlan,
   WorkoutExercise,
@@ -891,10 +893,7 @@ export function buildPersonalizedDietPlan(params: {
             source: 'Plano alimentar calibrado ao seu perfil (não substitui nutricionista)',
           };
 
-  return {
-    updatedAt: new Date().toISOString(),
-    sourceLabel: slotLabels.source,
-    slots: [
+  const slots: PrescribedMealSlot[] = [
       {
         category: 'cafe',
         label: slotLabels.cafe,
@@ -939,7 +938,57 @@ export function buildPersonalizedDietPlan(params: {
           { id: 'dp-jan-3', item: dinnerVeg, grams: 120 },
         ]),
       },
-    ],
+  ];
+
+  // FIN-3 (defeito da Nora, reproduzido pelo ChatGPT): o gerador aplicava
+  // um escalonamento global presumindo que o gabarito somava ~2.150 kcal,
+  // mas nunca media o resultado — meta de 2.218 kcal virava plano de
+  // 1.591 kcal apresentado como adequado. Agora o plano é MEDIDO contra a
+  // meta e fechado por escalonamento iterativo das porções (passos de 5 g,
+  // limites por item); o que não fechar é reportado com os números reais
+  // em targetClosure, sem fingir adequação.
+  const targetKcal = Math.max(0, Math.round(settings.dailyCalories));
+  const sumSlots = (ss: PrescribedMealSlot[]) => ({
+    kcal: ss.reduce((acc, slot) => acc + slot.items.reduce((x, i) => x + i.calories, 0), 0),
+    protein: ss.reduce((acc, slot) => acc + slot.items.reduce((x, i) => x + i.proteinGrams, 0), 0),
+  });
+  const rescaleItem = (item: PrescribedFoodItem, factor: number): PrescribedFoodItem => {
+    const grams = Math.max(20, Math.min(450, Math.round((item.grams * factor) / 5) * 5));
+    const ratio = grams / item.grams;
+    return {
+      ...item,
+      grams,
+      calories: Math.round(item.calories * ratio),
+      proteinGrams: Math.round(item.proteinGrams * ratio),
+      carbsGrams: Math.round(item.carbsGrams * ratio),
+      fatGrams: Math.round(item.fatGrams * ratio),
+    };
+  };
+  let closedSlots = slots;
+  let totals = sumSlots(closedSlots);
+  const toleranceKcal = Math.max(60, Math.round(targetKcal * 0.04));
+  for (let iter = 0; iter < 8 && totals.kcal > 0 && Math.abs(totals.kcal - targetKcal) > toleranceKcal; iter += 1) {
+    const factor = Math.max(0.85, Math.min(1.18, targetKcal / totals.kcal));
+    closedSlots = closedSlots.map((slot) => ({
+      ...slot,
+      items: slot.items.map((i) => rescaleItem(i, factor)),
+    }));
+    totals = sumSlots(closedSlots);
+  }
+  const targetClosure: DietTargetClosure = {
+    targetKcal,
+    achievedKcal: totals.kcal,
+    gapKcal: totals.kcal - targetKcal,
+    targetProteinGrams: Math.max(0, Math.round(settings.proteinGrams)),
+    achievedProteinGrams: totals.protein,
+    closed: totals.kcal > 0 && Math.abs(totals.kcal - targetKcal) <= toleranceKcal,
+  };
+
+  return {
+    updatedAt: new Date().toISOString(),
+    sourceLabel: slotLabels.source,
+    targetClosure,
+    slots: closedSlots,
   };
 }
 

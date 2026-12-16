@@ -198,8 +198,21 @@ export interface PrescribedMealSlot {
   items: PrescribedFoodItem[];
 }
 
+/** FIN-3: fechamento do plano gerado contra as metas oficiais. `closed`
+ * false significa que o gerador NÃO atingiu a meta — o plano carrega os
+ * números reais em vez de fingir adequação. */
+export interface DietTargetClosure {
+  targetKcal: number;
+  achievedKcal: number;
+  gapKcal: number;
+  targetProteinGrams: number;
+  achievedProteinGrams: number;
+  closed: boolean;
+}
+
 export interface OfficialDietPlan {
   updatedAt: string;
+  targetClosure?: DietTargetClosure;
   /** Versão do estado de restrições alimentares contra a qual este plano foi validado. */
   validatedAgainstFoodVersion?: number;
   prescribedBy?: 'guto' | 'nutritionist' | 'collaboration';
