@@ -2107,6 +2107,7 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
           opportunistic: { type: Type.BOOLEAN, description: 'true somente para criar sessão oportunista segura em dia de hidratação/descanso (+0 XP extra, preserva missão oficial).' },
           sourceDayOfWeek: { type: Type.NUMBER, description: 'Opcional (0-6): dia do plano semanal usado como base na sessão oportunista.' },
           reason: { type: Type.STRING, description: 'Motivo objetivo da adaptação (ex: só 20 min hoje, equipamento ocupado, desconforto no ombro).' },
+          temporaryEnvironment: { type: Type.STRING, description: 'Ambiente TEMPORÁRIO de hoje (ex.: "academia do hotel, só halteres"). Vale só para esta sessão — NUNCA altera o ambiente habitual do perfil.' },
         },
       },
     },
@@ -2152,6 +2153,7 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
             sourceDayOfWeek,
             availableMinutes: availableMin,
             reason: asString(args.reason) ?? undefined,
+            temporaryEnvironment: asString(args.temporaryEnvironment) ?? undefined,
           });
           if (!opp.ok) {
             return {
@@ -2182,6 +2184,8 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
                 officialMissionType: resolveOfficialDailyMission(opp.nextState).type,
                 xpDelta: 0,
                 preservesOriginalWeeklyPlan: true,
+            environmentScope: asString(args.temporaryEnvironment) ? 'temporary' : 'habitual',
+            habitualEnvironment: state.activation.calibration.trainingLocation,
               },
             },
           };
@@ -2346,7 +2350,12 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
       // Autoridade profissional preservada: sessão prescrita por Coach não
       // é reescrita em silêncio — o conflito é reportado nos dados para
       // negociação/proposta, como nos demais caminhos de autoridade.
-      const availability = deriveEquipmentAvailability(state.activation.calibration.trainingLocation);
+      // FIX-C: ambiente temporário de hoje (hotel, viagem) vale só para esta
+      // adaptação — a disponibilidade é derivada dele SEM tocar no ambiente
+      // habitual (calibration.trainingLocation permanece o de origem).
+      const temporaryEnvironment = asString(args.temporaryEnvironment) ?? undefined;
+      const environmentText = temporaryEnvironment ?? state.activation.calibration.trainingLocation;
+      const availability = deriveEquipmentAvailability(environmentText);
       if (availability.mode !== 'unrestricted') {
         if (state.workout.prescribedBy === 'coach') {
           equipmentConflictNames = findEquipmentConflicts(nextWorkout.exercises, availability).map((e) => e.name);
@@ -2361,7 +2370,7 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
               result: {
                 ok: false,
                 summary: 'Substituição fora do ambiente declarado',
-                error: `O exercício substituto usa ${replacementEquipment}, que não faz parte do ambiente declarado (${state.activation.calibration.trainingLocation}). Escolha um substituto executável nesse ambiente ou revise o ambiente no perfil.`,
+                error: `O exercício substituto usa ${replacementEquipment}, que não faz parte do ambiente declarado (${environmentText}). Escolha um substituto executável nesse ambiente ou revise o ambiente no perfil.`,
                 data: { outcomeKind: 'failed', appliedToState: false, equipmentConflict: replacementEquipment },
               },
             };
@@ -2375,7 +2384,7 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
               result: {
                 ok: false,
                 summary: 'Sem exercício executável no ambiente declarado',
-                error: `Nenhum exercício da sessão de hoje é executável no ambiente declarado (${state.activation.calibration.trainingLocation}). A sessão não foi adaptada.`,
+                error: `Nenhum exercício da sessão de hoje é executável no ambiente declarado (${environmentText}). A sessão não foi adaptada.`,
                 data: { outcomeKind: 'failed', appliedToState: false },
               },
             };
@@ -2454,6 +2463,8 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
             xpDelta: 0,
             prescribedByCoach: finalWorkout.prescribedBy === 'coach',
             preservesOriginalWeeklyPlan: true,
+            environmentScope: asString(args.temporaryEnvironment) ? 'temporary' : 'habitual',
+            habitualEnvironment: state.activation.calibration.trainingLocation,
             coachAlertLogged: true,
             originalExerciseId: replacedExerciseId ?? null,
             replacedExercise: replacedExerciseName ?? null,

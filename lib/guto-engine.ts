@@ -2301,6 +2301,8 @@ export function createOpportunisticWorkoutSession(
     sourceDayOfWeek?: DayOfWeekIndex;
     availableMinutes?: number;
     reason?: string;
+    /** FIX-C: ambiente temporário da sessão oportunista — não altera o habitual. */
+    temporaryEnvironment?: string;
   },
 ): {
   ok: boolean;
@@ -2417,7 +2419,7 @@ export function createOpportunisticWorkoutSession(
 
   // FIN-1: a sessão oportunista também respeita o inventário declarado
   // (planos antigos podem anteceder a aplicação no plano semanal).
-  const oppAvailability = deriveEquipmentAvailability(state.activation.calibration.trainingLocation);
+  const oppAvailability = deriveEquipmentAvailability(params?.temporaryEnvironment ?? state.activation.calibration.trainingLocation);
   const executableExercises =
     oppAvailability.mode !== 'unrestricted' && state.weeklyPlan.prescribedBy !== 'coach'
       ? enforceEquipmentAvailability(freshExercises, oppAvailability, state.settings.language)
