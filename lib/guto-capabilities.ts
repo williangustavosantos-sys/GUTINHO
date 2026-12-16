@@ -113,6 +113,7 @@ import {
 import {
   evaluateDoubleProgression,
   type DifficultyCause,
+  type DoubleProgressionResult,
   type DifficultyLabel,
   type ExerciseExecutionFeedback,
   type TechniqueType,
@@ -4156,6 +4157,14 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
             type: Type.BOOLEAN,
             description: 'true se for exercício de membros inferiores.',
           },
+          sessionDate: {
+            type: Type.STRING,
+            description: 'Opcional: data (YYYY-MM-DD) da sessão a que o feedback se refere, quando NÃO é a sessão de hoje. O vínculo só é feito se a sessão constar no histórico oficial; sem correspondência, o relato é tratado como comentário, sem vínculo inventado.',
+          },
+          sessionId: {
+            type: Type.STRING,
+            description: 'Opcional: id da sessão histórica a que o feedback se refere.',
+          },
           sets: {
             type: Type.ARRAY,
             description: 'Séries executadas: cada item com loadKg, reps, techniqueType (STRAIGHT_SET|SUPERSET|DROP_SET|REST_PAUSE) e completed.',
@@ -4260,13 +4269,90 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
         ? matchingSessionEx.sets.length
         : sets.filter((s) => s.techniqueType !== 'DROP_SET' && s.techniqueType !== 'REST_PAUSE').length;
 
-      const evaluation = evaluateDoubleProgression({
-        latest: feedback,
-        priorHistoryForExercise: priorForExercise,
-        isLowerBody,
-        userDeclaredActivePain: hasDeclaredPain,
-        prescribedWorkingSetsCount,
-      });
+      // FIN-2 (vistoria longitudinal): proveniência do feedback. Antes, TODO
+      // feedback era vinculado à data, à sessão e à versão de prescrição
+      // ATUAIS — inclusive feedback sem séries, vinculado a uma sessão de
+      // descanso, e feedback sobre uma sessão histórica relatada pelo
+      // aluno. Agora a sessão de referência precisa existir no registro
+      // oficial; dado histórico ausente não é inventado.
+      const refSessionDate = asString(args.sessionDate) ?? undefined;
+      const refSessionId = asString(args.sessionId) ?? undefined;
+      const exerciseMatchesName = (e: { name: string }) =>
+        normalizeText(e.name) === normExName ||
+        normalizeText(e.name).includes(normExName) ||
+        normExName.includes(normalizeText(e.name));
+      // A prescrição de hoje mora na sessão de hoje OU no dia de hoje do
+      // plano semanal (a sessão pode ainda não ter materializado a lista).
+      const todayPlanDay = state.weeklyPlan.days.find(
+        (d) => d.dayOfWeek === getDayOfWeekIndex(state.activeDate),
+      );
+      const inTodayPrescription =
+        state.workout.exercises.some(exerciseMatchesName) ||
+        (todayPlanDay?.exercises ?? []).some(exerciseMatchesName);
+      type FeedbackProvenance =
+        | { kind: 'today'; sessionId: string; date: string }
+        | { kind: 'historical'; sessionId: string; date: string }
+        | { kind: 'unresolved' };
+      let provenance: FeedbackProvenance = { kind: 'unresolved' };
+      if (refSessionId || refSessionDate) {
+        const hist = (state.workoutHistory ?? []).find(
+          (h) =>
+            (refSessionId !== undefined && h.id === refSessionId) ||
+            (refSessionDate !== undefined && h.date === refSessionDate),
+        );
+        if (hist && hist.status !== 'descanso') {
+          provenance = { kind: 'historical', sessionId: hist.id, date: hist.date };
+        }
+      } else if (state.workout.status !== 'descanso' && inTodayPrescription) {
+        provenance = { kind: 'today', sessionId: state.workout.id, date: state.activeDate };
+      }
+      const hasSetEvidence = sets.some(
+        (x) => x.completed && x.techniqueType !== 'DROP_SET' && x.techniqueType !== 'REST_PAUSE' && x.reps > 0,
+      );
+      if (provenance.kind === 'unresolved') {
+        // Comentário conversacional: não vira feedback de execução, não
+        // alimenta progressão e não finge vínculo com sessão alguma.
+        return {
+          nextState: state,
+          result: {
+            ok: true,
+            humanLabel: 'Comentário registrado sem vínculo de sessão',
+            summary: `O comentário sobre ${exerciseName} foi anotado na conversa, mas não virou feedback de execução: ${refSessionDate || refSessionId ? 'a sessão referida não consta no histórico oficial' : 'hoje não há sessão executável com esse exercício'} — nenhum vínculo foi inventado e nenhuma progressão foi calculada.`,
+            data: {
+              outcomeKind: 'read_only',
+              appliedToState: false,
+              recordedAs: 'comment',
+              progressionEvaluated: false,
+              exerciseName,
+            },
+          },
+        };
+      }
+      const boundFeedback = {
+        ...feedback,
+        date: provenance.date,
+        sourceSessionId: provenance.sessionId,
+        prescriptionVersion: provenance.kind === 'today' ? (state.weeklyPlan.planVersion ?? 1) : undefined,
+      };
+      const evaluation: DoubleProgressionResult = hasSetEvidence
+        ? evaluateDoubleProgression({
+            latest: boundFeedback,
+            priorHistoryForExercise: priorForExercise,
+            isLowerBody,
+            userDeclaredActivePain: hasDeclaredPain,
+            prescribedWorkingSetsCount,
+          })
+        : {
+            decision: 'MAINTAIN',
+            reasonCode: 'NO_SET_EVIDENCE',
+            currentWorkingLoadKg: 0,
+            recommendedNextLoadKg: 0,
+            recommendedRepTarget: '',
+            prescribedWorkingSetCount: prescribedWorkingSetsCount,
+            evidenceSetCount: 0,
+            excludedExtensionSets: 0,
+            explanation: `Feedback de ${exerciseName} registrado com vínculo à sessão de ${provenance.date}, sem séries válidas: a sensação foi anotada, mas progressão não é recalculada sem evidência de execução.`,
+          };
 
       const canonicalLearnedKey =
         matchingSessionEx?.catalogId
@@ -4279,15 +4365,11 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
         ...(state.learnedLoadsByExercise ?? {}),
       };
       const activePrescriptionVersion = state.weeklyPlan.planVersion ?? 1;
-      const boundFeedback = {
-        ...feedback,
-        sourceSessionId: state.workout.id,
-        prescriptionVersion: activePrescriptionVersion,
-      };
       if (
-        evaluation.decision === 'PROGRESS' ||
-        evaluation.decision === 'REGRESS' ||
-        evaluation.decision === 'PAIN_SAFETY_HOLD'
+        hasSetEvidence &&
+        (evaluation.decision === 'PROGRESS' ||
+          evaluation.decision === 'REGRESS' ||
+          evaluation.decision === 'PAIN_SAFETY_HOLD')
       ) {
         nextLearnedLoads[canonicalLearnedKey] = {
           exerciseKey: canonicalLearnedKey,
@@ -4297,10 +4379,10 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
           decision: evaluation.decision,
           reasonCode: evaluation.reasonCode,
           repTarget: evaluation.recommendedRepTarget,
-          updatedOnDate: state.activeDate,
+          updatedOnDate: provenance.date,
           updatedAt: new Date().toISOString(),
-          sourceSessionId: state.workout.id,
-          prescriptionVersion: activePrescriptionVersion,
+          sourceSessionId: provenance.sessionId,
+          prescriptionVersion: provenance.kind === 'today' ? activePrescriptionVersion : undefined,
         };
       }
 
@@ -4373,6 +4455,8 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
             isProfessionalProtected: isProfessionalProtectedWeeklyPlan(state.weeklyPlan),
             preservesCoachBasePlan: true,
             priorSessionsConsidered: priorForExercise.length,
+            recordedAs: hasSetEvidence ? 'progression_evidence' : 'feedback',
+            provenance: { kind: provenance.kind, sessionId: provenance.sessionId, date: provenance.date },
           },
         },
       };
