@@ -62,15 +62,15 @@ function waterExecution(preState: GutoState) {
 test('CONTR-08: domínios afirmados são detectados por sentença', () => {
   assert.deepEqual(
     detectClaimedMutationDomains('Registrei sua água e troquei o exercício do treino.').sort(),
-    ['intake', 'workout'],
+    ['water', 'workout'],
   );
   assert.deepEqual(detectClaimedMutationDomains('Remarquei seu compromisso de amanhã.'), ['agenda']);
   // O verbo de anotação é neutro: o domínio vem do objeto. "Anotei seu
   // almoço" é afirmação de ingestão (sustentada por log_daily_intake),
   // não de memória — sem o substantivo, o fallback de memória governa
   // uma fala que o recibo de ingestão já sustenta.
-  assert.deepEqual(detectClaimedMutationDomains('Anotei seu almoço.'), ['intake']);
-  assert.deepEqual(detectClaimedMutationDomains('Registrei sua água de hoje.'), ['intake']);
+  assert.deepEqual(detectClaimedMutationDomains('Anotei seu almoço.'), ['meal']);
+  assert.deepEqual(detectClaimedMutationDomains('Registrei sua água de hoje.'), ['water']);
   assert.deepEqual(detectClaimedMutationDomains('Boa noite! Amanhã a gente treina.'), []);
 });
 
@@ -122,4 +122,108 @@ test('CONTR-08: proposta pendente não é vendida como execução, mesmo com out
   assert.notEqual(v.governedReply, reply);
   assert.match(v.governedReply, /proposta/);
   assert.match(v.governedReply, /card/);
+});
+
+// --- CONTR-08R (auditoria sobre ae2ea86): domínio não basta; a
+// correspondência é por OPERAÇÃO, o número afirmado precisa ser o número
+// oficial, e card afirmado sem card no estado é afirmação falsa. ---
+
+function mealExecution(preState: GutoState) {
+  const meal = {
+    id: 'meal-contr08r',
+    date,
+    time: '12:30',
+    name: 'Frango com arroz',
+    category: 'almoco' as const,
+    calories: 650,
+    proteinGrams: 45,
+    carbsGrams: 70,
+    fatGrams: 18,
+    source: 'manual' as const,
+  };
+  const nextState: GutoState = { ...preState, meals: [...preState.meals, meal] };
+  return {
+    nextState,
+    exec: {
+      toolName: 'log_daily_intake',
+      ok: true,
+      summary: 'Refeição registrada',
+      changes: captureOfficialActionChanges('log_daily_intake', preState, nextState),
+    },
+  };
+}
+
+test('CONTR-08R: água verificada NÃO sustenta afirmação de almoço inexistente', () => {
+  const s = setup();
+  const { nextState, exec } = waterExecution(s);
+  const reply = 'Registrei sua água e anotei seu almoço.';
+  const v = verify(s, nextState, reply, [exec]);
+  assert.equal(v.replyWasGoverned, true, 'água e refeição são operações distintas sob a mesma ferramenta');
+  assert.notEqual(v.governedReply, reply);
+});
+
+test('CONTR-08R: refeição verificada sustenta a afirmação de refeição', () => {
+  const s = setup();
+  const { nextState, exec } = mealExecution(s);
+  const reply = 'Anotei seu almoço: frango com arroz.';
+  const v = verify(s, nextState, reply, [exec]);
+  assert.equal(v.replyWasGoverned, false);
+  assert.equal(v.governedReply, reply);
+});
+
+test('CONTR-08R: número de água que contradiz o estado oficial é governado', () => {
+  const s = setup();
+  const { nextState, exec } = waterExecution(s);
+  const reply = 'Registrei 999 ml de água para você.';
+  const v = verify(s, nextState, reply, [exec]);
+  assert.equal(v.replyWasGoverned, true);
+  assert.doesNotMatch(v.governedReply, /999/);
+  assert.match(v.governedReply, /Água: \+500 ml/);
+});
+
+test('CONTR-08R: número igual ao delta ou ao total oficial é preservado', () => {
+  const base = setup();
+  const s: GutoState = { ...base, waterByDate: { [date]: 250 } };
+  const { nextState, exec } = waterExecution(s);
+  const byDelta = verify(s, nextState, 'Registrei 500 ml de água.', [exec]);
+  assert.equal(byDelta.replyWasGoverned, false, '500 ml é o delta oficial do turno');
+  const total = verify(s, nextState, 'Agora são 750 ml de água no total de hoje.', [exec]);
+  assert.equal(total.replyWasGoverned, false, '750 ml é o total oficial do dia');
+});
+
+test('CONTR-08R: card afirmado sem proposta pendente no estado é afirmação falsa', () => {
+  const s = setup();
+  const { nextState, exec } = waterExecution(s);
+  const reply = 'Registrei sua água e te enviei o card de confirmação.';
+  const v = verify(s, nextState, reply, [exec]);
+  assert.equal(v.replyWasGoverned, true);
+  assert.match(v.governedReply, /Nada foi alterado/);
+});
+
+test('CONTR-08R: card afirmado com proposta pendente real é preservado', () => {
+  const s = setup();
+  const proposal: PendingProposal = {
+    id: 'prop-contr08r',
+    type: 'update_weekly_plan',
+    title: 'Ajustar treino da semana',
+    summary: 'Ajustar o treino da semana (Full Body, 40 min)',
+    impactDetail: 'Só altera o plano semanal se você confirmar.',
+    payload: { dayUpdates: [] },
+    originSource: 'chat',
+    proposalVersion: 1,
+    status: 'pending',
+    createdAt: new Date().toISOString(),
+  };
+  const postState: GutoState = { ...s, proposals: [proposal] };
+  const proposalExec = {
+    toolName: 'propose_weekly_plan_adjustment',
+    ok: true,
+    outcomeKind: 'pending_proposal',
+    summary: proposal.summary,
+    data: { proposalId: proposal.id },
+  };
+  const reply = 'Preparei o ajuste e o card está pronto na tela para você confirmar.';
+  const v = verify(s, postState, reply, [proposalExec], [proposal]);
+  assert.equal(v.replyWasGoverned, false);
+  assert.equal(v.governedReply, reply);
 });

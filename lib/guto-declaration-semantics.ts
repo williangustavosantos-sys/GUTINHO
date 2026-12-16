@@ -384,16 +384,35 @@ export function hasUnexecutedMutationClaim(
  * executado continua falso). Sentença sem vocabulário de domínio é
  * 'generic' e é sustentada por qualquer mutação verificada.
  */
-export type MutationClaimDomain = 'agenda' | 'workout' | 'diet' | 'intake' | 'memory' | 'xp' | 'generic';
+export type MutationClaimDomain = 'agenda' | 'workout' | 'diet' | 'water' | 'meal' | 'memory' | 'xp' | 'generic';
 
 const CLAIM_DOMAIN_VOCAB: Array<{ domain: Exclude<MutationClaimDomain, 'generic'>; re: RegExp }> = [
   { domain: 'agenda', re: /\b(?:compromisso|agenda|calendario|calendar|reuniao|appointment|commitment|impegno|appuntamento|viagem|trip|aula)\b/u },
   { domain: 'workout', re: /\b(?:treino|exercicio|carga|workout|training|exercise|load|allenamento|esercizio|scheda|sessao)\b/u },
   { domain: 'diet', re: /\b(?:dieta|diet|restricao|restriction|alergia|allergy|allergia|intolerancia|intolerance|cardapio)\b/u },
-  { domain: 'intake', re: /\b(?:agua|water|acqua|hidratacao|hydration|ml|almoco|jantar|lanche|refeicao|comida|suco|pranzo|cena|colazione|pasto|meal|lunch|dinner|breakfast|snack)\b/u },
+  { domain: 'water', re: /\b(?:agua|water|acqua|hidratacao|hydration|ml)\b/u },
+  { domain: 'meal', re: /\b(?:almoco|jantar|lanche|refeicao|comida|pranzo|cena|colazione|pasto|meal|lunch|dinner|breakfast|snack)\b/u },
   { domain: 'memory', re: /\b(?:memoria|memory|lembrete|reminder)\b/u },
   { domain: 'xp', re: /\b(?:xp|pontos|points|punti)\b/u },
 ];
+
+/**
+ * CONTR-08R (auditoria sobre ae2ea86): afirmações de card APRESENTADO
+ * ("te enviei o card", "o card foi enviado", "a scheda è pronta") escapavam
+ * do detector de afirmações — a menção ao card era tratada como sinal de
+ * honestidade (cue de confirmação pendente) mesmo quando card nenhum tinha
+ * sido criado. Quem sustenta esta afirmação é o ESTADO: só é honesta se
+ * existe proposta pendente (o card está na tela).
+ */
+const CARD_PRESENTED_RE =
+  /\b(?:enviei|mandei|enviad\w*|inviad\w*|inviat\w*|sent)\b[^.!?\n]{0,40}\b(?:card|cartao|scheda)\b/u;
+const CARD_PRESENTED_REVERSE_RE =
+  /\b(?:card|cartao|scheda)\b[^.!?\n]{0,40}\b(?:enviad\w*|inviad\w*|inviat\w*|sent|pronto|ready|na tela|on screen|sullo schermo)\b/u;
+
+export function replyClaimsCardPresented(speech: string): boolean {
+  const norm = normalizeDeclaration(speech);
+  return CARD_PRESENTED_RE.test(norm) || CARD_PRESENTED_REVERSE_RE.test(norm);
+}
 
 export function detectClaimedMutationDomains(speech: string): MutationClaimDomain[] {
   const found = new Set<MutationClaimDomain>();

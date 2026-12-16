@@ -705,13 +705,13 @@ test('P0 Operational Honesty: simulated PostgreSQL write failure emits ZERO acti
     runTurn: async (officialState, callbacks) => {
       callbacks.onToolAction({
         toolName: 'log_daily_intake',
-        humanLabel: 'Refeição registrada',
+        humanLabel: 'Água registrada',
         ok: true,
-        summary: 'Frango com arroz registrado',
+        summary: 'Água registrada',
       });
-      callbacks.onTextDelta('Anotei seu almoço no plano oficial!');
+      callbacks.onTextDelta('Registrei sua água no plano oficial!');
       return {
-        reply: 'Anotei seu almoço no plano oficial!',
+        reply: 'Registrei sua água no plano oficial!',
         nextState: {
           ...officialState,
           waterByDate: { ...officialState.waterByDate, '2026-04-20': 999 },
@@ -751,13 +751,13 @@ test('P0 Operational Honesty: simulated PostgreSQL write failure emits ZERO acti
     runTurn: async (officialState, callbacks) => {
       callbacks.onToolAction({
         toolName: 'log_daily_intake',
-        humanLabel: 'Refeição registrada',
+        humanLabel: 'Água registrada',
         ok: true,
-        summary: 'Frango com arroz registrado',
+        summary: 'Água registrada',
       });
-      callbacks.onTextDelta('Anotei seu almoço!');
+      callbacks.onTextDelta('Registrei sua água!');
       return {
-        reply: 'Anotei seu almoço!',
+        reply: 'Registrei sua água!',
         nextState: {
           ...officialState,
           waterByDate: { ...officialState.waterByDate, '2026-04-20': 350 },

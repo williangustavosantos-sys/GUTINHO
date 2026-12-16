@@ -28,7 +28,7 @@ import {
   resolveCatalogMediaForSessionExercise,
 } from './guto-exercise-catalog';
 import { normalizeText } from './guto-training-kb';
-import { detectClaimedMutationDomains, hasUnexecutedMutationClaim, type MutationClaimDomain } from './guto-declaration-semantics';
+import { detectClaimedMutationDomains, hasUnexecutedMutationClaim, replyClaimsCardPresented, type MutationClaimDomain } from './guto-declaration-semantics';
 import { interpretFoodDeclarationsSemantically } from './guto-food-safety';
 import {
   getProposalConfirmationLine,
@@ -1821,7 +1821,6 @@ const TOOL_CLAIM_DOMAINS: Record<string, MutationClaimDomain[]> = {
   complete_official_mission: ['workout', 'xp'],
   evaluate_exercise_progression: ['workout'],
   resolve_food_restriction: ['diet'],
-  log_daily_intake: ['intake'],
   record_relational_memory: ['memory'],
   record_temporary_context: ['memory'],
   set_xp_protection: ['xp'],
@@ -2853,6 +2852,19 @@ export function verifyTurnOfficialOutcome(params: {
   for (const receipt of appliedReceipts) {
     const tool = receipt.effectiveToolName ?? receipt.toolName;
     for (const d of TOOL_CLAIM_DOMAINS[tool] ?? []) verifiedClaimDomains.add(d);
+    if (tool === 'log_daily_intake') {
+      // CONTR-08R (auditoria sobre ae2ea86): correspondência por DOMÍNIO não
+      // basta — a correspondência é por OPERAÇÃO. log_daily_intake registra
+      // água e/ou refeições; o recibo só sustenta a operação que o diff do
+      // estado oficial comprova neste turno.
+      const day = postState.activeDate;
+      if ((postState.waterByDate[day] ?? 0) !== (preState.waterByDate[day] ?? 0)) {
+        verifiedClaimDomains.add('water');
+      }
+      if (JSON.stringify(postState.meals) !== JSON.stringify(preState.meals)) {
+        verifiedClaimDomains.add('meal');
+      }
+    }
     if (tool === 'resolve_pending_proposal' && receipt.entityId) {
       const resolved = preState.proposals.find((p) => p.id === receipt.entityId);
       if (resolved) for (const d of proposalTypeClaimDomains(resolved.type)) verifiedClaimDomains.add(d);
@@ -2870,6 +2882,34 @@ export function verifyTurnOfficialOutcome(params: {
     uncoveredClaimDomains.length > 0 ||
     (claimedDomains.includes('generic') && verifiedMutationsCount === 0);
   const uncoveredClaimIsPending = uncoveredClaimDomains.some((d) => pendingClaimDomains.has(d));
+
+  // CONTR-08R: contradição NUMÉRICA dentro do domínio verificado. A fala
+  // afirmar 999 ml quando o estado oficial registra outro valor não é
+  // sustentada pelo recibo da água: o número afirmado precisa ser o delta
+  // do turno ou o total oficial do dia — qualquer outro valor contradiz o
+  // estado, e anexar a linha oficial ao lado manteria a contradição na tela.
+  const waterTotalAfter = postState.waterByDate[postState.activeDate] ?? 0;
+  const waterDelta = waterTotalAfter - (preState.waterByDate[postState.activeDate] ?? 0);
+  let contradictedWaterClaim = false;
+  if (verifiedClaimDomains.has('water') && waterDelta !== 0) {
+    for (const segment of turnResult.reply.split(/(?<=[.!?\n])\s*/u)) {
+      if (segment.trimEnd().endsWith('?')) continue;
+      if (!/\b(?:agua|water|acqua|ml)\b/u.test(segment.toLowerCase())) continue;
+      for (const m of segment.matchAll(/(\d+(?:[.,]\d+)?)\s*ml\b/gu)) {
+        const value = Number(m[1].replace(',', '.'));
+        if (value !== Math.abs(waterDelta) && value !== waterTotalAfter) {
+          contradictedWaterClaim = true;
+        }
+      }
+    }
+  }
+
+  // CONTR-08R: afirmação de card apresentado sem card algum no estado — a
+  // menção ao card não é mais salvo-conduto; só existe card se há proposta
+  // pendente no estado oficial.
+  const cardClaimWithoutCard =
+    replyClaimsCardPresented(turnResult.reply) &&
+    !postState.proposals.some((proposal) => proposal.status === 'pending');
 
   if (!turnResult.preserveNaturalVoice) {
     if (foodMutationRan && hasPendingFoodClarification) {
@@ -2901,12 +2941,26 @@ export function verifyTurnOfficialOutcome(params: {
       );
       governedReply = officialConfirmationLine;
       replyWasGoverned = true;
+    } else if (cardClaimWithoutCard) {
+      // A fala afirma um card que não existe no estado oficial.
+      officialConfirmationLine = buildOfficialMutationNotAppliedLine(lang);
+      governedReply = officialConfirmationLine;
+      replyWasGoverned = true;
     } else if (
       falseMutationClaim &&
       pendingProposalsCount === 0 &&
       (hasUncoveredClaim || unverifiedWorkoutOperation || unverifiedRequiredMutation)
     ) {
       officialConfirmationLine = buildOfficialMutationNotAppliedLine(lang);
+      governedReply = officialConfirmationLine;
+      replyWasGoverned = true;
+    } else if (contradictedWaterClaim) {
+      // O recibo oficial da água é a fala — o número falso não sobrevive
+      // nem ao lado da linha oficial.
+      const intakeReceipt = appliedReceipts.find(
+        (r) => (r.effectiveToolName ?? r.toolName) === 'log_daily_intake',
+      );
+      officialConfirmationLine = intakeReceipt?.summary ?? buildOfficialMutationNotAppliedLine(lang);
       governedReply = officialConfirmationLine;
       replyWasGoverned = true;
     } else if (contradictedDuration) {
