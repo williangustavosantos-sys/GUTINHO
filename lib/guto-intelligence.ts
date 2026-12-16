@@ -14,13 +14,15 @@ import {
   markGeminiApiKeyDepleted,
 } from './gemini-server';
 import {
-  createGeminiModelRunner,
+  createRotatingGeminiModelRunner,
+  createRotatingGeminiStructuredRunner,
+} from './guto-key-rotation';
+import {
   type AgentModelRunner,
   type AgentTurnModelResponse,
   type ProviderAttemptRecord,
 } from './guto-agent';
 import {
-  createGeminiStructuredRunner,
   type GutoEmbeddingClient,
   type GutoStructuredRunner,
 } from './guto-model-provider';
@@ -320,8 +322,8 @@ export function getGutoIntelligence(): GutoIntelligence | null {
   const resolveApiKeys = () => listRotatedHealthyGeminiApiKeys();
 
   return {
-    modelRunner: createGeminiModelRunner(ai),
-    structuredRunner: createGeminiStructuredRunner(ai),
+    modelRunner: createRotatingGeminiModelRunner(ai, { resolveApiKeys }),
+    structuredRunner: createRotatingGeminiStructuredRunner(ai, { resolveApiKeys }),
     embeddingClient: createGeminiEmbeddingClient(ai),
     decisionClient: createGeminiDecisionClient(resolveApiKeys),
     v2ExecutorRunner: createGemini4ModelRunner(ai, {
