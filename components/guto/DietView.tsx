@@ -112,9 +112,17 @@ export default function DietView({
   const activeFoodExclusions = collectAllConfirmedFoodExclusions(state);
   const dietModalityLabel =
     state.dietPlan.modality === 'professional'
-      ? 'Profissional'
+      ? lang === 'it-IT'
+        ? 'Professionale'
+        : lang === 'en-US'
+          ? 'Professional'
+          : 'Profissional'
       : state.dietPlan.modality === 'collaboration'
-        ? 'Colaboração'
+        ? lang === 'it-IT'
+          ? 'Collaborazione'
+          : lang === 'en-US'
+            ? 'Collaboration'
+            : 'Colaboração'
         : 'GUTO';
 
   const askGutoAboutMeal = (slotLabel: string, foodsSummary: string) => {
@@ -634,7 +642,7 @@ export default function DietView({
                                 className={blocked ? 'line-through text-rose-700 dark:text-rose-300 font-semibold' : ''}
                               >
                                 {item.name} ({item.grams}g)
-                                {blocked ? ' — incompatível com restrição ativa' : ''}
+                                {blocked ? (lang === 'it-IT' ? ' — incompatibile con una restrizione attiva' : lang === 'en-US' ? ' — incompatible with an active restriction' : ' — incompatível com restrição ativa') : ''}
                               </li>
                             );
                           })}

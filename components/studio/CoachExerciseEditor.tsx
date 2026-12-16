@@ -9,26 +9,96 @@ import {
 } from '@/lib/guto-exercise-catalog';
 import type { AppLanguage, WeeklyPlanDay, WorkoutExercise } from '@/lib/guto-types';
 
-const MUSCLE_FILTERS = [
-  { id: 'all', label: 'Todos (89)' },
-  { id: 'peito', label: 'Peito' },
-  { id: 'costas', label: 'Costas' },
-  { id: 'ombro', label: 'Ombro' },
-  { id: 'pernas', label: 'Pernas' },
-  { id: 'bracos', label: 'Braços' },
-  { id: 'abdomen', label: 'Abdômen' },
-  { id: 'aquecimento', label: 'Aquecimento' },
-] as const;
+// Est.5 (i18n): todo o texto visível deste editor segue o idioma do aluno.
+const MUSCLE_FILTERS: Array<{ id: string; labels: Record<AppLanguage, string> }> = [
+  { id: 'all', labels: { 'pt-BR': 'Todos (89)', 'it-IT': 'Tutti (89)', 'en-US': 'All (89)' } },
+  { id: 'peito', labels: { 'pt-BR': 'Peito', 'it-IT': 'Petto', 'en-US': 'Chest' } },
+  { id: 'costas', labels: { 'pt-BR': 'Costas', 'it-IT': 'Schiena', 'en-US': 'Back' } },
+  { id: 'ombro', labels: { 'pt-BR': 'Ombro', 'it-IT': 'Spalle', 'en-US': 'Shoulders' } },
+  { id: 'pernas', labels: { 'pt-BR': 'Pernas', 'it-IT': 'Gambe', 'en-US': 'Legs' } },
+  { id: 'bracos', labels: { 'pt-BR': 'Braços', 'it-IT': 'Braccia', 'en-US': 'Arms' } },
+  { id: 'abdomen', labels: { 'pt-BR': 'Abdômen', 'it-IT': 'Addome', 'en-US': 'Abs' } },
+  { id: 'aquecimento', labels: { 'pt-BR': 'Aquecimento', 'it-IT': 'Riscaldamento', 'en-US': 'Warm-up' } },
+];
 
 const TECHNIQUE_OPTIONS: Array<{
   value: NonNullable<WorkoutExercise['techniqueType']>;
-  label: string;
+  labels: Record<AppLanguage, string>;
 }> = [
-  { value: 'STRAIGHT_SET', label: 'Série Padrão' },
-  { value: 'SUPERSET', label: 'Bi-set / Superset' },
-  { value: 'DROP_SET', label: 'Drop-set (ext.)' },
-  { value: 'REST_PAUSE', label: 'Rest-pause (ext.)' },
+  { value: 'STRAIGHT_SET', labels: { 'pt-BR': 'Série Padrão', 'it-IT': 'Serie standard', 'en-US': 'Straight set' } },
+  { value: 'SUPERSET', labels: { 'pt-BR': 'Bi-set / Superset', 'it-IT': 'Superserie / Bi-set', 'en-US': 'Superset / Bi-set' } },
+  { value: 'DROP_SET', labels: { 'pt-BR': 'Drop-set (ext.)', 'it-IT': 'Drop-set (est.)', 'en-US': 'Drop set (ext.)' } },
+  { value: 'REST_PAUSE', labels: { 'pt-BR': 'Rest-pause (ext.)', 'it-IT': 'Rest-pause (est.)', 'en-US': 'Rest-pause (ext.)' } },
 ];
+
+const EDITOR_COPY: Record<
+  AppLanguage,
+  {
+    durationTitle: string;
+    rest: string;
+    exerc: string;
+    emptyDay: string;
+    sets: string;
+    technique: string;
+    moveUp: string;
+    moveDown: string;
+    remove: string;
+    closeCatalog: string;
+    addFromCatalog: string;
+    searchPlaceholder: string;
+    general: string;
+    functional: string;
+  }
+> = {
+  'pt-BR': {
+    durationTitle: 'Duração em minutos',
+    rest: 'Descanso',
+    exerc: 'exerc.',
+    emptyDay: 'Nenhum exercício neste dia. Adicione abaixo usando o catálogo profissional de 89 exercícios.',
+    sets: 'Séries',
+    technique: 'Técnica',
+    moveUp: 'Subir',
+    moveDown: 'Descer',
+    remove: 'Remover exercício',
+    closeCatalog: 'Fechar catálogo de 89 exercícios',
+    addFromCatalog: 'Adicionar exercício do catálogo profissional (89)',
+    searchPlaceholder: 'Buscar em PT / IT / EN (ex: supino, squat, rematore)...',
+    general: 'geral',
+    functional: 'funcional',
+  },
+  'it-IT': {
+    durationTitle: 'Durata in minuti',
+    rest: 'Riposo',
+    exerc: 'eserc.',
+    emptyDay: 'Nessun esercizio in questo giorno. Aggiungilo sotto dal catalogo professionale di 89 esercizi.',
+    sets: 'Serie',
+    technique: 'Tecnica',
+    moveUp: 'Su',
+    moveDown: 'Giù',
+    remove: 'Rimuovi esercizio',
+    closeCatalog: 'Chiudi catalogo di 89 esercizi',
+    addFromCatalog: 'Aggiungi esercizio dal catalogo professionale (89)',
+    searchPlaceholder: 'Cerca in PT / IT / EN (es: panca, squat, rematore)...',
+    general: 'generale',
+    functional: 'funzionale',
+  },
+  'en-US': {
+    durationTitle: 'Duration in minutes',
+    rest: 'Rest',
+    exerc: 'exerc.',
+    emptyDay: 'No exercises on this day. Add below from the professional catalog of 89 exercises.',
+    sets: 'Sets',
+    technique: 'Technique',
+    moveUp: 'Move up',
+    moveDown: 'Move down',
+    remove: 'Remove exercise',
+    closeCatalog: 'Close catalog of 89 exercises',
+    addFromCatalog: 'Add exercise from the professional catalog (89)',
+    searchPlaceholder: 'Search in PT / IT / EN (e.g. bench, squat, row)...',
+    general: 'general',
+    functional: 'functional',
+  },
+};
 
 interface CoachExerciseEditorProps {
   day: WeeklyPlanDay;
@@ -43,6 +113,9 @@ export default function CoachExerciseEditor({
   studentLanguage,
   onChangeDay,
 }: CoachExerciseEditorProps) {
+  const c = EDITOR_COPY[studentLanguage];
+  const muscleLabel = (id: string) =>
+    MUSCLE_FILTERS.find((m) => m.id === id)?.labels[studentLanguage] ?? id;
   const [expanded, setExpanded] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -180,7 +253,7 @@ export default function CoachExerciseEditor({
             })
           }
           className="sm:col-span-1 min-w-[54px] rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 px-1 py-1 text-center font-mono text-xs tabular-nums disabled:opacity-50"
-          title="Duração em minutos"
+          title={c.durationTitle}
         />
         <label className="sm:col-span-2 inline-flex items-center gap-1.5 text-[11px] font-bold cursor-pointer">
           <input
@@ -195,7 +268,7 @@ export default function CoachExerciseEditor({
             }
             className="accent-cyan-500"
           />
-          Descanso
+          {c.rest}
         </label>
         <button
           type="button"
@@ -203,7 +276,7 @@ export default function CoachExerciseEditor({
           onClick={() => setExpanded((v) => !v)}
           className="sm:col-span-2 inline-flex items-center justify-center gap-1 rounded-lg border border-cyan-300/70 dark:border-cyan-700/70 bg-cyan-50/70 dark:bg-cyan-950/30 px-2 py-1 text-[11px] font-extrabold text-cyan-800 dark:text-cyan-200 disabled:opacity-40 cursor-pointer"
         >
-          <span>{day.exercises.length} exerc.</span>
+          <span>{day.exercises.length} {c.exerc}</span>
           {expanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
         </button>
       </div>
@@ -212,7 +285,7 @@ export default function CoachExerciseEditor({
         <div className="pt-2 border-t border-slate-200/70 dark:border-slate-700/70 space-y-2">
           {day.exercises.length === 0 ? (
             <p className="text-[11px] text-slate-500">
-              Nenhum exercício neste dia. Adicione abaixo usando o catálogo profissional de 89 exercícios.
+              {c.emptyDay}
             </p>
           ) : (
             <div className="space-y-1.5">
@@ -230,11 +303,11 @@ export default function CoachExerciseEditor({
                         {idx + 1}. {ex.name}
                       </p>
                       <p className="text-[10px] text-slate-500 uppercase tracking-wide">
-                        {ex.muscleGroup}
+                        {muscleLabel(ex.muscleGroup)}
                       </p>
                     </div>
                     <label className="sm:col-span-1 flex flex-col text-[9.5px] font-bold text-slate-500">
-                      Séries
+                      {c.sets}
                       <input
                         type="number"
                         min={1}
@@ -273,7 +346,7 @@ export default function CoachExerciseEditor({
                       />
                     </label>
                     <label className="sm:col-span-3 flex flex-col text-[9.5px] font-bold text-slate-500">
-                      Técnica
+                      {c.technique}
                       <select
                         value={ex.techniqueType ?? 'STRAIGHT_SET'}
                         onChange={(e) =>
@@ -285,7 +358,7 @@ export default function CoachExerciseEditor({
                       >
                         {TECHNIQUE_OPTIONS.map((opt) => (
                           <option key={opt.value} value={opt.value}>
-                            {opt.label}
+                            {opt.labels[studentLanguage]}
                           </option>
                         ))}
                       </select>
@@ -296,7 +369,7 @@ export default function CoachExerciseEditor({
                         onClick={() => moveExercise(idx, -1)}
                         disabled={idx === 0}
                         className="p-1 rounded hover:bg-slate-200 dark:hover:bg-slate-800 disabled:opacity-30 cursor-pointer"
-                        title="Subir"
+                        title={c.moveUp}
                       >
                         <ArrowUp className="w-3.5 h-3.5" />
                       </button>
@@ -305,7 +378,7 @@ export default function CoachExerciseEditor({
                         onClick={() => moveExercise(idx, 1)}
                         disabled={idx === day.exercises.length - 1}
                         className="p-1 rounded hover:bg-slate-200 dark:hover:bg-slate-800 disabled:opacity-30 cursor-pointer"
-                        title="Descer"
+                        title={c.moveDown}
                       >
                         <ArrowDown className="w-3.5 h-3.5" />
                       </button>
@@ -313,7 +386,7 @@ export default function CoachExerciseEditor({
                         type="button"
                         onClick={() => removeExercise(idx)}
                         className="p-1 rounded text-rose-600 hover:bg-rose-100 dark:hover:bg-rose-950/50 cursor-pointer"
-                        title="Remover exercício"
+                        title={c.remove}
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
@@ -332,8 +405,8 @@ export default function CoachExerciseEditor({
             >
               <Plus className="w-3.5 h-3.5" />
               {pickerOpen
-                ? 'Fechar catálogo de 89 exercícios'
-                : 'Adicionar exercício do catálogo profissional (89)'}
+                ? c.closeCatalog
+                : c.addFromCatalog}
             </button>
 
             {pickerOpen && (
@@ -345,7 +418,7 @@ export default function CoachExerciseEditor({
                       type="text"
                       value={searchQuery}
                       onChange={(e) => setSearchQuery(e.target.value)}
-                      placeholder="Buscar em PT / IT / EN (ex: supino, squat, rematore)..."
+                      placeholder={c.searchPlaceholder}
                       className="w-full rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 pl-8 pr-2.5 py-1.5 text-xs"
                     />
                   </div>
@@ -356,7 +429,7 @@ export default function CoachExerciseEditor({
                   >
                     {MUSCLE_FILTERS.map((m) => (
                       <option key={m.id} value={m.id}>
-                        {m.label}
+                        {m.labels[studentLanguage]}
                       </option>
                     ))}
                   </select>
@@ -374,7 +447,7 @@ export default function CoachExerciseEditor({
                         {getExerciseName(ex.id, studentLanguage)}
                       </p>
                       <p className="text-[10px] text-slate-500">
-                        {ex.muscleGroup} · {ex.equipment ?? 'geral'} · {ex.movementPattern ?? 'funcional'}
+                        {muscleLabel(ex.muscleGroup)} · {ex.equipment ?? c.general} · {ex.movementPattern ?? c.functional}
                       </p>
                     </button>
                   ))}

@@ -34,7 +34,11 @@ import { validateCustomExerciseSubmission } from '@/lib/guto-custom-exercise-val
 
 type StudioRoleTab = 'admin' | 'empresa' | 'coach' | 'banco';
 
-const WEEKDAY_SHORT = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
+const WEEKDAY_SHORT_BY_LANG: Record<AppLanguage, string[]> = {
+  'pt-BR': ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'],
+  'it-IT': ['Dom', 'Lun', 'Mar', 'Mer', 'Gio', 'Ven', 'Sab'],
+  'en-US': ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'],
+};
 
 export default function StudioPortal() {
   const [roleTab, setRoleTab] = useState<StudioRoleTab>('coach');
@@ -51,6 +55,25 @@ export default function StudioPortal() {
   const [authSubmitting, setAuthSubmitting] = useState(false);
 
   const [directory, setDirectory] = useState<StudioDirectoryState | null>(null);
+
+  // Est.5 (i18n): o idioma do portal segue o país da organização do
+  // profissional logado (mesma regra da criação de alunos); antes do login,
+  // segue o idioma do navegador. Nunca PT-BR fixo.
+  const portalLang: AppLanguage = (() => {
+    const coach = directory?.coaches.find((co) => co.email === authSession?.email);
+    const org = directory?.organizations.find((o) => o.id === coach?.orgId);
+    const country = (org?.country ?? '').toLowerCase();
+    if (country.includes('ital')) return 'it-IT';
+    if (country.includes('united') || country.includes('usa') || country.includes('kingdom')) return 'en-US';
+    if (org) return 'pt-BR';
+    if (typeof navigator !== 'undefined') {
+      if (navigator.language?.startsWith('it')) return 'it-IT';
+      if (navigator.language?.startsWith('en')) return 'en-US';
+    }
+    return 'pt-BR';
+  })();
+  const L = (pt: string, it: string, en: string): string =>
+    portalLang === 'it-IT' ? it : portalLang === 'en-US' ? en : pt;
   const [loading, setLoading] = useState(true);
   const [statusBanner, setStatusBanner] = useState<string | null>(null);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
@@ -64,7 +87,13 @@ export default function StudioPortal() {
   const [selectedOrgId, setSelectedOrgId] = useState('org-movimento-milano');
   const [coachName, setCoachName] = useState('');
   const [coachEmail, setCoachEmail] = useState('');
-  const [coachSpecialty, setCoachSpecialty] = useState('Força e Hipertrofia');
+  const [coachSpecialty, setCoachSpecialty] = useState(() =>
+    typeof navigator !== 'undefined' && navigator.language?.startsWith('it')
+      ? 'Forza e Ipertrofia'
+      : typeof navigator !== 'undefined' && navigator.language?.startsWith('en')
+        ? 'Strength and Hypertrophy'
+        : 'Força e Hipertrofia',
+  );
   const [coachProfRole, setCoachProfRole] = useState<StudioProfessionalRole>('coach');
   const [coachPassword, setCoachPassword] = useState('');
   const [staffRole, setStaffRole] = useState<'empresa' | 'coach'>('empresa');
@@ -123,7 +152,7 @@ export default function StudioPortal() {
         if (res.status === 401 || res.status === 403) {
           setDirectory(null);
         }
-        setErrorBanner(data.error ?? 'Falha ao carregar o diretório do estúdio.');
+        setErrorBanner(data.error ?? L('Falha ao carregar o diretório do estúdio.', 'Impossibile caricare la directory dello studio.', 'Failed to load the studio directory.'));
         return;
       }
       setDirectory(data.directory);
@@ -148,7 +177,7 @@ export default function StudioPortal() {
         setSelectedStudentId(nextStudentId);
       }
     } catch {
-      setErrorBanner('Falha de rede ao consultar o Portal do Estúdio.');
+      setErrorBanner(L('Falha de rede ao consultar o Portal do Estúdio.', 'Errore di rete nel consultare il Portale Studio.', 'Network error while loading the Studio Portal.'));
     } finally {
       setLoading(false);
     }
@@ -179,11 +208,11 @@ export default function StudioPortal() {
         error?: string;
       };
       if (!res.ok || !data.user) {
-        setErrorBanner(data.error ?? 'Credenciais inválidas.');
+        setErrorBanner(data.error ?? L('Credenciais inválidas.', 'Credenziali non valide.', 'Invalid credentials.'));
         return;
       }
       if (!['admin', 'empresa', 'coach'].includes(data.user.role)) {
-        setErrorBanner('Esta conta não pertence ao Portal Estúdio (Admin/Empresa/Coach).');
+        setErrorBanner(L('Esta conta não pertence ao Portal Estúdio (Admin/Empresa/Coach).', 'Questo account non appartiene al Portale Studio (Admin/Azienda/Coach).', 'This account does not belong to the Studio Portal (Admin/Company/Coach).'));
         return;
       }
       setNeedsBootstrap(false);
@@ -191,7 +220,7 @@ export default function StudioPortal() {
       if (data.user.role === 'admin' || data.user.role === 'empresa' || data.user.role === 'coach') {
         setRoleTab(data.user.role);
       }
-      setStatusBanner(`Sessão autenticada: ${data.user.name} (${data.user.role.toUpperCase()}).`);
+      setStatusBanner(L(`Sessão autenticada: ${data.user.name} (${data.user.role.toUpperCase()}).`, `Sessione autenticata: ${data.user.name} (${data.user.role.toUpperCase()}).`, `Signed-in session: ${data.user.name} (${data.user.role.toUpperCase()}).`));
       await loadDirectory();
     } finally {
       setAuthSubmitting(false);
@@ -203,7 +232,7 @@ export default function StudioPortal() {
     setAuthSession(null);
     setDirectory(null);
     setStudentView(null);
-    setStatusBanner('Sessão encerrada.');
+    setStatusBanner(L('Sessão encerrada.', 'Sessione terminata.', 'Session ended.'));
   };
 
   useEffect(() => {
@@ -242,7 +271,7 @@ export default function StudioPortal() {
         };
         if (cancelled) return;
         if (!res.ok || !data.directory) {
-          setErrorBanner(data.error ?? 'Falha ao carregar o diretório do estúdio.');
+          setErrorBanner(data.error ?? L('Falha ao carregar o diretório do estúdio.', 'Impossibile caricare la directory dello studio.', 'Failed to load the studio directory.'));
           return;
         }
         setDirectory(data.directory);
@@ -266,7 +295,7 @@ export default function StudioPortal() {
         }
       } catch {
         if (!cancelled) {
-          setErrorBanner('Falha de rede ao consultar o Portal do Estúdio.');
+          setErrorBanner(L('Falha de rede ao consultar o Portal do Estúdio.', 'Errore di rete nel consultare il Portale Studio.', 'Network error while loading the Studio Portal.'));
         }
       } finally {
         if (!cancelled) {
@@ -302,7 +331,7 @@ export default function StudioPortal() {
         if (cancelled) return;
         if (!res.ok || !data.view) {
           setStudentView(null);
-          setErrorBanner(data.error ?? 'Não foi possível carregar os dados operacionais do aluno.');
+          setErrorBanner(data.error ?? L('Não foi possível carregar os dados operacionais do aluno.', 'Impossibile caricare i dati operativi dello studente.', 'Could not load the student operational data.'));
           return;
         }
         setStudentView(data.view);
@@ -310,7 +339,7 @@ export default function StudioPortal() {
         setEditDays(data.view.weeklyPlan.days);
       } catch {
         if (!cancelled) {
-          setErrorBanner('Falha de rede ao carregar visão do Coach.');
+          setErrorBanner(L('Falha de rede ao carregar visão do Coach.', 'Errore di rete nel caricare la vista Coach.', 'Network error while loading the Coach view.'));
         }
       } finally {
         if (!cancelled) {
@@ -351,7 +380,7 @@ export default function StudioPortal() {
     setDirectory(data.directory);
     if (data.organization) setSelectedOrgId(data.organization.id);
     setOrgName('');
-    setStatusBanner(`Estúdio "${data.organization?.name}" criado com sucesso.`);
+    setStatusBanner(L(`Estúdio "${data.organization?.name}" criado com sucesso.`, `Studio "${data.organization?.name}" creato con successo.`, `Studio "${data.organization?.name}" created successfully.`));
   };
 
   const handleCreateCoach = async (e: React.FormEvent) => {
@@ -405,7 +434,7 @@ export default function StudioPortal() {
     setCoachName('');
     setCoachEmail('');
     setCoachPassword('');
-    setStatusBanner(`Coach "${data.coach?.name}" cadastrado no estúdio.${loginMsg}`);
+    setStatusBanner(L(`Coach "${data.coach?.name}" cadastrado no estúdio.${loginMsg}`, `Coach "${data.coach?.name}" registrato nello studio.${loginMsg}`, `Coach "${data.coach?.name}" registered in the studio.${loginMsg}`));
   };
 
   const handleProvisionStaffLogin = async (e: React.FormEvent) => {
@@ -432,7 +461,7 @@ export default function StudioPortal() {
     setStaffName('');
     setStaffEmail('');
     setStaffPassword('');
-    setStatusBanner(`Login ${staffRole.toUpperCase()} criado com sucesso para o estúdio.`);
+    setStatusBanner(L(`Login ${staffRole.toUpperCase()} criado com sucesso para o estúdio.`, `Login ${staffRole.toUpperCase()} creato con successo per lo studio.`, `${staffRole.toUpperCase()} login created successfully for the studio.`));
   };
 
   const handleCreateStudent = async (e: React.FormEvent) => {
@@ -504,7 +533,7 @@ export default function StudioPortal() {
         error?: string;
       };
       if (!res.ok || !data.view) {
-        setErrorBanner(data.error ?? 'Erro ao salvar prescrição oficial.');
+        setErrorBanner(data.error ?? L('Erro ao salvar prescrição oficial.', 'Errore nel salvare la prescrizione ufficiale.', 'Error saving the official prescription.'));
         return;
       }
       setStudentView(data.view);
@@ -512,7 +541,7 @@ export default function StudioPortal() {
       setEditDays(data.view.weeklyPlan.days);
       setPlanNote('');
       setStatusBanner(
-        `Prescrição oficial salva! O GUTO de ${data.view.profile.userName} já opera sobre este plano semanal.`,
+        L(`Prescrição oficial salva! O GUTO de ${data.view.profile.userName} já opera sobre este plano semanal.`, `Prescrizione ufficiale salvata! Il GUTO di ${data.view.profile.userName} opera già su questo piano settimanale.`, `Official prescription saved! ${data.view.profile.userName}'s GUTO already runs on this weekly plan.`),
       );
     } finally {
       setSavingPlan(false);
@@ -612,7 +641,7 @@ export default function StudioPortal() {
         error?: string;
       };
       if (!res.ok) {
-        setErrorBanner(data.error ?? 'Falha ao executar ação operacional.');
+        setErrorBanner(data.error ?? L('Falha ao executar ação operacional.', 'Impossibile eseguire l\'azione operativa.', 'Failed to run the operational action.'));
         return;
       }
       if (data.detached) {
@@ -669,7 +698,7 @@ export default function StudioPortal() {
     });
     const data = (await res.json()) as { ok?: boolean; error?: string };
     if (!res.ok || !data.ok) {
-      setErrorBanner(data.error ?? 'Erro ao enviar exercício personalizado.');
+      setErrorBanner(data.error ?? L('Erro ao enviar exercício personalizado.', 'Errore nell\'inviare l\'esercizio personalizzato.', 'Error submitting the custom exercise.'));
       return;
     }
     setCustomExName('');
@@ -677,7 +706,7 @@ export default function StudioPortal() {
     setCustomExDuration('');
     setCustomExSizeMb('');
     setCustomExHeight('');
-    setStatusBanner('Exercício personalizado enviado para aprovação do Admin no Banco GUTO.');
+    setStatusBanner(L('Exercício personalizado enviado para aprovação do Admin no Banco GUTO.', 'Esercizio personalizzato inviato all\'approvazione dell\'Admin nella Banca GUTO.', 'Custom exercise submitted for Admin approval in the GUTO Bank.'));
     await loadBancoGuto();
   };
 
@@ -690,13 +719,13 @@ export default function StudioPortal() {
     });
     const data = (await res.json()) as { ok?: boolean; error?: string };
     if (!res.ok || !data.ok) {
-      setErrorBanner(data.error ?? 'Erro ao revisar exercício.');
+      setErrorBanner(data.error ?? L('Erro ao revisar exercício.', 'Errore nel revisionare l\'esercizio.', 'Error reviewing the exercise.'));
       return;
     }
     setStatusBanner(
       decision === 'approved'
-        ? 'Exercício aprovado no Banco GUTO.'
-        : 'Exercício rejeitado.',
+        ? L('Exercício aprovado no Banco GUTO.', 'Esercizio approvato nella Banca GUTO.', 'Exercise approved in the GUTO Bank.')
+        : L('Exercício rejeitado.', 'Esercizio respinto.', 'Exercise rejected.'),
     );
     await loadBancoGuto();
   };
@@ -719,7 +748,7 @@ export default function StudioPortal() {
             <div className="h-6 w-px bg-cyan-300/60" />
             <div>
               <p className="font-display text-sm font-extrabold uppercase tracking-[0.12em] text-[#0D2235] dark:text-white">
-                Portal Operacional do Estúdio
+                {L('Portal Operacional do Estúdio', 'Portale Operativo dello Studio', 'Studio Operations Portal')}
               </p>
               <p className="text-[11px] text-slate-600 dark:text-slate-300">
                 Hierarquia real: ADMIN → EMPRESA → COACH → ALUNO (+ GUTO Individual)
@@ -767,13 +796,13 @@ export default function StudioPortal() {
           <div className="flex items-center gap-2.5 text-xs">
             <Lock className="w-4 h-4 text-cyan-600 shrink-0" />
             <span>
-              <strong>Muralha de Privacidade Ativa:</strong> Admin, Empresa e Coach nunca têm acesso
-              às conversas privadas da Dupla nem a memórias pessoais/emocionais.
+              <strong>{L('Muralha de Privacidade Ativa', 'Barriera di Privacy Attiva', 'Privacy Wall Active')}</strong> {L('Admin, Empresa e Coach nunca têm acesso às conversas privadas da Dupla nem a memórias pessoais/emocionais.', 'Admin, Azienda e Coach non hanno mai accesso alle conversazioni private della Coppia né alle memorie personali/emotive.', 'Admin, Company and Coach never have access to the Duo private conversations or personal/emotional memories.')}
+              
             </span>
           </div>
           <span className="text-[11px] font-bold text-cyan-800 dark:text-cyan-300 inline-flex items-center gap-1">
             <ShieldCheck className="w-3.5 h-3.5" />
-            Coach prescreve treino · Dieta clínica exige nutricionista
+            {L('Coach prescreve treino · Dieta clínica exige nutricionista', 'Il Coach prescrive l\'allenamento · La dieta clinica richiede un nutrizionista', 'Coach prescribes training · Clinical diet requires a nutritionist')}
           </span>
         </div>
 
@@ -792,7 +821,7 @@ export default function StudioPortal() {
         {!authChecked ? (
           <div className="guto-card rounded-[24px] p-8 max-w-lg mx-auto flex items-center justify-center gap-2 text-xs font-bold text-slate-500">
             <Loader2 className="w-4 h-4 animate-spin text-cyan-600" />
-            Verificando sessão do Portal Estúdio...
+            {L('Verificando sessão do Portal Estúdio...', 'Verifica della sessione del Portale Studio...', 'Checking Studio Portal session...')}
           </div>
         ) : !authSession ? (
           <section className="guto-card rounded-[24px] p-6 max-w-lg mx-auto space-y-4">
@@ -801,13 +830,13 @@ export default function StudioPortal() {
               <div>
                 <h1 className="font-display text-base font-extrabold text-[#0D2235] dark:text-white">
                   {needsBootstrap
-                    ? 'Configuração Inicial — Admin do Estúdio'
-                    : 'Autenticação do Portal Estúdio'}
+                    ? L('Configuração Inicial — Admin do Estúdio', 'Configurazione Iniziale — Admin dello Studio', 'Initial Setup — Studio Admin')
+                    : L('Autenticação do Portal Estúdio', 'Autenticazione del Portale Studio', 'Studio Portal Sign-in')}
                 </h1>
                 <p className="text-xs text-slate-600 dark:text-slate-300">
                   {needsBootstrap
-                    ? 'Nenhuma conta demonstrativa ativa. Defina o primeiro Admin real (senha mínima de 8 caracteres).'
-                    : 'Sessão real assinada obrigatória para acessar alunos, prescrições e cadastros.'}
+                    ? L('Nenhuma conta demonstrativa ativa. Defina o primeiro Admin real (senha mínima de 8 caracteres).', 'Nessun account dimostrativo attivo. Definisci il primo Admin reale (password di almeno 8 caratteri).', 'No active demo account. Set up the first real Admin (password of at least 8 characters).')
+                    : L('Sessão real assinada obrigatória para acessar alunos, prescrições e cadastros.', 'Sessione reale firmata obbligatoria per accedere a studenti, prescrizioni e registrazioni.', 'A signed real session is required to access students, prescriptions and registrations.')}
                 </p>
               </div>
             </div>
@@ -849,7 +878,7 @@ export default function StudioPortal() {
               </div>
               <div>
                 <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                  Senha {needsBootstrap ? '(mín. 8 caracteres)' : ''}
+                  {L('Senha', 'Password', 'Password')} {needsBootstrap ? L('(mín. 8 caracteres)', '(min. 8 caratteri)', '(min. 8 characters)') : ''}
                 </label>
                 <input
                   type="password"
@@ -867,7 +896,7 @@ export default function StudioPortal() {
                 className="w-full guto-cyan-cta rounded-full py-2.5 text-xs font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
               >
                 {authSubmitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                {needsBootstrap ? 'Criar Admin e Entrar' : 'Entrar no Portal Estúdio'}
+                {needsBootstrap ? L('Criar Admin e Entrar', 'Crea Admin ed Entra', 'Create Admin and Sign In') : L('Entrar no Portal Estúdio', 'Entra nel Portale Studio', 'Sign in to the Studio Portal')}
               </button>
             </form>
           </section>
@@ -875,7 +904,7 @@ export default function StudioPortal() {
         <>
         {/* Role Selector (scoped strictly to authenticated RBAC role) */}
         <nav
-          aria-label="Papéis do Portal Estúdio"
+          aria-label={L('Papéis do Portal Estúdio', 'Ruoli del Portale Studio', 'Studio Portal roles')}
           className="guto-card rounded-full p-1.5 flex flex-wrap gap-1.5 max-w-xl"
         >
           {(
@@ -913,7 +942,7 @@ export default function StudioPortal() {
           <div className="grid md:grid-cols-2 gap-4">
             <section className="guto-chamber rounded-[24px] p-4 space-y-3">
               <h2 className="font-display text-sm font-extrabold uppercase tracking-wider text-cyan-800 dark:text-cyan-300">
-                Empresas / Estúdios Ativos ({directory.organizations.length})
+                {L('Empresas / Estúdios Ativos', 'Aziende / Studi Attivi', 'Active Companies / Studios')} ({directory.organizations.length})
               </h2>
               <div className="space-y-2">
                 {directory.organizations.map((org) => {
@@ -960,11 +989,11 @@ export default function StudioPortal() {
 
             <section className="guto-chamber rounded-[24px] p-4 space-y-3">
               <h2 className="font-display text-sm font-extrabold uppercase tracking-wider text-cyan-800 dark:text-cyan-300">
-                Cadastrar Novo Estúdio
+                {L('Cadastrar Novo Estúdio', 'Registra Nuovo Studio', 'Register New Studio')}
               </h2>
               <form onSubmit={handleCreateOrg} className="space-y-2.5">
                 <label className="block text-xs font-bold text-slate-600 dark:text-slate-300">
-                  Nome do Estúdio / Empresa
+                  {L('Nome do Estúdio / Empresa', 'Nome dello Studio / Azienda', 'Studio / Company Name')}
                   <input
                     type="text"
                     required
@@ -985,7 +1014,7 @@ export default function StudioPortal() {
                     />
                   </label>
                   <label className="block text-xs font-bold text-slate-600 dark:text-slate-300">
-                    País
+                    {L('País', 'Paese', 'Country')}
                     <input
                       type="text"
                       value={orgCountry}
@@ -999,7 +1028,7 @@ export default function StudioPortal() {
                   className="guto-cyan-cta rounded-full px-4 py-2.5 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
                 >
                   <Plus className="w-4 h-4" />
-                  Criar Estúdio
+                  {L('Criar Estúdio', 'Crea Studio', 'Create Studio')}
                 </button>
               </form>
             </section>
@@ -1013,7 +1042,7 @@ export default function StudioPortal() {
           <div className="space-y-4">
             <div className="guto-card rounded-[20px] p-3.5 flex flex-wrap items-center gap-3">
               <span className="text-xs font-extrabold uppercase tracking-wider text-cyan-800 dark:text-cyan-300">
-                Estúdio Selecionado:
+                {L('Estúdio Selecionado:', 'Studio Selezionato:', 'Selected Studio:')}
               </span>
               <select
                 value={selectedOrgId}
@@ -1048,7 +1077,7 @@ export default function StudioPortal() {
                   className="guto-cyan-cta rounded-full px-3.5 py-2 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
                 >
                   <Copy className="w-3.5 h-3.5" />
-                  Copiar código
+                  {L('Copiar código', 'Copia codice', 'Copy code')}
                 </button>
               </div>
             )}
@@ -1060,8 +1089,8 @@ export default function StudioPortal() {
                   Equipe de Coaches / Nutricionistas ({orgCoaches.length})
                 </h2>
                 <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-                  Regra canônica do GUTO: <strong>Admin cria Empresa → Empresa cria Coach → somente o Coach cria o acesso do Aluno</strong>.
-                  Usuários individuais pertencem à organização interna GUTO Individual.
+                  {L('Regra canônica do GUTO:', 'Regola canonica di GUTO:', 'GUTO canonical rule:')} <strong>{L('Admin cria Empresa, Empresa cria Coach, somente o Coach cria o acesso do Aluno', 'Admin crea Azienda, Azienda crea Coach, solo il Coach crea accesso dello Studente', 'Admin creates Company, Company creates Coach, only the Coach creates the Student access')}</strong>.
+                  {L('Usuários individuais pertencem à organização interna GUTO Individual.', 'Gli utenti individuali appartengono alla struttura interna GUTO Individual.', 'Individual users belong to the internal GUTO Individual organization.')}
                 </p>
                 <div className="space-y-2">
                   {orgCoaches.map((c) => (
@@ -1081,7 +1110,7 @@ export default function StudioPortal() {
               {/* Create Coach */}
               <section className="guto-chamber rounded-[24px] p-4 space-y-3">
                 <h2 className="font-display text-sm font-extrabold uppercase tracking-wider text-cyan-800 dark:text-cyan-300">
-                  Cadastrar Profissional no Estúdio ({orgCoaches.length})
+                  {L('Cadastrar Profissional no Estúdio', 'Registra Professionista nello Studio', 'Register Professional in the Studio')} ({orgCoaches.length})
                 </h2>
                 <form onSubmit={handleCreateCoach} className="space-y-2.5">
                   <label className="block text-xs font-bold text-slate-600 dark:text-slate-300">
@@ -1108,7 +1137,7 @@ export default function StudioPortal() {
                   </label>
                   <div className="grid grid-cols-2 gap-2">
                     <label className="block text-xs font-bold text-slate-600 dark:text-slate-300">
-                      Habilitação Profissional
+                      {L('Habilitação Profissional', 'Abilitazione Professionale', 'Professional Qualification')}
                       <select
                         value={coachProfRole}
                         onChange={(e) => setCoachProfRole(e.target.value as StudioProfessionalRole)}
@@ -1130,7 +1159,7 @@ export default function StudioPortal() {
                     </label>
                   </div>
                   <label className="block text-xs font-bold text-slate-600 dark:text-slate-300">
-                    Senha de acesso (opcional, mín. 8 caracteres)
+                    {L('Senha de acesso (opcional, mín. 8 caracteres)', 'Password di accesso (facoltativa, min. 8 caratteri)', 'Access password (optional, min. 8 characters)')}
                     <input
                       type="password"
                       minLength={8}
@@ -1161,7 +1190,7 @@ export default function StudioPortal() {
                           required
                           value={staffName}
                           onChange={(e) => setStaffName(e.target.value)}
-                          placeholder="Nome do responsável"
+                          placeholder={L('Nome do responsável', 'Nome del responsabile', 'Manager name')}
                           className="rounded-xl bg-white dark:bg-slate-900 border border-cyan-200 dark:border-slate-700 px-3 py-1.5 text-xs"
                         />
                         <select
@@ -1188,7 +1217,7 @@ export default function StudioPortal() {
                           minLength={8}
                           value={staffPassword}
                           onChange={(e) => setStaffPassword(e.target.value)}
-                          placeholder="Senha (mín. 8 chars)"
+                          placeholder={L('Senha (mín. 8 chars)', 'Password (min. 8 caratteri)', 'Password (min. 8 chars)')}
                           className="rounded-xl bg-white dark:bg-slate-900 border border-cyan-200 dark:border-slate-700 px-3 py-1.5 text-xs"
                         />
                       </div>
@@ -1197,7 +1226,7 @@ export default function StudioPortal() {
                         className="guto-cyan-outline rounded-full px-3.5 py-1.5 text-[11px] font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
                       >
                         <KeyRound className="w-3.5 h-3.5 text-cyan-600" />
-                        Criar Login para o Estúdio Selecionado
+                        {L('Criar Login para o Estúdio Selecionado', 'Crea Login per lo Studio Selezionato', 'Create Login for the Selected Studio')}
                       </button>
                     </form>
                   </div>
@@ -1253,7 +1282,7 @@ export default function StudioPortal() {
               {authSession?.role === 'coach' ? (
               <form onSubmit={handleCreateStudent} className="guto-card rounded-[16px] p-3 space-y-2">
                 <p className="text-[10px] font-extrabold uppercase tracking-wider text-cyan-800 dark:text-cyan-300">
-                  Criar acesso de aluno (Convite único)
+                  {L('Criar acesso de aluno (Convite único)', 'Crea accesso studente (Invito unico)', 'Create student access (Single invite)')}
                 </p>
                 <input
                   type="text"
@@ -1299,7 +1328,7 @@ export default function StudioPortal() {
 
               {directory.students.length === 0 ? (
                 <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-                  Nenhum aluno vinculado ainda. Gere o primeiro código de convite acima.
+                  {L('Nenhum aluno vinculado ainda. Gere o primeiro código de convite acima.', 'Nessuno studente collegato. Genera il primo codice invito qui sopra.', 'No student linked yet. Generate the first invite code above.')}
                 </p>
               ) : (
                 <div className="space-y-2">
@@ -1345,8 +1374,8 @@ export default function StudioPortal() {
                 </div>
               ) : !studentView ? (
                 <div className="guto-chamber rounded-[24px] p-6 text-xs text-slate-600 dark:text-slate-300">
-                  Selecione um aluno à esquerda ou cadastre um novo aluno na aba{' '}
-                  <strong>2. Empresa</strong> para acompanhar aderência, alertas operacionais e
+                  {L('Selecione um aluno à esquerda ou cadastre um novo aluno na aba', 'Seleziona uno studente a sinistra o registra un nuovo studente nella scheda', 'Select a student on the left or register a new student in the tab')}{' '}
+                  <strong>2. Empresa</strong> {L('para acompanhar aderência, alertas operacionais e', 'per seguire aderenza, avvisi operativi e', 'to track adherence, operational alerts and')}
                   prescrever o plano semanal de treino.
                 </div>
               ) : (
@@ -1389,18 +1418,18 @@ export default function StudioPortal() {
                           Metas: {studentView.nutritionTargets.dailyCalories} kcal · P{' '}
                           {studentView.nutritionTargets.proteinGrams}g · C{' '}
                           {studentView.nutritionTargets.carbsGrams}g · G{' '}
-                          {studentView.nutritionTargets.fatGrams}g · água{' '}
+                          {studentView.nutritionTargets.fatGrams}g · {L('água', 'acqua', 'water')}{' '}
                           {studentView.nutritionTargets.waterMl} ml
                         </p>
                         <p className="text-[11px] text-slate-500">
                           {studentView.profile.calibration.eatsEverything
                             ? 'Come de tudo (declarado).'
-                            : `Restrições declaradas: ${studentView.profile.calibration.dietaryRestrictions || '—'}`}
+                            : L(`Restrições declaradas: ${studentView.profile.calibration.dietaryRestrictions || '—'}`, `Restrizioni dichiarate: ${studentView.profile.calibration.dietaryRestrictions || '—'}`, `Declared restrictions: ${studentView.profile.calibration.dietaryRestrictions || '—'}`)}
                         </p>
                       </div>
                       <div className="guto-card rounded-2xl p-2.5">
                         <p className="text-[10px] font-bold uppercase text-slate-500">
-                          Sessão de Hoje ({studentView.progress.activeDate})
+                          {L('Sessão de Hoje', 'Sessione di Oggi', "Today's Session")} ({studentView.progress.activeDate})
                         </p>
                         <p className="font-bold truncate">{studentView.todayWorkout.title}</p>
                         <p className="text-[11px] text-slate-500">
@@ -1410,19 +1439,19 @@ export default function StudioPortal() {
                         {studentView.physicalReadiness && !studentView.physicalReadiness.ready ? (
                           <p className="mt-1 inline-flex rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-extrabold text-amber-800">
                             {studentView.physicalReadiness.status === 'paused_for_safety'
-                              ? `Pausada por segurança${studentView.physicalReadiness.unsafeExerciseNames.length > 0 ? `: ${studentView.physicalReadiness.unsafeExerciseNames.join(', ')}` : ''}`
-                              : 'Aguardando confirmação física'}
+                              ? L(`Pausada por segurança${studentView.physicalReadiness.unsafeExerciseNames.length > 0 ? `: ${studentView.physicalReadiness.unsafeExerciseNames.join(', ')}` : ''}`, `Pausata per sicurezza${studentView.physicalReadiness.unsafeExerciseNames.length > 0 ? `: ${studentView.physicalReadiness.unsafeExerciseNames.join(', ')}` : ''}`, `Paused for safety${studentView.physicalReadiness.unsafeExerciseNames.length > 0 ? `: ${studentView.physicalReadiness.unsafeExerciseNames.join(', ')}` : ''}`)
+                              : L('Aguardando confirmação física', 'In attesa di conferma fisica', 'Awaiting physical confirmation')}
                           </p>
                         ) : null}
                       </div>
                       <div className="guto-card rounded-2xl p-2.5">
                         <p className="text-[10px] font-bold uppercase text-slate-500">
-                          Limitações Físicas Ativas
+                          {L('Limitações Físicas Ativas', 'Limitazioni Fisiche Attive', 'Active Physical Limitations')}
                         </p>
                         <p className="font-semibold text-[11px]">
                           {studentView.profile.activePhysicalLimitations.length > 0
                             ? studentView.profile.activePhysicalLimitations.join(' · ')
-                            : 'Nenhuma limitação sinalizada'}
+                            : L('Nenhuma limitação sinalizada', 'Nessuna limitazione segnalata', 'No limitation flagged')}
                         </p>
                       </div>
                     </div>
@@ -1436,13 +1465,13 @@ export default function StudioPortal() {
                         Alertas Operacionais do GUTO ({studentView.coachAlerts.length})
                       </h3>
                       <span className="text-[10px] text-slate-500">
-                        Chat privado da Dupla excluído por design
+                        {L('Chat privado da Dupla excluído por design', 'Chat privata della Coppia esclusa per design', 'Duo private chat excluded by design')}
                       </span>
                     </div>
 
                     {studentView.coachAlerts.length === 0 ? (
                       <p className="text-xs text-slate-500">
-                        Nenhuma adaptação, falta ou limitação sinalizada ainda.
+                        {L('Nenhuma adaptação, falta ou limitação sinalizada ainda.', 'Nessun adattamento, assenza o limitazione segnalata finora.', 'No adaptation, absence or limitation flagged yet.')}
                       </p>
                     ) : (
                       <div className="space-y-1.5 max-h-44 overflow-y-auto pr-1">
@@ -1484,12 +1513,12 @@ export default function StudioPortal() {
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <h3 className="font-display text-xs font-extrabold uppercase tracking-wider text-cyan-800 dark:text-cyan-300 inline-flex items-center gap-1.5">
                         <ClipboardList className="w-3.5 h-3.5" />
-                        Prescrição Semanal Oficial do Coach
+                        {L('Prescrição Semanal Oficial do Coach', 'Prescrizione Settimanale Ufficiale del Coach', 'Official Weekly Coach Prescription')}
                       </h3>
                       <span className="text-[10.5px] font-semibold text-slate-500">
                         {studentView.weeklyPlan.prescribedBy === 'coach'
                           ? `Ativa por ${studentView.weeklyPlan.coachName}`
-                          : 'Plano base calibrado (ainda não personalizado pelo Coach)'}
+                          : L('Plano base calibrado (ainda não personalizado pelo Coach)', 'Piano base calibrato (non ancora personalizzato dal Coach)', 'Calibrated base plan (not yet personalized by the Coach)')}
                       </span>
                     </div>
 
@@ -1520,7 +1549,7 @@ export default function StudioPortal() {
                         <CoachExerciseEditor
                           key={day.dayOfWeek}
                           day={day}
-                          dayLabel={WEEKDAY_SHORT[day.dayOfWeek]}
+                          dayLabel={WEEKDAY_SHORT_BY_LANG[portalLang][day.dayOfWeek]}
                           studentLanguage={studentView.profile.language}
                           onChangeDay={(updatedDay) => {
                             const next = [...editDays];
@@ -1537,7 +1566,7 @@ export default function StudioPortal() {
                       className="guto-cyan-cta rounded-full px-5 py-2.5 text-xs font-extrabold inline-flex items-center gap-2 cursor-pointer disabled:opacity-50"
                     >
                       {savingPlan && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                      Salvar Prescrição Oficial para o GUTO
+                      {L('Salvar Prescrição Oficial para o GUTO', 'Salva Prescrizione Ufficiale per GUTO', 'Save Official Prescription for GUTO')}
                     </button>
                   </form>
 
@@ -1554,8 +1583,8 @@ export default function StudioPortal() {
                           onClick={() =>
                             void handleStudentModalityAction(
                               'detach_to_individual',
-                              { reason: 'Desvinculação pelo painel preservando a mesma Dupla no GUTO Individual.' },
-                              'Aluno desvinculado para GUTO Individual preservando a mesma Dupla, histórico e autoria original.',
+                              { reason: L('Desvinculação pelo painel preservando a mesma Dupla no GUTO Individual.', 'Scollegamento dal pannello preservando la stessa Coppia in GUTO Individual.', 'Panel unlink preserving the same Duo in GUTO Individual.') },
+                              L('Aluno desvinculado para GUTO Individual preservando a mesma Dupla, histórico e autoria original.', 'Studente scollegato verso GUTO Individual preservando la stessa Coppia, storico e autore originale.', 'Student unlinked to GUTO Individual preserving the same Duo, history and original authorship.'),
                             )
                           }
                           className="rounded-full px-3 py-1 text-[10.5px] font-extrabold bg-rose-50 dark:bg-rose-950/40 border border-rose-300 dark:border-rose-700 text-rose-700 dark:text-rose-200 cursor-pointer"
@@ -1592,12 +1621,12 @@ export default function StudioPortal() {
                               void handleStudentModalityAction(
                                 'propose_workout_collaboration',
                                 {},
-                                'Rascunho colaborativo de treino criado para revisão.',
+                                L('Rascunho colaborativo de treino criado para revisão.', 'Bozza collaborativa di allenamento creata per la revisione.', 'Collaborative training draft created for review.'),
                               )
                             }
                             className="guto-cyan-outline rounded-full px-2.5 py-1 text-[10.5px] font-bold cursor-pointer"
                           >
-                            Rascunho Colaboração
+                            {L('Rascunho Colaboração', 'Bozza Collaborazione', 'Collaboration Draft')}
                           </button>
                         </div>
                       </div>
@@ -1607,7 +1636,7 @@ export default function StudioPortal() {
                           Dieta · Modalidade ativa: {studentView.dietPlan.modality ?? studentView.dietPlan.prescribedBy ?? 'guto'}
                         </p>
                         <p className="text-[11px] text-slate-600 dark:text-slate-300 truncate">
-                          {studentView.dietPlan.sourceLabel} ({studentView.dietPlan.slots.length} refeições)
+                          {studentView.dietPlan.sourceLabel} ({studentView.dietPlan.slots.length}{L(' refeições', ' pasti', ' meals')})
                           {studentView.dietPlan.suspended && (
                             <span className="ml-1 font-bold text-red-600">
                               · SUSPENSA pelo profissional
@@ -1625,7 +1654,7 @@ export default function StudioPortal() {
                               void handleStudentModalityAction(
                                 'generate_diet_guto',
                                 {},
-                                'Dieta GUTO (HiGHS) gerada respeitando todas as restrições.',
+                                L('Dieta GUTO (HiGHS) gerada respeitando todas as restrições.', 'Dieta GUTO (HiGHS) generata rispettando tutte le restrizioni.', 'GUTO diet (HiGHS) generated respecting all restrictions.'),
                               )
                             }
                             className="guto-cyan-outline rounded-full px-2.5 py-1 text-[10.5px] font-bold cursor-pointer"
@@ -1675,7 +1704,7 @@ export default function StudioPortal() {
                                 disabled={Boolean(modalityBusy)}
                                 onClick={() => {
                                   const reason = window.prompt(
-                                    'Motivo da suspensão da dieta (opcional):',
+                                    L('Motivo da suspensão da dieta (opcional):', 'Motivo della sospensione della dieta (facoltativo):', 'Diet suspension reason (optional):'),
                                     '',
                                   );
                                   if (reason === null) return;
@@ -1696,6 +1725,7 @@ export default function StudioPortal() {
 
                     {dietEditorOpen && studentView.canPrescribeDiet && (
                       <DietEditor
+                        language={studentView.profile.language}
                         userId={studentView.student.userId}
                         authorName={studentView.coachName}
                         initialSlots={studentView.dietPlan.slots}
@@ -1704,12 +1734,12 @@ export default function StudioPortal() {
                       />
                     )}
 
-                    <MonthAgenda agenda={studentView.monthAgenda} activeDate={studentView.progress.activeDate} />
+                    <MonthAgenda agenda={studentView.monthAgenda} activeDate={studentView.progress.activeDate} language={studentView.profile.language} />
 
                     {studentView.collaborationDrafts.some((d) => d.status === 'pending_review') && (
                       <div className="space-y-2">
                         <p className="text-[10px] font-extrabold uppercase text-slate-500">
-                          Rascunhos &amp; Recomendações Pendentes
+                          {L('Rascunhos & Recomendações Pendentes', 'Bozze e Raccomandazioni in Sospeso', 'Drafts & Pending Recommendations')}
                         </p>
                         {studentView.collaborationDrafts
                           .filter((d) => d.status === 'pending_review')
@@ -1736,7 +1766,7 @@ export default function StudioPortal() {
                                 {!isPunctualLoad && reviewingDraftId === draft.id && (
                                   <div className="space-y-1.5 rounded-xl bg-white/80 dark:bg-slate-900/70 border border-cyan-200/70 dark:border-slate-700 px-2.5 py-2 text-[11px]">
                                     <p className="font-extrabold text-cyan-900 dark:text-cyan-200">
-                                      Revisão do rascunho — nada foi publicado ainda.
+                                      {L('Revisão do rascunho — nada foi publicado ainda.', 'Revisione della bozza — nulla è stato ancora pubblicato.', 'Draft review — nothing has been published yet.')}
                                     </p>
                                     {draft.domain === 'workout' &&
                                       (draft.weeklyPlanDays ?? []).map((day) => (
@@ -1809,7 +1839,7 @@ export default function StudioPortal() {
                                     })}
                                     <label className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-cyan-50/70 dark:bg-slate-900/60 border border-cyan-200/70 dark:border-slate-700 px-2.5 py-1.5 text-[11px]">
                                       <span className="font-bold text-cyan-900 dark:text-cyan-200">
-                                        Alcance da autorização:
+                                        {L('Alcance da autorização:', 'Ambito della autorizzazione:', 'Authorization scope:')}
                                       </span>
                                       <select
                                         value={draftScopeChoice[draft.id] ?? (adjustments[0]?.scope ?? 'single_session')}
@@ -1822,10 +1852,10 @@ export default function StudioPortal() {
                                         className="rounded-lg bg-white dark:bg-slate-800 border border-cyan-300 dark:border-slate-600 px-2 py-0.5 text-[11px] font-semibold"
                                       >
                                         <option value="single_session">
-                                          Somente sessão de {adjustments[0]?.targetDate ?? studentView.progress.activeDate} (preserva ficha semanal)
+                                          {L('Somente sessão de', 'Solo sessione del', 'Only the session of')} {adjustments[0]?.targetDate ?? studentView.progress.activeDate} {L('(preserva ficha semanal)', '(preserva scheda settimanale)', '(preserves weekly sheet)')}
                                         </option>
                                         <option value="all_occurrences">
-                                          Todas as ocorrências na ficha semanal (progressão permanente)
+                                          {L('Todas as ocorrências na ficha semanal (progressão permanente)', 'Tutte le occorrenze nella scheda settimanale (progressione permanente)', 'All occurrences in the weekly sheet (permanent progression)')}
                                         </option>
                                       </select>
                                     </label>
@@ -1839,7 +1869,7 @@ export default function StudioPortal() {
                                       void handleStudentModalityAction(
                                         'reject_collaboration_draft',
                                         { draftId: draft.id },
-                                        'Recomendação recusada; prescrição atual preservada e histórico de feedback mantido.',
+                                        L('Recomendação recusada; prescrição atual preservada e histórico de feedback mantido.', 'Raccomandazione respinta; prescrizione attuale preservata e storico dei feedback mantenuto.', 'Recommendation declined; current prescription preserved and feedback history kept.'),
                                       )
                                     }
                                     className="rounded-full px-3 py-1 text-[10.5px] font-bold bg-rose-50 dark:bg-rose-950/40 border border-rose-300 dark:border-rose-700 text-rose-700 dark:text-rose-200 cursor-pointer"
@@ -1877,8 +1907,8 @@ export default function StudioPortal() {
                                         },
                                         isPunctualLoad
                                           ? chosenScope === 'all_occurrences'
-                                            ? 'Progressão permanente aplicada a todas as ocorrências na ficha semanal.'
-                                            : 'Ajuste pontual de carga aplicado somente à sessão autorizada (ficha semanal preservada).'
+                                            ? L('Progressão permanente aplicada a todas as ocorrências na ficha semanal.', 'Progressione permanente applicata a tutte le occorrenze nella scheda settimanale.', 'Permanent progression applied to all occurrences in the weekly sheet.')
+                                            : L('Ajuste pontual de carga aplicado somente à sessão autorizada (ficha semanal preservada).', 'Aggiustamento puntuale del carico applicato solo alla sessione autorizzata (scheda settimanale preservata).', 'One-off load adjustment applied only to the authorized session (weekly sheet preserved).')
                                           : `Rascunho colaborativo (${draft.domain}) publicado como plano oficial.`,
                                       );
                                     }}
@@ -1910,38 +1940,38 @@ export default function StudioPortal() {
           <div className="grid md:grid-cols-2 gap-4">
             <section className="guto-chamber rounded-[24px] p-4 space-y-3">
               <h2 className="font-display text-sm font-extrabold uppercase tracking-wider text-cyan-800 dark:text-cyan-300">
-                Catálogo Oficial — Banco GUTO ({bancoStats?.totalCatalog ?? 89} exercícios)
+                {L('Catálogo Oficial — Banco GUTO', 'Catalogo Ufficiale — Banca GUTO', 'Official Catalog — GUTO Bank')} ({bancoStats?.totalCatalog ?? 89} exercícios)
               </h2>
               <div className="grid grid-cols-2 gap-2 text-xs">
                 <div className="guto-card rounded-2xl p-3">
-                  <p className="text-[10px] font-bold uppercase text-slate-500">MP4 Físicos Presentes</p>
+                  <p className="text-[10px] font-bold uppercase text-slate-500">{L('MP4 Físicos Presentes', 'MP4 Fisici Presenti', 'Physical MP4 Files Present')}</p>
                   <p className="font-mono text-lg font-extrabold text-cyan-700 dark:text-cyan-300">
                     {bancoStats?.physicalMediaPresentCount ?? 0} / {bancoStats?.totalCatalog ?? 89}
                   </p>
                 </div>
                 <div className="guto-card rounded-2xl p-3">
-                  <p className="text-[10px] font-bold uppercase text-slate-500">Aguardando Transferência</p>
+                  <p className="text-[10px] font-bold uppercase text-slate-500">{L('Aguardando Transferência', 'In Attesa di Trasferimento', 'Awaiting Transfer')}</p>
                   <p className="font-mono text-lg font-extrabold text-amber-600 dark:text-amber-300">
                     {bancoStats?.missingMediaCount ?? 89}
                   </p>
                 </div>
               </div>
               <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
-                O catálogo aponta para <code>/public/exercise/visuals/&lt;grupo&gt;/&lt;arquivo&gt;.mp4</code>.
-                Nenhum vídeo substituto é fabricado: assim que os 89 MP4 originais forem copiados, o player os exibe automaticamente.
+                {L('O catálogo aponta para', 'Il catalogo punta a', 'The catalog points to')} <code>/public/exercise/visuals/&lt;grupo&gt;/&lt;arquivo&gt;.mp4</code>.
+                {L('Nenhum vídeo substituto é fabricado: assim que os 89 MP4 originais forem copiados, o player os exibe automaticamente.', 'Nessun video sostitutivo viene fabbricato: appena gli 89 MP4 originali saranno copiati, il player li mostrerà automaticamente.', 'No substitute video is fabricated: as soon as the 89 original MP4s are copied, the player shows them automatically.')}
               </p>
 
               {authSession?.role === 'coach' && (
                 <form onSubmit={handleSubmitCustomExercise} className="guto-card rounded-2xl p-3 space-y-2">
                   <p className="text-[10.5px] font-extrabold uppercase tracking-wider text-cyan-800 dark:text-cyan-300">
-                    Submeter Exercício Personalizado (MP4 ≤30s · ≤12MB · ≤720p · sem áudio)
+                    {L('Submeter Exercício Personalizado (MP4 ≤30s · ≤12MB · ≤720p · sem áudio)', 'Invia Esercizio Personalizzato (MP4 ≤30s · ≤12MB · ≤720p · senza audio)', 'Submit Custom Exercise (MP4 ≤30s · ≤12MB · ≤720p · no audio)')}
                   </p>
                   <input
                     type="text"
                     required
                     value={customExName}
                     onChange={(e) => setCustomExName(e.target.value)}
-                    placeholder="Nome do exercício"
+                    placeholder={L('Nome do exercício', 'Nome esercizio', 'Exercise name')}
                     className="w-full rounded-xl bg-white dark:bg-slate-900 border border-cyan-200 dark:border-slate-700 px-3 py-1.5 text-xs"
                   />
                   <div className="grid grid-cols-2 gap-2">
@@ -1954,8 +1984,8 @@ export default function StudioPortal() {
                       <option value="costas">Costas</option>
                       <option value="ombro">Ombro</option>
                       <option value="pernas">Pernas</option>
-                      <option value="bracos">Braços</option>
-                      <option value="abdomen">Abdômen</option>
+                      <option value="bracos">{L('Braços', 'Braccia', 'Arms')}</option>
+                      <option value="abdomen">{L('Abdômen', 'Addome', 'Abs')}</option>
                     </select>
                     <input
                       type="text"
@@ -1968,7 +1998,7 @@ export default function StudioPortal() {
                   </div>
                   <div className="grid grid-cols-3 gap-1.5 text-[10.5px]">
                     <label>
-                      Duração (s)
+                      {L('Duração (s)', 'Durata (s)', 'Duration (s)')}
                       <input
                         type="number"
                         max={30}
@@ -2012,7 +2042,7 @@ export default function StudioPortal() {
                     type="submit"
                     className="guto-cyan-cta rounded-full px-4 py-2 text-xs font-extrabold cursor-pointer"
                   >
-                    Enviar para Aprovação (Admin)
+                    {L('Enviar para Aprovação (Admin)', 'Invia per Approvazione (Admin)', 'Submit for Approval (Admin)')}
                   </button>
                 </form>
               )}
@@ -2020,11 +2050,11 @@ export default function StudioPortal() {
 
             <section className="guto-chamber rounded-[24px] p-4 space-y-3">
               <h2 className="font-display text-sm font-extrabold uppercase tracking-wider text-cyan-800 dark:text-cyan-300">
-                Fila de Exercícios Personalizados ({bancoStats?.customExercises.length ?? 0})
+                {L('Fila de Exercícios Personalizados', 'Coda Esercizi Personalizzati', 'Custom Exercise Queue')} ({bancoStats?.customExercises.length ?? 0})
               </h2>
               {!bancoStats || bancoStats.customExercises.length === 0 ? (
                 <p className="text-xs text-slate-500">
-                  Nenhuma submissão de exercício personalizado registrada ainda.
+                  {L('Nenhuma submissão de exercício personalizado registrada ainda.', 'Nessun invio di esercizio personalizzato registrato finora.', 'No custom exercise submission recorded yet.')}
                 </p>
               ) : (
                 <div className="space-y-2">
@@ -2037,7 +2067,7 @@ export default function StudioPortal() {
                         </span>
                       </div>
                       <p className="text-[11px] text-slate-500">
-                        {sub.muscleGroup} · {sub.durationSec}s · {(sub.sizeBytes / (1024 * 1024)).toFixed(1)}MB · {sub.maxHeightPx}p · sem áudio · por {sub.coachName}
+                        {sub.muscleGroup} · {sub.durationSec}s · {(sub.sizeBytes / (1024 * 1024)).toFixed(1)}MB · {sub.maxHeightPx}p{L(' · sem áudio · por ', ' · senza audio · di ', ' · no audio · by ')}{sub.coachName}
                       </p>
                       {authSession?.role === 'admin' && sub.status === 'pending_admin' && (
                         <div className="flex items-center gap-2 pt-1">

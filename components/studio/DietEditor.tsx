@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import type { CoachStudentSafeView } from '@/lib/guto-studio';
-import type { MealCategory, PrescribedMealSlot } from '@/lib/guto-types';
+import type { AppLanguage, MealCategory, PrescribedMealSlot } from '@/lib/guto-types';
 
 type FoodInfo = {
   key: string;
@@ -14,12 +14,12 @@ type FoodInfo = {
   containsGluten?: boolean;
 };
 
-const CATEGORIES: { value: MealCategory; label: string }[] = [
-  { value: 'cafe', label: 'Café da manhã' },
-  { value: 'almoco', label: 'Almoço' },
-  { value: 'lanche', label: 'Lanche' },
-  { value: 'jantar', label: 'Jantar' },
-  { value: 'pos_treino', label: 'Pós-treino' },
+const CATEGORIES: { value: MealCategory; labels: Record<AppLanguage, string> }[] = [
+  { value: 'cafe', labels: { 'pt-BR': 'Café da manhã', 'it-IT': 'Colazione', 'en-US': 'Breakfast' } },
+  { value: 'almoco', labels: { 'pt-BR': 'Almoço', 'it-IT': 'Pranzo', 'en-US': 'Lunch' } },
+  { value: 'lanche', labels: { 'pt-BR': 'Lanche', 'it-IT': 'Spuntino', 'en-US': 'Snack' } },
+  { value: 'jantar', labels: { 'pt-BR': 'Jantar', 'it-IT': 'Cena', 'en-US': 'Dinner' } },
+  { value: 'pos_treino', labels: { 'pt-BR': 'Pós-treino', 'it-IT': 'Post-allenamento', 'en-US': 'Post-workout' } },
 ];
 
 /**
@@ -29,6 +29,7 @@ const CATEGORIES: { value: MealCategory; label: string }[] = [
  * orçamento calórico do aluno exige justificativa escrita para publicar.
  */
 export default function DietEditor(props: {
+  language?: AppLanguage;
   userId: string;
   authorName: string;
   initialSlots: PrescribedMealSlot[];
@@ -36,6 +37,9 @@ export default function DietEditor(props: {
   onPublished: (view: CoachStudentSafeView) => void;
 }) {
   const { targets } = props;
+  const lang = props.language ?? 'pt-BR';
+  const L = (pt: string, it: string, en: string): string =>
+    lang === 'it-IT' ? it : lang === 'en-US' ? en : pt;
   const [slots, setSlots] = useState<PrescribedMealSlot[]>(() =>
     props.initialSlots.map((s) => ({ ...s, items: s.items.map((i) => ({ ...i })) })),
   );
@@ -178,7 +182,7 @@ export default function DietEditor(props: {
   function addSlot() {
     setSlots((prev) => [
       ...prev,
-      { category: 'lanche', label: 'Nova refeição', targetTime: '16:00', items: [] },
+      { category: 'lanche', label: L('Nova refeição', 'Nuovo pasto', 'New meal'), targetTime: '16:00', items: [] },
     ]);
   }
 
@@ -225,20 +229,20 @@ export default function DietEditor(props: {
     <div className="space-y-3 rounded-2xl border border-cyan-200/70 dark:border-slate-700 bg-white/80 dark:bg-slate-900/70 p-3 text-xs">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="font-extrabold text-cyan-900 dark:text-cyan-200">
-          Editor de dieta oficial — alimento a alimento
+          {L('Editor de dieta oficial — alimento a alimento', 'Editor dieta ufficiale — alimento per alimento', 'Official diet editor — food by food')}
         </p>
         <p className="font-mono text-[11px]">
-          Prévia: {Math.round(totals.calories)} / {targets.dailyCalories} kcal · P{' '}
+          {L('Prévia:', 'Anteprima:', 'Preview:')}{' '}{Math.round(totals.calories)} / {targets.dailyCalories} kcal · P{' '}
           {Math.round(totals.proteinGrams)}g · C {Math.round(totals.carbsGrams)}g · G{' '}
           {Math.round(totals.fatGrams)}g
         </p>
       </div>
       <p className={overBudget ? 'font-bold text-red-600' : 'font-bold text-emerald-600'}>
         {overBudget
-          ? `Acima do orçamento em ${Math.abs(balance)} kcal — publicar exige justificativa.`
-          : `Saldo do orçamento: ${balance} kcal.`}
+          ? L(`Acima do orçamento em ${Math.abs(balance)} kcal — publicar exige justificativa.`, `Sopra il budget di ${Math.abs(balance)} kcal — la pubblicazione richiede una giustificazione.`, `${Math.abs(balance)} kcal over budget — publishing requires a justification.`)
+          : L(`Saldo do orçamento: ${balance} kcal.`, `Saldo del budget: ${balance} kcal.`, `Budget balance: ${balance} kcal.`)}
         {totals.unknown > 0
-          ? ` ${totals.unknown} item(ns) fora do catálogo não entram na prévia; o servidor mantém os valores do autor.`
+          ? L(` ${totals.unknown} item(ns) fora do catálogo não entram na prévia; o servidor mantém os valores do autor.`, ` ${totals.unknown} elementi fuori catalogo non entrano nella anteprima; il server mantiene i valori dello autore.`, ` ${totals.unknown} off-catalog item(s) are not in the preview; the server keeps the author values.`)
           : ''}
       </p>
 
@@ -258,7 +262,7 @@ export default function DietEditor(props: {
             >
               {CATEGORIES.map((c) => (
                 <option key={c.value} value={c.value}>
-                  {c.label}
+                  {c.labels[lang]}
                 </option>
               ))}
             </select>
@@ -285,7 +289,7 @@ export default function DietEditor(props: {
               onClick={() => removeSlot(slotIdx)}
               className="ml-auto text-[11px] font-bold text-red-600 cursor-pointer"
             >
-              Remover refeição
+              {L('Remover refeição', 'Rimuovi pasto', 'Remove meal')}
             </button>
           </div>
           {slot.items.map((item) => {
@@ -304,7 +308,7 @@ export default function DietEditor(props: {
                 <span className="font-mono text-[11px] text-slate-500">
                   {info
                     ? `${Math.round((info.calories * item.grams) / 100)} kcal`
-                    : 'fora do catálogo'}
+                    : L('fora do catálogo', 'fuori catalogo', 'off-catalog')}
                 </span>
                 <button
                   type="button"
@@ -320,7 +324,7 @@ export default function DietEditor(props: {
             <input
               value={queries[slotIdx] ?? ''}
               onChange={(e) => void search(slotIdx, e.target.value)}
-              placeholder="Buscar alimento no catálogo…"
+              placeholder={L('Buscar alimento no catálogo…', 'Cerca alimento nel catalogo…', 'Search food in the catalog…')}
               className="w-full rounded-md border px-2 py-1.5 text-[11px]"
             />
             {(results[slotIdx] ?? []).length > 0 && (
@@ -333,7 +337,7 @@ export default function DietEditor(props: {
                     className="block w-full px-2 py-1.5 text-left text-[11px] hover:bg-cyan-50 dark:hover:bg-slate-800 cursor-pointer"
                   >
                     {f.name} — {f.calories} kcal/100g
-                    {f.containsGluten ? ' · contém glúten' : ''}
+                    {f.containsGluten ? L(' · contém glúten', ' · contiene glutine', ' · contains gluten') : ''}
                   </button>
                 ))}
               </div>
@@ -347,21 +351,21 @@ export default function DietEditor(props: {
         onClick={addSlot}
         className="guto-cyan-outline rounded-full px-2.5 py-1 text-[10.5px] font-bold cursor-pointer"
       >
-        + Adicionar refeição
+        {L('+ Adicionar refeição', '+ Aggiungi pasto', '+ Add meal')}
       </button>
 
       {overBudget && (
         <textarea
           value={justification}
           onChange={(e) => setJustification(e.target.value)}
-          placeholder="Justificativa do ajuste acima do orçamento (obrigatória para publicar)"
+          placeholder={L('Justificativa do ajuste acima do orçamento (obrigatória para publicar)', 'Giustificazione dello sforamento del budget (obbligatoria per pubblicare)', 'Justification for the over-budget adjustment (required to publish)')}
           className="w-full rounded-md border px-2 py-1.5 text-[11px]"
           rows={2}
         />
       )}
       {hasEmptySlot && (
         <p className="text-[11px] font-bold text-amber-600">
-          Toda refeição precisa de pelo menos um alimento para publicar.
+          {L('Toda refeição precisa de pelo menos um alimento para publicar.', 'Ogni pasto deve avere almeno un alimento per essere pubblicato.', 'Every meal needs at least one food to publish.')}
         </p>
       )}
       {error && <p className="text-[11px] font-bold text-red-600">{error}</p>}
@@ -380,7 +384,7 @@ export default function DietEditor(props: {
           {busy ? 'Publicando…' : 'Publicar dieta oficial'}
         </button>
         <span className="text-[10.5px] text-slate-500">
-          Os números oficiais são recalculados no servidor a partir do catálogo.
+          {L('Os números oficiais são recalculados no servidor a partir do catálogo.', 'I numeri ufficiali sono ricalcolati sul server dal catalogo.', 'Official numbers are recalculated on the server from the catalog.')}
         </span>
       </div>
     </div>
