@@ -3092,12 +3092,24 @@ export function verifyTurnOfficialOutcome(params: {
     if (workoutContextRan || views.has('workout')) parts.push(buildOfficialWorkoutContextReply(lang, postState));
     const nutritionReads = executions.filter((e) => e.ok && e.toolName === 'get_nutrition_plan');
     if (officialReads.has('get_nutrition_plan') || views.has('water') || views.has('diet')) {
-      const water = postState.waterByDate[postState.activeDate] ?? 0;
+      // FIX-A: a renderização oficial usa a data que a leitura consultou
+      // (a data pedida pelo usuário), não sempre o dia atual.
+      const requestedReadDate =
+        nutritionReads
+          .map((e) => (typeof e.data?.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(e.data.date) ? (e.data.date as string) : null))
+          .find(Boolean) ?? null;
+      const waterDate = requestedReadDate ?? postState.activeDate;
+      const water = postState.waterByDate[waterDate] ?? 0;
       const safety = evaluateDietPlanSafetyStatus(postState);
       const status = safety.suspended ? (safety.reason ?? '') : '';
-      parts.push(lang === 'it-IT' ? `Oggi hai registrato ${water} ml d’acqua. ${status}`.trim()
-        : lang === 'en-US' ? `You logged ${water} ml of water today. ${status}`.trim()
-        : `Hoje você registrou ${water} ml de água. ${status}`.trim());
+      const historical = waterDate !== postState.activeDate;
+      parts.push(historical
+        ? (lang === 'it-IT' ? `Il ${waterDate} hai registrato ${water} ml d’acqua. ${status}`.trim()
+          : lang === 'en-US' ? `On ${waterDate} you logged ${water} ml of water. ${status}`.trim()
+          : `Em ${waterDate} você registrou ${water} ml de água. ${status}`.trim())
+        : (lang === 'it-IT' ? `Oggi hai registrato ${water} ml d’acqua. ${status}`.trim()
+          : lang === 'en-US' ? `You logged ${water} ml of water today. ${status}`.trim()
+          : `Hoje você registrou ${water} ml de água. ${status}`.trim()));
       if (views.has('diet') || nutritionReads.some((e) => e.data?.view !== 'hydration')) {
         const active = collectAllConfirmedFoodExclusions(postState);
         if (active.length) parts.push((lang === 'it-IT' ? 'Esclusioni: ' : lang === 'en-US' ? 'Exclusions: ' : 'Exclusões: ') + active.join(', ') + '.');

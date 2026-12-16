@@ -2943,15 +2943,22 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
         properties: {
           view: { type: Type.STRING, enum: ['hydration', 'diet'], description: 'hydration: só água; diet: dieta oficial e segurança.' },
           mealCategory: { type: Type.STRING, description: 'cafe, almoco, lanche, jantar ou pos_treino.' },
+          date: { type: Type.STRING, description: 'Data da consulta (AAAA-MM-DD). Omitir = hoje. Use a data que o usuário pediu (ex.: ontem, segunda passada) — a leitura respeita essa data.' },
         },
       },
     },
     execute: (state, args) => {
       const cat = asString(args.mealCategory) as MealCategory | null;
-      const summary = calculateNutritionSummary(state);
+      // FIX-A (auditoria sobre 4ed9f37): a leitura ignorava a data pedida e
+      // sempre consultava o dia atual. A data solicitada manda na leitura:
+      // resumo, água e refeições registradas são os DAQUELA data.
+      const requestedDate = asString(args.date);
+      const targetDate =
+        requestedDate && /^\d{4}-\d{2}-\d{2}$/.test(requestedDate) ? requestedDate : state.activeDate;
+      const summary = calculateNutritionSummary(state, targetDate);
       if (args.view === 'hydration') return {
         nextState: state,
-        result: { ok: true, summary: 'Hidratação consultada', data: { view: 'hydration', waterMl: summary.waterMl, goalMl: state.settings.waterMl } },
+        result: { ok: true, summary: 'Hidratação consultada', data: { view: 'hydration', date: targetDate, waterMl: summary.waterMl, goalMl: state.settings.waterMl } },
       };
       const dietSafety = evaluateDietPlanSafetyStatus(state);
       const slots = cat
@@ -2999,6 +3006,8 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
                 waterMl: state.settings.waterMl,
               },
               consumedToday: summary,
+            date: targetDate,
+            consumed: summary,
               activeRestrictions: restrictions,
               officialPlanSlots: [],
               suspendedPrescriptionArchive: {
@@ -3008,6 +3017,7 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
                 slots,
               },
               loggedMealsToday: state.meals.filter((m) => m.date === state.activeDate),
+            loggedMeals: state.meals.filter((m) => m.date === targetDate),
             },
           },
         };
@@ -3018,7 +3028,7 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
         result: {
           ok: true,
           humanLabel: 'Dieta consultada',
-          summary: `Dieta consultada (${summary.calories}/${state.settings.dailyCalories} kcal hoje).`,
+          summary: `Dieta consultada (${summary.calories}/${state.settings.dailyCalories} kcal ${targetDate === state.activeDate ? 'hoje' : `em ${targetDate}`}).`,
           data: {
             usableAsRecommendation: true,
             dietSafetyStatus: 'active',
@@ -3035,9 +3045,12 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
               waterMl: state.settings.waterMl,
             },
             consumedToday: summary,
+            date: targetDate,
+            consumed: summary,
             activeRestrictions: restrictions,
             officialPlanSlots: slots,
             loggedMealsToday: state.meals.filter((m) => m.date === state.activeDate),
+            loggedMeals: state.meals.filter((m) => m.date === targetDate),
           },
         },
       };
