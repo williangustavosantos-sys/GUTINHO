@@ -157,6 +157,19 @@ export default function JourneyView({
   ).length;
 
   const selectedDayWorkout = state.validatedWorkoutDates.includes(selectedDate);
+  // CONTR-07 (auditoria sobre 7896d20): o motor registra desfechos PARCIAL e
+  // INTERROMPIDO da missão de treino; a tela só distinguia validado × não
+  // validado e apagava esses estados. O rótulo do dia lê a missão oficial.
+  const selectedDayWorkoutMission = (state.dailyMissions ?? []).find(
+    (m) => m.operationalDay === selectedDate && m.type === 'WORKOUT',
+  );
+  const selectedDayWorkoutLabel = selectedDayWorkout
+    ? p2.journeyDayValidated
+    : selectedDayWorkoutMission?.status === 'PARTIAL'
+      ? p2.journeyDayPartial
+      : selectedDayWorkoutMission?.status === 'INTERRUPTED'
+        ? p2.journeyDayInterrupted
+        : p2.journeyDayPending;
   const selectedDayMeals = state.meals.filter((m) => m.date === selectedDate);
   const selectedDayCommitments = sortCommitmentsChronologically(
     state.commitments.filter((c) => c.date === selectedDate),
@@ -458,7 +471,7 @@ export default function JourneyView({
               </span>
             </div>
             <p className="text-[10.5px] text-slate-600 dark:text-slate-300 truncate mt-0.5">
-              {selectedDayWorkout ? `${p2.journeyDayValidated} · ` : `${p2.journeyDayPending} · `}
+              {`${selectedDayWorkoutLabel} · `}
               {selectedDayMeals.length} {lang === 'it-IT' ? 'pasti' : lang === 'en-US' ? 'meals' : 'refeições'} ·{' '}
               {selectedDayCommitments.length} {p2.hubKpiRoutine.toLowerCase()}
             </p>

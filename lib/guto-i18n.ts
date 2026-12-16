@@ -637,6 +637,8 @@ export interface Phase2Copy {
   journeySelectedDay: string;
   journeyDayValidated: string;
   journeyDayPending: string;
+  journeyDayPartial: string;
+  journeyDayInterrupted: string;
   journeyAdvanceDayBtn: string;
   journeyCommitmentsTitle: string;
   journeyAddCommitmentPlaceholder: string;
@@ -842,6 +844,8 @@ const PHASE2_COPY: Record<AppLanguage, Phase2Copy> = {
     journeySelectedDay: 'Dia selecionado',
     journeyDayValidated: 'Treino validado',
     journeyDayPending: 'Sem treino validado',
+    journeyDayPartial: 'Treino parcial',
+    journeyDayInterrupted: 'Treino interrompido',
     journeyAdvanceDayBtn: 'Avançar 1 dia (simular)',
     journeyCommitmentsTitle: 'Compromissos de hoje',
     journeyAddCommitmentPlaceholder: 'Ex: Reunião às 14h ou treino às 18h',
@@ -1049,6 +1053,8 @@ const PHASE2_COPY: Record<AppLanguage, Phase2Copy> = {
     journeySelectedDay: 'Giorno selezionato',
     journeyDayValidated: 'Sessione validata',
     journeyDayPending: 'Nessuna sessione validata',
+    journeyDayPartial: 'Sessione parziale',
+    journeyDayInterrupted: 'Sessione interrotta',
     journeyAdvanceDayBtn: 'Avanza 1 giorno (simula)',
     journeyCommitmentsTitle: 'Impegni di oggi',
     journeyAddCommitmentPlaceholder: 'Es: Riunione alle 14 o palestra alle 18',
@@ -1255,6 +1261,8 @@ const PHASE2_COPY: Record<AppLanguage, Phase2Copy> = {
     journeyRestDays: 'Logged days',
     journeySelectedDay: 'Selected day',
     journeyDayValidated: 'Workout validated',
+    journeyDayPartial: 'Partial workout',
+    journeyDayInterrupted: 'Interrupted workout',
     journeyDayPending: 'No workout validated',
     journeyAdvanceDayBtn: 'Advance 1 day (simulate)',
     journeyCommitmentsTitle: 'Today’s Commitments',
