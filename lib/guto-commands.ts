@@ -2981,12 +2981,16 @@ export function verifyTurnOfficialOutcome(params: {
       );
       governedReply = officialConfirmationLine;
       replyWasGoverned = true;
-    } else if (cardClaimWithoutCard) {
-      // A fala afirma um card que não existe no estado oficial.
+    } else if (cardClaimWithoutCard && kind !== 'read_only') {
+      // A fala afirma um card que não existe no estado oficial. (FIN-5:
+      // turno de leitura nunca recebe a linha genérica de operação
+      // recusada — menção conversacional a card numa resposta de consulta
+      // não é afirmação de mutação.)
       officialConfirmationLine = buildOfficialMutationNotAppliedLine(lang);
       governedReply = officialConfirmationLine;
       replyWasGoverned = true;
     } else if (
+      kind !== 'read_only' &&
       falseMutationClaim &&
       pendingProposalsCount === 0 &&
       (hasUncoveredClaim || unverifiedWorkoutOperation || unverifiedRequiredMutation)
@@ -3011,6 +3015,7 @@ export function verifyTurnOfficialOutcome(params: {
       governedReply = officialConfirmationLine;
       replyWasGoverned = true;
     } else if (
+      kind !== 'read_only' &&
       (unverifiedWorkoutOperation || unverifiedRequiredMutation) &&
       verifiedMutationsCount === 0 &&
       pendingProposalsCount === 0
@@ -3112,9 +3117,21 @@ export function verifyTurnOfficialOutcome(params: {
     const dialogue = turnResult.groundedTurnProtocol && kind !== 'failed' && kind !== 'unknown' && turnResult.contextualDialogue?.trim();
     if (parts.length) {
       if (kind === 'read_only') {
-        // Turno de leitura: a renderização oficial substitui a fala — o
-        // modelo pode errar números; os valores exibidos são os oficiais.
-        governedReply = [...parts, dialogue].filter(Boolean).join(' ');
+        // FIN-5 (vistoria longitudinal): turno de leitura PRESERVA a
+        // resposta contextual do modelo — negociação, orientação e
+        // acompanhamento não são apagados pela renderização oficial. Os
+        // fatos oficiais abrem a resposta como âncora factual e a fala do
+        // modelo segue intacta; o canal de diálogo tipado continua por
+        // último, sem duplicar.
+        const partsText = parts.join(' ');
+        const modelReply = governedReply.trim();
+        const extra =
+          modelReply && modelReply !== partsText && !partsText.includes(modelReply)
+            ? modelReply
+            : '';
+        governedReply = [partsText, extra, dialogue && dialogue !== extra ? dialogue : '']
+          .filter(Boolean)
+          .join(' ');
         officialConfirmationLine = governedReply;
         replyWasGoverned = true;
       } else {
