@@ -560,11 +560,24 @@ export function buildPromptLayers(
           },
         }
       : {}),
+    ...(state.dietPlan.suspended
+      ? {
+          dietPrescription: {
+            status: 'suspended_by_professional',
+            by: state.dietPlan.suspendedBy,
+            reason: state.dietPlan.suspensionReason,
+          },
+        }
+      : {}),
     nutritionToday: {
       waterMl: `${nutritionSummary.waterMl}/${state.settings.waterMl}`,
       kcal: `${nutritionSummary.calories}/${state.settings.dailyCalories}`,
       proteinG: `${nutritionSummary.proteinGrams}/${state.settings.proteinGrams}`,
-      dietStatus: dietSafety.suspended ? 'suspended' : 'active',
+      dietStatus: dietSafety.suspended
+        ? 'suspended'
+        : state.dietPlan.suspended
+          ? 'suspended_by_professional'
+          : 'active',
       dietModality: dietSafety.modality,
     },
     // TREINO — observações primeiro

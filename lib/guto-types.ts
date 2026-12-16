@@ -210,6 +210,11 @@ export interface OfficialDietPlan {
   needsProfessionalReview?: boolean;
   reviewReason?: string;
   safetyBlocked?: boolean;
+  /** D1: suspensao profissional da dieta prescrita (nao apaga o plano). */
+  suspended?: boolean;
+  suspendedAt?: string;
+  suspendedBy?: string;
+  suspensionReason?: string;
   safetyConflictReason?: string;
   sourceLabel: string; // Explicitly marks modality & authorship
   slots: PrescribedMealSlot[];
@@ -224,7 +229,8 @@ export interface PrescriptionHistoryEntry {
     | 'collaboration_proposal'
     | 'professional_publish'
     | 'authorized_modality_transition'
-    | 'safety_review_hold';
+    | 'safety_review_hold'
+    | 'professional_suspension';
   recordedAt: string;
   actorId?: string;
   actorName?: string;

@@ -1607,6 +1607,14 @@ export default function StudioPortal() {
                         </p>
                         <p className="text-[11px] text-slate-600 dark:text-slate-300 truncate">
                           {studentView.dietPlan.sourceLabel} ({studentView.dietPlan.slots.length} refeições)
+                          {studentView.dietPlan.suspended && (
+                            <span className="ml-1 font-bold text-red-600">
+                              · SUSPENSA pelo profissional
+                              {studentView.dietPlan.suspensionReason
+                                ? ` (${studentView.dietPlan.suspensionReason})`
+                                : ''}
+                            </span>
+                          )}
                         </p>
                         <div className="flex flex-wrap gap-1.5">
                           <button
@@ -1644,6 +1652,43 @@ export default function StudioPortal() {
                           >
                             {dietEditorOpen ? 'Fechar editor' : 'Editar dieta oficial'}
                           </button>
+                          {studentView.canPrescribeDiet &&
+                            (studentView.dietPlan.suspended ? (
+                              <button
+                                type="button"
+                                disabled={Boolean(modalityBusy)}
+                                onClick={() =>
+                                  void handleStudentModalityAction(
+                                    'set_diet_suspension',
+                                    { suspended: false },
+                                    'Dieta oficial reativada.',
+                                  )
+                                }
+                                className="guto-cyan-outline rounded-full px-2.5 py-1 text-[10.5px] font-bold cursor-pointer"
+                              >
+                                Reativar dieta
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={Boolean(modalityBusy)}
+                                onClick={() => {
+                                  const reason = window.prompt(
+                                    'Motivo da suspensão da dieta (opcional):',
+                                    '',
+                                  );
+                                  if (reason === null) return;
+                                  void handleStudentModalityAction(
+                                    'set_diet_suspension',
+                                    { suspended: true, reason: reason || undefined },
+                                    'Dieta oficial suspensa.',
+                                  );
+                                }}
+                                className="guto-cyan-outline rounded-full px-2.5 py-1 text-[10.5px] font-bold cursor-pointer"
+                              >
+                                Suspender dieta
+                              </button>
+                            ))} 
                         </div>
                       </div>
                     </div>

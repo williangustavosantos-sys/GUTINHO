@@ -18,6 +18,7 @@ import {
   resolveCoachRecordForSession,
   updateStudentCalibrationByProfessional,
   updateStudentOfficialDietByProfessional,
+  setStudentOfficialDietSuspension,
   updateStudentOfficialWeeklyPlanByCoach,
 } from '@/lib/guto-studio';
 import type { PrescribedMealSlot, WeeklyPlanDay } from '@/lib/guto-types';
@@ -211,6 +212,27 @@ export async function PUT(
           { ok: false, error: res.error, violations: res.violations },
           { status: res.status },
         );
+      }
+      return NextResponse.json({ ok: true, view: res.view });
+    }
+
+    if (action === 'set_diet_suspension') {
+      if (!orgCheck.canPrescribeDiet) {
+        return NextResponse.json(
+          { ok: false, error: 'Separação profissional: apenas profissional habilitado em nutrição pode suspender ou reativar a dieta oficial.' },
+          { status: 403 },
+        );
+      }
+      const res = await setStudentOfficialDietSuspension({
+        userId: cleanId,
+        suspended: body.suspended === true,
+        reason: typeof body.reason === 'string' ? body.reason : undefined,
+        authorId: orgCheck.actorId,
+        authorName: orgCheck.actorName,
+        actor: prescriptionActor,
+      });
+      if (!res.ok) {
+        return NextResponse.json({ ok: false, error: res.error }, { status: res.status });
       }
       return NextResponse.json({ ok: true, view: res.view });
     }

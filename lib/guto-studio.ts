@@ -1372,6 +1372,95 @@ export async function updateStudentOfficialDietByProfessional(params: {
  * P0 Autoridade Profissional: BLOQUEIA sobrescrita silenciosa de dieta protegida por nutricionista
  * salvo quando houver transição formal de modalidade explicitamente autorizada com histórico.
  */
+/**
+ * D1 — Suspender/reativar a dieta oficial prescrita, pelo profissional
+ * habilitado em nutrição. Suspender NÃO apaga o plano: marca o estado,
+ * registra no histórico e o pulso do agente passa a tratar a dieta como
+ * suspensa (nunca servida como ativa) até a reativação.
+ */
+export async function setStudentOfficialDietSuspension(params: {
+  userId: string;
+  suspended: boolean;
+  reason?: string;
+  authorId?: string;
+  authorName?: string;
+  actor?: PrescriptionChangeActor;
+}): Promise<
+  | { ok: true; view: CoachStudentSafeView }
+  | { ok: false; status: number; error: string }
+> {
+  const existing = await serverFileGutoRepository.load(params.userId);
+  if (!existing) return { ok: false, status: 404, error: 'Aluno não encontrado.' };
+  const actor: PrescriptionChangeActor = params.actor ?? {
+    role: 'nutritionist',
+    actorId: params.authorId ?? 'nutritionist',
+    actorName: params.authorName ?? 'Profissional de nutrição',
+    canPrescribeDiet: true,
+  };
+  const auth = authorizePrescriptionChange({
+    state: existing,
+    domain: 'diet',
+    changeKind: 'professional_publish',
+    actor,
+  });
+  if (!auth.allowed) return { ok: false, status: auth.status, error: auth.reason };
+
+  const outcome = await runWithServerRevisionReevaluation<{ ok: true } | { ok: false; status: number; error: string }>({
+    userId: params.userId,
+    execute: async (state) => {
+      const nowIso = new Date().toISOString();
+      const nextDietPlan: OfficialDietPlan = params.suspended
+        ? {
+            ...state.dietPlan,
+            suspended: true,
+            suspendedAt: nowIso,
+            suspendedBy: actor.actorName,
+            suspensionReason: params.reason?.trim() || undefined,
+          }
+        : {
+            ...state.dietPlan,
+            suspended: undefined,
+            suspendedAt: undefined,
+            suspendedBy: undefined,
+            suspensionReason: undefined,
+          };
+      let nextState: GutoState = { ...state, dietPlan: nextDietPlan };
+      nextState = appendPrescriptionHistory(nextState, {
+        domain: 'diet',
+        changeKind: 'professional_suspension',
+        actorId: actor.actorId,
+        actorName: actor.actorName,
+        actorRole: actor.role,
+        reason: params.suspended
+          ? `Dieta oficial suspensa pelo profissional. ${params.reason ?? ''}`.trim()
+          : 'Dieta oficial reativada pelo profissional.',
+        previousModality: state.dietPlan.modality,
+        previousPrescribedBy: state.dietPlan.prescribedBy,
+        previousAuthorName: state.dietPlan.authorName,
+        previousSourceLabel: state.dietPlan.sourceLabel,
+        nextModality: nextDietPlan.modality,
+        nextPrescribedBy: nextDietPlan.prescribedBy,
+        nextAuthorName: nextDietPlan.authorName,
+        nextSourceLabel: nextDietPlan.sourceLabel,
+      });
+      nextState = appendDecisionAudit(nextState, {
+        toolName: 'set_diet_suspension',
+        humanLabel: params.suspended ? 'Dieta suspensa pelo profissional' : 'Dieta reativada pelo profissional',
+        summary: params.suspended
+          ? `${actor.actorName} suspendeu a dieta oficial do aluno.`
+          : `${actor.actorName} reativou a dieta oficial do aluno.`,
+        ok: true,
+        timestamp: nowIso,
+      });
+      return { nextState, shouldPersist: true, result: { ok: true } };
+    },
+  });
+  if (!outcome.result.ok) return outcome.result;
+  const view = await getCoachStudentView(params.userId, { includeNutritionSafety: true });
+  if (!view) return { ok: false, status: 404, error: 'Aluno não encontrado.' };
+  return { ok: true, view };
+}
+
 export async function generateGutoDietForStudent(params: {
   userId: string;
   actor?: PrescriptionChangeActor;
