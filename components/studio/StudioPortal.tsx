@@ -59,19 +59,21 @@ export default function StudioPortal() {
   // Est.5 (i18n): o idioma do portal segue o país da organização do
   // profissional logado (mesma regra da criação de alunos); antes do login,
   // segue o idioma do navegador. Nunca PT-BR fixo.
-  const portalLang: AppLanguage = (() => {
+  // O primeiro render e deterministico ('pt-BR') nos dois lados — ler
+  // navigator durante o render quebrava a hidratacao (prova do Est.6).
+  // O idioma real resolve num efeito apos a montagem.
+  const [portalLang, setPortalLang] = useState<AppLanguage>('pt-BR');
+  useEffect(() => {
     const coach = directory?.coaches.find((co) => co.email === authSession?.email);
     const org = directory?.organizations.find((o) => o.id === coach?.orgId);
     const country = (org?.country ?? '').toLowerCase();
-    if (country.includes('ital')) return 'it-IT';
-    if (country.includes('united') || country.includes('usa') || country.includes('kingdom')) return 'en-US';
-    if (org) return 'pt-BR';
-    if (typeof navigator !== 'undefined') {
-      if (navigator.language?.startsWith('it')) return 'it-IT';
-      if (navigator.language?.startsWith('en')) return 'en-US';
-    }
-    return 'pt-BR';
-  })();
+    if (country.includes('ital')) { setPortalLang('it-IT'); return; }
+    if (country.includes('united') || country.includes('usa') || country.includes('kingdom')) { setPortalLang('en-US'); return; }
+    if (org) { setPortalLang('pt-BR'); return; }
+    if (navigator.language?.startsWith('it')) { setPortalLang('it-IT'); return; }
+    if (navigator.language?.startsWith('en')) { setPortalLang('en-US'); return; }
+    setPortalLang('pt-BR');
+  }, [directory, authSession]);
   const L = (pt: string, it: string, en: string): string =>
     portalLang === 'it-IT' ? it : portalLang === 'en-US' ? en : pt;
   const [loading, setLoading] = useState(true);
@@ -87,13 +89,7 @@ export default function StudioPortal() {
   const [selectedOrgId, setSelectedOrgId] = useState('org-movimento-milano');
   const [coachName, setCoachName] = useState('');
   const [coachEmail, setCoachEmail] = useState('');
-  const [coachSpecialty, setCoachSpecialty] = useState(() =>
-    typeof navigator !== 'undefined' && navigator.language?.startsWith('it')
-      ? 'Forza e Ipertrofia'
-      : typeof navigator !== 'undefined' && navigator.language?.startsWith('en')
-        ? 'Strength and Hypertrophy'
-        : 'Força e Hipertrofia',
-  );
+  const [coachSpecialty, setCoachSpecialty] = useState('Força e Hipertrofia');
   const [coachProfRole, setCoachProfRole] = useState<StudioProfessionalRole>('coach');
   const [coachPassword, setCoachPassword] = useState('');
   const [staffRole, setStaffRole] = useState<'empresa' | 'coach'>('empresa');
