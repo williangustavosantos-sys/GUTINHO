@@ -395,6 +395,7 @@ export type CommitmentCategory = 'trabalho' | 'saude' | 'pessoal' | 'estudo' | '
 export interface Commitment {
   id: string;
   date: string; // YYYY-MM-DD
+  endDate?: string; // YYYY-MM-DD — último dia quando o compromisso dura vários dias (ex.: viagem ida/volta); ausente = só `date`
   startTime: string; // HH:MM
   endTime: string; // HH:MM
   title: string;

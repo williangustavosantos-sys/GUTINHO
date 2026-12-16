@@ -450,6 +450,7 @@ export function buildPromptLayers(
       title: typeof p.payload.title === 'string' ? p.payload.title : p.title,
       summary: p.summary,
       date: p.payload.date,
+      endDate: p.payload.endDate,
     }));
   const dayShort = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
   const weeklyPlanSummary =

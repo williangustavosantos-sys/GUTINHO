@@ -134,7 +134,7 @@ export function scanDeterministicProactiveTriggers(
   const overdueTrips = state.commitments.filter(
     (c) =>
       c.status === 'pendente' &&
-      c.date < state.activeDate &&
+      (c.endDate ?? c.date) < state.activeDate &&
       (c.category === 'viagem' || normalizeText(c.title).includes('viagem') || normalizeText(c.title).includes('viaggio')),
   );
 
@@ -145,7 +145,7 @@ export function scanDeterministicProactiveTriggers(
         key,
         kind: 'trip_return_followup',
         headline: `Retorno de viagem previsto (${trip.title})`,
-        detail: `A viagem "${trip.title}" estava registrada para ${trip.date} e segue aberta no Percurso. Pergunte naturalmente como foi e se já voltaram à rotina.`,
+        detail: `A viagem "${trip.title}" estava registrada para ${trip.date}${trip.endDate ? ` a ${trip.endDate}` : ''} e segue aberta no Percurso. Pergunte naturalmente como foi e se já voltaram à rotina.`,
         severity: 'media',
       });
     }

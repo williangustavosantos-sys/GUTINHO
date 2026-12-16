@@ -614,6 +614,7 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
               title: p.title,
               summary: p.summary,
               date: p.payload.date,
+              endDate: p.payload.endDate,
             })),
           },
         },
@@ -851,7 +852,7 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
     declaration: {
       name: 'record_relational_memory',
       description:
-        'Salva, atualiza ou encerra uma MEMÓRIA RELACIONAL da pessoa: rotina recorrente ("quarta trabalho até tarde"), histórias pessoais, acontecimentos em andamento (viagem, semana puxada, visita da família) ou preferências duradouras. Memórias "permanent" nunca expiram arbitrariamente; "ongoing_situation" fica em acompanhamento até ser resolvida; "single_day" vale apenas hoje.',
+        'Salva, atualiza ou encerra uma MEMÓRIA RELACIONAL da pessoa: rotina recorrente ("quarta trabalho até tarde"), histórias pessoais, acontecimentos em andamento (semana puxada, visita da família) ou preferências duradouras. ATENÇÃO: viagem, reunião ou qualquer evento com data NÃO é memória relacional — isso é compromisso do Percurso: use propose_commitment_change (com endDate quando houver volta em outro dia). Memórias "permanent" nunca expiram arbitrariamente; "ongoing_situation" fica em acompanhamento até ser resolvida; "single_day" vale apenas hoje.',
       parameters: {
         type: Type.OBJECT,
         properties: {
@@ -1170,6 +1171,7 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
           mode: { type: Type.STRING, description: 'schedule, revise_proposal ou reschedule.' },
           title: { type: Type.STRING, description: 'Título claro.' },
           date: { type: Type.STRING, description: 'Data YYYY-MM-DD.' },
+          endDate: { type: Type.STRING, description: 'Opcional: último dia YYYY-MM-DD quando o compromisso dura vários dias (ex.: viagem — ida em date, volta em endDate).' },
           startTime: { type: Type.STRING, description: 'Início HH:MM.' },
           endTime: { type: Type.STRING, description: 'Término HH:MM.' },
           category: { type: Type.STRING, description: 'viagem, trabalho, saude, pessoal ou estudo.' },
@@ -1192,6 +1194,7 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
         rawMode === 'revise_proposal' || rawMode === 'reschedule' ? rawMode : 'schedule';
       const title = asString(args.title);
       const date = asString(args.date);
+      const endDate = asString(args.endDate);
       const startTime = asString(args.startTime) ?? '08:00';
       const parsedStartForDefault = parseTimeToMinutes(startTime);
       const defaultEndMin =
@@ -1209,6 +1212,16 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
             ok: false,
             summary: 'Proposta inválida',
             error: 'Informe título e data YYYY-MM-DD válida.',
+          },
+        };
+      }
+      if (endDate !== null && (!/^\d{4}-\d{2}-\d{2}$/.test(endDate) || endDate < date)) {
+        return {
+          nextState: state,
+          result: {
+            ok: false,
+            summary: 'Data final inválida',
+            error: 'endDate deve ser YYYY-MM-DD igual ou posterior a date (ex.: viagem de vários dias).',
           },
         };
       }
@@ -1335,12 +1348,13 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
         id: newProposalId,
         type: mode === 'reschedule' ? 'reschedule_commitment' : 'schedule_commitment',
         title: proposalTitle,
-        summary: `${title} em ${date} (${formattedStart}–${formattedEnd})`,
+        summary: `${title} em ${endDate ? `${date} a ${endDate}` : date} (${formattedStart}–${formattedEnd})`,
         impactDetail: proposalImpactDetail,
         payload: {
           commitmentId: commitmentId ?? undefined,
           title,
           date,
+          ...(endDate ? { endDate } : {}),
           startTime: formattedStart,
           endTime: formattedEnd,
           category,

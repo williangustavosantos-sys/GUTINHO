@@ -2665,6 +2665,7 @@ export function cancelOrRescheduleCommitmentWithCascade(
     commitmentId: string;
     action: 'cancel' | 'reschedule';
     nextDate?: string;
+    nextEndDate?: string;
     nextStartTime?: string;
     nextEndTime?: string;
     reason?: string;
@@ -2711,6 +2712,7 @@ export function cancelOrRescheduleCommitmentWithCascade(
               ? {
                   ...c,
                   date: params.nextDate ?? c.date,
+                  endDate: params.nextEndDate ?? c.endDate,
                   startTime: params.nextStartTime ?? c.startTime,
                   endTime: params.nextEndTime ?? c.endTime,
                 }
@@ -3046,6 +3048,9 @@ export function commitProposal(
   if (proposal.type === 'schedule_commitment') {
     const title = String(payload.title ?? '').trim();
     const date = String(payload.date ?? state.activeDate);
+    const endDateRaw = typeof payload.endDate === 'string' ? payload.endDate : undefined;
+    const endDate =
+      endDateRaw && /^\d{4}-\d{2}-\d{2}$/.test(endDateRaw) && endDateRaw >= date ? endDateRaw : undefined;
     const startTime = String(payload.startTime ?? '09:00');
     const endTime = String(payload.endTime ?? '10:00');
     const category = (payload.category as CommitmentCategory) ?? 'pessoal';
@@ -3059,6 +3064,7 @@ export function commitProposal(
     const newItem: Commitment = {
       id: generateDeterministicId('cmt'),
       date,
+      ...(endDate ? { endDate } : {}),
       startTime,
       endTime,
       title,
@@ -3085,8 +3091,8 @@ export function commitProposal(
         commitmentId: newItem.id,
         commitmentDate: newItem.date,
         kind: 'post_event_outcome',
-        scheduledDate: shiftIsoDate(newItem.date, 1),
-        summary: `Verificar desfecho real após "${newItem.title}" (${newItem.date}).`,
+        scheduledDate: shiftIsoDate(newItem.endDate ?? newItem.date, 1),
+        summary: `Verificar desfecho real após "${newItem.title}" (${newItem.date}${newItem.endDate ? ` a ${newItem.endDate}` : ''}).`,
         status: 'planned',
         createdAt: nowIso,
       },
@@ -3161,7 +3167,7 @@ export function commitProposal(
         ? `Confirmado: "${newItem.title}" salvo na Agenda e sessão oficial de hoje remarcada para ${startTime}.`
         : blockedWorkoutRescheduleReason
           ? `Confirmado apenas como sugestão na Agenda (${startTime}–${endTime}): o treino oficial segue às ${working.workout.scheduledTime} (${blockedWorkoutRescheduleReason}).`
-          : `Confirmado: "${newItem.title}" salvo no Percurso (${newItem.date}).`,
+          : `Confirmado: "${newItem.title}" salvo no Percurso (${newItem.date}${newItem.endDate ? ` a ${newItem.endDate}` : ''}).`,
     };
   }
 
@@ -3169,6 +3175,7 @@ export function commitProposal(
     const commitmentId = typeof payload.commitmentId === 'string' ? payload.commitmentId : '';
     const titleQuery = typeof payload.title === 'string' ? normalizeText(payload.title) : '';
     const nextDate = typeof payload.date === 'string' ? payload.date : undefined;
+    const nextEndDate = typeof payload.endDate === 'string' ? payload.endDate : undefined;
     const nextStart = typeof payload.startTime === 'string' ? payload.startTime : undefined;
     const nextEnd = typeof payload.endTime === 'string' ? payload.endTime : undefined;
     const isCancel = payload.cancel === true || payload.status === 'cancelado';
@@ -3184,6 +3191,7 @@ export function commitProposal(
       commitmentId: target.id,
       action: isCancel ? 'cancel' : 'reschedule',
       nextDate,
+      nextEndDate,
       nextStartTime: nextStart,
       nextEndTime: nextEnd,
     });
