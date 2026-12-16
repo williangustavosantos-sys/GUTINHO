@@ -1092,19 +1092,12 @@ export interface DietSafetyStatus {
  * CONTR-09 (item 9 do fundador): investigação e recuperação de débitos de
  * XP cobrados por missões que a Dupla não tinha como cumprir.
  *
- * Assinatura detectável a partir do estado oficial: missão FAILED com
- * xpDelta negativo num dia ANTERIOR à confirmação de prontidão do portão
- * que bloqueava a superfície de missões na interface então vigente
- * (antes da correção DOT-02, a tela de segurança física substituía TODA a
- * vista de missões; a de segurança alimentar, a sua):
- * - missão que não é WORKOUT cobrada antes de physicalConfirmedAt;
- * - missão DIET cobrada antes de foodConfirmedAt;
- * - missão WORKOUT cobrada antes de physicalConfirmedAt (o motor já a
- *   protegia — se existe, é débito indevido por definição).
- * Débitos em dia de prontidão já confirmada são penalizações legítimas do
- * desenho econômico por domínio e NÃO são tocados. Sem data de
- * confirmação (portão ainda pendente), todo débito com a assinatura é
- * candidato.
+ * A classificação completa (provavelmente indevido × legítimo ×
+ * indeterminado, com a evidência de cada um) vive em classifyXpDebits
+ * (CONTR-09R): o padrão é prova a partir do estado oficial, não janela
+ * de datas — débito de hidratação com prontidão física pendente NÃO é
+ * indevido por si só, porque pelo desenho por domínio essa pendência
+ * nunca protegeu hidratação e, depois do DOT-02, a missão é acessível.
  */
 export interface UndueXpDebit {
   operationalDay: string;
@@ -1114,22 +1107,147 @@ export interface UndueXpDebit {
   gateConfirmedAt?: string;
 }
 
-export function detectUndueXpDebits(state: GutoState): UndueXpDebit[] {
+export type XpDebitVerdict = 'provably_undue' | 'legitimate' | 'indeterminate';
+
+export interface ClassifiedXpDebit extends UndueXpDebit {
+  verdict: XpDebitVerdict;
+  evidence: string;
+}
+
+/**
+ * CONTR-09R (auditoria do fundador sobre ae2ea86): a primeira versão do
+ * detector marcava como indevido TODO débito anterior à confirmação de
+ * prontidão — inclusive penalização legítima de hidratação posterior à
+ * correção DOT-02 com a prontidão física ainda pendente (pelo desenho por
+ * domínio, pendência física nunca protegeu hidratação). O padrão agora é
+ * PROVA, não janela: cada débito FAILED com xpDelta negativo é classificado
+ * com a evidência que o estado oficial sustenta, e só o comprovadamente
+ * indevido entra em detectUndueXpDebits (e, portanto, na recuperação).
+ *
+ * - WORKOUT cobrado com prontidão física pendente naquele dia: o próprio
+ *   motor protege esse caso — o débito contradiz a regra do motor.
+ * - DIET cobrado com prontidão alimentar pendente naquele dia: idem.
+ * - HYDRATION (e demais tipos) atrás do portão físico: indevido apenas com
+ *   a assinatura completa do bloqueio — dia anterior à confirmação física
+ *   E nenhum engajamento bem-sucedido até aquele dia (nenhuma missão
+ *   COMPLETED, nenhuma água ou refeição registrada): a Dupla nunca tinha
+ *   conseguido usar o app, e na interface anterior ao DOT-02 a tela de
+ *   segurança substituía TODA a superfície de missões. Com engajamento
+ *   comprovado, havia caminho de acesso e a cobrança segue o desenho.
+ * - Sem data de confirmação para delimitar a janela (prontidão confirmada
+ *   sem carimbo, ou ainda pendente hoje), o débito é INDETERMINADO:
+ *   entra no relatório ao fundador, nunca na recuperação automática.
+ */
+export function classifyXpDebits(state: GutoState): ClassifiedXpDebit[] {
   const physicalDay = state.safetyReadiness?.physicalConfirmedAt?.slice(0, 10);
   const foodDay = state.safetyReadiness?.foodConfirmedAt?.slice(0, 10);
-  const out: UndueXpDebit[] = [];
+  const physicalConfirmed = state.safetyReadiness?.physical === 'confirmed';
+  const foodConfirmed = state.safetyReadiness?.food === 'confirmed';
+  const engagementDays = [
+    ...(state.dailyMissions ?? [])
+      .filter((m) => m.status === 'COMPLETED')
+      .map((m) => m.operationalDay),
+    ...Object.entries(state.waterByDate ?? {})
+      .filter(([, v]) => (v ?? 0) > 0)
+      .map(([d]) => d),
+    ...(state.meals ?? []).map((m) => m.date),
+  ].sort();
+  const hadEngagementOnOrBefore = (day: string) => engagementDays.some((d) => d <= day);
+  const out: ClassifiedXpDebit[] = [];
   for (const mission of state.dailyMissions ?? []) {
     if (mission.status !== 'FAILED' || (mission.xpDelta ?? 0) >= 0) continue;
     const day = mission.operationalDay;
-    if (mission.type === 'DIET' && (!foodDay || day < foodDay)) {
-      out.push({ operationalDay: day, missionType: mission.type, xpDelta: mission.xpDelta ?? 0, gate: 'food', gateConfirmedAt: state.safetyReadiness?.foodConfirmedAt });
+    const base = {
+      operationalDay: day,
+      missionType: mission.type,
+      xpDelta: mission.xpDelta ?? 0,
+    };
+    if (mission.type === 'WORKOUT' || mission.type === 'DIET') {
+      const isWorkout = mission.type === 'WORKOUT';
+      const gateDay = isWorkout ? physicalDay : foodDay;
+      const gateConfirmed = isWorkout ? physicalConfirmed : foodConfirmed;
+      const gate: 'physical' | 'food' = isWorkout ? 'physical' : 'food';
+      const gateConfirmedAt = isWorkout
+        ? state.safetyReadiness?.physicalConfirmedAt
+        : state.safetyReadiness?.foodConfirmedAt;
+      if (gateDay ? day < gateDay : !gateConfirmed) {
+        out.push({
+          ...base,
+          gate,
+          gateConfirmedAt,
+          verdict: 'provably_undue',
+          evidence: `Missão ${mission.type} cobrada em ${day} com a prontidão ${isWorkout ? 'física' : 'alimentar'} pendente naquele dia — o motor protege exatamente este caso; o débito contradiz a regra do próprio motor.`,
+        });
+      } else if (!gateDay) {
+        out.push({
+          ...base,
+          gate,
+          gateConfirmedAt,
+          verdict: 'indeterminate',
+          evidence: `Prontidão ${isWorkout ? 'física' : 'alimentar'} confirmada sem carimbo de data: não é possível delimitar a janela de pendência daquele dia.`,
+        });
+      } else {
+        out.push({
+          ...base,
+          gate,
+          gateConfirmedAt,
+          verdict: 'legitimate',
+          evidence: `Cobrança em ${day}, depois da confirmação de prontidão (${gateDay}): penalização do desenho econômico por domínio.`,
+        });
+      }
       continue;
     }
-    if (!physicalDay || day < physicalDay) {
-      out.push({ operationalDay: day, missionType: mission.type, xpDelta: mission.xpDelta ?? 0, gate: 'physical', gateConfirmedAt: state.safetyReadiness?.physicalConfirmedAt });
+    // HYDRATION e demais tipos: o portão relevante é o físico (a tela que
+    // substituía a superfície de missões na interface pré-DOT-02).
+    if (physicalDay && day >= physicalDay) {
+      out.push({
+        ...base,
+        gate: 'physical',
+        gateConfirmedAt: state.safetyReadiness?.physicalConfirmedAt,
+        verdict: 'legitimate',
+        evidence: `Cobrança em ${day}, depois da confirmação física (${physicalDay}): a missão estava acessível.`,
+      });
+    } else if (physicalDay && day < physicalDay && !hadEngagementOnOrBefore(day)) {
+      out.push({
+        ...base,
+        gate: 'physical',
+        gateConfirmedAt: state.safetyReadiness?.physicalConfirmedAt,
+        verdict: 'provably_undue',
+        evidence: `Cobrança em ${day}, antes da confirmação física (${physicalDay}) e sem nenhum engajamento bem-sucedido até esse dia (nenhuma missão concluída, água ou refeição registrada): assinatura do bloqueio total da interface pré-DOT-02.`,
+      });
+    } else if (physicalDay && day < physicalDay) {
+      out.push({
+        ...base,
+        gate: 'physical',
+        gateConfirmedAt: state.safetyReadiness?.physicalConfirmedAt,
+        verdict: 'legitimate',
+        evidence: `Havia engajamento bem-sucedido até ${day}: existia caminho de acesso, e pelo desenho por domínio a pendência física não protege ${mission.type}.`,
+      });
+    } else {
+      out.push({
+        ...base,
+        gate: 'physical',
+        gateConfirmedAt: state.safetyReadiness?.physicalConfirmedAt,
+        verdict: 'indeterminate',
+        evidence: physicalConfirmed
+          ? 'Prontidão física confirmada sem carimbo de data: a janela de pendência não é delimitável pelo estado.'
+          : 'Prontidão física ainda pendente hoje: pelo desenho atual a cobrança é válida, e o estado não prova em que interface os dias passados correram. Requer contexto da jornada para decidir.',
+      });
     }
   }
   return out;
+}
+
+export function detectUndueXpDebits(state: GutoState): UndueXpDebit[] {
+  return classifyXpDebits(state)
+    .filter((d) => d.verdict === 'provably_undue')
+    .map(({ operationalDay, missionType, xpDelta, gate, gateConfirmedAt }) => ({
+      operationalDay,
+      missionType,
+      xpDelta,
+      gate,
+      gateConfirmedAt,
+    }));
 }
 
 /**

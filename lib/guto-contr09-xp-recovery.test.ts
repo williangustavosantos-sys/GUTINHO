@@ -4,6 +4,7 @@ import { createCleanOnboardingState } from './guto-seed';
 import {
   applyInitialCalibration,
   completeActivationPacto,
+  classifyXpDebits,
   detectUndueXpDebits,
   recoverUndueXpDebits,
 } from './guto-engine';
@@ -53,7 +54,7 @@ function makeState(): GutoState {
       // Legítimo: treino cobrado DEPOIS das confirmações (13/12 > 12/12).
       mission({ operationalDay: '2026-12-13', type: 'WORKOUT' }),
       // Legítimo: missão cumprida não é débito.
-      mission({ operationalDay: '2026-12-10', type: 'WORKOUT', status: 'COMPLETED', xpDelta: 30 }),
+      mission({ operationalDay: '2026-12-13', type: 'WORKOUT', status: 'COMPLETED', xpDelta: 30 }),
     ],
   };
 }
@@ -91,4 +92,55 @@ test('CONTR-09: recuperação credita no próprio dia, protege a entrada e prese
   // Idempotente: nada mais a recuperar.
   assert.equal(detectUndueXpDebits(nextState).length, 0);
   assert.equal(recoverUndueXpDebits(nextState).recovered.length, 0);
+});
+
+test('CONTR-09R: classificação expõe veredito e evidência de cada débito', () => {
+  const classified = classifyXpDebits(makeState());
+  const byKey = new Map(classified.map((c) => [`${c.operationalDay}:${c.missionType}`, c]));
+  assert.equal(byKey.get('2026-12-10:HYDRATION')?.verdict, 'provably_undue');
+  assert.match(byKey.get('2026-12-10:HYDRATION')?.evidence ?? '', /sem nenhum engajamento/);
+  assert.equal(byKey.get('2026-12-11:DIET')?.verdict, 'provably_undue');
+  assert.equal(byKey.get('2026-12-13:WORKOUT')?.verdict, 'legitimate');
+});
+
+test('CONTR-09R: hidratação cobrada com prontidão física pendente NÃO é indevida por si só', () => {
+  // Reprodução da auditoria: penalização de hidratação posterior ao DOT-02
+  // com a prontidão física ainda pendente. Pelo desenho por domínio, essa
+  // pendência nunca protegeu hidratação — sem prova de bloqueio, o débito
+  // não entra na recuperação.
+  const base = makeState();
+  const state: GutoState = {
+    ...base,
+    safetyReadiness: { physical: 'pending_confirmation', food: 'confirmed', foodConfirmedAt: '2026-12-09T09:05:00.000Z' },
+    dailyMissions: [
+      mission({ operationalDay: '2026-12-08', type: 'WORKOUT', status: 'COMPLETED', xpDelta: 30 }),
+      mission({ operationalDay: '2026-12-13', type: 'HYDRATION' }),
+    ],
+  };
+  assert.equal(detectUndueXpDebits(state).length, 0);
+  const classified = classifyXpDebits(state);
+  assert.equal(classified.length, 1);
+  assert.equal(classified[0].verdict, 'indeterminate');
+});
+
+test('CONTR-09R: hidratação atrás do portão COM engajamento prévio é legítima; treino atrás do portão é indevido', () => {
+  const base = makeState();
+  const withEngagement: GutoState = {
+    ...base,
+    dailyMissions: [
+      mission({ operationalDay: '2026-12-09', type: 'HYDRATION', status: 'COMPLETED', xpDelta: 20 }),
+      mission({ operationalDay: '2026-12-10', type: 'HYDRATION' }),
+    ],
+  };
+  const classified = classifyXpDebits(withEngagement);
+  assert.equal(classified.find((c) => c.operationalDay === '2026-12-10')?.verdict, 'legitimate');
+  assert.equal(detectUndueXpDebits(withEngagement).length, 0);
+  const workoutBehindGate: GutoState = {
+    ...base,
+    safetyReadiness: { physical: 'pending_confirmation', food: 'confirmed', foodConfirmedAt: '2026-12-09T09:05:00.000Z' },
+    dailyMissions: [mission({ operationalDay: '2026-12-13', type: 'WORKOUT' })],
+  };
+  const undue = detectUndueXpDebits(workoutBehindGate);
+  assert.equal(undue.length, 1);
+  assert.equal(undue[0].missionType, 'WORKOUT');
 });
