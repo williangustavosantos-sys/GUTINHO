@@ -474,7 +474,9 @@ function executeRecordOperationalFactSync(
     const mergedInterpreted =
       interpretedFoodRestrictions && interpretedFoodRestrictions.length > 0
         ? mergeStructuredFoodRestrictions(
-            (nextState.foodRestrictions ?? []).filter((r) => r.status !== 'retracted'),
+            // FIN-4: base completa — filtrar os retraídos aqui apagava o
+            // histórico de retratações a cada nova declaração no chat.
+            nextState.foodRestrictions ?? [],
             interpretedFoodRestrictions,
             nowIso,
           )

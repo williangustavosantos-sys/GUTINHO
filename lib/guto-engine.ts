@@ -4643,7 +4643,16 @@ export function updateCalibrationProfileAndReevaluate(
 
   let nextFoodRestrictions: FoodRestrictionItem[];
   if (!foodFieldTouched) {
-    nextFoodRestrictions = existingRestrictions;
+    // FIN-4 (vistoria longitudinal): a confirmação de prontidão alimentar
+    // com restrições conhecidas retornava por este ramo SEM passar pela
+    // reconciliação — duplicados pré-existentes e divergências entre a
+    // lista armazenada e o texto declarado sobreviviam à confirmação que
+    // deveria saneá-los. Confirmar prontidão agora canonicaliza a lista
+    // pela mesma reconciliação (histórico preservado: duplicado vira
+    // retraído com nota, nada é apagado).
+    nextFoodRestrictions = confirmFoodReadiness
+      ? mergeStructuredFoodRestrictions(existingRestrictions, [], nowIso)
+      : existingRestrictions;
   } else if (requestedEatsEverything) {
     if (allowRetractConfirmed || existingProtectedHealth.length === 0) {
       nextFoodRestrictions = existingRestrictions.map((r) => ({
@@ -4683,9 +4692,16 @@ export function updateCalibrationProfileAndReevaluate(
     if (allowRetractConfirmed) {
       nextFoodRestrictions = parsedIncoming;
     } else {
-      // Preserve previously confirmed health restrictions (allergy/intolerance/protectiveSafetyHold)
-      // when adding new restrictions, instead of silently wiping them!
-      const merged = mergeStructuredFoodRestrictions(existingProtectedHealth, parsedIncoming, nowIso);
+      // FIN-4: a base da reconciliação é a lista TODA, não só o subconjunto
+      // de saúde. Antes, mergear sobre existingProtectedHealth preservava
+      // alergias, mas APAGAVA em silêncio toda restrição confirmada que não
+      // fosse alergia/intolerância (exclusões e preferências confirmadas
+      // sumiam na primeira atualização alimentar que não as repetisse).
+      // A reconciliação já protege o que é válido (confirmado não rebaixa,
+      // alergia não perde severidade) e remoção tem caminho próprio
+      // (resolve_food_restriction / retratação explícita) — omissão em
+      // texto novo não é retratação.
+      const merged = mergeStructuredFoodRestrictions(existingRestrictions, parsedIncoming, nowIso);
       nextFoodRestrictions = merged;
     }
   }
