@@ -4,8 +4,8 @@
 // Nomes vêm da fonte em inglês (a fonte não traz PT/IT); os 29 itens
 // curados do GUTO mantêm nomes trilíngues próprios. Propriedades dietéticas INFERIDAS (categoria + nome), SEM dado de
 // alérgeno na fonte: ausência de informação NÃO é prova de segurança.
-// A trava
-// clínica NÃO COMO (filterUnifiedCatalogByFacts) governa o uso de tudo.
+// A trava clínica NÃO COMO (filterUnifiedCatalogByFacts) governa o uso de tudo
+// e NÃO admite importados para perfil com alergia clínica registrada.
 import type { UnifiedFoodItem } from './guto-highs-nutrition';
 
 export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
@@ -22,7 +22,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "321358",
   "nutritionPer100g": {
-   "calories": 960,
+   "calories": 229,
    "proteinGrams": 7.4,
    "carbsGrams": 14.9,
    "fatGrams": 17.1,
@@ -228,7 +228,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "323505",
   "nutritionPer100g": {
-   "calories": 148,
+   "calories": 35,
    "proteinGrams": 2.9,
    "carbsGrams": 4.4,
    "fatGrams": 1.5,
@@ -269,7 +269,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "323604",
   "nutritionPer100g": {
-   "calories": 627,
+   "calories": 150,
    "proteinGrams": 12.3,
    "carbsGrams": 0.9,
    "fatGrams": 10.3,
@@ -351,7 +351,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "323793",
   "nutritionPer100g": {
-   "calories": 1570,
+   "calories": 376,
    "proteinGrams": 79.9,
    "carbsGrams": 6,
    "fatGrams": 0.7,
@@ -399,7 +399,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
    "fiberGrams": 2.4
   },
   "dietaryProperties": {
-   "containsGluten": false,
+   "containsGluten": true,
    "containsLactose": false,
    "containsMilkProtein": false,
    "containsEgg": false,
@@ -433,7 +433,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "324653",
   "nutritionPer100g": {
-   "calories": 50,
+   "calories": 12,
    "proteinGrams": 0.5,
    "carbsGrams": 2,
    "fatGrams": 0.4,
@@ -515,7 +515,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "325198",
   "nutritionPer100g": {
-   "calories": 1530,
+   "calories": 366,
    "proteinGrams": 18,
    "carbsGrams": 5.3,
    "fatGrams": 30.6,
@@ -556,7 +556,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "325287",
   "nutritionPer100g": {
-   "calories": 157,
+   "calories": 37,
    "proteinGrams": 0.6,
    "carbsGrams": 7.6,
    "fatGrams": 0.7,
@@ -721,7 +721,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "326698",
   "nutritionPer100g": {
-   "calories": 254,
+   "calories": 61,
    "proteinGrams": 4.3,
    "carbsGrams": 5.3,
    "fatGrams": 3.4,
@@ -804,7 +804,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "327357",
   "nutritionPer100g": {
-   "calories": 163,
+   "calories": 39,
    "proteinGrams": 1.1,
    "carbsGrams": 9.2,
    "fatGrams": 0.3,
@@ -927,7 +927,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "329370",
   "nutritionPer100g": {
-   "calories": 1240,
+   "calories": 298,
    "proteinGrams": 23.7,
    "carbsGrams": 4.4,
    "fatGrams": 20.4,
@@ -968,7 +968,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "329490",
   "nutritionPer100g": {
-   "calories": 2410,
+   "calories": 575,
    "proteinGrams": 48.1,
    "carbsGrams": 1.9,
    "fatGrams": 39.8,
@@ -1091,7 +1091,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "330137",
   "nutritionPer100g": {
-   "calories": 256,
+   "calories": 61,
    "proteinGrams": 10.3,
    "carbsGrams": 3.6,
    "fatGrams": 0.4,
@@ -1173,7 +1173,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "330458",
   "nutritionPer100g": {
-   "calories": 3480,
+   "calories": 833,
    "proteinGrams": 0,
    "carbsGrams": 0.8,
    "fatGrams": 99.1,
@@ -1215,14 +1215,14 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "331897",
   "nutritionPer100g": {
-   "calories": 652,
+   "calories": 156,
    "proteinGrams": 23.9,
    "carbsGrams": 0,
    "fatGrams": 6,
    "fiberGrams": 0
   },
   "dietaryProperties": {
-   "containsGluten": false,
+   "containsGluten": true,
    "containsLactose": false,
    "containsMilkProtein": false,
    "containsEgg": false,
@@ -1263,7 +1263,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
    "fiberGrams": 0
   },
   "dietaryProperties": {
-   "containsGluten": false,
+   "containsGluten": true,
    "containsLactose": false,
    "containsMilkProtein": false,
    "containsEgg": false,
@@ -1304,7 +1304,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
    "fiberGrams": 1.8
   },
   "dietaryProperties": {
-   "containsGluten": false,
+   "containsGluten": true,
    "containsLactose": false,
    "containsMilkProtein": false,
    "containsEgg": false,
@@ -1339,7 +1339,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "332397",
   "nutritionPer100g": {
-   "calories": 443,
+   "calories": 106,
    "proteinGrams": 16.7,
    "carbsGrams": 0.3,
    "fatGrams": 3.7,
@@ -1428,7 +1428,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
    "fiberGrams": 3.3
   },
   "dietaryProperties": {
-   "containsGluten": false,
+   "containsGluten": true,
    "containsLactose": false,
    "containsMilkProtein": false,
    "containsEgg": false,
@@ -1669,7 +1669,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "334628",
   "nutritionPer100g": {
-   "calories": 728,
+   "calories": 174,
    "proteinGrams": 7.4,
    "carbsGrams": 15.8,
    "fatGrams": 9,
@@ -1711,7 +1711,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "334720",
   "nutritionPer100g": {
-   "calories": 959,
+   "calories": 229,
    "proteinGrams": 5.6,
    "carbsGrams": 31.5,
    "fatGrams": 9,
@@ -1835,7 +1835,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "746760",
   "nutritionPer100g": {
-   "calories": 512,
+   "calories": 122,
    "proteinGrams": 23.4,
    "carbsGrams": 0,
    "fatGrams": 2.5,
@@ -1958,7 +1958,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "746763",
   "nutritionPer100g": {
-   "calories": 918,
+   "calories": 219,
    "proteinGrams": 27.3,
    "carbsGrams": 0,
    "fatGrams": 11.4,
@@ -2040,7 +2040,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "746765",
   "nutritionPer100g": {
-   "calories": 1360,
+   "calories": 326,
    "proteinGrams": 24.5,
    "carbsGrams": 2.1,
    "fatGrams": 24.3,
@@ -2081,7 +2081,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "746766",
   "nutritionPer100g": {
-   "calories": 657,
+   "calories": 157,
    "proteinGrams": 7.8,
    "carbsGrams": 6.9,
    "fatGrams": 11,
@@ -2163,7 +2163,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "746768",
   "nutritionPer100g": {
-   "calories": 1040,
+   "calories": 249,
    "proteinGrams": 3.3,
    "carbsGrams": 63.9,
    "fatGrams": 0.9,
@@ -2327,7 +2327,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "746772",
   "nutritionPer100g": {
-   "calories": 179,
+   "calories": 43,
    "proteinGrams": 3.4,
    "carbsGrams": 5.2,
    "fatGrams": 1,
@@ -2368,7 +2368,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "746773",
   "nutritionPer100g": {
-   "calories": 238,
+   "calories": 57,
    "proteinGrams": 0.4,
    "carbsGrams": 15.1,
    "fatGrams": 0.2,
@@ -2409,7 +2409,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "746774",
   "nutritionPer100g": {
-   "calories": 1090,
+   "calories": 260,
    "proteinGrams": 8.9,
    "carbsGrams": 25.5,
    "fatGrams": 13.6,
@@ -2492,7 +2492,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "746777",
   "nutritionPer100g": {
-   "calories": 122,
+   "calories": 29,
    "proteinGrams": 1.4,
    "carbsGrams": 6.7,
    "fatGrams": 0.2,
@@ -2534,7 +2534,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "746778",
   "nutritionPer100g": {
-   "calories": 209,
+   "calories": 50,
    "proteinGrams": 3.4,
    "carbsGrams": 4.9,
    "fatGrams": 1.9,
@@ -2739,7 +2739,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "746783",
   "nutritionPer100g": {
-   "calories": 706,
+   "calories": 169,
    "proteinGrams": 16.7,
    "carbsGrams": 0.9,
    "fatGrams": 10.4,
@@ -2780,7 +2780,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "746784",
   "nutritionPer100g": {
-   "calories": 1610,
+   "calories": 385,
    "proteinGrams": 0,
    "carbsGrams": 99.6,
    "fatGrams": 0.3,
@@ -2945,7 +2945,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "747447",
   "nutritionPer100g": {
-   "calories": 132,
+   "calories": 31,
    "proteinGrams": 2.6,
    "carbsGrams": 6.3,
    "fatGrams": 0.3,
@@ -3027,7 +3027,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "747997",
   "nutritionPer100g": {
-   "calories": 231,
+   "calories": 55,
    "proteinGrams": 10.7,
    "carbsGrams": 2.4,
    "fatGrams": 0,
@@ -3191,14 +3191,14 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "789890",
   "nutritionPer100g": {
-   "calories": 1530,
+   "calories": 366,
    "proteinGrams": 10.9,
    "carbsGrams": 77.3,
    "fatGrams": 1.5,
    "fiberGrams": 0
   },
   "dietaryProperties": {
-   "containsGluten": false,
+   "containsGluten": true,
    "containsLactose": false,
    "containsMilkProtein": false,
    "containsEgg": false,
@@ -3233,14 +3233,14 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "789951",
   "nutritionPer100g": {
-   "calories": 1500,
+   "calories": 358,
    "proteinGrams": 13.1,
    "carbsGrams": 73.2,
    "fatGrams": 1.5,
    "fiberGrams": 0
   },
   "dietaryProperties": {
-   "containsGluten": false,
+   "containsGluten": true,
    "containsLactose": false,
    "containsMilkProtein": false,
    "containsEgg": false,
@@ -3282,7 +3282,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
    "fiberGrams": 3
   },
   "dietaryProperties": {
-   "containsGluten": false,
+   "containsGluten": true,
    "containsLactose": false,
    "containsMilkProtein": false,
    "containsEgg": false,
@@ -3324,7 +3324,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
    "fiberGrams": 10.6
   },
   "dietaryProperties": {
-   "containsGluten": false,
+   "containsGluten": true,
    "containsLactose": false,
    "containsMilkProtein": false,
    "containsEgg": false,
@@ -3366,7 +3366,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
    "fiberGrams": 0
   },
   "dietaryProperties": {
-   "containsGluten": false,
+   "containsGluten": true,
    "containsLactose": false,
    "containsMilkProtein": false,
    "containsEgg": false,
@@ -3401,14 +3401,14 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "790214",
   "nutritionPer100g": {
-   "calories": 1500,
+   "calories": 359,
    "proteinGrams": 6.9,
    "carbsGrams": 79.8,
    "fatGrams": 1.3,
    "fiberGrams": 0.5
   },
   "dietaryProperties": {
-   "containsGluten": false,
+   "containsGluten": true,
    "containsLactose": false,
    "containsMilkProtein": false,
    "containsEgg": false,
@@ -3450,7 +3450,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
    "fiberGrams": 4.3
   },
   "dietaryProperties": {
-   "containsGluten": false,
+   "containsGluten": true,
    "containsLactose": false,
    "containsMilkProtein": false,
    "containsEgg": false,
@@ -3615,7 +3615,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
    "fiberGrams": 0
   },
   "dietaryProperties": {
-   "containsGluten": false,
+   "containsGluten": true,
    "containsLactose": false,
    "containsMilkProtein": false,
    "containsEgg": false,
@@ -3656,7 +3656,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
    "fiberGrams": 0
   },
   "dietaryProperties": {
-   "containsGluten": false,
+   "containsGluten": true,
    "containsLactose": false,
    "containsMilkProtein": false,
    "containsEgg": false,
@@ -3690,14 +3690,14 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "1104812",
   "nutritionPer100g": {
-   "calories": 1580,
+   "calories": 365,
    "proteinGrams": 7.2,
    "carbsGrams": 75.5,
    "fatGrams": 3.9,
    "fiberGrams": 0
   },
   "dietaryProperties": {
-   "containsGluten": false,
+   "containsGluten": true,
    "containsLactose": false,
    "containsMilkProtein": false,
    "containsEgg": false,
@@ -3739,7 +3739,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
    "fiberGrams": 0
   },
   "dietaryProperties": {
-   "containsGluten": false,
+   "containsGluten": true,
    "containsLactose": false,
    "containsMilkProtein": false,
    "containsEgg": false,
@@ -3781,7 +3781,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
    "fiberGrams": 0
   },
   "dietaryProperties": {
-   "containsGluten": false,
+   "containsGluten": true,
    "containsLactose": false,
    "containsMilkProtein": false,
    "containsEgg": false,
@@ -3898,7 +3898,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "1105314",
   "nutritionPer100g": {
-   "calories": 408,
+   "calories": 97,
    "proteinGrams": 0.7,
    "carbsGrams": 23,
    "fatGrams": 0.3,
@@ -3939,7 +3939,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "1750339",
   "nutritionPer100g": {
-   "calories": 61.8,
+   "calories": 55.6,
    "proteinGrams": 0.2,
    "carbsGrams": 14.8,
    "fatGrams": 0.2,
@@ -3980,7 +3980,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "1750340",
   "nutritionPer100g": {
-   "calories": 64.7,
+   "calories": 58.2,
    "proteinGrams": 0.1,
    "carbsGrams": 15.7,
    "fatGrams": 0.2,
@@ -4021,7 +4021,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "1750341",
   "nutritionPer100g": {
-   "calories": 61,
+   "calories": 54.9,
    "proteinGrams": 0.1,
    "carbsGrams": 14.8,
    "fatGrams": 0.2,
@@ -4062,7 +4062,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "1750342",
   "nutritionPer100g": {
-   "calories": 58.9,
+   "calories": 53,
    "proteinGrams": 0.3,
    "carbsGrams": 14.1,
    "fatGrams": 0.1,
@@ -4103,7 +4103,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "1750343",
   "nutritionPer100g": {
-   "calories": 60,
+   "calories": 54,
    "proteinGrams": 0.1,
    "carbsGrams": 14.7,
    "fatGrams": 0.1,
@@ -4144,7 +4144,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "1999626",
   "nutritionPer100g": {
-   "calories": 42.7,
+   "calories": 35.1,
    "proteinGrams": 2.5,
    "carbsGrams": 7.6,
    "fatGrams": 0.3,
@@ -4185,7 +4185,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "1999627",
   "nutritionPer100g": {
-   "calories": 41,
+   "calories": 33.3,
    "proteinGrams": 2.9,
    "carbsGrams": 6.9,
    "fatGrams": 0.2,
@@ -4226,7 +4226,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "1999628",
   "nutritionPer100g": {
-   "calories": 44.1,
+   "calories": 36.4,
    "proteinGrams": 2.4,
    "carbsGrams": 8.2,
    "fatGrams": 0.2,
@@ -4267,7 +4267,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "1999629",
   "nutritionPer100g": {
-   "calories": 31.2,
+   "calories": 24.9,
    "proteinGrams": 2.9,
    "carbsGrams": 4.1,
    "fatGrams": 0.4,
@@ -4390,7 +4390,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "1999632",
   "nutritionPer100g": {
-   "calories": 26.6,
+   "calories": 20.7,
    "proteinGrams": 2.9,
    "carbsGrams": 2.4,
    "fatGrams": 0.6,
@@ -4431,7 +4431,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "1999633",
   "nutritionPer100g": {
-   "calories": 27.6,
+   "calories": 21.6,
    "proteinGrams": 2.9,
    "carbsGrams": 2.6,
    "fatGrams": 0.6,
@@ -4472,7 +4472,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "1999634",
   "nutritionPer100g": {
-   "calories": 22,
+   "calories": 19,
    "proteinGrams": 0.7,
    "carbsGrams": 3.8,
    "fatGrams": 0.4,
@@ -4513,14 +4513,14 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2003586",
   "nutritionPer100g": {
-   "calories": 357,
+   "calories": 366,
    "proteinGrams": 11.4,
    "carbsGrams": 74.4,
    "fatGrams": 1.5,
    "fiberGrams": 2.7
   },
   "dietaryProperties": {
-   "containsGluten": false,
+   "containsGluten": true,
    "containsLactose": false,
    "containsMilkProtein": false,
    "containsEgg": false,
@@ -4555,14 +4555,14 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2003587",
   "nutritionPer100g": {
-   "calories": 364,
+   "calories": 341,
    "proteinGrams": 14.5,
    "carbsGrams": 70.7,
    "fatGrams": 2.5,
    "fiberGrams": 9.3
   },
   "dietaryProperties": {
-   "containsGluten": false,
+   "containsGluten": true,
    "containsLactose": false,
    "containsMilkProtein": false,
    "containsEgg": false,
@@ -4597,14 +4597,14 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2003588",
   "nutritionPer100g": {
-   "calories": 357,
+   "calories": 365,
    "proteinGrams": 11.7,
    "carbsGrams": 73.8,
    "fatGrams": 1.6,
    "fiberGrams": 3.2
   },
   "dietaryProperties": {
-   "containsGluten": false,
+   "containsGluten": true,
    "containsLactose": false,
    "containsMilkProtein": false,
    "containsEgg": false,
@@ -4639,14 +4639,14 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2003589",
   "nutritionPer100g": {
-   "calories": 358,
+   "calories": 366,
    "proteinGrams": 13.3,
    "carbsGrams": 72,
    "fatGrams": 1.8,
    "fiberGrams": 3.7
   },
   "dietaryProperties": {
-   "containsGluten": false,
+   "containsGluten": true,
    "containsLactose": false,
    "containsMilkProtein": false,
    "containsEgg": false,
@@ -4681,7 +4681,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2003590",
   "nutritionPer100g": {
-   "calories": 48.4,
+   "calories": 47.2,
    "proteinGrams": 0.1,
    "carbsGrams": 11.4,
    "fatGrams": 0.3,
@@ -4722,7 +4722,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2003591",
   "nutritionPer100g": {
-   "calories": 47.2,
+   "calories": 45.7,
    "proteinGrams": 0.7,
    "carbsGrams": 10.3,
    "fatGrams": 0.3,
@@ -4763,7 +4763,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2003592",
   "nutritionPer100g": {
-   "calories": 66.1,
+   "calories": 64.5,
    "proteinGrams": 0.3,
    "carbsGrams": 15.6,
    "fatGrams": 0.3,
@@ -4804,7 +4804,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2003593",
   "nutritionPer100g": {
-   "calories": 66.1,
+   "calories": 64.6,
    "proteinGrams": 0.1,
    "carbsGrams": 15.8,
    "fatGrams": 0.3,
@@ -4845,7 +4845,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2003594",
   "nutritionPer100g": {
-   "calories": 32.1,
+   "calories": 31.3,
    "proteinGrams": 0,
    "carbsGrams": 7.3,
    "fatGrams": 0.3,
@@ -4886,7 +4886,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2003595",
   "nutritionPer100g": {
-   "calories": 41.1,
+   "calories": 39.8,
    "proteinGrams": 0.6,
    "carbsGrams": 9.1,
    "fatGrams": 0.3,
@@ -4927,7 +4927,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2003596",
   "nutritionPer100g": {
-   "calories": 23.3,
+   "calories": 19.9,
    "proteinGrams": 0.9,
    "carbsGrams": 4.3,
    "fatGrams": 0.3,
@@ -4968,7 +4968,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2003597",
   "nutritionPer100g": {
-   "calories": 46.5,
+   "calories": 45,
    "proteinGrams": 0.8,
    "carbsGrams": 10,
    "fatGrams": 0.4,
@@ -5009,7 +5009,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2003598",
   "nutritionPer100g": {
-   "calories": 32.4,
+   "calories": 26,
    "proteinGrams": 2.8,
    "carbsGrams": 4.7,
    "fatGrams": 0.3,
@@ -5050,7 +5050,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2003599",
   "nutritionPer100g": {
-   "calories": 46.4,
+   "calories": 38.5,
    "proteinGrams": 2.4,
    "carbsGrams": 8.5,
    "fatGrams": 0.3,
@@ -5091,7 +5091,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2003600",
   "nutritionPer100g": {
-   "calories": 44.4,
+   "calories": 36.7,
    "proteinGrams": 2.4,
    "carbsGrams": 8.1,
    "fatGrams": 0.2,
@@ -5132,7 +5132,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2003601",
   "nutritionPer100g": {
-   "calories": 30.2,
+   "calories": 23.7,
    "proteinGrams": 3.1,
    "carbsGrams": 4,
    "fatGrams": 0.2,
@@ -5173,7 +5173,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2003602",
   "nutritionPer100g": {
-   "calories": 37.6,
+   "calories": 31,
    "proteinGrams": 2.2,
    "carbsGrams": 6.6,
    "fatGrams": 0.3,
@@ -5214,7 +5214,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2003603",
   "nutritionPer100g": {
-   "calories": 39.8,
+   "calories": 33,
    "proteinGrams": 2.2,
    "carbsGrams": 6.8,
    "fatGrams": 0.4,
@@ -5255,7 +5255,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2003604",
   "nutritionPer100g": {
-   "calories": 39.2,
+   "calories": 31.2,
    "proteinGrams": 3.5,
    "carbsGrams": 5.8,
    "fatGrams": 0.2,
@@ -5385,7 +5385,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
    "fiberGrams": 0
   },
   "dietaryProperties": {
-   "containsGluten": false,
+   "containsGluten": true,
    "containsLactose": false,
    "containsMilkProtein": false,
    "containsEgg": false,
@@ -5419,7 +5419,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2258586",
   "nutritionPer100g": {
-   "calories": 48,
+   "calories": 45,
    "proteinGrams": 0.9,
    "carbsGrams": 10.3,
    "fatGrams": 0.4,
@@ -5460,7 +5460,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2258587",
   "nutritionPer100g": {
-   "calories": 40.8,
+   "calories": 38.3,
    "proteinGrams": 0.8,
    "carbsGrams": 9.1,
    "fatGrams": 0.1,
@@ -5501,7 +5501,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2258588",
   "nutritionPer100g": {
-   "calories": 22.9,
+   "calories": 19.7,
    "proteinGrams": 0.7,
    "carbsGrams": 4.8,
    "fatGrams": 0.1,
@@ -5542,7 +5542,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2258589",
   "nutritionPer100g": {
-   "calories": 30.8,
+   "calories": 26.6,
    "proteinGrams": 0.8,
    "carbsGrams": 6.6,
    "fatGrams": 0.1,
@@ -5583,7 +5583,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2258590",
   "nutritionPer100g": {
-   "calories": 31.3,
+   "calories": 27,
    "proteinGrams": 0.9,
    "carbsGrams": 6.7,
    "fatGrams": 0.1,
@@ -5624,7 +5624,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2258591",
   "nutritionPer100g": {
-   "calories": 31.7,
+   "calories": 27.4,
    "proteinGrams": 0.9,
    "carbsGrams": 6.7,
    "fatGrams": 0.2,
@@ -5665,7 +5665,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2259792",
   "nutritionPer100g": {
-   "calories": 42.8,
+   "calories": 42.9,
    "proteinGrams": 3.5,
    "carbsGrams": 4.8,
    "fatGrams": 1.1,
@@ -5706,7 +5706,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2259793",
   "nutritionPer100g": {
-   "calories": 78,
+   "calories": 77.3,
    "proteinGrams": 3.8,
    "carbsGrams": 5.6,
    "fatGrams": 4.5,
@@ -5747,7 +5747,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2259794",
   "nutritionPer100g": {
-   "calories": 93.7,
+   "calories": 94.5,
    "proteinGrams": 8.8,
    "carbsGrams": 4.8,
    "fatGrams": 4.4,
@@ -5788,7 +5788,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2259795",
   "nutritionPer100g": {
-   "calories": 403,
+   "calories": 405,
    "proteinGrams": 30.1,
    "carbsGrams": 4.3,
    "fatGrams": 29.5,
@@ -5870,14 +5870,14 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2261420",
   "nutritionPer100g": {
-   "calories": 622,
+   "calories": 578,
    "proteinGrams": 26.2,
    "carbsGrams": 16.2,
    "fatGrams": 50.2,
    "fiberGrams": 9.3
   },
   "dietaryProperties": {
-   "containsGluten": false,
+   "containsGluten": true,
    "containsLactose": false,
    "containsMilkProtein": false,
    "containsEgg": false,
@@ -5912,14 +5912,14 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2261421",
   "nutritionPer100g": {
-   "calories": 389,
+   "calories": 386,
    "proteinGrams": 13.2,
    "carbsGrams": 69.9,
    "fatGrams": 6.3,
    "fiberGrams": 10.5
   },
   "dietaryProperties": {
-   "containsGluten": false,
+   "containsGluten": true,
    "containsLactose": false,
    "containsMilkProtein": false,
    "containsEgg": false,
@@ -5954,14 +5954,14 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2261422",
   "nutritionPer100g": {
-   "calories": 361,
+   "calories": 353,
    "proteinGrams": 8.1,
    "carbsGrams": 79.9,
    "fatGrams": 1,
    "fiberGrams": 5.4
   },
   "dietaryProperties": {
-   "containsGluten": false,
+   "containsGluten": true,
    "containsLactose": false,
    "containsMilkProtein": false,
    "containsEgg": false,
@@ -5995,7 +5995,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2262072",
   "nutritionPer100g": {
-   "calories": 632,
+   "calories": 589,
    "proteinGrams": 24,
    "carbsGrams": 22.7,
    "fatGrams": 49.4,
@@ -6036,7 +6036,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2262073",
   "nutritionPer100g": {
-   "calories": 697,
+   "calories": 648,
    "proteinGrams": 19.7,
    "carbsGrams": 14.2,
    "fatGrams": 62.4,
@@ -6078,7 +6078,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2262074",
   "nutritionPer100g": {
-   "calories": 645,
+   "calories": 603,
    "proteinGrams": 20.8,
    "carbsGrams": 21.2,
    "fatGrams": 53,
@@ -6120,7 +6120,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2262075",
   "nutritionPer100g": {
-   "calories": 545,
+   "calories": 514,
    "proteinGrams": 18,
    "carbsGrams": 34.4,
    "fatGrams": 37.3,
@@ -6162,7 +6162,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2346384",
   "nutritionPer100g": {
-   "calories": 103,
+   "calories": 105,
    "proteinGrams": 11.6,
    "carbsGrams": 4.6,
    "fatGrams": 4.2,
@@ -6203,7 +6203,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2346385",
   "nutritionPer100g": {
-   "calories": 343,
+   "calories": 337,
    "proteinGrams": 5.8,
    "carbsGrams": 4.6,
    "fatGrams": 33.5,
@@ -6244,7 +6244,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2346386",
   "nutritionPer100g": {
-   "calories": 343,
+   "calories": 336,
    "proteinGrams": 2,
    "carbsGrams": 3.8,
    "fatGrams": 35.6,
@@ -6285,7 +6285,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2346387",
   "nutritionPer100g": {
-   "calories": 196,
+   "calories": 193,
    "proteinGrams": 3.1,
    "carbsGrams": 5.6,
    "fatGrams": 18,
@@ -6326,7 +6326,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2346388",
   "nutritionPer100g": {
-   "calories": 17.1,
+   "calories": 14.5,
    "proteinGrams": 0.7,
    "carbsGrams": 3.4,
    "fatGrams": 0.1,
@@ -6367,7 +6367,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2346389",
   "nutritionPer100g": {
-   "calories": 20.8,
+   "calories": 17.5,
    "proteinGrams": 1,
    "carbsGrams": 4.1,
    "fatGrams": 0.1,
@@ -6408,7 +6408,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2346390",
   "nutritionPer100g": {
-   "calories": 17.5,
+   "calories": 14.7,
    "proteinGrams": 0.9,
    "carbsGrams": 3.3,
    "fatGrams": 0.1,
@@ -6449,7 +6449,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2346391",
   "nutritionPer100g": {
-   "calories": 22,
+   "calories": 18.5,
    "proteinGrams": 1.1,
    "carbsGrams": 4.1,
    "fatGrams": 0.2,
@@ -6490,7 +6490,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2346392",
   "nutritionPer100g": {
-   "calories": 689,
+   "calories": 643,
    "proteinGrams": 15.7,
    "carbsGrams": 18.6,
    "fatGrams": 61.3,
@@ -6532,7 +6532,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2346393",
   "nutritionPer100g": {
-   "calories": 626,
+   "calories": 584,
    "proteinGrams": 21.5,
    "carbsGrams": 20,
    "fatGrams": 51.1,
@@ -6574,7 +6574,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2346394",
   "nutritionPer100g": {
-   "calories": 730,
+   "calories": 679,
    "proteinGrams": 14.6,
    "carbsGrams": 10.9,
    "fatGrams": 69.7,
@@ -6616,7 +6616,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2346395",
   "nutritionPer100g": {
-   "calories": 750,
+   "calories": 700,
    "proteinGrams": 10,
    "carbsGrams": 12.7,
    "fatGrams": 73.3,
@@ -6658,14 +6658,14 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2346396",
   "nutritionPer100g": {
-   "calories": 382,
+   "calories": 379,
    "proteinGrams": 13.5,
    "carbsGrams": 68.7,
    "fatGrams": 5.9,
    "fiberGrams": 0
   },
   "dietaryProperties": {
-   "containsGluten": false,
+   "containsGluten": true,
    "containsLactose": false,
    "containsMilkProtein": false,
    "containsEgg": false,
@@ -6700,14 +6700,14 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2346397",
   "nutritionPer100g": {
-   "calories": 381,
+   "calories": 379,
    "proteinGrams": 12.5,
    "carbsGrams": 69.8,
    "fatGrams": 5.8,
    "fiberGrams": 0
   },
   "dietaryProperties": {
-   "containsGluten": false,
+   "containsGluten": true,
    "containsLactose": false,
    "containsMilkProtein": false,
    "containsEgg": false,
@@ -6742,7 +6742,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2346398",
   "nutritionPer100g": {
-   "calories": 60.1,
+   "calories": 54,
    "proteinGrams": 0.5,
    "carbsGrams": 14.1,
    "fatGrams": 0.2,
@@ -6783,7 +6783,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2346399",
   "nutritionPer100g": {
-   "calories": 70.5,
+   "calories": 63.3,
    "proteinGrams": 1,
    "carbsGrams": 16.2,
    "fatGrams": 0.2,
@@ -6824,7 +6824,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2346400",
   "nutritionPer100g": {
-   "calories": 40,
+   "calories": 33.6,
    "proteinGrams": 2,
    "carbsGrams": 7.4,
    "fatGrams": 0.3,
@@ -6865,7 +6865,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2346401",
   "nutritionPer100g": {
-   "calories": 83.4,
+   "calories": 81,
    "proteinGrams": 2.3,
    "carbsGrams": 17.8,
    "fatGrams": 0.4,
@@ -6906,7 +6906,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2346402",
   "nutritionPer100g": {
-   "calories": 75.6,
+   "calories": 73.4,
    "proteinGrams": 2.1,
    "carbsGrams": 16.3,
    "fatGrams": 0.2,
@@ -6947,7 +6947,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2346403",
   "nutritionPer100g": {
-   "calories": 73.5,
+   "calories": 71.6,
    "proteinGrams": 1.8,
    "carbsGrams": 16,
    "fatGrams": 0.3,
@@ -6988,7 +6988,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2346404",
   "nutritionPer100g": {
-   "calories": 79,
+   "calories": 77.4,
    "proteinGrams": 1.6,
    "carbsGrams": 17.3,
    "fatGrams": 0.4,
@@ -7029,7 +7029,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2346405",
   "nutritionPer100g": {
-   "calories": 16.7,
+   "calories": 14.8,
    "proteinGrams": 0.5,
    "carbsGrams": 3.3,
    "fatGrams": 0.2,
@@ -7070,7 +7070,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2346406",
   "nutritionPer100g": {
-   "calories": 15.9,
+   "calories": 13.9,
    "proteinGrams": 0.6,
    "carbsGrams": 3,
    "fatGrams": 0.2,
@@ -7111,7 +7111,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2346407",
   "nutritionPer100g": {
-   "calories": 31.4,
+   "calories": 27.9,
    "proteinGrams": 1,
    "carbsGrams": 6.4,
    "fatGrams": 0.2,
@@ -7152,7 +7152,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2346408",
   "nutritionPer100g": {
-   "calories": 34.1,
+   "calories": 29.9,
    "proteinGrams": 1.2,
    "carbsGrams": 6.8,
    "fatGrams": 0.2,
@@ -7193,7 +7193,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2346409",
   "nutritionPer100g": {
-   "calories": 36.4,
+   "calories": 32.7,
    "proteinGrams": 0.6,
    "carbsGrams": 8,
    "fatGrams": 0.2,
@@ -7234,7 +7234,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2346410",
   "nutritionPer100g": {
-   "calories": 57.3,
+   "calories": 51.4,
    "proteinGrams": 1,
    "carbsGrams": 12.9,
    "fatGrams": 0.2,
@@ -7275,7 +7275,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2346411",
   "nutritionPer100g": {
-   "calories": 63.9,
+   "calories": 57.4,
    "proteinGrams": 0.7,
    "carbsGrams": 14.6,
    "fatGrams": 0.3,
@@ -7316,7 +7316,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2346412",
   "nutritionPer100g": {
-   "calories": 85.9,
+   "calories": 77.2,
    "proteinGrams": 0.9,
    "carbsGrams": 20.2,
    "fatGrams": 0.2,
@@ -7357,7 +7357,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2346413",
   "nutritionPer100g": {
-   "calories": 80.1,
+   "calories": 71.9,
    "proteinGrams": 0.9,
    "carbsGrams": 18.6,
    "fatGrams": 0.2,
@@ -7398,7 +7398,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2346414",
   "nutritionPer100g": {
-   "calories": 51.6,
+   "calories": 46.4,
    "proteinGrams": 0.3,
    "carbsGrams": 12.3,
    "fatGrams": 0.2,
@@ -7439,14 +7439,14 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2512371",
   "nutritionPer100g": {
-   "calories": 384,
+   "calories": 378,
    "proteinGrams": 13.2,
    "carbsGrams": 68.8,
    "fatGrams": 6.2,
    "fiberGrams": 7.2
   },
   "dietaryProperties": {
-   "containsGluten": false,
+   "containsGluten": true,
    "containsLactose": false,
    "containsMilkProtein": false,
    "containsEgg": false,
@@ -7481,14 +7481,14 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2512372",
   "nutritionPer100g": {
-   "calories": 385,
+   "calories": 378,
    "proteinGrams": 11.9,
    "carbsGrams": 69.5,
    "fatGrams": 6.6,
    "fiberGrams": 6.3
   },
   "dietaryProperties": {
-   "containsGluten": false,
+   "containsGluten": true,
    "containsLactose": false,
    "containsMilkProtein": false,
    "containsEgg": false,
@@ -7523,14 +7523,14 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2512373",
   "nutritionPer100g": {
-   "calories": 375,
+   "calories": 364,
    "proteinGrams": 8.3,
    "carbsGrams": 77.4,
    "fatGrams": 3.6,
    "fiberGrams": 6
   },
   "dietaryProperties": {
-   "containsGluten": false,
+   "containsGluten": true,
    "containsLactose": false,
    "containsMilkProtein": false,
    "containsEgg": false,
@@ -7565,14 +7565,14 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2512374",
   "nutritionPer100g": {
-   "calories": 358,
+   "calories": 334,
    "proteinGrams": 8.9,
    "carbsGrams": 75,
    "fatGrams": 2.5,
    "fiberGrams": 10.4
   },
   "dietaryProperties": {
-   "containsGluten": false,
+   "containsGluten": true,
    "containsLactose": false,
    "containsMilkProtein": false,
    "containsEgg": false,
@@ -7607,14 +7607,14 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2512375",
   "nutritionPer100g": {
-   "calories": 359,
+   "calories": 351,
    "proteinGrams": 8.4,
    "carbsGrams": 77.2,
    "fatGrams": 1.9,
    "fiberGrams": 13.7
   },
   "dietaryProperties": {
-   "containsGluten": false,
+   "containsGluten": true,
    "containsLactose": false,
    "containsMilkProtein": false,
    "containsEgg": false,
@@ -7649,14 +7649,14 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2512376",
   "nutritionPer100g": {
-   "calories": 367,
+   "calories": 357,
    "proteinGrams": 8.7,
    "carbsGrams": 77.4,
    "fatGrams": 2.5,
    "fiberGrams": 12.8
   },
   "dietaryProperties": {
-   "containsGluten": false,
+   "containsGluten": true,
    "containsLactose": false,
    "containsMilkProtein": false,
    "containsEgg": false,
@@ -7691,14 +7691,14 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2512377",
   "nutritionPer100g": {
-   "calories": 357,
+   "calories": 359,
    "proteinGrams": 0.9,
    "carbsGrams": 87.3,
    "fatGrams": 0.5,
    "fiberGrams": 4.8
   },
   "dietaryProperties": {
-   "containsGluten": false,
+   "containsGluten": true,
    "containsLactose": false,
    "containsMilkProtein": false,
    "containsEgg": false,
@@ -7732,14 +7732,14 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2512378",
   "nutritionPer100g": {
-   "calories": 356,
+   "calories": 332,
    "proteinGrams": 11.1,
    "carbsGrams": 71.1,
    "fatGrams": 3,
    "fiberGrams": 4.1
   },
   "dietaryProperties": {
-   "containsGluten": false,
+   "containsGluten": true,
    "containsLactose": false,
    "containsMilkProtein": false,
    "containsEgg": false,
@@ -7774,14 +7774,14 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2512379",
   "nutritionPer100g": {
-   "calories": 376,
+   "calories": 381,
    "proteinGrams": 10,
    "carbsGrams": 74.4,
    "fatGrams": 4.2,
    "fiberGrams": 2.6
   },
   "dietaryProperties": {
-   "containsGluten": false,
+   "containsGluten": true,
    "containsLactose": false,
    "containsMilkProtein": false,
    "containsEgg": false,
@@ -7816,14 +7816,14 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2512380",
   "nutritionPer100g": {
-   "calories": 366,
+   "calories": 368,
    "proteinGrams": 7.3,
    "carbsGrams": 76.7,
    "fatGrams": 3.3,
    "fiberGrams": 3
   },
   "dietaryProperties": {
-   "containsGluten": false,
+   "containsGluten": true,
    "containsLactose": false,
    "containsMilkProtein": false,
    "containsEgg": false,
@@ -7858,14 +7858,14 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2512381",
   "nutritionPer100g": {
-   "calories": 359,
+   "calories": 370,
    "proteinGrams": 7,
    "carbsGrams": 80.3,
    "fatGrams": 1,
    "fiberGrams": 0.1
   },
   "dietaryProperties": {
-   "containsGluten": false,
+   "containsGluten": true,
    "containsLactose": false,
    "containsMilkProtein": false,
    "containsEgg": false,
@@ -7900,7 +7900,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2514743",
   "nutritionPer100g": {
-   "calories": 185,
+   "calories": 190,
    "proteinGrams": 18.2,
    "carbsGrams": 0,
    "fatGrams": 12.8,
@@ -7941,7 +7941,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2514744",
   "nutritionPer100g": {
-   "calories": 243,
+   "calories": 248,
    "proteinGrams": 17.5,
    "carbsGrams": 0,
    "fatGrams": 19.4,
@@ -7982,7 +7982,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2514745",
   "nutritionPer100g": {
-   "calories": 228,
+   "calories": 233,
    "proteinGrams": 17.8,
    "carbsGrams": 0,
    "fatGrams": 17.5,
@@ -8023,7 +8023,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2514746",
   "nutritionPer100g": {
-   "calories": 133,
+   "calories": 138,
    "proteinGrams": 17.9,
    "carbsGrams": 0,
    "fatGrams": 7.2,
@@ -8064,7 +8064,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2514747",
   "nutritionPer100g": {
-   "calories": 153,
+   "calories": 158,
    "proteinGrams": 17.3,
    "carbsGrams": 0,
    "fatGrams": 9.6,
@@ -8105,7 +8105,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2515373",
   "nutritionPer100g": {
-   "calories": 664,
+   "calories": 621,
    "proteinGrams": 15,
    "carbsGrams": 21.6,
    "fatGrams": 57.4,
@@ -8147,7 +8147,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2515374",
   "nutritionPer100g": {
-   "calories": 565,
+   "calories": 533,
    "proteinGrams": 17.4,
    "carbsGrams": 36.3,
    "fatGrams": 38.9,
@@ -8189,7 +8189,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2515375",
   "nutritionPer100g": {
-   "calories": 641,
+   "calories": 602,
    "proteinGrams": 13.5,
    "carbsGrams": 26.5,
    "fatGrams": 53.5,
@@ -8231,7 +8231,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2515376",
   "nutritionPer100g": {
-   "calories": 588,
+   "calories": 551,
    "proteinGrams": 23.2,
    "carbsGrams": 26.5,
    "fatGrams": 43.3,
@@ -8279,7 +8279,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
    "fiberGrams": 8.7
   },
   "dietaryProperties": {
-   "containsGluten": false,
+   "containsGluten": true,
    "containsLactose": false,
    "containsMilkProtein": false,
    "containsEgg": false,
@@ -8314,7 +8314,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2515378",
   "nutritionPer100g": {
-   "calories": 712,
+   "calories": 669,
    "proteinGrams": 7.8,
    "carbsGrams": 24.1,
    "fatGrams": 64.9,
@@ -8356,7 +8356,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2515379",
   "nutritionPer100g": {
-   "calories": 598,
+   "calories": 561,
    "proteinGrams": 20.5,
    "carbsGrams": 27.7,
    "fatGrams": 45,
@@ -8398,7 +8398,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2515380",
   "nutritionPer100g": {
-   "calories": 555,
+   "calories": 515,
    "proteinGrams": 29.9,
    "carbsGrams": 18.7,
    "fatGrams": 40,
@@ -8440,7 +8440,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2515381",
   "nutritionPer100g": {
-   "calories": 609,
+   "calories": 571,
    "proteinGrams": 18.9,
    "carbsGrams": 24.5,
    "fatGrams": 48.4,
@@ -8482,14 +8482,14 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2515382",
   "nutritionPer100g": {
-   "calories": 438,
+   "calories": 424,
    "proteinGrams": 16.1,
    "carbsGrams": 58.9,
    "fatGrams": 15.3,
    "fiberGrams": 34.2
   },
   "dietaryProperties": {
-   "containsGluten": false,
+   "containsGluten": true,
    "containsLactose": false,
    "containsMilkProtein": false,
    "containsEgg": false,
@@ -8524,7 +8524,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2644281",
   "nutritionPer100g": {
-   "calories": 345,
+   "calories": 337,
    "proteinGrams": 21.6,
    "carbsGrams": 59.8,
    "fatGrams": 2.2,
@@ -8565,7 +8565,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2644282",
   "nutritionPer100g": {
-   "calories": 383,
+   "calories": 372,
    "proteinGrams": 21.3,
    "carbsGrams": 60.4,
    "fatGrams": 6.3,
@@ -8606,7 +8606,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2644283",
   "nutritionPer100g": {
-   "calories": 360,
+   "calories": 351,
    "proteinGrams": 23.6,
    "carbsGrams": 62.2,
    "fatGrams": 1.9,
@@ -8647,7 +8647,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2644284",
   "nutritionPer100g": {
-   "calories": 354,
+   "calories": 346,
    "proteinGrams": 21.2,
    "carbsGrams": 61.8,
    "fatGrams": 2.4,
@@ -8729,7 +8729,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2644286",
   "nutritionPer100g": {
-   "calories": 119,
+   "calories": 116,
    "proteinGrams": 6.6,
    "carbsGrams": 20,
    "fatGrams": 1.4,
@@ -8770,7 +8770,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2644287",
   "nutritionPer100g": {
-   "calories": 115,
+   "calories": 112,
    "proteinGrams": 7.4,
    "carbsGrams": 18.8,
    "fatGrams": 1.2,
@@ -8811,7 +8811,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2644288",
   "nutritionPer100g": {
-   "calories": 137,
+   "calories": 133,
    "proteinGrams": 7,
    "carbsGrams": 20.3,
    "fatGrams": 3.1,
@@ -8852,7 +8852,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2644289",
   "nutritionPer100g": {
-   "calories": 127,
+   "calories": 123,
    "proteinGrams": 7.8,
    "carbsGrams": 21,
    "fatGrams": 1.3,
@@ -8893,7 +8893,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2644290",
   "nutritionPer100g": {
-   "calories": 127,
+   "calories": 124,
    "proteinGrams": 7.3,
    "carbsGrams": 21.4,
    "fatGrams": 1.3,
@@ -8934,7 +8934,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2644291",
   "nutritionPer100g": {
-   "calories": 80.1,
+   "calories": 77.8,
    "proteinGrams": 4.7,
    "carbsGrams": 12.7,
    "fatGrams": 1.2,
@@ -8975,7 +8975,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2644292",
   "nutritionPer100g": {
-   "calories": 117,
+   "calories": 114,
    "proteinGrams": 6.7,
    "carbsGrams": 19.6,
    "fatGrams": 1.3,
@@ -9016,7 +9016,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2644293",
   "nutritionPer100g": {
-   "calories": 116,
+   "calories": 113,
    "proteinGrams": 6.9,
    "carbsGrams": 19.2,
    "fatGrams": 1.3,
@@ -9057,7 +9057,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2644294",
   "nutritionPer100g": {
-   "calories": 117,
+   "calories": 114,
    "proteinGrams": 7,
    "carbsGrams": 19.3,
    "fatGrams": 1.3,
@@ -9098,7 +9098,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2646168",
   "nutritionPer100g": {
-   "calories": 168,
+   "calories": 174,
    "proteinGrams": 21.1,
    "carbsGrams": 0,
    "fatGrams": 9.5,
@@ -9139,7 +9139,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2646169",
   "nutritionPer100g": {
-   "calories": 119,
+   "calories": 125,
    "proteinGrams": 21.6,
    "carbsGrams": 0,
    "fatGrams": 3.9,
@@ -9180,7 +9180,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2646170",
   "nutritionPer100g": {
-   "calories": 106,
+   "calories": 112,
    "proteinGrams": 22.5,
    "carbsGrams": 0,
    "fatGrams": 1.9,
@@ -9221,7 +9221,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2646171",
   "nutritionPer100g": {
-   "calories": 144,
+   "calories": 149,
    "proteinGrams": 18.6,
    "carbsGrams": 0,
    "fatGrams": 7.9,
@@ -9262,7 +9262,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2646172",
   "nutritionPer100g": {
-   "calories": 254,
+   "calories": 260,
    "proteinGrams": 18.7,
    "carbsGrams": 0,
    "fatGrams": 20,
@@ -9303,7 +9303,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2646173",
   "nutritionPer100g": {
-   "calories": 141,
+   "calories": 146,
    "proteinGrams": 21.5,
    "carbsGrams": 0.9,
    "fatGrams": 5.7,
@@ -9344,7 +9344,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2646174",
   "nutritionPer100g": {
-   "calories": 232,
+   "calories": 237,
    "proteinGrams": 18.4,
    "carbsGrams": 0,
    "fatGrams": 17.8,
@@ -9385,7 +9385,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2646175",
   "nutritionPer100g": {
-   "calories": 164,
+   "calories": 170,
    "proteinGrams": 20.1,
    "carbsGrams": 0,
    "fatGrams": 9.4,
@@ -9426,7 +9426,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2647437",
   "nutritionPer100g": {
-   "calories": 50,
+   "calories": 50.1,
    "proteinGrams": 4.2,
    "carbsGrams": 8.1,
    "fatGrams": 0.1,
@@ -9467,7 +9467,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2647438",
   "nutritionPer100g": {
-   "calories": 392,
+   "calories": 391,
    "proteinGrams": 22.6,
    "carbsGrams": 1.9,
    "fatGrams": 32.6,
@@ -9508,7 +9508,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2647439",
   "nutritionPer100g": {
-   "calories": 310,
+   "calories": 308,
    "proteinGrams": 15.6,
    "carbsGrams": 8.2,
    "fatGrams": 23.9,
@@ -9590,7 +9590,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2647441",
   "nutritionPer100g": {
-   "calories": 297,
+   "calories": 298,
    "proteinGrams": 22.1,
    "carbsGrams": 2.4,
    "fatGrams": 22.1,
@@ -9631,7 +9631,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2647442",
   "nutritionPer100g": {
-   "calories": 298,
+   "calories": 297,
    "proteinGrams": 18.9,
    "carbsGrams": 3,
    "fatGrams": 23.4,
@@ -9672,7 +9672,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2647443",
   "nutritionPer100g": {
-   "calories": 351,
+   "calories": 352,
    "proteinGrams": 23.8,
    "carbsGrams": 2.7,
    "fatGrams": 27.2,
@@ -9713,7 +9713,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2684440",
   "nutritionPer100g": {
-   "calories": 130,
+   "calories": 136,
    "proteinGrams": 22.3,
    "carbsGrams": 0,
    "fatGrams": 4.9,
@@ -9754,7 +9754,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2684441",
   "nutritionPer100g": {
-   "calories": 197,
+   "calories": 203,
    "proteinGrams": 20.3,
    "carbsGrams": 0,
    "fatGrams": 13.1,
@@ -9795,7 +9795,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2684442",
   "nutritionPer100g": {
-   "calories": 94.7,
+   "calories": 100,
    "proteinGrams": 19,
    "carbsGrams": 0,
    "fatGrams": 2.5,
@@ -9836,7 +9836,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2684443",
   "nutritionPer100g": {
-   "calories": 71.4,
+   "calories": 75.7,
    "proteinGrams": 15.6,
    "carbsGrams": 0.5,
    "fatGrams": 0.8,
@@ -9877,7 +9877,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2684444",
   "nutritionPer100g": {
-   "calories": 66,
+   "calories": 70.5,
    "proteinGrams": 16.1,
    "carbsGrams": 0,
    "fatGrams": 0.7,
@@ -9918,7 +9918,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2684445",
   "nutritionPer100g": {
-   "calories": 129,
+   "calories": 134,
    "proteinGrams": 16.5,
    "carbsGrams": 0,
    "fatGrams": 7.3,
@@ -9959,7 +9959,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2684446",
   "nutritionPer100g": {
-   "calories": 81,
+   "calories": 86,
    "proteinGrams": 18.6,
    "carbsGrams": 0,
    "fatGrams": 0.8,
@@ -10000,7 +10000,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2685568",
   "nutritionPer100g": {
-   "calories": 19,
+   "calories": 16,
    "proteinGrams": 1,
    "carbsGrams": 3.3,
    "fatGrams": 0.2,
@@ -10041,7 +10041,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2685569",
   "nutritionPer100g": {
-   "calories": 22,
+   "calories": 19,
    "proteinGrams": 0.9,
    "carbsGrams": 4.4,
    "fatGrams": 0.1,
@@ -10082,7 +10082,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2685570",
   "nutritionPer100g": {
-   "calories": 48.1,
+   "calories": 41.7,
    "proteinGrams": 1.2,
    "carbsGrams": 10.5,
    "fatGrams": 0.2,
@@ -10123,7 +10123,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2685571",
   "nutritionPer100g": {
-   "calories": 48.6,
+   "calories": 42,
    "proteinGrams": 1.3,
    "carbsGrams": 10.5,
    "fatGrams": 0.2,
@@ -10164,7 +10164,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2685572",
   "nutritionPer100g": {
-   "calories": 20.3,
+   "calories": 17,
    "proteinGrams": 1,
    "carbsGrams": 3.5,
    "fatGrams": 0.2,
@@ -10205,7 +10205,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2685573",
   "nutritionPer100g": {
-   "calories": 27.6,
+   "calories": 22.9,
    "proteinGrams": 1.6,
    "carbsGrams": 4.7,
    "fatGrams": 0.2,
@@ -10246,7 +10246,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2685574",
   "nutritionPer100g": {
-   "calories": 46.9,
+   "calories": 38.8,
    "proteinGrams": 3,
    "carbsGrams": 7,
    "fatGrams": 0.8,
@@ -10287,7 +10287,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2685575",
   "nutritionPer100g": {
-   "calories": 59.5,
+   "calories": 48.8,
    "proteinGrams": 4,
    "carbsGrams": 9.6,
    "fatGrams": 0.6,
@@ -10328,7 +10328,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2685576",
   "nutritionPer100g": {
-   "calories": 44.6,
+   "calories": 41,
    "proteinGrams": 1.7,
    "carbsGrams": 8.8,
    "fatGrams": 0.3,
@@ -10369,7 +10369,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2685577",
   "nutritionPer100g": {
-   "calories": 26.1,
+   "calories": 22.4,
    "proteinGrams": 0.9,
    "carbsGrams": 5.4,
    "fatGrams": 0.1,
@@ -10410,7 +10410,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2685578",
   "nutritionPer100g": {
-   "calories": 22.5,
+   "calories": 19.1,
    "proteinGrams": 0.9,
    "carbsGrams": 4.3,
    "fatGrams": 0.2,
@@ -10492,7 +10492,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2685580",
   "nutritionPer100g": {
-   "calories": 104,
+   "calories": 88.5,
    "proteinGrams": 4.2,
    "carbsGrams": 20.2,
    "fatGrams": 0.7,
@@ -10533,7 +10533,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2685581",
   "nutritionPer100g": {
-   "calories": 37.9,
+   "calories": 32.3,
    "proteinGrams": 1.4,
    "carbsGrams": 7.1,
    "fatGrams": 0.4,
@@ -10574,7 +10574,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2685582",
   "nutritionPer100g": {
-   "calories": 40.8,
+   "calories": 34.8,
    "proteinGrams": 1.6,
    "carbsGrams": 8,
    "fatGrams": 0.3,
@@ -10615,7 +10615,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2710815",
   "nutritionPer100g": {
-   "calories": 48.4,
+   "calories": 43.5,
    "proteinGrams": 1,
    "carbsGrams": 10.2,
    "fatGrams": 0.4,
@@ -10656,7 +10656,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2710816",
   "nutritionPer100g": {
-   "calories": 36.7,
+   "calories": 32.9,
    "proteinGrams": 0.5,
    "carbsGrams": 8.2,
    "fatGrams": 0.2,
@@ -10697,7 +10697,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2710817",
   "nutritionPer100g": {
-   "calories": 136,
+   "calories": 123,
    "proteinGrams": 1.2,
    "carbsGrams": 31,
    "fatGrams": 0.9,
@@ -10779,14 +10779,14 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2710819",
   "nutritionPer100g": {
-   "calories": 517,
+   "calories": 490,
    "proteinGrams": 17,
    "carbsGrams": 38.3,
    "fatGrams": 32.9,
    "fiberGrams": 0
   },
   "dietaryProperties": {
-   "containsGluten": false,
+   "containsGluten": true,
    "containsLactose": false,
    "containsMilkProtein": false,
    "containsEgg": false,
@@ -10821,14 +10821,14 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2710820",
   "nutritionPer100g": {
-   "calories": 372,
+   "calories": 349,
    "proteinGrams": 11.8,
    "carbsGrams": 75.9,
    "fatGrams": 2.4,
    "fiberGrams": 11.7
   },
   "dietaryProperties": {
-   "containsGluten": false,
+   "containsGluten": true,
    "containsLactose": false,
    "containsMilkProtein": false,
    "containsEgg": false,
@@ -10863,14 +10863,14 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2710821",
   "nutritionPer100g": {
-   "calories": 369,
+   "calories": 359,
    "proteinGrams": 12.8,
    "carbsGrams": 75.7,
    "fatGrams": 1.7,
    "fiberGrams": 4.3
   },
   "dietaryProperties": {
-   "containsGluten": false,
+   "containsGluten": true,
    "containsLactose": false,
    "containsMilkProtein": false,
    "containsEgg": false,
@@ -10905,7 +10905,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2710822",
   "nutritionPer100g": {
-   "calories": 31,
+   "calories": 25.9,
    "proteinGrams": 1.7,
    "carbsGrams": 5.4,
    "fatGrams": 0.3,
@@ -10946,7 +10946,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2710823",
   "nutritionPer100g": {
-   "calories": 28.1,
+   "calories": 23.5,
    "proteinGrams": 1.4,
    "carbsGrams": 5.1,
    "fatGrams": 0.2,
@@ -10987,7 +10987,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2710824",
   "nutritionPer100g": {
-   "calories": 223,
+   "calories": 206,
    "proteinGrams": 1.8,
    "carbsGrams": 8.3,
    "fatGrams": 20.3,
@@ -11028,14 +11028,14 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2710825",
   "nutritionPer100g": {
-   "calories": 370,
+   "calories": 361,
    "proteinGrams": 7.6,
    "carbsGrams": 77.2,
    "fatGrams": 3.4,
    "fiberGrams": 4.2
   },
   "dietaryProperties": {
-   "containsGluten": false,
+   "containsGluten": true,
    "containsLactose": false,
    "containsMilkProtein": false,
    "containsEgg": false,
@@ -11070,7 +11070,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2710826",
   "nutritionPer100g": {
-   "calories": 84.6,
+   "calories": 72.9,
    "proteinGrams": 2.8,
    "carbsGrams": 14.7,
    "fatGrams": 1.6,
@@ -11111,14 +11111,14 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2710827",
   "nutritionPer100g": {
-   "calories": 369,
+   "calories": 346,
    "proteinGrams": 15.1,
    "carbsGrams": 68.7,
    "fatGrams": 3.8,
    "fiberGrams": 8.9
   },
   "dietaryProperties": {
-   "containsGluten": false,
+   "containsGluten": true,
    "containsLactose": false,
    "containsMilkProtein": false,
    "containsEgg": false,
@@ -11153,14 +11153,14 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2710828",
   "nutritionPer100g": {
-   "calories": 367,
+   "calories": 344,
    "proteinGrams": 12.6,
    "carbsGrams": 72.1,
    "fatGrams": 3.1,
    "fiberGrams": 7.3
   },
   "dietaryProperties": {
-   "containsGluten": false,
+   "containsGluten": true,
    "containsLactose": false,
    "containsMilkProtein": false,
    "containsEgg": false,
@@ -11195,14 +11195,14 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2710829",
   "nutritionPer100g": {
-   "calories": 369,
+   "calories": 377,
    "proteinGrams": 7.2,
    "carbsGrams": 81.3,
    "fatGrams": 1.7,
    "fiberGrams": 2.2
   },
   "dietaryProperties": {
-   "containsGluten": false,
+   "containsGluten": true,
    "containsLactose": false,
    "containsMilkProtein": false,
    "containsEgg": false,
@@ -11237,14 +11237,14 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2710830",
   "nutritionPer100g": {
-   "calories": 371,
+   "calories": 348,
    "proteinGrams": 14.8,
    "carbsGrams": 71.8,
    "fatGrams": 2.8,
    "fiberGrams": 10.5
   },
   "dietaryProperties": {
-   "containsGluten": false,
+   "containsGluten": true,
    "containsLactose": false,
    "containsMilkProtein": false,
    "containsEgg": false,
@@ -11279,7 +11279,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2710831",
   "nutritionPer100g": {
-   "calories": 65.1,
+   "calories": 58.5,
    "proteinGrams": 1,
    "carbsGrams": 13.8,
    "fatGrams": 0.6,
@@ -11320,7 +11320,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2710832",
   "nutritionPer100g": {
-   "calories": 62,
+   "calories": 55.6,
    "proteinGrams": 1,
    "carbsGrams": 13.4,
    "fatGrams": 0.5,
@@ -11361,7 +11361,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2710833",
   "nutritionPer100g": {
-   "calories": 68.5,
+   "calories": 61.6,
    "proteinGrams": 0.6,
    "carbsGrams": 15.3,
    "fatGrams": 0.6,
@@ -11402,7 +11402,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2710834",
   "nutritionPer100g": {
-   "calories": 78.5,
+   "calories": 70.6,
    "proteinGrams": 0.7,
    "carbsGrams": 17.4,
    "fatGrams": 0.7,
@@ -11443,14 +11443,14 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2710835",
   "nutritionPer100g": {
-   "calories": 376,
+   "calories": 366,
    "proteinGrams": 7.6,
    "carbsGrams": 76.7,
    "fatGrams": 4.3,
    "fiberGrams": 7
   },
   "dietaryProperties": {
-   "containsGluten": false,
+   "containsGluten": true,
    "containsLactose": false,
    "containsMilkProtein": false,
    "containsEgg": false,
@@ -11485,7 +11485,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2710836",
   "nutritionPer100g": {
-   "calories": 63.7,
+   "calories": 57.3,
    "proteinGrams": 0.3,
    "carbsGrams": 14.8,
    "fatGrams": 0.4,
@@ -11567,14 +11567,14 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2710838",
   "nutritionPer100g": {
-   "calories": 370,
+   "calories": 360,
    "proteinGrams": 8.6,
    "carbsGrams": 76.2,
    "fatGrams": 3.4,
    "fiberGrams": 4.2
   },
   "dietaryProperties": {
-   "containsGluten": false,
+   "containsGluten": true,
    "containsLactose": false,
    "containsMilkProtein": false,
    "containsEgg": false,
@@ -11609,14 +11609,14 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2710839",
   "nutritionPer100g": {
-   "calories": 403,
+   "calories": 365,
    "proteinGrams": 11.2,
    "carbsGrams": 68.7,
    "fatGrams": 9.3,
    "fiberGrams": 35
   },
   "dietaryProperties": {
-   "containsGluten": false,
+   "containsGluten": true,
    "containsLactose": false,
    "containsMilkProtein": false,
    "containsEgg": false,
@@ -11651,14 +11651,14 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2710840",
   "nutritionPer100g": {
-   "calories": 364,
+   "calories": 350,
    "proteinGrams": 10.2,
    "carbsGrams": 73.5,
    "fatGrams": 3.2,
    "fiberGrams": 3.3
   },
   "dietaryProperties": {
-   "containsGluten": false,
+   "containsGluten": true,
    "containsLactose": false,
    "containsMilkProtein": false,
    "containsEgg": false,
@@ -11693,14 +11693,14 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2710841",
   "nutritionPer100g": {
-   "calories": 370,
+   "calories": 338,
    "proteinGrams": 10.2,
    "carbsGrams": 74.9,
    "fatGrams": 3.3,
    "fiberGrams": 3.9
   },
   "dietaryProperties": {
-   "containsGluten": false,
+   "containsGluten": true,
    "containsLactose": false,
    "containsMilkProtein": false,
    "containsEgg": false,
@@ -11735,14 +11735,14 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2710842",
   "nutritionPer100g": {
-   "calories": 373,
+   "calories": 341,
    "proteinGrams": 10.1,
    "carbsGrams": 73.6,
    "fatGrams": 4.2,
    "fiberGrams": 8.3
   },
   "dietaryProperties": {
-   "containsGluten": false,
+   "containsGluten": true,
    "containsLactose": false,
    "containsMilkProtein": false,
    "containsEgg": false,
@@ -11777,7 +11777,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2710843",
   "nutritionPer100g": {
-   "calories": 130,
+   "calories": 117,
    "proteinGrams": 1.2,
    "carbsGrams": 29.2,
    "fatGrams": 1,
@@ -11818,7 +11818,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2727566",
   "nutritionPer100g": {
-   "calories": 125,
+   "calories": 130,
    "proteinGrams": 18.4,
    "carbsGrams": -0.5,
    "fatGrams": 5.9,
@@ -11859,7 +11859,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2727567",
   "nutritionPer100g": {
-   "calories": 188,
+   "calories": 193,
    "proteinGrams": 17.1,
    "carbsGrams": -0.2,
    "fatGrams": 13.4,
@@ -11900,7 +11900,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2727568",
   "nutritionPer100g": {
-   "calories": 168,
+   "calories": 173,
    "proteinGrams": 18.4,
    "carbsGrams": -0.5,
    "fatGrams": 10.6,
@@ -11941,7 +11941,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2727569",
   "nutritionPer100g": {
-   "calories": 127,
+   "calories": 133,
    "proteinGrams": 21.4,
    "carbsGrams": -0.4,
    "fatGrams": 4.8,
@@ -11982,7 +11982,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2727570",
   "nutritionPer100g": {
-   "calories": 237,
+   "calories": 242,
    "proteinGrams": 17.5,
    "carbsGrams": -0.3,
    "fatGrams": 18.6,
@@ -12024,7 +12024,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2727571",
   "nutritionPer100g": {
-   "calories": 159,
+   "calories": 164,
    "proteinGrams": 19.9,
    "carbsGrams": -0.1,
    "fatGrams": 8.9,
@@ -12066,7 +12066,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2727572",
   "nutritionPer100g": {
-   "calories": 190,
+   "calories": 196,
    "proteinGrams": 21.3,
    "carbsGrams": 0.2,
    "fatGrams": 11.5,
@@ -12107,7 +12107,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2727573",
   "nutritionPer100g": {
-   "calories": 143,
+   "calories": 149,
    "proteinGrams": 21.1,
    "carbsGrams": 0.2,
    "fatGrams": 6.5,
@@ -12148,7 +12148,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2727574",
   "nutritionPer100g": {
-   "calories": 140,
+   "calories": 146,
    "proteinGrams": 22,
    "carbsGrams": 0.2,
    "fatGrams": 5.7,
@@ -12189,7 +12189,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2727575",
   "nutritionPer100g": {
-   "calories": 138,
+   "calories": 145,
    "proteinGrams": 22.8,
    "carbsGrams": -0.6,
    "fatGrams": 5.5,
@@ -12230,7 +12230,7 @@ export const IMPORTED_FOOD_CATALOG: readonly UnifiedFoodItem[] = [
   "source": "USDA_FOODDATA_CENTRAL",
   "sourceRecordId": "2727576",
   "nutritionPer100g": {
-   "calories": 380,
+   "calories": 385,
    "proteinGrams": 15.2,
    "carbsGrams": -0.7,
    "fatGrams": 35.8,

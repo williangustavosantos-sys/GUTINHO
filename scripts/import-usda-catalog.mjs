@@ -23,7 +23,16 @@ function nutrient(food, test) {
   }
   return null;
 }
-const energy = (f) => nutrient(f, (n, u) => n === 'Energy' && u === 'KCAL') ?? nutrient(f, (n) => n.startsWith('Energy'));
+// Energia SOMENTE em kcal, por prioridade deterministica:
+// 1) 'Energy' kcal direto; 2) Atwater Specific; 3) Atwater General.
+// A fonte usa unitName 'kcal' (minusculo) e mantem a mesma grandeza tambem em
+// kJ. O codigo antigo procurava 'KCAL' (maiusculo), nunca casava, e o fallback
+// 'Energy*' pegava o primeiro registro — o kJ (hummus: 960 kJ gravados como kcal).
+// kJ NUNCA e usado como kcal; sem kcal na fonte, o alimento e descartado.
+const energy = (f) =>
+  nutrient(f, (n, u) => n === 'Energy' && u === 'kcal') ??
+  nutrient(f, (n, u) => n === 'Energy (Atwater Specific Factors)' && u === 'kcal') ??
+  nutrient(f, (n, u) => n === 'Energy (Atwater General Factors)' && u === 'kcal');
 const protein = (f) => nutrient(f, (n) => n === 'Protein');
 const carbs = (f) => nutrient(f, (n) => n === 'Carbohydrate, by difference');
 const fat = (f) => nutrient(f, (n) => n === 'Total lipid (fat)');
@@ -76,7 +85,7 @@ function propertiesFor(category, name) {
   const glutenRisk = has(/wheat|barley|rye|flour|bread|pasta|noodle|cake|cookie|cracker|oat/);
   const wholeFoodCat = /fruit|vegetable|poultry|beef|pork|finfish|shellfish|legume|nut|egg/i.test(category);
   return {
-    containsGluten: false,
+    containsGluten: glutenRisk,
     containsLactose: containsMilk,
     containsMilkProtein: containsMilk,
     containsEgg: has(/\begg/),
@@ -103,6 +112,9 @@ let skipped = 0;
 for (const f of foods) {
   const e = energy(f), p = protein(f), c = carbs(f), fa = fat(f);
   if (e == null || p == null || c == null || fa == null) { skipped++; continue; }
+  // Guarda de sanidade: nenhum alimento tem mais de ~900 kcal/100 g (nem oleo puro).
+  // Acima disso e erro de unidade na fonte — descarta em vez de envenenar o catalogo.
+  if (e > 900) { skipped++; continue; }
   const category = f.foodCategory?.description || '';
   const name = cleanName(f.description);
   const role = roleFor(category, name);
