@@ -430,7 +430,7 @@ test('Step 4 Multi-Day 2-Duo Journey (SQLite WAL + Restart + Isolation Control +
     assert.equal(mediaJson.prescribableCount, 89);
     assert.equal(mediaJson.missingMediaCount, 0);
     const serroteEntry = mediaJson.catalog.find((c) => c.id === 'serrote');
-    assert.equal(serroteEntry?.videoUrl, '/exercise/visuals/ombro/serrote.mp4');
+    assert.equal(serroteEntry?.videoUrl, '/exercise/visuals/costas/serrote.mp4');
     assert.equal(serroteEntry?.hasPhysicalMedia, true);
 
     for (const lang of ['pt-BR', 'it-IT', 'en-US'] as const) {

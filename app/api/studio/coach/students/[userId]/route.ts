@@ -265,14 +265,26 @@ export async function PUT(
         );
       }
 
-      const view = await updateStudentOfficialWeeklyPlanByCoach({
-        userId: cleanId,
-        coachName,
-        planName,
-        days: rawDays as WeeklyPlanDay[],
-        note,
-        actor: prescriptionActor,
-      });
+      let view;
+      try {
+        view = await updateStudentOfficialWeeklyPlanByCoach({
+          userId: cleanId,
+          coachName,
+          planName,
+          days: rawDays as WeeklyPlanDay[],
+          note,
+          allowSessionAdaptation:
+            typeof body.allowSessionAdaptation === 'boolean' ? body.allowSessionAdaptation : undefined,
+          actor: prescriptionActor,
+        });
+      } catch (err) {
+        // Bloqueios de publicação (autorização profissional, mídia inválida)
+        // voltam como 422 com a razão — nunca como 500 opaco.
+        return NextResponse.json(
+          { ok: false, error: err instanceof Error ? err.message : 'Publicação bloqueada.' },
+          { status: 422 },
+        );
+      }
       if (!view) {
         return NextResponse.json({ ok: false, error: 'Aluno não encontrado.' }, { status: 404 });
       }

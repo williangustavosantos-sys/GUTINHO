@@ -1191,12 +1191,12 @@ export const ValidatedExerciseCatalog: CatalogExercise[] = [
       "en-US": ["one-arm row", "single arm row"],
     },
     muscleGroup: "costas",
-    videoUrl: `${V}/ombro/serrote.mp4`,
+    videoUrl: `${V}/costas/serrote.mp4`,
     sourceFileName: "serrote.mp4",
     videoProvider: "local",
     movementPattern: "puxar",
     equipment: "halter",
-    tags: ["costas", "ombro"],
+    tags: ["costas"],
   },
 
   // ─── PEITO ─────────────────────────────────────────────────────────────────
@@ -2130,14 +2130,24 @@ const catalogById = new Map<string, CatalogExercise>(
   ValidatedExerciseCatalog.map((e) => [e.id, e])
 );
 
+// Exercícios customizados aprovados no fluxo VIVO do Estúdio (submissão
+// validada + revisão Admin identificada e datada), registrados pelo servidor.
+// Aprovação histórica em JSON solto continua em quarentena: NÃO é autoridade
+// de revisão técnica e nunca entra por aqui.
+const customCatalogById = new Map<string, CatalogExercise>();
+
+export function registerCustomCatalogExercises(entries: readonly CatalogExercise[]): void {
+  for (const entry of entries) {
+    if (!catalogById.has(entry.id)) customCatalogById.set(entry.id, entry);
+  }
+}
+
 export function getAggregatedExerciseCatalog(): CatalogExercise[] {
-  // B3 intake remains quarantined in V3. A historical JSON approval is not
-  // technical review authority and must never become a live substitution.
-  return [...ValidatedExerciseCatalog];
+  return [...ValidatedExerciseCatalog, ...customCatalogById.values()];
 }
 
 export function getCatalogById(id: string): CatalogExercise | undefined {
-  return catalogById.get(id);
+  return catalogById.get(id) ?? customCatalogById.get(id);
 }
 
 export function getCatalogByGroup(group: CatalogMuscleGroup): CatalogExercise[] {

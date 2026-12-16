@@ -423,7 +423,7 @@ test('2D Official Resources: 89 physical MP4 videos reconciled 1-for-1 + Guto St
     );
   }
   const serrote = ValidatedExerciseCatalog.find((e) => e.id === 'serrote');
-  assert.equal(serrote?.videoUrl, '/exercise/visuals/ombro/serrote.mp4');
+  assert.equal(serrote?.videoUrl, '/exercise/visuals/costas/serrote.mp4');
 
   // Every KB_TO_CATALOG_ID entry maps to a valid official catalog ID with physical MP4
   for (const [kbId, catalogId] of Object.entries(KB_TO_CATALOG_ID)) {

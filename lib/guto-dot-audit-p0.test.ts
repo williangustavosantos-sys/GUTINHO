@@ -99,8 +99,8 @@ function buildDuoWithPendingOrConfirmedSafety(params: {
 
   const exercise = {
     id: `ex-supino-${params.userId}`,
-    kbId: 'supino-halteres',
-    catalogId: 'supino-halteres',
+    kbId: 'supino-halteres-neutro',
+    catalogId: 'supino-halteres-neutro',
     name: 'Supino reto com halteres',
     muscleGroup: 'peito',
     movementPattern: 'horizontal_push' as const,
@@ -349,8 +349,8 @@ test('P0.2: Coach revisa recomendação pontual de carga (aprovar, editar com li
   try {
     const mondayExercise = {
       id: `ex-supino-${userId}`,
-      kbId: 'supino-halteres',
-      catalogId: 'supino-halteres',
+      kbId: 'supino-halteres-neutro',
+      catalogId: 'supino-halteres-neutro',
       name: 'Supino reto com halteres',
       muscleGroup: 'peito',
       movementPattern: 'horizontal_push' as const,

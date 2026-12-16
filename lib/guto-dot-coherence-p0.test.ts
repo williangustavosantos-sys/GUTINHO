@@ -139,8 +139,8 @@ function buildMatrixDuo(params: {
             durationMin: dur,
             scheduledTime: '19:00',
             exercises: [
-              makeExercise(`ex-supino-d${dow}`, 'Supino reto com halteres', 'supino-halteres', 28),
-              makeExercise(`ex-remada-d${dow}`, 'Remada curvada com halteres', 'remada-curvada-halteres', 36),
+              makeExercise(`ex-supino-d${dow}`, 'Supino reto com halteres', 'supino-halteres-neutro', 28),
+              makeExercise(`ex-remada-d${dow}`, 'Remada curvada com halteres', 'remada-unilateral-halter', 36),
             ],
           }
         : {
@@ -333,8 +333,8 @@ test('P0.2: Recomendação pontual para 14/12 afeta SOMENTE 14/12 sem alterar se
             durationMin: 40,
             scheduledTime: '19:00',
             exercises: [
-              makeExercise(`ex-supino-${dow}`, 'Supino reto com halteres', 'supino-halteres', 28),
-              makeExercise(`ex-remada-${dow}`, 'Remada curvada com halteres', 'remada-curvada-halteres', 36),
+              makeExercise(`ex-supino-${dow}`, 'Supino reto com halteres', 'supino-halteres-neutro', 28),
+              makeExercise(`ex-remada-${dow}`, 'Remada curvada com halteres', 'remada-unilateral-halter', 36),
             ],
           }
         : {
@@ -699,8 +699,8 @@ test('P0.2b: Escopo explícito all_occurrences atualiza todas as ocorrências na
             durationMin: 40,
             scheduledTime: '19:00',
             exercises: [
-              makeExercise(`ex-supino-${dow}`, 'Supino reto com halteres', 'supino-halteres', 28),
-              makeExercise(`ex-remada-${dow}`, 'Remada curvada com halteres', 'remada-curvada-halteres', 36),
+              makeExercise(`ex-supino-${dow}`, 'Supino reto com halteres', 'supino-halteres-neutro', 28),
+              makeExercise(`ex-remada-${dow}`, 'Remada curvada com halteres', 'remada-unilateral-halter', 36),
             ],
           }
         : {

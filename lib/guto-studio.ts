@@ -24,6 +24,7 @@ import {
 } from './guto-auth';
 import { redactSensitivePii } from './guto-cognitive-engines';
 import {
+  UNIFIED_FOOD_CATALOG,
   calculateNutritionTargetV2,
   generateFullDayPlanWithHighs,
   validateDietPlanAgainstRestrictions,
@@ -34,10 +35,16 @@ import {
 } from './guto-memory';
 import { runWithServerRevisionReevaluation } from './guto-commands';
 import { validateCustomExerciseSubmission } from './guto-custom-exercise-validation';
-import { validateExercisesMediaPrescribability } from './guto-exercise-catalog';
+import {
+  getCatalogById,
+  registerCustomCatalogExercises,
+  validateExercisesMediaPrescribability,
+  type CatalogExercise,
+} from './guto-exercise-catalog';
 import { interpretFoodDeclarationsSemantically } from './guto-food-safety';
 import {
   buildPersonalizedWeeklyPlan,
+  KB_TO_CATALOG_ID,
   buildWorkoutSessionForDate,
   getDayOfWeekIndex,
 } from './guto-plans';
@@ -835,6 +842,38 @@ export async function getCoachStudentView(
  * MODALIDADE 1 DE TREINO — Treino Profissional (Coach prescreve e trava autoria).
  * Também verifica riscos biomecânicos frente às limitações físicas ativas.
  */
+/**
+ * Converte submissões customizadas APROVADAS no fluxo vivo (revisão Admin
+ * identificada e datada) em itens de catálogo prescritíveis (Gate 15A/B3).
+ */
+export function approvedCustomExercisesAsCatalog(
+  dir: StudioDirectoryState,
+): CatalogExercise[] {
+  return (dir.customExercises ?? [])
+    .filter((c) => c.status === 'approved' && Boolean(c.reviewedBy) && Boolean(c.reviewedAt))
+    .map((c) => ({
+      id: `custom_${c.id}`,
+      canonicalNamePt: c.canonicalNamePt,
+      namesByLanguage: c.namesByLanguage,
+      aliasesByLanguage: { 'pt-BR': [], 'it-IT': [], 'en-US': [] },
+      muscleGroup: c.muscleGroup,
+      videoUrl: c.videoUrl,
+      sourceFileName: c.sourceFileName,
+      videoProvider: 'local' as const,
+      movementPattern: c.movementPattern,
+      equipment: c.equipment,
+      tags: ['custom', c.orgId],
+    }));
+}
+
+/** Registra no catálogo agregado os customs aprovados do diretório do Estúdio. */
+export async function syncApprovedCustomExercisesIntoCatalog(): Promise<number> {
+  const dir = await readStudioDirectory();
+  const entries = approvedCustomExercisesAsCatalog(dir);
+  registerCustomCatalogExercises(entries);
+  return entries.length;
+}
+
 export async function updateStudentOfficialWeeklyPlanByCoach(params: {
   userId: string;
   coachName: string;
@@ -842,6 +881,7 @@ export async function updateStudentOfficialWeeklyPlanByCoach(params: {
   days: WeeklyPlanDay[];
   note?: string;
   modality?: 'professional' | 'collaboration';
+  allowSessionAdaptation?: boolean;
   actor?: PrescriptionChangeActor;
 }): Promise<CoachStudentSafeView | null> {
   const existingCheck = await serverFileGutoRepository.load(params.userId);
@@ -862,6 +902,30 @@ export async function updateStudentOfficialWeeklyPlanByCoach(params: {
     throw new Error(auth.reason);
   }
 
+  // Customs aprovados pelo Admin entram no catálogo antes de validar a ficha.
+  await syncApprovedCustomExercisesIntoCatalog();
+
+  // Gate 15A/B2: mídia física válida é PRÉ-CONDIÇÃO de publicação — sem vídeo
+  // MP4 oficial, a ficha NÃO é publicada (não é aviso; é bloqueio).
+  const prescribedForMedia = params.days
+    .filter((d) => !d.isRestDay)
+    .flatMap((d) =>
+      d.exercises.map((e) => {
+        // catalogId e kbId convivem: fixtures e clientes antigos gravam o id da
+        // KB em qualquer um dos dois campos — resolve pelo mapa KB->catalogo.
+        const rawId = e.catalogId ?? e.kbId;
+        return { kbId: rawId ? KB_TO_CATALOG_ID[rawId] ?? rawId : undefined, name: e.name };
+      }),
+    );
+  const mediaGate = validateExercisesMediaPrescribability(prescribedForMedia);
+  if (!mediaGate.valid) {
+    throw new Error(
+      `Publicação bloqueada: ${mediaGate.missingMediaExercises.length} exercício(s) sem mídia física válida no catálogo oficial (${mediaGate.missingMediaExercises
+        .map((e) => e.name)
+        .join(', ')}).`,
+    );
+  }
+
   const outcome = await runWithServerRevisionReevaluation<{ safetyWarnings: string[] }>({
     userId: params.userId,
     execute: async (state) => {
@@ -877,12 +941,26 @@ export async function updateStudentOfficialWeeklyPlanByCoach(params: {
         coachName: params.coachName,
         sourceLabel: params.planName.trim() || state.weeklyPlan.sourceLabel,
         lockedByProfessional: true,
-        allowSessionAdaptation: true,
+        allowSessionAdaptation:
+          params.allowSessionAdaptation ?? state.weeklyPlan.allowSessionAdaptation ?? true,
         needsProfessionalReview: false,
         reviewReason: undefined,
         safetyBlocked: false,
         safetyConflictReason: undefined,
-        days: params.days,
+        days: params.days.map((day) => ({
+          ...day,
+          exercises: day.exercises.map((e) => {
+            const rawId = e.catalogId ?? e.kbId;
+            const mapped = rawId ? KB_TO_CATALOG_ID[rawId] : undefined;
+            const resolvedId =
+              mapped && getCatalogById(mapped)
+                ? mapped
+                : rawId && getCatalogById(rawId)
+                  ? rawId
+                  : undefined;
+            return resolvedId && e.catalogId !== resolvedId ? { ...e, catalogId: resolvedId } : e;
+          }),
+        })),
       };
 
       // Diagnóstico determinístico de segurança frente às limitações físicas declaradas
@@ -901,20 +979,6 @@ export async function updateStudentOfficialWeeklyPlanByCoach(params: {
             safetyWarnings.push(`${day.title} · ${r.exerciseName}: ${r.reason}`);
           }
         }
-      }
-
-      // Honestidade de mídia física (P2): sinaliza exercícios sem vídeo MP4 físico válido
-      const allPrescribed = params.days
-        .filter((d) => !d.isRestDay)
-        .flatMap((d) => d.exercises.map((e) => ({ kbId: e.kbId, name: e.name })));
-      const mediaCheck = validateExercisesMediaPrescribability(allPrescribed);
-      if (!mediaCheck.valid) {
-        safetyWarnings.push(
-          `Mídia pendente: ${mediaCheck.missingMediaExercises.length} exercício(s) ainda sem vídeo MP4 físico oficial transferido (${mediaCheck.missingMediaExercises
-            .slice(0, 3)
-            .map((e) => e.name)
-            .join(', ')}).`,
-        );
       }
 
       const refreshedTodayWorkout =
@@ -1131,6 +1195,34 @@ export async function proposeGutoWorkoutCollaborationDraft(params: {
 /**
  * MODALIDADE 1 DE DIETA — Dieta Profissional (somente nutricionista habilitado + hard-guard de alergias/restrições!).
  */
+/**
+ * Recálculo OFICIAL no servidor (Gate 15A): os macros de cada item publicado
+ * por profissional são recomputados do catálogo unificado (por 100 g × gramas),
+ * NUNCA aceitos como verdade vindos do navegador. Item fora do catálogo
+ * (alimento livre criado pelo profissional) mantém os valores do autor —
+ * ele é a fonte daquele alimento.
+ */
+export function recalculatePrescribedSlots(
+  slots: readonly PrescribedMealSlot[],
+): PrescribedMealSlot[] {
+  const byId = new Map(UNIFIED_FOOD_CATALOG.map((f) => [f.id, f]));
+  return slots.map((slot) => ({
+    ...slot,
+    items: slot.items.map((item) => {
+      const food = byId.get(item.foodKey);
+      if (!food) return item;
+      const factor = item.grams / 100;
+      return {
+        ...item,
+        calories: Math.round(food.nutritionPer100g.calories * factor),
+        proteinGrams: Math.round(food.nutritionPer100g.proteinGrams * factor),
+        carbsGrams: Math.round(food.nutritionPer100g.carbsGrams * factor),
+        fatGrams: Math.round(food.nutritionPer100g.fatGrams * factor),
+      };
+    }),
+  }));
+}
+
 export async function updateStudentOfficialDietByProfessional(params: {
   userId: string;
   authorId: string;
@@ -1209,8 +1301,12 @@ export async function updateStudentOfficialDietByProfessional(params: {
 
       const nowIso = new Date().toISOString();
       const modality = params.modality ?? 'professional';
+      // Macros recalculados no servidor a partir do catálogo — o navegador propõe
+      // itens e gramas; os números oficiais nascem aqui (Gate 15A).
+      const recalculatedSlots = recalculatePrescribedSlots(params.slots);
       const nextDietPlan: OfficialDietPlan = {
         updatedAt: nowIso,
+        validatedAgainstFoodVersion: state.foodSafetyVersion ?? 0,
         prescribedBy: 'nutritionist',
         modality,
         authorId: params.authorId,
@@ -1221,7 +1317,7 @@ export async function updateStudentOfficialDietByProfessional(params: {
         safetyBlocked: false,
         safetyConflictReason: undefined,
         sourceLabel: params.sourceLabel.trim() || `Dieta Oficial (${params.authorName})`,
-        slots: params.slots,
+        slots: recalculatedSlots,
       };
 
       let nextState: GutoState = {
