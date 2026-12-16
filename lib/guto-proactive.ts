@@ -1,13 +1,13 @@
 import { getDayOfWeekIndex, getLocalizedWeekdayName } from './guto-plans';
 import { shiftIsoDate } from './guto-seed';
 import {
+  collectActivePhysicalLimitations,
   detectScheduleConflicts,
   getActiveMemories,
   getMemoriesNeedingFollowUp,
   parseTimeToMinutes,
 } from './guto-engine';
 import { getActiveOperationalFacts } from './guto-memory';
-import { shouldPauseProactivityForBond } from './guto-time-and-bond';
 import { normalizeText, scanSessionBiomechanicalRisks } from './guto-training-kb';
 import type { GutoState } from './guto-types';
 import type { LocalWeatherSnapshot } from './guto-weather';
@@ -61,8 +61,8 @@ export function isLocalQuietHours(now: Date, timeZone: string): boolean {
 /**
  * Estágio 1 da Proatividade (100% determinístico · 0 chamadas de IA · custo zero).
  * Avalia sinais reais da trajetória — SEM teto arbitrário de contatos por dia
- * (age sempre que houver acontecimento real inédito, respeitando silêncio noturno,
- * vínculo dormente e deduplicação do mesmo evento).
+ * (age sempre que houver acontecimento real inédito, respeitando silêncio noturno
+ * e deduplicação do mesmo evento; dormência NÃO pausa a proatividade no Beta 1).
  */
 export function scanDeterministicProactiveTriggers(
   state: GutoState,
@@ -72,19 +72,6 @@ export function scanDeterministicProactiveTriggers(
     enforceQuietHours?: boolean;
   },
 ): DeterministicProactiveScan {
-  // Respeita vínculo dormente (aguarda retorno oficial da pessoa sem insistir)
-  if (
-    state.relationshipLifecycle &&
-    shouldPauseProactivityForBond(state.relationshipLifecycle.state)
-  ) {
-    return {
-      shouldInvokeAi: false,
-      triggers: [],
-      silenceReason:
-        'Vínculo em pausa prolongada (DORMANT_PENDING_VALIDATION): aguardando retorno oficial da pessoa sem spam.',
-    };
-  }
-
   // Respeita silêncio noturno no fuso local quando em varredura automática de fundo
   if (
     options?.enforceQuietHours &&
@@ -98,6 +85,13 @@ export function scanDeterministicProactiveTriggers(
   }
 
   const handled = new Set(state.proactive.handledTriggerKeys);
+
+  // Percurso estruturado primeiro (categoria oficial); o título é rede de
+  // segurança multilíngue (PT/IT/EN) para compromissos categorizados à mão.
+  const TRAVEL_TITLE_HINTS = ['viagem', 'viaggio', 'trip', 'travel', 'flight', 'voo'];
+  const isTravelCommitment = (c: GutoState['commitments'][number]) =>
+    c.category === 'viagem' ||
+    TRAVEL_TITLE_HINTS.some((hint) => normalizeText(c.title).includes(hint));
   const triggers: ProactiveTriggerSignal[] = [];
 
   // 1. Viagens confirmadas nos próximos 2 dias (0 a 48h)
@@ -108,7 +102,7 @@ export function scanDeterministicProactiveTriggers(
       c.status === 'pendente' &&
       c.date >= state.activeDate &&
       c.date <= inTwoDays &&
-      (c.category === 'viagem' || normalizeText(c.title).includes('viagem') || normalizeText(c.title).includes('viaggio')),
+      isTravelCommitment(c),
   );
 
   for (const trip of upcomingTrips) {
@@ -135,7 +129,7 @@ export function scanDeterministicProactiveTriggers(
     (c) =>
       c.status === 'pendente' &&
       (c.endDate ?? c.date) < state.activeDate &&
-      (c.category === 'viagem' || normalizeText(c.title).includes('viagem') || normalizeText(c.title).includes('viaggio')),
+      isTravelCommitment(c),
   );
 
   for (const trip of overdueTrips) {
@@ -172,15 +166,10 @@ export function scanDeterministicProactiveTriggers(
     }
   }
 
-  // 4. Limitação física ativa (memórias OU fatos operacionais PHYSICAL_CONSTRAINT) colidindo com a sessão de hoje
-  const activeLimitationTexts = Array.from(
-    new Set([
-      ...getActiveMemories(state, { category: 'limitacao' }).map((m) => m.content),
-      ...getActiveOperationalFacts(state.operationalFacts, state.activeDate, {
-        factType: 'PHYSICAL_CONSTRAINT',
-      }).map((f) => f.summary),
-    ]),
-  );
+  // 4. Limitação física ativa colidindo com a sessão de hoje — fonte ÚNICA:
+  // collectActivePhysicalLimitations (fatos operacionais + memórias +
+  // observations da calibragem, o campo oficial do treino).
+  const activeLimitationTexts = collectActivePhysicalLimitations(state);
   if (state.workout.status !== 'concluido' && state.workout.status !== 'descanso' && activeLimitationTexts.length > 0) {
     const risks = scanSessionBiomechanicalRisks(
       state.workout.exercises,

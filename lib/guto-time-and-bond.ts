@@ -324,9 +324,10 @@ export function absenceDaysBetween(anchorDay: string | null, asOfDay: string): n
 /**
  * Evaluates relational health deterministically from absence days.
  * NOTE: Official user data (workouts, diet, memories) is NEVER destroyed.
- * At >= 14 days without presence, enters DORMANT_PENDING_VALIDATION:
- * proactivity pauses so GUTO never nags infinitely, while definitive death
- * remains pending real human pilot validation per product specification.
+ * At >= 14 days without presence, enters DORMANT_PENDING_VALIDATION.
+ * NOTE: dormancy does NOT pause proactivity in Beta 1
+ * (shouldPauseProactivityForBond is intentionally false — GUTO_TRANSFER §05);
+ * definitive death remains pending real human pilot validation.
  */
 export function evaluateRelationshipLifecycle(
   current: RelationshipLifecycleSnapshot,
