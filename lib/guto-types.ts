@@ -509,6 +509,8 @@ export interface OfficialActionFieldChange {
 
 export interface OfficialTurnActionReceipt {
   toolName: string;
+  /** CONTR-02/08: operação efetiva quando a superfície é fundida. */
+  effectiveToolName?: string;
   outcomeKind: OfficialActionOutcomeKind;
   ok: boolean;
   appliedToState: boolean;

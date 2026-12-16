@@ -28,7 +28,7 @@ import {
   resolveCatalogMediaForSessionExercise,
 } from './guto-exercise-catalog';
 import { normalizeText } from './guto-training-kb';
-import { hasUnexecutedMutationClaim } from './guto-declaration-semantics';
+import { detectClaimedMutationDomains, hasUnexecutedMutationClaim, type MutationClaimDomain } from './guto-declaration-semantics';
 import { interpretFoodDeclarationsSemantically } from './guto-food-safety';
 import {
   getProposalConfirmationLine,
@@ -1807,6 +1807,46 @@ const TRANSACTIONAL_PROPOSAL_TOOLS = new Set([
   'propose_safety_readiness_confirmation',
 ]);
 
+/**
+ * CONTR-08: domínios de mutação que um recibo verificado sustenta. A
+ * correspondência afirmação↔recibo é por domínio — água registrada não
+ * sustenta afirmação sobre treino; proposta confirmada sustenta o domínio
+ * do tipo da proposta resolvida.
+ */
+const TOOL_CLAIM_DOMAINS: Record<string, MutationClaimDomain[]> = {
+  cancel_or_reschedule_commitment: ['agenda'],
+  resolve_commitment_status: ['agenda'],
+  adapt_today_workout: ['workout'],
+  complete_today_workout: ['workout'],
+  complete_official_mission: ['workout', 'xp'],
+  evaluate_exercise_progression: ['workout'],
+  resolve_food_restriction: ['diet'],
+  log_daily_intake: ['intake'],
+  record_relational_memory: ['memory'],
+  record_temporary_context: ['memory'],
+  set_xp_protection: ['xp'],
+  record_operational_fact: ['diet', 'memory', 'workout'],
+  update_calibration_profile: ['diet', 'workout'],
+};
+
+function proposalTypeClaimDomains(type: string): MutationClaimDomain[] {
+  switch (type) {
+    case 'schedule_commitment':
+    case 'reschedule_commitment':
+      return ['agenda'];
+    case 'update_weekly_plan':
+      return ['workout'];
+    case 'update_official_diet':
+      return ['diet'];
+    case 'permanent_memory_or_setting':
+      return ['memory'];
+    case 'safety_readiness_confirmation':
+      return ['diet', 'workout'];
+    default:
+      return [];
+  }
+}
+
 const WORKOUT_DOMAIN_OPERATION_TOOLS = new Set([
   'adapt_today_workout',
   'find_exercise_alternatives',
@@ -2657,7 +2697,7 @@ export function verifyTurnOfficialOutcome(params: {
         }
       }
     } else {
-      const diffCheck = verifyWriteToolStateDiff(toolName, preState, postState, data);
+      const diffCheck = verifyWriteToolStateDiff(effectiveToolName, preState, postState, data);
       const changes = knownChanges.get(i) ?? [];
       const targetsEntity = diffCheck.entityId === undefined || changes.some((c) => c.entityId === diffCheck.entityId);
       if (diffCheck.verified && targetsEntity && (changes.length || data?.alreadyValidated === true)) {
@@ -2675,6 +2715,7 @@ export function verifyTurnOfficialOutcome(params: {
 
     actionReceipts.push({
       toolName,
+      effectiveToolName,
       outcomeKind,
       ok:
         outcomeKind === 'verified_mutation' ||
@@ -2802,6 +2843,34 @@ export function verifyTurnOfficialOutcome(params: {
   // é sobre a proposta, não sobre a ação que deu certo.
   const falseMutationClaim = falsePendingClaim || falseReadOnlyMutationClaim;
 
+  // CONTR-08: correspondência INDIVIDUAL afirmação↔operação↔recibo↔estado.
+  // Cada domínio afirmado na fala precisa de um recibo verificado do mesmo
+  // domínio; uma operação bem-sucedida não mascara outra que falhou ou que
+  // só virou proposta. 'generic' é sustentado por qualquer mutação
+  // verificada. Domínio afirmado que só existe como proposta pendente é
+  // "proposta vendida como execução".
+  const verifiedClaimDomains = new Set<MutationClaimDomain>();
+  for (const receipt of appliedReceipts) {
+    const tool = receipt.effectiveToolName ?? receipt.toolName;
+    for (const d of TOOL_CLAIM_DOMAINS[tool] ?? []) verifiedClaimDomains.add(d);
+    if (tool === 'resolve_pending_proposal' && receipt.entityId) {
+      const resolved = preState.proposals.find((p) => p.id === receipt.entityId);
+      if (resolved) for (const d of proposalTypeClaimDomains(resolved.type)) verifiedClaimDomains.add(d);
+    }
+  }
+  const pendingClaimDomains = new Set<MutationClaimDomain>();
+  for (const proposal of verifiedPendingProposals) {
+    for (const d of proposalTypeClaimDomains(proposal.type)) pendingClaimDomains.add(d);
+  }
+  const claimedDomains = detectClaimedMutationDomains(turnResult.reply);
+  const uncoveredClaimDomains = claimedDomains.filter(
+    (d) => d !== 'generic' && !verifiedClaimDomains.has(d),
+  );
+  const hasUncoveredClaim =
+    uncoveredClaimDomains.length > 0 ||
+    (claimedDomains.includes('generic') && verifiedMutationsCount === 0);
+  const uncoveredClaimIsPending = uncoveredClaimDomains.some((d) => pendingClaimDomains.has(d));
+
   if (!turnResult.preserveNaturalVoice) {
     if (foodMutationRan && hasPendingFoodClarification) {
       // Esclarecimento de segurança pendente: a pergunta oficial é a fala —
@@ -2822,7 +2891,7 @@ export function verifyTurnOfficialOutcome(params: {
     } else if (
       falseMutationClaim &&
       pendingProposalsCount > 0 &&
-      (failedActionsCount > 0 || verifiedMutationsCount === 0)
+      uncoveredClaimIsPending
     ) {
       // A fala vendeu como feito o que só virou proposta (e algo mais
       // falhou no turno): a linha do card é a fala honesta.
@@ -2835,7 +2904,7 @@ export function verifyTurnOfficialOutcome(params: {
     } else if (
       falseMutationClaim &&
       pendingProposalsCount === 0 &&
-      (verifiedMutationsCount === 0 || unverifiedWorkoutOperation || unverifiedRequiredMutation)
+      (hasUncoveredClaim || unverifiedWorkoutOperation || unverifiedRequiredMutation)
     ) {
       officialConfirmationLine = buildOfficialMutationNotAppliedLine(lang);
       governedReply = officialConfirmationLine;

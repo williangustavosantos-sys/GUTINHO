@@ -373,3 +373,45 @@ export function hasUnexecutedMutationClaim(
     (!memoryWriteConfirmed && /\b(?:anotei|anotad[oa])\b/u.test(negated))
   );
 }
+
+/**
+ * CONTR-08 (auditoria sobre 7896d20 + item 8 do fundador): domínios de uma
+ * afirmação de mutação. O portão de honestidade decidia por CONTAGENS
+ * globais do turno — uma operação verificada mascarava a afirmação falsa
+ * sobre outra. A correspondência é individual: cada afirmação pertence a
+ * um domínio e só é sustentada por recibo verificado DO MESMO domínio
+ * (ou por card pendente do mesmo domínio, caso em que vender como
+ * executado continua falso). Sentença sem vocabulário de domínio é
+ * 'generic' e é sustentada por qualquer mutação verificada.
+ */
+export type MutationClaimDomain = 'agenda' | 'workout' | 'diet' | 'intake' | 'memory' | 'xp' | 'generic';
+
+const CLAIM_DOMAIN_VOCAB: Array<{ domain: Exclude<MutationClaimDomain, 'generic'>; re: RegExp }> = [
+  { domain: 'agenda', re: /\b(?:compromisso|agenda|calendario|calendar|reuniao|appointment|commitment|impegno|appuntamento|viagem|trip|aula)\b/u },
+  { domain: 'workout', re: /\b(?:treino|exercicio|carga|workout|training|exercise|load|allenamento|esercizio|scheda|sessao)\b/u },
+  { domain: 'diet', re: /\b(?:dieta|diet|restricao|restriction|alergia|allergy|allergia|intolerancia|intolerance|cardapio)\b/u },
+  { domain: 'intake', re: /\b(?:agua|water|acqua|hidratacao|hydration|ml)\b/u },
+  { domain: 'memory', re: /\b(?:memoria|memory|lembrete|reminder)\b/u },
+  { domain: 'xp', re: /\b(?:xp|pontos|points|punti)\b/u },
+];
+
+export function detectClaimedMutationDomains(speech: string): MutationClaimDomain[] {
+  const found = new Set<MutationClaimDomain>();
+  for (const rawSentence of speech.split(/[.!?\n]+/u)) {
+    const sentence = rawSentence.trim();
+    if (!sentence) continue;
+    if (!hasUnexecutedMutationClaim(sentence, false)) continue;
+    const norm = normalizeDeclaration(sentence);
+    let matched = false;
+    for (const { domain, re } of CLAIM_DOMAIN_VOCAB) {
+      if (re.test(norm)) {
+        found.add(domain);
+        matched = true;
+      }
+    }
+    if (!matched) {
+      found.add(/\b(?:anotei|anotad\w*)\b/u.test(norm) ? 'memory' : 'generic');
+    }
+  }
+  return [...found];
+}
