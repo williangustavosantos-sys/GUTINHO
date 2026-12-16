@@ -2678,6 +2678,8 @@ export function cancelOrRescheduleCommitmentWithCascade(
     nextEndDate?: string;
     nextStartTime?: string;
     nextEndTime?: string;
+    /** CONTR-06: intenção explícita de REMOVER o horário (distinta de preservar e de substituir). */
+    clearTime?: boolean;
     reason?: string;
   },
 ): {
@@ -2702,6 +2704,41 @@ export function cancelOrRescheduleCommitmentWithCascade(
       revertedXpProtection: false,
       message: 'Compromisso não encontrado.',
     };
+  }
+
+  // CONTR-06 (auditoria sobre 7896d20): remarcação distingue PRESERVAR,
+  // SUBSTITUIR e REMOVER horário — e sucesso exige mudança real. Antes, os
+  // campos ausentes eram preservados com ?? e a mensagem anunciava
+  // "remarcado" mesmo sem nada mudar: o executor confirmava uma remarcação
+  // inexistente. Remover o horário é uma intenção própria e hoje não é
+  // representável no Percurso (compromisso exige horário definido) — ela é
+  // recusada explicitamente, nunca convertida em preservação silenciosa.
+  if (params.action === 'reschedule') {
+    const noChange = {
+      ok: false,
+      nextState: state,
+      invalidatedActionsCount: 0,
+      invalidatedProposalsCount: 0,
+      resolvedMemoriesCount: 0,
+      restoredWorkout: false,
+      revertedXpProtection: false,
+    };
+    if (params.clearTime === true) {
+      return {
+        ...noChange,
+        message: `Remover o horário deixaria "${target.title}" sem horário válido no Percurso. Ele continua em ${target.date} das ${target.startTime} às ${target.endTime}: defina um novo horário ou cancele o compromisso.`,
+      };
+    }
+    const effDate = params.nextDate ?? target.date;
+    const effEndDate = params.nextEndDate ?? target.endDate;
+    const effStart = params.nextStartTime ?? target.startTime;
+    const effEnd = params.nextEndTime ?? target.endTime;
+    if (effDate === target.date && effEndDate === target.endDate && effStart === target.startTime && effEnd === target.endTime) {
+      return {
+        ...noChange,
+        message: `Nenhuma alteração aplicada: "${target.title}" continua em ${target.date} das ${target.startTime} às ${target.endTime}. Para remarcar, informe a nova data ou o novo horário.`,
+      };
+    }
   }
 
   const nowIso = new Date().toISOString();
@@ -3219,6 +3256,7 @@ export function commitProposal(
       nextEndDate,
       nextStartTime: nextStart,
       nextEndTime: nextEnd,
+      clearTime: payload.clearTime === true,
     });
     return {
       ok: cascaded.ok,

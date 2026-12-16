@@ -5022,6 +5022,10 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
             type: Type.STRING,
             description: 'Novo horário final HH:mm (opcional).',
           },
+          clearTime: {
+            type: Type.BOOLEAN,
+            description: 'CONTR-06: true SOMENTE quando a intenção é REMOVER o horário (o usuário diz que o horário não vale mais, sem informar um novo). Distinto de omitir o horário para preservá-lo.',
+          },
           reason: {
             type: Type.STRING,
             description: 'Motivo curto da mudança.',
@@ -5120,6 +5124,7 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
         nextDate: asString(args.newDate) ?? undefined,
         nextStartTime: asString(args.newStartTime) ?? undefined,
         nextEndTime: asString(args.newEndTime) ?? undefined,
+        clearTime: args.clearTime === true,
         reason: asString(args.reason) ?? undefined,
       });
       if (!res.ok) {
