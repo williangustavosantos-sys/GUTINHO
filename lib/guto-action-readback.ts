@@ -4,9 +4,30 @@ export const OFFICIAL_READBACK_TOOLS = new Set([
   'get_workout_context', 'get_weekly_plan', 'get_nutrition_plan', 'get_dupla_trajectory', 'query_memory_and_journey',
 ]);
 
+/**
+ * CONTR-02 (auditoria sobre 7896d20): ferramentas canônicas fundidas delegam
+ * a operações com natureza própria. A classificação de uma execução —
+ * leitura × escrita, recibo e campos oficiais monitorados — segue a
+ * OPERAÇÃO EFETIVA, nunca o nome da superfície. Sem isto, a progressão de
+ * exercício (que grava feedback e aprendizado) executada via
+ * get_workout_context(view=progression) era tratada como simples consulta:
+ * desfecho read_only, zero campos monitorados e o turno podia se encerrar
+ * como leitura.
+ */
+export function effectiveActionTool(tool: string, args?: Record<string, unknown>): string {
+  if (tool === 'get_workout_context') {
+    if (args?.view === 'progression') return 'evaluate_exercise_progression';
+    if (args?.view === 'week') return 'get_weekly_plan';
+  }
+  if (tool === 'query_memory_and_journey' && args?.view === 'trajectory') return 'get_dupla_trajectory';
+  if (tool === 'find_exercise_alternatives' && args?.mode === 'catalog') return 'lookup_exercise_catalog';
+  return tool;
+}
+
 export function canCompleteOfficialRead(tool: string, args: Record<string, unknown>, ok: boolean): boolean {
-  return ok && args.completeWithReadback === true && OFFICIAL_READBACK_TOOLS.has(tool)
-    && (tool !== 'query_memory_and_journey' || args.view === 'agenda');
+  const effective = effectiveActionTool(tool, args);
+  return ok && args.completeWithReadback === true && OFFICIAL_READBACK_TOOLS.has(effective)
+    && (effective !== 'query_memory_and_journey' || args.view === 'agenda');
 }
 
 type Row = { entityId: string; field: string; value: unknown };

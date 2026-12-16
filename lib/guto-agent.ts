@@ -52,7 +52,7 @@ import {
 } from '../src/db/guto-pg-repository.ts';
 import { getLocalizedWeekdayName } from './guto-plans';
 import { recordOfficialUserPresence } from './guto-time-and-bond';
-import { canCompleteOfficialRead, captureOfficialActionChanges } from './guto-action-readback';
+import { canCompleteOfficialRead, captureOfficialActionChanges, effectiveActionTool } from './guto-action-readback';
 import { buildGutoVoiceInstruction } from './guto-voice';
 import {
   scanDeterministicProactiveTriggers,
@@ -720,6 +720,8 @@ export interface ToolCallTrace {
 
 export interface ActionExecutionDetail {
   toolName: string;
+  /** CONTR-02: operação efetiva quando a superfície é uma ferramenta fundida (ex.: progressão via get_workout_context). Classificação, recibo e readback seguem este nome. */
+  effectiveToolName?: string;
   ok: boolean;
   outcomeKind: OfficialActionOutcomeKind;
   summary: string;
@@ -1033,7 +1035,8 @@ export async function runGutoTurn(params: {
         });
         toolExecutionsMs += Date.now() - toolStart;
         completeFromReadback &&= canCompleteOfficialRead(toolName, args, execution.result.ok);
-        const changes = captureOfficialActionChanges(toolName, workingState, execution.nextState);
+        const effectiveTool = effectiveActionTool(toolName, args);
+        const changes = captureOfficialActionChanges(effectiveTool, workingState, execution.nextState);
         dossierChanged ||= execution.result.ok && changes.some((change) =>
           change.field === 'operationalFact' || change.field === 'foodRestriction' || change.field === 'memory' ||
           change.field === 'profile');
@@ -1059,9 +1062,10 @@ export async function runGutoTurn(params: {
           createdProposals.push(execution.result.proposalCreated);
         }
 
-        const outcomeKind = classifyToolActionOutcome(toolName, execution.result);
+        const outcomeKind = classifyToolActionOutcome(effectiveTool, execution.result);
         actionExecutions.push({
           toolName,
+          effectiveToolName: effectiveTool,
           ok: execution.result.ok,
           outcomeKind,
           summary: execution.result.summary,

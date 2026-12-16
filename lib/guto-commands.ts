@@ -1734,6 +1734,8 @@ export interface TransactionalStreamEvent {
 
 export interface TurnActionExecutionInput {
   toolName: string;
+  /** CONTR-02: operação efetiva de uma superfície fundida; recibos e classificação seguem este nome quando presente. */
+  effectiveToolName?: string;
   ok: boolean;
   outcomeKind?: OfficialActionOutcomeKind;
   summary?: string;
@@ -2511,14 +2513,15 @@ export function verifyTurnOfficialOutcome(params: {
   let pendingProposalsCount = pendingProposalReceipts.length;
 
   const knownChanges = new Map<number, OfficialActionFieldChange[]>();
-  const declaredWrites = executions.filter((e) => e.ok && TRANSACTIONAL_WRITE_TOOLS.has(e.toolName) && e.outcomeKind !== 'read_only');
+  const declaredWrites = executions.filter((e) => e.ok && TRANSACTIONAL_WRITE_TOOLS.has(e.effectiveToolName ?? e.toolName) && e.outcomeKind !== 'read_only');
   const chains = new Map<string, { tool: string; first: unknown; last: unknown; indices: Set<number>; valid: boolean }>();
   for (const [index, e] of executions.entries()) {
-    if (!e.ok || !TRANSACTIONAL_WRITE_TOOLS.has(e.toolName)) continue;
+    const effectiveTool = e.effectiveToolName ?? e.toolName;
+    if (!e.ok || !TRANSACTIONAL_WRITE_TOOLS.has(effectiveTool)) continue;
     const hasSharedScope = declaredWrites.some((other) => other !== e &&
-      officialActionRows(other.toolName, preState).some((b) =>
-        officialActionRows(e.toolName, preState).some((a) => a.field === b.field)));
-    const changes = e.changes ?? (hasSharedScope ? [] : captureOfficialActionChanges(e.toolName, preState, postState));
+      officialActionRows(other.effectiveToolName ?? other.toolName, preState).some((b) =>
+        officialActionRows(effectiveTool, preState).some((a) => a.field === b.field)));
+    const changes = e.changes ?? (hasSharedScope ? [] : captureOfficialActionChanges(effectiveTool, preState, postState));
     knownChanges.set(index, changes);
     for (const c of changes) {
       const key = actionFieldKey(c.entityId, c.field);
@@ -2528,7 +2531,7 @@ export function verifyTurnOfficialOutcome(params: {
         old.last = c.after;
         old.indices.add(index);
       } else {
-        chains.set(key, { tool: e.toolName, first: c.before, last: c.after, indices: new Set([index]), valid: !sameActionValue(c.before, c.after) });
+        chains.set(key, { tool: effectiveTool, first: c.before, last: c.after, indices: new Set([index]), valid: !sameActionValue(c.before, c.after) });
       }
     }
   }
@@ -2546,6 +2549,7 @@ export function verifyTurnOfficialOutcome(params: {
     const raw = rawActions[i];
     const exec = executions[i];
     const toolName = exec?.toolName ?? raw?.toolName ?? 'unknown_tool';
+    const effectiveToolName = exec?.effectiveToolName ?? toolName;
     const ok = exec ? exec.ok : raw?.ok !== false;
     let summary = exec?.summary ?? raw?.summary ?? '';
     if (toolName === 'log_daily_intake') {
@@ -2592,7 +2596,7 @@ export function verifyTurnOfficialOutcome(params: {
       raw?.outcomeKind === 'read_only' ||
       data?.outcomeKind === 'read_only' ||
       data?.ignoredAsNonRestriction === true ||
-      !TRANSACTIONAL_WRITE_TOOLS.has(toolName)
+      !TRANSACTIONAL_WRITE_TOOLS.has(effectiveToolName)
     ) {
       outcomeKind = 'read_only';
       readOnlyActionsCount += 1;
