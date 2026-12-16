@@ -4358,6 +4358,7 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
         ...feedback,
         date: provenance.date,
         sourceSessionId: provenance.sessionId,
+        provenanceStatus: 'verified' as const,
         prescriptionVersion: provenance.kind === 'today' ? (state.weeklyPlan.planVersion ?? 1) : undefined,
       };
       const evaluation: DoubleProgressionResult = hasSetEvidence
@@ -4408,6 +4409,7 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
           updatedOnDate: provenance.date,
           updatedAt: new Date().toISOString(),
           sourceSessionId: provenance.sessionId,
+          provenanceStatus: 'verified' as const,
           prescriptionVersion: provenance.kind === 'today' ? activePrescriptionVersion : undefined,
         };
       }

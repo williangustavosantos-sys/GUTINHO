@@ -719,6 +719,8 @@ export interface LearnedExerciseLoad {
   updatedAt: string; // ISO
   /** Vinculação de feedback à sessão e à versão da prescrição (recuperado de session-learning.ts). */
   sourceSessionId?: string;
+  /** FIX-E: carga aprendida de proveniência não comprovada não se aplica automaticamente. */
+  provenanceStatus?: 'verified' | 'unverified';
   prescriptionVersion?: number;
   reviewStatus?: 'pending_review' | 'approved' | 'rejected';
   approvedScope?: LoadAdjustmentScope;
@@ -861,6 +863,8 @@ export interface GutoState {
   exerciseFeedbackHistory?: Array<{
     date: string;
     sourceSessionId?: string;
+    /** FIX-E: 'verified' quando o vínculo com a sessão oficial confere no histórico; 'unverified' quando a proveniência não pode ser comprovada (recuperação marca, nunca inventa). */
+    provenanceStatus?: 'verified' | 'unverified';
     prescriptionVersion?: number;
     exerciseId: string;
     exerciseName: string;

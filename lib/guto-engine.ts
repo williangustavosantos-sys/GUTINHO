@@ -1758,6 +1758,66 @@ export interface LearnedLoadMatch {
   entry: NonNullable<GutoState['learnedLoadsByExercise']>[string];
 }
 
+// FIX-E (recuperação de feedback com proveniência incorreta): registros
+// anteriores à FIN-2 foram vinculados à sessão/data atuais sem prova — e
+// cargas aprendidas derivadas deles seguiram influenciando sessões. A
+// recuperação CLASSIFICA cada registro contra o histórico oficial
+// (sessão existente, mesma data, não-descanso) e marca o que não pode ser
+// comprovado como 'unverified'. NENHUM fato é reescrito: datas, séries e
+// cargas ficam como estão — histórico ausente não é inventado. Carga
+// marcada 'unverified' não se aplica automaticamente às próximas sessões.
+export interface FeedbackProvenanceAudit {
+  feedbackTotal: number;
+  feedbackVerified: number;
+  feedbackUnverified: number;
+  loadsTotal: number;
+  loadsVerified: number;
+  loadsUnverified: number;
+}
+
+function sessionProvenanceVerifies(
+  state: GutoState,
+  sourceSessionId: string | undefined,
+  date: string,
+): boolean {
+  if (!sourceSessionId) return false;
+  const hist = (state.workoutHistory ?? []).find((h) => h.id === sourceSessionId);
+  return Boolean(hist && hist.date === date && hist.status !== 'descanso');
+}
+
+export function auditFeedbackProvenance(state: GutoState): FeedbackProvenanceAudit {
+  const feedback = state.exerciseFeedbackHistory ?? [];
+  const loads = Object.values(state.learnedLoadsByExercise ?? {});
+  const fv = feedback.filter((f) => sessionProvenanceVerifies(state, f.sourceSessionId, f.date)).length;
+  const lv = loads.filter((l) => sessionProvenanceVerifies(state, l.sourceSessionId, l.updatedOnDate)).length;
+  return {
+    feedbackTotal: feedback.length,
+    feedbackVerified: fv,
+    feedbackUnverified: feedback.length - fv,
+    loadsTotal: loads.length,
+    loadsVerified: lv,
+    loadsUnverified: loads.length - lv,
+  };
+}
+
+export function recoverFeedbackProvenance(state: GutoState): { nextState: GutoState; audit: FeedbackProvenanceAudit } {
+  const audit = auditFeedbackProvenance(state);
+  const exerciseFeedbackHistory = (state.exerciseFeedbackHistory ?? []).map((f) => ({
+    ...f,
+    provenanceStatus: (sessionProvenanceVerifies(state, f.sourceSessionId, f.date) ? 'verified' : 'unverified') as 'verified' | 'unverified',
+  }));
+  const learnedLoadsByExercise = Object.fromEntries(
+    Object.entries(state.learnedLoadsByExercise ?? {}).map(([key, l]) => [
+      key,
+      {
+        ...l,
+        provenanceStatus: (sessionProvenanceVerifies(state, l.sourceSessionId, l.updatedOnDate) ? 'verified' : 'unverified') as 'verified' | 'unverified',
+      },
+    ]),
+  );
+  return { nextState: { ...state, exerciseFeedbackHistory, learnedLoadsByExercise }, audit };
+}
+
 /**
  * Calcula quais recomendações de carga aprendidas (`learnedLoadsByExercise`) se aplicam
  * aos exercícios de uma sessão, SEM mutar a sessão nem o `weeklyPlan`.
@@ -1809,6 +1869,7 @@ export function findApplicableLearnedLoadRecommendations(
       !match ||
       match.decision === 'PAIN_SAFETY_HOLD' ||
       match.reviewStatus === 'rejected' ||
+      match.provenanceStatus === 'unverified' ||
       match.nextLoadKg <= 0
     ) {
       continue;
