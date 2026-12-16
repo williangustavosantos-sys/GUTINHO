@@ -725,6 +725,16 @@ export interface CoachStudentSafeView {
   };
   todayWorkout: WorkoutSession;
   workoutHistory: WorkoutHistoryEntry[];
+  monthAgenda: {
+    month: string;
+    days: Array<{
+      date: string;
+      workoutTitle?: string;
+      workoutStatus?: string;
+      isPlanTrainingDay: boolean;
+      commitments: Array<{ title: string; startTime: string; category: string }>;
+    }>;
+  };
   coachAlerts: CoachAdaptationAlert[];
   membershipHistory: MembershipTransitionRecord[];
   prescriptionHistory: PrescriptionHistoryEntry[];
@@ -840,6 +850,27 @@ export async function getCoachStudentView(
     })(),
     todayWorkout: state.workout,
     workoutHistory: state.workoutHistory,
+    monthAgenda: (() => {
+      const [y, m] = state.activeDate.split('-').map(Number);
+      const daysInMonth = new Date(Date.UTC(y, m, 0)).getUTCDate();
+      const historyByDate = new Map(state.workoutHistory.map((h) => [h.date, h]));
+      const days = Array.from({ length: daysInMonth }, (_, i) => {
+        const date = `${state.activeDate.slice(0, 8)}${String(i + 1).padStart(2, '0')}`;
+        const dow = new Date(`${date}T12:00:00`).getDay() as 0 | 1 | 2 | 3 | 4 | 5 | 6;
+        const planDay = state.weeklyPlan.days.find((d) => d.dayOfWeek === dow);
+        const hist = historyByDate.get(date);
+        return {
+          date,
+          workoutTitle: hist?.title ?? planDay?.title,
+          workoutStatus: hist?.status,
+          isPlanTrainingDay: Boolean(planDay && !planDay.isRestDay),
+          commitments: state.commitments
+            .filter((c) => c.date <= date && date <= (c.endDate ?? c.date))
+            .map((c) => ({ title: c.title, startTime: c.startTime, category: String(c.category) })),
+        };
+      });
+      return { month: state.activeDate.slice(0, 7), days };
+    })(),
     coachAlerts: safeCoachAlerts,
     membershipHistory: state.membershipHistory ?? [],
     prescriptionHistory: state.prescriptionHistory ?? [],

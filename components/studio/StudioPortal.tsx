@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import type { CoachStudentSafeView } from '@/lib/guto-studio';
 import DietEditor from './DietEditor';
+import MonthAgenda from './MonthAgenda';
 import type {
   AppLanguage,
   CustomExerciseSubmission,
@@ -1702,6 +1703,8 @@ export default function StudioPortal() {
                         onPublished={(view) => setStudentView(view)}
                       />
                     )}
+
+                    <MonthAgenda agenda={studentView.monthAgenda} activeDate={studentView.progress.activeDate} />
 
                     {studentView.collaborationDrafts.some((d) => d.status === 'pending_review') && (
                       <div className="space-y-2">
