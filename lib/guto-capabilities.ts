@@ -858,12 +858,35 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
           // readiness card remains separate. Unknowns retain the preventive hold.
           const restrictions = found.map((item) => ({ ...item,
             ...(rawType === 'FOOD_CONSTRAINT' && item.status === 'pending_clarification' ? { protectiveSafetyHold: true } : {}) }));
-          const sourceKey = restrictions.map((item) => item.normalizedTarget).join('|');
-          const isAlreadyActive = restrictions.every((item) => (state.foodRestrictions ?? []).some((old) =>
-            old.status === item.status && old.normalizedTarget === item.normalizedTarget && old.classification === item.classification &&
-            Boolean(old.protectiveSafetyHold) === Boolean(item.protectiveSafetyHold)));
-          if (isAlreadyActive) return { nextState: state, result: { ok: true, summary: 'A restrição já consta no estado oficial.', data: { appliedToState: false, outcomeKind: 'read_only' } } };
-          return executeRecordOperationalFactSync(state, { ...args, summary: evidence.quote, canonicalKey: sourceKey }, scoped, restrictions);
+          // DOT-03: a identidade de uma restrição é o ALVO. Um turno que só
+          // menciona alvos já registrados é CONFIRMAÇÃO/repetição, não nova
+          // declaração: itens pendentes são confirmados no lugar, preservando
+          // a classificação e a proteção já registradas (a reinterpretação do
+          // turno nunca reclassifica nem duplica o que já existe), e itens já
+          // confirmados ficam intocados. Em turno misto, só os alvos novos
+          // seguem para o registro.
+          const activeExisting = (state.foodRestrictions ?? []).filter((r) => r.status !== 'retracted');
+          const knownTargets = new Set(activeExisting.map((r) => r.normalizedTarget));
+          const newItems = restrictions.filter((item) => !knownTargets.has(item.normalizedTarget));
+          if (newItems.length === 0) {
+            const pendingKnown = activeExisting.filter((r) =>
+              r.status === 'pending_clarification' && restrictions.some((item) => item.normalizedTarget === r.normalizedTarget));
+            if (pendingKnown.length === 0) {
+              return { nextState: state, result: { ok: true, summary: 'A restrição já consta no estado oficial.', data: { appliedToState: false, outcomeKind: 'read_only' } } };
+            }
+            let confirmedState = state;
+            for (const pending of pendingKnown) {
+              const detailed = resolveFoodRestrictionClarificationDetailed({
+                existing: confirmedState.foodRestrictions, restrictionId: pending.id, action: 'confirm',
+              });
+              if (detailed.ok) confirmedState = { ...confirmedState, foodRestrictions: detailed.items };
+            }
+            const dietAfter = evaluateDietPlanSafetyStatus(confirmedState);
+            return { nextState: confirmedState, result: { ok: true,
+              summary: `Confirmação registrada: ${pendingKnown.length} restrição(ões) pendente(s) confirmada(s), nenhum registro novo criado.${dietAfter.suspended ? ' A dieta segue suspensa até a confirmação da prontidão alimentar.' : ''}`,
+              data: { appliedToState: true, confirmedRestrictionIds: pendingKnown.map((p) => p.id), dietSafetyStatus: dietAfter.suspended ? 'suspended' : 'active' } } };
+          }
+          return executeRecordOperationalFactSync(state, { ...args, summary: evidence.quote, canonicalKey: newItems.map((item) => item.normalizedTarget).join('|') }, scoped, newItems);
         }
         return executeRecordOperationalFactSync(state, { ...args, summary: evidence.quote }, scoped);
       }

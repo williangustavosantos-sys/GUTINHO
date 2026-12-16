@@ -1713,13 +1713,21 @@ export function mergeStructuredFoodRestrictions(
         (prev.classification === 'allergy' || prev.protectiveSafetyHold) &&
         next.classification !== 'allergy' &&
         next.status !== 'retracted';
+      // DOT-03: item já CONFIRMADO não muda de classificação nem volta a
+      // pendente por redeclaração comum — correção tem caminho próprio
+      // (resolve_food_restriction ou item de contradição com contradictsId).
+      // Sem isto, repetir a lista confirmava nada e reclassificava o item
+      // (preferência virava alergia; confirmado voltava a pendente e a dieta
+      // ressuspendia).
+      const preserveConfirmed =
+        prev.status === 'confirmed' && !next.contradictsId && next.status !== 'retracted';
       base[idx] = {
         ...prev,
         rawText: preserveHighSeverity ? prev.rawText : next.rawText,
         allergenCategory: next.allergenCategory ?? prev.allergenCategory,
-        classification: preserveHighSeverity ? prev.classification : next.classification,
+        classification: preserveHighSeverity || preserveConfirmed ? prev.classification : next.classification,
         temporality: next.temporality ?? prev.temporality,
-        status: next.status,
+        status: preserveConfirmed && next.status === 'pending_clarification' ? prev.status : next.status,
         clinicalUncertainty: next.clinicalUncertainty ?? prev.clinicalUncertainty,
         protectiveSafetyHold:
           Boolean(prev.protectiveSafetyHold || next.protectiveSafetyHold) || undefined,
