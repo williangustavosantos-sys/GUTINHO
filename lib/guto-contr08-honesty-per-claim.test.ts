@@ -65,6 +65,12 @@ test('CONTR-08: domínios afirmados são detectados por sentença', () => {
     ['intake', 'workout'],
   );
   assert.deepEqual(detectClaimedMutationDomains('Remarquei seu compromisso de amanhã.'), ['agenda']);
+  // O verbo de anotação é neutro: o domínio vem do objeto. "Anotei seu
+  // almoço" é afirmação de ingestão (sustentada por log_daily_intake),
+  // não de memória — sem o substantivo, o fallback de memória governa
+  // uma fala que o recibo de ingestão já sustenta.
+  assert.deepEqual(detectClaimedMutationDomains('Anotei seu almoço.'), ['intake']);
+  assert.deepEqual(detectClaimedMutationDomains('Registrei sua água de hoje.'), ['intake']);
   assert.deepEqual(detectClaimedMutationDomains('Boa noite! Amanhã a gente treina.'), []);
 });
 

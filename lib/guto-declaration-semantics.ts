@@ -390,7 +390,7 @@ const CLAIM_DOMAIN_VOCAB: Array<{ domain: Exclude<MutationClaimDomain, 'generic'
   { domain: 'agenda', re: /\b(?:compromisso|agenda|calendario|calendar|reuniao|appointment|commitment|impegno|appuntamento|viagem|trip|aula)\b/u },
   { domain: 'workout', re: /\b(?:treino|exercicio|carga|workout|training|exercise|load|allenamento|esercizio|scheda|sessao)\b/u },
   { domain: 'diet', re: /\b(?:dieta|diet|restricao|restriction|alergia|allergy|allergia|intolerancia|intolerance|cardapio)\b/u },
-  { domain: 'intake', re: /\b(?:agua|water|acqua|hidratacao|hydration|ml)\b/u },
+  { domain: 'intake', re: /\b(?:agua|water|acqua|hidratacao|hydration|ml|almoco|jantar|lanche|refeicao|comida|suco|pranzo|cena|colazione|pasto|meal|lunch|dinner|breakfast|snack)\b/u },
   { domain: 'memory', re: /\b(?:memoria|memory|lembrete|reminder)\b/u },
   { domain: 'xp', re: /\b(?:xp|pontos|points|punti)\b/u },
 ];

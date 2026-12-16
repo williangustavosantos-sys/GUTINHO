@@ -23,7 +23,7 @@ const COMMITMENT: Commitment = {
   title: 'Aula de inglês',
   category: 'estudo',
   priority: 'media',
-  status: 'confirmado',
+  status: 'pendente',
   source: 'manual',
 };
 
