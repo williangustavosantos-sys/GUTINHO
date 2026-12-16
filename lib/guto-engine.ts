@@ -2381,6 +2381,21 @@ export function createOpportunisticWorkoutSession(
     })),
   }));
 
+  // FIN-1: a sessão oportunista também respeita o inventário declarado
+  // (planos antigos podem anteceder a aplicação no plano semanal).
+  const oppAvailability = deriveEquipmentAvailability(state.activation.calibration.trainingLocation);
+  const executableExercises =
+    oppAvailability.mode !== 'unrestricted' && state.weeklyPlan.prescribedBy !== 'coach'
+      ? enforceEquipmentAvailability(freshExercises, oppAvailability, state.settings.language)
+      : freshExercises;
+  if (executableExercises.length === 0) {
+    return {
+      ok: false,
+      nextState: state,
+      error: `Nenhum exercício executável no ambiente declarado (${state.activation.calibration.trainingLocation}) para montar a sessão oportunista.`,
+    };
+  }
+
   let opportunisticSession: WorkoutSession = {
     id: generateDeterministicId('wk-opp'),
     date: state.activeDate,
@@ -2393,11 +2408,11 @@ export function createOpportunisticWorkoutSession(
     status: 'adaptado',
     prescribedBy: state.weeklyPlan.prescribedBy,
     coachName: state.weeklyPlan.coachName,
-    activeExerciseId: freshExercises[0]?.id,
+    activeExerciseId: executableExercises[0]?.id,
     adaptationReason:
       params?.reason?.trim() ||
       'Sessão oportunista segura em dia de hidratação (missão oficial de hidratação preservada; +0 XP extra).',
-    exercises: freshExercises,
+    exercises: executableExercises,
   };
 
   if (typeof params?.availableMinutes === 'number' && Number.isFinite(params.availableMinutes)) {

@@ -303,6 +303,30 @@ export function deriveEquipmentAvailability(
  * movimento com equipamento permitido; sem alternativa no inventário, cai
  * para o equivalente de peso corporal; sem equivalente, é removido.
  */
+/**
+ * FIN-1: predicado único de compatibilidade exercício × disponibilidade,
+ * usado pelos caminhos de adaptação/substituição para recusar o que o
+ * ambiente declarado não comporta (em vez de cada caminho reinventar a
+ * regra). Sem equipamento declarado no exercício, ele é executável.
+ */
+export function equipmentAllowedForAvailability(
+  equipment: string | undefined | null,
+  availability: EquipmentAvailability,
+): boolean {
+  if (availability.mode === 'unrestricted') return true;
+  if (!equipment) return true;
+  if (availability.mode === 'bodyweight_only') return equipment === 'peso_corporal';
+  return availability.allowed.includes(equipment as EquipmentType);
+}
+
+export function findEquipmentConflicts(
+  exercises: WorkoutExercise[],
+  availability: EquipmentAvailability,
+): WorkoutExercise[] {
+  if (availability.mode === 'unrestricted') return [];
+  return exercises.filter((ex) => !equipmentAllowedForAvailability(ex.equipment, availability));
+}
+
 export function enforceEquipmentAvailability(
   exercises: WorkoutExercise[],
   availability: EquipmentAvailability,

@@ -21,7 +21,7 @@ import {
   swapWorkoutExercise,
   updateCalibrationProfileAndReevaluate,
 } from './guto-engine';
-import { buildWorkoutSessionForDate } from './guto-plans';
+import { buildWorkoutSessionForDate, deriveEquipmentAvailability, enforceEquipmentAvailability, equipmentAllowedForAvailability } from './guto-plans';
 import {
   getCatalogById,
   isOfficialExercisePrescribable,
@@ -906,7 +906,26 @@ export async function executeAuthoritativeDuoCommand(params: {
             };
           }
           const clampedMin = Math.max(10, Math.min(180, Math.round(cmd.minutes)));
-          const adapted = adaptWorkoutForMinutes(serverState.workout, clampedMin);
+          const adaptedRaw = adaptWorkoutForMinutes(serverState.workout, clampedMin);
+          // FIN-1: a adaptação temporária também respeita o inventário
+          // declarado (sessão de Coach não é reescrita — autoridade).
+          const cmdAvailability = deriveEquipmentAvailability(serverState.activation.calibration.trainingLocation);
+          let adapted = adaptedRaw;
+          if (cmdAvailability.mode !== 'unrestricted' && serverState.workout.prescribedBy !== 'coach') {
+            const enforcedExercises = enforceEquipmentAvailability(adaptedRaw.exercises, cmdAvailability, serverState.settings.language);
+            if (enforcedExercises.length === 0) {
+              return {
+                nextState: serverState,
+                shouldPersist: false,
+                result: {
+                  ok: false,
+                  xpAwarded: 0,
+                  error: `Nenhum exercício da sessão é executável no ambiente declarado (${serverState.activation.calibration.trainingLocation}). Nada foi alterado.`,
+                },
+              };
+            }
+            adapted = { ...adaptedRaw, exercises: enforcedExercises };
+          }
           const nextState = stampKey(
             appendDecisionAudit(
               { ...serverState, workout: adapted },
@@ -987,6 +1006,24 @@ export async function executeAuthoritativeDuoCommand(params: {
               },
             };
           }
+          // FIN-1: substituição também respeita o inventário declarado.
+          const swapAvailability = deriveEquipmentAvailability(serverState.activation.calibration.trainingLocation);
+          if (
+            swapAvailability.mode !== 'unrestricted' &&
+            serverState.workout.prescribedBy !== 'coach' &&
+            swapped.replacementEquipment &&
+            !equipmentAllowedForAvailability(swapped.replacementEquipment, swapAvailability)
+          ) {
+            return {
+              nextState: serverState,
+              shouldPersist: false,
+              result: {
+                ok: false,
+                xpAwarded: 0,
+                error: `O exercício substituto usa ${swapped.replacementEquipment}, fora do ambiente declarado (${serverState.activation.calibration.trainingLocation}). Nada foi alterado.`,
+              },
+            };
+          }
           const nextState = stampKey(
             appendDecisionAudit(
               { ...serverState, workout: swapped.nextWorkout },
@@ -1017,6 +1054,9 @@ export async function executeAuthoritativeDuoCommand(params: {
             serverState.weeklyPlan,
             serverState.activeDate,
             serverState.settings.objective,
+            {
+              availability: deriveEquipmentAvailability(serverState.activation.calibration.trainingLocation),
+            },
           );
           const nextState = stampKey({
             ...serverState,

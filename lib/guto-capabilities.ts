@@ -68,6 +68,10 @@ import { interpretFoodDeclarationsSemantically } from './guto-food-safety';
 import { hasPhysicalSymptomDeclaration, interpretFoodDeclaration, isDirectDeclaration, isDurablePhysicalConstraintDeclaration, isNegatedConditionDeclaration, messageNegatesCondition, sentenceContainingSpan } from './guto-declaration-semantics';
 import {
   buildPersonalizedDietPlan,
+  deriveEquipmentAvailability,
+  enforceEquipmentAvailability,
+  equipmentAllowedForAvailability,
+  findEquipmentConflicts,
   getDayOfWeekIndex,
   getLocalizedWeekdayNameByIndex,
 } from './guto-plans';
@@ -2270,6 +2274,7 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
       let appliedSwapWeightKg: number | undefined;
       let loadRequiresManualAdjustment = false;
       let sourceEquipment: string | undefined;
+      let equipmentConflictNames: string[] = [];
       let replacementEquipment: string | undefined;
 
       if (availableMinutes !== null) {
@@ -2328,6 +2333,55 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
             ? `"${swap.replacedName}" trocado por "${swap.replacementName}" (carga não definida automaticamente na troca de equipamento — ajuste na sessão ou revisão profissional)`
             : `"${swap.replacedName}" trocado por "${swap.replacementName}" (${appliedSwapWeightKg} kg)`,
         );
+      }
+
+      // FIN-1 (vistoria longitudinal sobre 48869ad): a disponibilidade de
+      // equipamentos existia na geração do plano e na confirmação semanal,
+      // mas NÃO neste caminho — reduzir 40→15 min mantinha exercícios com
+      // halteres e barra fora do ambiente declarado. A disponibilidade vale
+      // também para a sessão atual, adaptações temporárias e substituições.
+      // Autoridade profissional preservada: sessão prescrita por Coach não
+      // é reescrita em silêncio — o conflito é reportado nos dados para
+      // negociação/proposta, como nos demais caminhos de autoridade.
+      const availability = deriveEquipmentAvailability(state.activation.calibration.trainingLocation);
+      if (availability.mode !== 'unrestricted') {
+        if (state.workout.prescribedBy === 'coach') {
+          equipmentConflictNames = findEquipmentConflicts(nextWorkout.exercises, availability).map((e) => e.name);
+        } else {
+          if (
+            replacementKbIdOrName &&
+            replacementEquipment &&
+            !equipmentAllowedForAvailability(replacementEquipment, availability)
+          ) {
+            return {
+              nextState: state,
+              result: {
+                ok: false,
+                summary: 'Substituição fora do ambiente declarado',
+                error: `O exercício substituto usa ${replacementEquipment}, que não faz parte do ambiente declarado (${state.activation.calibration.trainingLocation}). Escolha um substituto executável nesse ambiente ou revise o ambiente no perfil.`,
+                data: { outcomeKind: 'failed', appliedToState: false, equipmentConflict: replacementEquipment },
+              },
+            };
+          }
+          const beforeIds = nextWorkout.exercises.map((e) => `${e.id}:${e.equipment ?? ''}`).join('|');
+          const enforcedExercises = enforceEquipmentAvailability(nextWorkout.exercises, availability, state.settings.language);
+          const afterIds = enforcedExercises.map((e) => `${e.id}:${e.equipment ?? ''}`).join('|');
+          if (enforcedExercises.length === 0) {
+            return {
+              nextState: state,
+              result: {
+                ok: false,
+                summary: 'Sem exercício executável no ambiente declarado',
+                error: `Nenhum exercício da sessão de hoje é executável no ambiente declarado (${state.activation.calibration.trainingLocation}). A sessão não foi adaptada.`,
+                data: { outcomeKind: 'failed', appliedToState: false },
+              },
+            };
+          }
+          if (afterIds !== beforeIds) {
+            nextWorkout = { ...nextWorkout, exercises: enforcedExercises };
+            changes.push('exercícios fora do ambiente declarado substituídos por equivalentes executáveis');
+          }
+        }
       }
 
       if (changes.length === 0) {
@@ -2412,6 +2466,7 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
             replacementEquipment: replacementEquipment ?? null,
             hasChatReason: Boolean(reason),
             otherRiskyExercisesInSession: remainingRisks,
+            equipmentConflicts: equipmentConflictNames,
             exercises: finalWorkout.exercises.map((e) => ({
               id: e.id,
               name: e.name,
