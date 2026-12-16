@@ -4,6 +4,8 @@ import {
   buildWorkoutSessionForDate,
   getDayOfWeekIndex,
   getLocalizedWeekdayName,
+  deriveEquipmentAvailability,
+  enforceEquipmentAvailability,
   hasNoEquipmentDeclaration,
 } from './guto-plans';
 import { getCommitmentCardCopy } from './guto-i18n';
@@ -1755,6 +1757,7 @@ export function advanceStateToDate(state: GutoState, targetDate: string): GutoSt
     workingAfterPenalty.settings.objective,
     {
       noEquipment: hasNoEquipmentDeclaration(workingAfterPenalty.activation.calibration.trainingLocation),
+      availability: deriveEquipmentAvailability(workingAfterPenalty.activation.calibration.trainingLocation),
       language: workingAfterPenalty.settings.language,
     },
   );
@@ -3587,16 +3590,47 @@ export function commitProposal(
         exercises: resolvedExercises,
       });
     }
+    // CONTR-03 (auditoria sobre 7896d20): confirmar um ajuste semanal NÃO
+    // pode preservar exercícios incompatíveis com o ambiente declarado e
+    // anunciar sucesso — o plano RESULTANTE é validado contra o inventário
+    // de equipamentos, com substituição real por equivalentes permitidos.
+    // (Planos de profissional nem chegam aqui: o portão de autoridade acima
+    // já os bloqueou.) Dia de treino que fica sem nenhum exercício
+    // executável recusa a confirmação em vez de fingir adaptação.
+    const availability = deriveEquipmentAvailability(working.activation.calibration.trainingLocation);
+    let enforcedDays = updatedDays;
+    if (availability.mode !== 'unrestricted') {
+      enforcedDays = [];
+      for (const day of updatedDays) {
+        if (day.isRestDay) {
+          enforcedDays.push(day);
+          continue;
+        }
+        const exercises = enforceEquipmentAvailability(day.exercises, availability, working.settings.language);
+        if (exercises.length === 0) {
+          return {
+            ok: false,
+            nextState: state,
+            message:
+              'Ajuste recusado: com os equipamentos declarados, esse dia ficaria sem nenhum exercício executável. Defina uma sessão possível com o que você tem antes de confirmar.',
+          };
+        }
+        enforcedDays.push({ ...day, exercises });
+      }
+    }
     const nextPlan: WeeklyTrainingPlan = {
       ...working.weeklyPlan,
       updatedAt: nowIso,
       planVersion: (working.weeklyPlan.planVersion ?? 1) + 1,
-      days: updatedDays,
+      days: enforcedDays,
     };
     const nextTodayWorkout =
       working.workout.status === 'concluido'
         ? working.workout
-        : buildWorkoutSessionForDate(nextPlan, working.activeDate, working.settings.objective);
+        : buildWorkoutSessionForDate(nextPlan, working.activeDate, working.settings.objective, {
+            availability,
+            language: working.settings.language,
+          });
 
     working = {
       ...working,
@@ -4583,6 +4617,7 @@ export function updateCalibrationProfileAndReevaluate(
 
   const builtTodayWorkout = buildWorkoutSessionForDate(nextWeeklyPlan, state.activeDate, nextObjective, {
     noEquipment: hasNoEquipmentDeclaration(nextCal.trainingLocation),
+    availability: deriveEquipmentAvailability(nextCal.trainingLocation),
     language: state.settings.language,
   });
   const nextWorkout: WorkoutSession =
