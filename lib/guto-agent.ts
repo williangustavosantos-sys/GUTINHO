@@ -1,4 +1,5 @@
 import { officialReadViews, turnCoverageDeclaration, type OfficialReadView } from './guto-turn-intents';
+import { shiftIsoDate } from './guto-seed';
 import {
   type Content,
   type FunctionCall,
@@ -484,17 +485,46 @@ export function buildPromptLayers(
     .map((c) => ({
       id: c.id,
       date: c.date,
+      ...(c.endDate ? { endDate: c.endDate } : {}),
       time: `${c.startTime}-${c.endTime}`,
       title: c.title,
       status: c.status,
     }));
 
+  // Agregado semanal determinístico (7 dias) — calculado pelo app, não pela IA.
+  const weekStart = shiftIsoDate(state.activeDate, -6);
+  const workoutsLast7d = (state.workoutHistory ?? []).filter(
+    (h) => h.date >= weekStart && h.date <= state.activeDate,
+  );
+  const agregadoSemanal = {
+    treinosConcluidos7d: workoutsLast7d.filter((h) => h.status === 'concluido').length,
+    treinosAdaptados7d: workoutsLast7d.filter((h) => h.adapted).length,
+    xp7d: Object.entries(state.xpByDate ?? {})
+      .filter(([d]) => d >= weekStart && d <= state.activeDate)
+      .reduce((acc, [, v]) => acc + (typeof v === 'number' ? v : 0), 0),
+    compromissosProximos7d: (state.commitments ?? []).filter(
+      (c) =>
+        c.status !== 'cancelado' &&
+        c.date >= state.activeDate &&
+        c.date <= shiftIsoDate(state.activeDate, 7),
+    ).length,
+  };
+  // Memória relacional complementar PEQUENA (EGM): teto de 15 itens no total,
+  // com prioridade para preferências/rotina e situações em aberto.
+  const relationalPrefs = (options?.dossier?.operationalFacts.preferencesAndRoutine ?? []).slice(0, 5);
+  const relationalUnresolved = (options?.dossier?.unresolvedSituations ?? []).slice(0, 4);
+  const relationalMemories = (options?.dossier?.relevantMemories ?? []).slice(
+    0,
+    Math.max(0, 15 - relationalPrefs.length - relationalUnresolved.length),
+  );
+
+  // PROJETOR ÚNICO — ordem do fundador: Percurso → Dieta (observações →
+  // objetivo → dados) → Treino (idem) → Missão/XP → Perfil → Relacional.
   const compactPulse: Record<string, unknown> = {
     today: `${state.activeDate} (${weekday})`,
     timezone: state.timezone ?? 'America/Sao_Paulo',
     duoCreatedAt: state.duoCreatedAt ?? state.activeDate,
     daysTogether,
-    completedWorkoutsTotal: completedHistory.length,
     bondState: state.relationshipLifecycle?.state ?? 'ACTIVE',
     ...(state.relationshipLifecycle?.returnedFromDormant ? { returnedFromDormant: true } : {}),
     dupla: `GUTO & ${state.settings.userName}`,
@@ -504,51 +534,18 @@ export function buildPromptLayers(
       food: state.foodSafetyVersion ?? 0,
       physical: state.physicalSafetyVersion ?? 0,
     },
-    streakDays: streak,
-    xpReserve: state.xpTotal,
-    stage: stage.label,
-    city: cal.city || null,
-    profile: `${cal.sex},${cal.age}a,${cal.weightKg}kg,${cal.heightCm}cm,${cal.fitnessLevel},${state.settings.objective},${state.settings.gymEnvironment}`,
-    ...(coach ? { coach: coach.name } : {}),
-    workoutAuth: {
-      prescribedBy: state.weeklyPlan.prescribedBy,
-      allowSessionAdaptation: state.weeklyPlan.allowSessionAdaptation !== false,
-    },
-    ...(state.xpProtection.active ? { xpProtection: state.xpProtection.reason ?? true } : {}),
-    officialMissionToday: (() => {
-      const m = resolveOfficialDailyMission(state);
-      return `${m.type} (${m.status}${m.outcome ? `, ${m.outcome}` : ''}${(m.opportunisticActivities?.length ?? 0) > 0 ? ', +oportunista' : ''})`;
-    })(),
-    todayWorkout: projectOfficialWorkoutStatus(state),
-    ...(state.workout.exercises.length > 0
-      ? {
-          todayWorkoutExercises: state.workout.exercises.map((e) => {
-            const load = e.sets[0]?.weightKg ?? 0;
-            const reps = e.sets[0]?.reps ?? 0;
-            const spec = `${e.sets.length}x${reps}${load > 0 ? `@${load}kg` : ''}`;
-            return e.adaptedFromName ? `${e.name} (${spec}<-${e.adaptedFromName})` : `${e.name} (${spec})`;
-          }),
-        }
-      : {}),
-    nutritionToday: {
-      waterMl: `${nutritionSummary.waterMl}/${state.settings.waterMl}`,
-      kcal: `${nutritionSummary.calories}/${state.settings.dailyCalories}`,
-      proteinG: `${nutritionSummary.proteinGrams}/${state.settings.proteinGrams}`,
-      dietStatus: dietSafety.suspended ? 'suspended' : 'active',
-      dietModality: dietSafety.modality,
-    },
-    weeklyPlanSummary,
-    activeCommitmentsCount,
+    // PERCURSO
     ...(upcomingCommitments.length > 0 ? { upcomingCommitments } : {}),
-    ...(activePhysicalLimitations.length > 0 ? { activePhysicalLimitations } : {}),
+    activeCommitmentsCount,
+    ...(pendingProposals.length > 0 ? { pendingProposals } : {}),
+    // DIETA — observações primeiro
     ...(confirmedFoodExclusions.length > 0 ? { confirmedFoodRestrictions: confirmedFoodExclusions } : {}),
-    ...(recentWorkouts.length > 0 ? { recentWorkouts } : {}),
     ...(pendingFoods.length > 0
       ? {
-          pendingFoodClarifications: pendingFoods.map((p) => ({
-            id: p.id,
-            rawText: p.rawText,
-            contradictionNote: p.contradictionNote,
+          pendingFoodClarifications: pendingFoods.map((pf) => ({
+            id: pf.id,
+            rawText: pf.rawText,
+            contradictionNote: pf.contradictionNote,
           })),
         }
       : {}),
@@ -563,25 +560,61 @@ export function buildPromptLayers(
           },
         }
       : {}),
-    ...(options?.dossier
+    nutritionToday: {
+      waterMl: `${nutritionSummary.waterMl}/${state.settings.waterMl}`,
+      kcal: `${nutritionSummary.calories}/${state.settings.dailyCalories}`,
+      proteinG: `${nutritionSummary.proteinGrams}/${state.settings.proteinGrams}`,
+      dietStatus: dietSafety.suspended ? 'suspended' : 'active',
+      dietModality: dietSafety.modality,
+    },
+    // TREINO — observações primeiro
+    ...(activePhysicalLimitations.length > 0 ? { activePhysicalLimitations } : {}),
+    todayWorkout: projectOfficialWorkoutStatus(state),
+    ...(state.workout.exercises.length > 0
       ? {
-          operationalFacts: {
-            preferencesAndRoutine: options.dossier.operationalFacts.preferencesAndRoutine,
-          },
-          ...(options.dossier.relevantMemories.length > 0
-            ? {
-                relevantMemories: options.dossier.relevantMemories.map((m) => ({
-                  category: m.category,
-                  scope: m.scope,
-                  content: m.content,
-                })),
-              }
-            : {}),
-          ...(options.dossier.unresolvedSituations.length > 0
-            ? { unresolvedSituations: options.dossier.unresolvedSituations }
-            : {}),
+          todayWorkoutExercises: state.workout.exercises.map((e) => {
+            const load = e.sets[0]?.weightKg ?? 0;
+            const reps = e.sets[0]?.reps ?? 0;
+            const spec = `${e.sets.length}x${reps}${load > 0 ? `@${load}kg` : ''}`;
+            return e.adaptedFromName ? `${e.name} (${spec}<-${e.adaptedFromName})` : `${e.name} (${spec})`;
+          }),
         }
       : {}),
+    weeklyPlanSummary,
+    workoutAuth: {
+      prescribedBy: state.weeklyPlan.prescribedBy,
+      allowSessionAdaptation: state.weeklyPlan.allowSessionAdaptation !== false,
+    },
+    ...(recentWorkouts.length > 0 ? { recentWorkouts } : {}),
+    // MISSÃO E XP
+    officialMissionToday: (() => {
+      const m = resolveOfficialDailyMission(state);
+      return `${m.type} (${m.status}${m.outcome ? `, ${m.outcome}` : ''}${(m.opportunisticActivities?.length ?? 0) > 0 ? ', +oportunista' : ''})`;
+    })(),
+    xpReserve: state.xpTotal,
+    streakDays: streak,
+    stage: stage.label,
+    ...(state.xpProtection.active ? { xpProtection: state.xpProtection.reason ?? true } : {}),
+    completedWorkoutsTotal: completedHistory.length,
+    // PERFIL
+    city: cal.city || null,
+    profile: `${cal.sex},${cal.age}a,${cal.weightKg}kg,${cal.heightCm}cm,${cal.fitnessLevel},${state.settings.objective},${state.settings.gymEnvironment}`,
+    ...(coach ? { coach: coach.name } : {}),
+    agregadoSemanal,
+    // RELACIONAL COMPLEMENTAR (teto aplicado acima)
+    ...(relationalPrefs.length > 0
+      ? { operationalFacts: { preferencesAndRoutine: relationalPrefs } }
+      : {}),
+    ...(relationalMemories.length > 0
+      ? {
+          relevantMemories: relationalMemories.map((m) => ({
+            category: m.category,
+            scope: m.scope,
+            content: m.content,
+          })),
+        }
+      : {}),
+    ...(relationalUnresolved.length > 0 ? { unresolvedSituations: relationalUnresolved } : {}),
     ...(cognitiveSlice.livingProfileSummary
       ? { livingProfileSummary: cognitiveSlice.livingProfileSummary }
       : {}),
@@ -591,7 +624,6 @@ export function buildPromptLayers(
     ...(cognitiveSlice.activeRelations.length > 0
       ? { cognitiveRelations: cognitiveSlice.activeRelations }
       : {}),
-    ...(pendingProposals.length > 0 ? { pendingProposals } : {}),
   };
 
   const personality = buildGutoVoiceInstruction(state.settings.language);
@@ -798,15 +830,8 @@ export async function runGutoTurn(params: {
             params.state.activeDate,
           ),
         };
-  // Captura espontânea de episódio bruto imutável no Nível 5 (com surprisal gating — ignora saudações vazias)
-  if ((params.mode ?? 'chat') === 'chat') {
-    const epCapture = captureCognitiveEpisode(workingState, {
-      rawExcerpt: params.userMessage,
-      date: workingState.activeDate,
-      source: 'chat',
-    });
-    workingState = epCapture.nextState;
-  }
+  // Missão Beta 1 (Est.1): sem captura cognitiva automática por mensagem no
+  // caminho do chat — fato novo entra pelo endereço oficial via ferramentas.
   const executedActions: ExecutedToolAudit[] = [];
   const actionExecutions: ActionExecutionDetail[] = [];
   const toolTraces: ToolCallTrace[] = [];
@@ -830,36 +855,24 @@ export async function runGutoTurn(params: {
           proactiveTriggerKinds: params.proactiveTriggerKinds,
         });
 
-  const resolvedEmbeddingClient: GutoEmbeddingClient | null = !params.embeddingClient
-    ? null
-    : 'embed' in params.embeddingClient
-      ? (params.embeddingClient as GutoEmbeddingClient)
-      : createGeminiEmbeddingClient(params.embeddingClient as GoogleGenAI);
-
-  // Dossiê contextual + fatia cognitiva pré-montados com recuperação semântica gemini-embedding-2
+  // Missão Beta 1 (Est.1): contexto oficial = dossiê DETERMINÍSTICO (fatos
+  // operacionais + memórias relacionais do PG) projetado pelo compactPulse.
+  // Embeddings, grafo cognitivo e recuperação semântica estão FORA do caminho
+  // obrigatório do chat (congelados para avaliação separada).
   const dossierStart = Date.now();
   let currentDossier = await buildReadyContextDossier({
     state: workingState,
     userMessage: params.userMessage,
-    embeddingClient: resolvedEmbeddingClient,
+    embeddingClient: null,
   });
   const dossierMs = Date.now() - dossierStart;
 
-  const cognitiveStart = Date.now();
-  const initialCognitiveSlice = await buildSemanticCognitiveContext({
-    state: workingState,
-    userMessage: params.userMessage,
-    embeddingClient: resolvedEmbeddingClient,
-    ...(isCloudSqlConfigured()
-      ? {
-          hybridSearch: searchCognitivePostgresHybrid,
-          persistEmbeddings: persistCognitiveEmbeddingsInPostgres,
-        }
-      : {
-          ftsSearch: searchCognitiveFtsBm25,
-        }),
-  });
-  const cognitiveMs = Date.now() - cognitiveStart;
+  const initialCognitiveSlice: CompactCognitiveContextSlice = {
+    activeLearnings: [],
+    activeRelations: [],
+    retrievalMode: 'lexical_fallback',
+  };
+  const cognitiveMs = 0;
 
   // Continuidade: o histórico oficial persistido da Dupla no servidor tem precedência
   // sobre o history enviado pelo cliente (evita duplicação e não perde contexto quando o cliente omite history).
