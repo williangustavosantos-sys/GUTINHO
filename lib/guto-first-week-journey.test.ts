@@ -446,10 +446,14 @@ test('Dupla A (GUTO interno): bloqueia prescrição pós-Pacto, exige card ofici
   });
   assert.equal(oppSession.result.ok, true);
   assert.equal(oppSession.result.xpAwarded, 0);
-  assert.ok(oppSession.nextState.workout.exercises.length > 0);
-  assert.equal(resolveOfficialDailyMission(oppSession.nextState).type, 'HYDRATION');
+  // FLOORPLAN-CARDS: a sessão oportunista nasce como card; confirmar cria a
+  // sessão preservando a missão oficial do dia e o plano semanal.
+  const oppCommit = commitProposal(oppSession.nextState, oppSession.result.data?.proposalId as string);
+  assert.equal(oppCommit.ok, true, oppCommit.message);
+  assert.ok(oppCommit.nextState.workout.exercises.length > 0);
+  assert.equal(resolveOfficialDailyMission(oppCommit.nextState).type, 'HYDRATION');
   assert.equal(
-    JSON.stringify(oppSession.nextState.weeklyPlan),
+    JSON.stringify(oppCommit.nextState.weeklyPlan),
     JSON.stringify(restDayState.weeklyPlan),
   );
 });
@@ -731,11 +735,14 @@ test('Dupla B (Academia / Coach): relato de dor sem aceite não libera treino, a
   });
   assert.equal(safeOpp.result.ok, true);
   assert.equal(safeOpp.result.xpAwarded, 0);
-  assert.equal(safeOpp.nextState.workout.exercises.some((e) => /supino/i.test(e.name)), false);
-  assert.equal(safeOpp.nextState.workout.exercises[0].catalogId, 'legpress_45');
-  assert.equal(resolveOfficialDailyMission(safeOpp.nextState).type, 'HYDRATION');
+  // FLOORPLAN-CARDS: idem — a sessão segura só existe após confirmar o card.
+  const safeOppCommit = commitProposal(safeOpp.nextState, safeOpp.result.data?.proposalId as string);
+  assert.equal(safeOppCommit.ok, true, safeOppCommit.message);
+  assert.equal(safeOppCommit.nextState.workout.exercises.some((e) => /supino/i.test(e.name)), false);
+  assert.equal(safeOppCommit.nextState.workout.exercises[0].catalogId, 'legpress_45');
+  assert.equal(resolveOfficialDailyMission(safeOppCommit.nextState).type, 'HYDRATION');
   assert.equal(
-    JSON.stringify(safeOpp.nextState.weeklyPlan),
+    JSON.stringify(safeOppCommit.nextState.weeklyPlan),
     JSON.stringify(restWithSafeLowerDay.weeklyPlan),
   );
 

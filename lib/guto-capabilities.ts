@@ -2283,6 +2283,12 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
               baseTitle: state.workout.title,
               opportunistic: true,
               ...(newNote ? { opportunisticNote: newNote } : {}),
+              ...(() => {
+                const materialized = (opp.nextState.dailyMissions ?? []).find(
+                  (m) => m.operationalDay === state.activeDate,
+                );
+                return materialized ? { opportunisticMission: materialized } : {};
+              })(),
               ...(asString(args.temporaryEnvironment) ? { temporaryEnvironment: asString(args.temporaryEnvironment) } : {}),
             },
             status: 'pending',

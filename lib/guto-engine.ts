@@ -4264,16 +4264,36 @@ export function commitProposal(
       ? (payload.changes as string[])
       : [storedWorkout.adaptationReason ?? 'sessão adaptada'];
     let applied: GutoState = { ...working, workout: storedWorkout };
-    if (isOpportunistic && typeof payload.opportunisticNote === 'string') {
-      const note = payload.opportunisticNote;
-      applied = {
-        ...applied,
-        dailyMissions: (applied.dailyMissions ?? []).map((m) =>
-          m.operationalDay === sessionDate
-            ? { ...m, opportunisticActivities: Array.from(new Set([...(m.opportunisticActivities ?? []), note])) }
-            : m,
-        ),
-      };
+    if (isOpportunistic) {
+      const note = typeof payload.opportunisticNote === 'string' ? payload.opportunisticNote : null;
+      const missions = [...(applied.dailyMissions ?? [])];
+      const idx = missions.findIndex((m) => m.operationalDay === sessionDate);
+      if (idx >= 0) {
+        if (note) {
+          missions[idx] = {
+            ...missions[idx],
+            opportunisticActivities: Array.from(
+              new Set([...(missions[idx].opportunisticActivities ?? []), note]),
+            ),
+          };
+        }
+      } else if (payload.opportunisticMission) {
+        // Sem missão materializada para o dia, a confirmação materializa a
+        // missão oficial resolvida na criação do card (ex.: HYDRATION em dia
+        // de descanso) — mesmo efeito da aplicação direta anterior.
+        const materialized = payload.opportunisticMission as GutoState['dailyMissions'][number];
+        missions.push(
+          note
+            ? {
+                ...materialized,
+                opportunisticActivities: Array.from(
+                  new Set([...(materialized.opportunisticActivities ?? []), note]),
+                ),
+              }
+            : materialized,
+        );
+      }
+      applied = { ...applied, dailyMissions: missions };
     }
     applied = appendCoachAdaptationAlert(applied, {
       date: sessionDate,
