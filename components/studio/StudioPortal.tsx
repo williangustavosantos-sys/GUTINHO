@@ -20,6 +20,7 @@ import {
   Users,
 } from 'lucide-react';
 import type { CoachStudentSafeView } from '@/lib/guto-studio';
+import DietEditor from './DietEditor';
 import type {
   AppLanguage,
   CustomExerciseSubmission,
@@ -82,6 +83,7 @@ export default function StudioPortal() {
   // Coach: selected student + safe view + editable weekly plan
   const [selectedStudentId, setSelectedStudentId] = useState<string>('');
   const [studentView, setStudentView] = useState<CoachStudentSafeView | null>(null);
+  const [dietEditorOpen, setDietEditorOpen] = useState(false);
   const [loadingStudent, setLoadingStudent] = useState(false);
   const [savingPlan, setSavingPlan] = useState(false);
   const [editPlanName, setEditPlanName] = useState('');
@@ -1374,9 +1376,25 @@ export default function StudioPortal() {
                         <p className="text-[10px] font-bold uppercase text-slate-500">Objetivo</p>
                         <p className="font-bold capitalize">{studentView.profile.objective}</p>
                         <p className="text-[11px] text-slate-500">
+                          {studentView.profile.calibration.sex} ·{' '}
+                          {studentView.profile.calibration.age} anos ·{' '}
                           {studentView.profile.calibration.weightKg}kg ·{' '}
                           {studentView.profile.calibration.heightCm}cm ·{' '}
-                          {studentView.profile.calibration.fitnessLevel}
+                          {studentView.profile.calibration.fitnessLevel} ·{' '}
+                          {studentView.profile.calibration.trainingLocation} ·{' '}
+                          {studentView.profile.calibration.city}/{studentView.profile.calibration.country}
+                        </p>
+                        <p className="text-[11px] text-slate-500">
+                          Metas: {studentView.nutritionTargets.dailyCalories} kcal · P{' '}
+                          {studentView.nutritionTargets.proteinGrams}g · C{' '}
+                          {studentView.nutritionTargets.carbsGrams}g · G{' '}
+                          {studentView.nutritionTargets.fatGrams}g · água{' '}
+                          {studentView.nutritionTargets.waterMl} ml
+                        </p>
+                        <p className="text-[11px] text-slate-500">
+                          {studentView.profile.calibration.eatsEverything
+                            ? 'Come de tudo (declarado).'
+                            : `Restrições declaradas: ${studentView.profile.calibration.dietaryRestrictions || '—'}`}
                         </p>
                       </div>
                       <div className="guto-card rounded-2xl p-2.5">
@@ -1619,9 +1637,26 @@ export default function StudioPortal() {
                           >
                             Rascunho Dieta (Colab)
                           </button>
+                          <button
+                            type="button"
+                            onClick={() => setDietEditorOpen((v) => !v)}
+                            className="guto-cyan-outline rounded-full px-2.5 py-1 text-[10.5px] font-bold cursor-pointer"
+                          >
+                            {dietEditorOpen ? 'Fechar editor' : 'Editar dieta oficial'}
+                          </button>
                         </div>
                       </div>
                     </div>
+
+                    {dietEditorOpen && studentView.canPrescribeDiet && (
+                      <DietEditor
+                        userId={studentView.student.userId}
+                        authorName={studentView.coachName}
+                        initialSlots={studentView.dietPlan.slots}
+                        targets={studentView.nutritionTargets}
+                        onPublished={(view) => setStudentView(view)}
+                      />
+                    )}
 
                     {studentView.collaborationDrafts.some((d) => d.status === 'pending_review') && (
                       <div className="space-y-2">

@@ -716,6 +716,7 @@ export interface CoachStudentSafeView {
   };
   weeklyPlan: WeeklyTrainingPlan;
   dietPlan: OfficialDietPlan;
+  nutritionTargets: { dailyCalories: number; proteinGrams: number; carbsGrams: number; fatGrams: number; waterMl: number };
   collaborationDrafts: PrescriptionCollaborationDraft[];
   physicalReadiness: {
     ready: boolean;
@@ -821,6 +822,13 @@ export async function getCoachStudentView(
     },
     weeklyPlan: state.weeklyPlan,
     dietPlan: state.dietPlan,
+    nutritionTargets: {
+      dailyCalories: state.settings.dailyCalories,
+      proteinGrams: state.settings.proteinGrams,
+      carbsGrams: state.settings.carbsGrams,
+      fatGrams: state.settings.fatGrams,
+      waterMl: state.settings.waterMl,
+    },
     collaborationDrafts: state.collaborationDrafts ?? [],
     physicalReadiness: (() => {
       const readiness = evaluatePhysicalReadinessStatus(state);
