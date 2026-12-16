@@ -86,18 +86,18 @@ export function inferTimeZoneFromLocation(
   if (c.includes('bras') || ct.includes('são paulo') || ct.includes('sao paulo') || ct.includes('rio') || ct.includes('curitib') || ct.includes('belo')) {
     return 'America/Sao_Paulo';
   }
-  if (language === 'it-IT') return 'Europe/Rome';
-  if (language === 'en-US') return 'America/New_York';
-  return 'America/Sao_Paulo';
+  // Sem localidade informada, NÃO presumir país/fuso: neutro UTC até a
+  // calibragem real estabelecer o fuso do usuário (Est.3).
+  return 'UTC';
 }
 
 function safeTimeZone(tz?: string): string {
-  if (!tz) return 'America/Sao_Paulo';
+  if (!tz) return 'UTC';
   try {
     new Intl.DateTimeFormat('en-CA', { timeZone: tz }).format(new Date());
     return tz;
   } catch {
-    return 'America/Sao_Paulo';
+    return 'UTC';
   }
 }
 

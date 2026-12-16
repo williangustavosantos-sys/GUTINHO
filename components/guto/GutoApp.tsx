@@ -23,13 +23,11 @@ import ArenaView from './ArenaView';
 import EvolveView from './EvolveView';
 import JourneyView from './JourneyView';
 import SettingsModal from './SettingsModal';
-import { createInitialGutoState, getLocalIsoDate } from '@/lib/guto-seed';
 import {
   getNavLabels,
   getPhase2Copy,
 } from '@/lib/guto-i18n';
 import {
-  advanceStateToDate,
   calculateEvolutionStage,
   calculateNutritionSummary,
   calculateStreakDays,
@@ -132,10 +130,6 @@ export default function GutoApp({
     }
   }, [state]);
 
-  useEffect(() => {
-    void import('@/lib/firebase-client').then((m) => m.testFirestoreConnection());
-  }, []);
-
   // Deep-link de notificação Web Push (app fechado ou em segundo plano) -> abre o ponto exato do Percurso/Card
   useEffect(() => {
     const applyNavigationUrl = (rawUrl: string) => {
@@ -192,9 +186,18 @@ export default function GutoApp({
     async function reconcilePersistence() {
       try {
         if (loadedFromServer) {
-          const today = getLocalIsoDate(new Date(), latestStateRef.current.timezone);
-          if (latestStateRef.current.activation.completed && today > latestStateRef.current.activeDate) {
-            setState((prev) => advanceStateToDate(prev, today));
+          // Est.3: quem vira o dia é o servidor (GET /api/state). O cliente
+          // apenas relê a verdade oficial — nunca avança a data localmente.
+          const uid = latestStateRef.current.access.userId;
+          if (uid && uid !== 'pending-onboarding') {
+            const res = await fetch(`/api/state?userId=${encodeURIComponent(uid)}`, {
+              cache: 'no-store',
+            });
+            if (res.ok && !cancelled) {
+              const data = (await res.json()) as { state: GutoState | null };
+              const validated = data.state ? validateGutoStateSnapshot(data.state) : null;
+              if (validated) setState(validated);
+            }
           }
           return;
         }
@@ -219,24 +222,14 @@ export default function GutoApp({
           if (data.state) {
             const validated = validateGutoStateSnapshot(data.state);
             if (validated) {
-              const today = getLocalIsoDate(new Date(), validated.timezone);
-              const rolled =
-                validated.activation.completed && today > validated.activeDate
-                  ? advanceStateToDate(validated, today)
-                  : validated;
-              setState(rolled);
+              setState(validated);
               return;
             }
           }
         }
 
         if (!cancelled && localBackup && localBackup.access.userId !== 'pending-onboarding') {
-          const today = getLocalIsoDate(new Date(), localBackup.timezone);
-          const rolled =
-            localBackup.activation.completed && today > localBackup.activeDate
-              ? advanceStateToDate(localBackup, today)
-              : localBackup;
-          setState(rolled);
+          setState(localBackup);
         }
       } catch {
         if (!cancelled && !loadedFromServer) {
@@ -374,7 +367,6 @@ export default function GutoApp({
   const dispatchServerCommand = async (
     command: DuoDomainCommand,
     options?: {
-      celebrateOnSuccess?: boolean;
       celebrateOnXp?: boolean;
       idempotencyKey?: string;
     },
@@ -438,10 +430,6 @@ export default function GutoApp({
       const validated = validateGutoStateSnapshot(data.state);
       if (validated) {
         applyConfirmedServerState(validated, Boolean(options?.celebrateOnXp));
-        if (options?.celebrateOnSuccess) {
-          setAvatarMood('celebrating');
-          setTimeout(() => setAvatarMood('idle'), 2000);
-        }
       }
       return {
         ok: true,
@@ -834,7 +822,8 @@ export default function GutoApp({
   const handleConfirmProposal = (proposalId: string) => {
     void dispatchServerCommand(
       { type: 'confirm_proposal', proposalId },
-      { celebrateOnSuccess: true },
+      // Celebra SOMENTE se o estado confirmado pelo servidor mostrar XP ganho.
+      { celebrateOnXp: true },
     );
   };
 
@@ -1430,10 +1419,6 @@ export default function GutoApp({
         onTriggerProactiveCheck={handleTriggerProactiveCheck}
         onImportState={(imported) => setState(imported)}
         onReplayActivation={handleReplayActivation}
-        onResetState={() => {
-          setState(createInitialGutoState());
-          setSettingsOpen(false);
-        }}
       />
     </div>
   );

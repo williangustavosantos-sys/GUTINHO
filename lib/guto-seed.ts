@@ -48,12 +48,11 @@ export function createCleanOnboardingState(params?: {
   const partnerName = params?.partnerName?.trim() ?? '';
 
   const defaultCalibration = {
-    country:
-      params?.country ??
-      (language === 'it-IT' ? 'Italia' : language === 'en-US' ? 'United States' : 'Brasil'),
-    city:
-      params?.city ??
-      (language === 'it-IT' ? 'Milano' : language === 'en-US' ? 'Austin' : 'São Paulo'),
+    // Est.3: cidade/país NUNCA presumidos pelo idioma — nascem vazios e a
+    // calibragem real os preenche; presumir 'São Paulo'/'Milano' criava
+    // localidade (e fuso) falsos para uma Dupla que nunca os informou.
+    country: params?.country ?? '',
+    city: params?.city ?? '',
     sex: 'masculino' as const,
     age: 28,
     weightKg: 75,

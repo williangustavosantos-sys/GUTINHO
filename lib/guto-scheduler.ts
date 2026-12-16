@@ -318,7 +318,7 @@ export async function runServerProactiveSweep(options?: {
         cognitiveConsolidatedEpisodes = 0;
         remSynthesized = false;
 
-        const currentOpDate = getOperationalDateForTimezone(now, workingState.timezone ?? 'America/Sao_Paulo');
+        const currentOpDate = getOperationalDateForTimezone(now, workingState.timezone);
         if (currentOpDate > workingState.activeDate) {
           // A virada, Missão e XP oficiais não aguardam o provedor da conversa.
           const previousDate = workingState.activeDate;

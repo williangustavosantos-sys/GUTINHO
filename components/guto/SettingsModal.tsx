@@ -20,7 +20,6 @@ import {
 import { validateGutoStateSnapshot } from '@/lib/guto-engine';
 import { getPhase2Copy } from '@/lib/guto-i18n';
 import GoogleDrivePanel from './GoogleDrivePanel';
-import FirestoreSyncCard from './FirestoreSyncCard';
 import type {
   AppLanguage,
   FitnessObjective,
@@ -50,7 +49,6 @@ interface SettingsModalProps {
   onTriggerProactiveCheck: () => Promise<void>;
   onImportState: (imported: GutoState) => void;
   onReplayActivation: () => void;
-  onResetState: () => void;
 }
 
 const LANGUAGES: ReadonlyArray<{ id: AppLanguage; label: string; region: string }> = [
@@ -70,7 +68,6 @@ export default function SettingsModal({
   onTriggerProactiveCheck,
   onImportState,
   onReplayActivation,
-  onResetState,
 }: SettingsModalProps) {
   const fileRef = useRef<HTMLInputElement | null>(null);
   const [tab, setTab] = useState<'perfil' | 'app' | 'dados'>('perfil');
@@ -728,7 +725,6 @@ export default function SettingsModal({
                 </p>
               </div>
 
-              <FirestoreSyncCard state={state} onImportState={onImportState} />
               <GoogleDrivePanel state={state} onImportState={onImportState} />
 
               <div className="grid grid-cols-2 gap-2">
@@ -757,18 +753,6 @@ export default function SettingsModal({
                 />
               </div>
 
-              <button
-                type="button"
-                onClick={onResetState}
-                className="w-full rounded-full py-2.5 px-3 inline-flex items-center justify-center gap-1.5 text-xs font-bold text-rose-700 dark:text-rose-300 bg-rose-50/80 dark:bg-rose-950/30 cursor-pointer"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-                {lang === 'it-IT'
-                  ? 'Ripristina stato iniziale'
-                  : lang === 'en-US'
-                    ? 'Reset initial state'
-                    : 'Restaurar estado inicial'}
-              </button>
 
               {importStatus && (
                 <p className="text-xs font-semibold text-cyan-800 dark:text-cyan-200 text-center">

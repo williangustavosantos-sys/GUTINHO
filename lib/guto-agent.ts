@@ -522,7 +522,7 @@ export function buildPromptLayers(
   // objetivo → dados) → Treino (idem) → Missão/XP → Perfil → Relacional.
   const compactPulse: Record<string, unknown> = {
     today: `${state.activeDate} (${weekday})`,
-    timezone: state.timezone ?? 'America/Sao_Paulo',
+    timezone: state.timezone,
     duoCreatedAt: state.duoCreatedAt ?? state.activeDate,
     daysTogether,
     bondState: state.relationshipLifecycle?.state ?? 'ACTIVE',

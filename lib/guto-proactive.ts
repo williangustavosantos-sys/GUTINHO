@@ -88,12 +88,12 @@ export function scanDeterministicProactiveTriggers(
   // Respeita silêncio noturno no fuso local quando em varredura automática de fundo
   if (
     options?.enforceQuietHours &&
-    isLocalQuietHours(options.now ?? new Date(), state.timezone ?? 'America/Sao_Paulo')
+    isLocalQuietHours(options.now ?? new Date(), state.timezone ?? 'UTC')
   ) {
     return {
       shouldInvokeAi: false,
       triggers: [],
-      silenceReason: `Silêncio noturno respeitado no fuso local (${state.timezone ?? 'America/Sao_Paulo'}).`,
+      silenceReason: `Silêncio noturno respeitado no fuso local (${state.timezone}).`,
     };
   }
 

@@ -19,6 +19,8 @@ import {
   RevisionConflictError,
   serverFileGutoRepository,
 } from '@/lib/guto-storage';
+import { advanceStateToDate } from '@/lib/guto-engine';
+import { operationalDayKey } from '@/lib/guto-time-and-bond';
 
 export async function GET(req: NextRequest) {
   try {
@@ -33,6 +35,40 @@ export async function GET(req: NextRequest) {
     }
 
     const loaded = await serverFileGutoRepository.load(userId);
+    // Est.3 — Autoridade única: a virada do dia operacional (corte 04:00 no
+    // fuso gravado do usuário) acontece NO SERVIDOR, também na leitura.
+    // O cliente nunca mais avança a data por conta própria.
+    if (loaded && loaded.activation.completed) {
+      try {
+        const opDay = operationalDayKey(new Date(), loaded.timezone);
+        if (opDay > loaded.activeDate) {
+          try {
+            const rolled = await serverFileGutoRepository.saveWithRevisionCheck(
+              userId,
+              advanceStateToDate(loaded, opDay),
+              loaded.revision,
+            );
+            return NextResponse.json({ state: rolled });
+          } catch {
+            const fresh = await serverFileGutoRepository.load(userId);
+            if (fresh && fresh.activeDate >= opDay) {
+              return NextResponse.json({ state: fresh });
+            }
+            if (fresh && fresh.activation.completed && opDay > fresh.activeDate) {
+              const rolled = await serverFileGutoRepository.saveWithRevisionCheck(
+                userId,
+                advanceStateToDate(fresh, opDay),
+                fresh.revision,
+              );
+              return NextResponse.json({ state: rolled });
+            }
+            return NextResponse.json({ state: fresh ?? loaded });
+          }
+        }
+      } catch {
+        // Falha na virada nunca bloqueia a leitura do estado oficial.
+      }
+    }
     return NextResponse.json({ state: loaded });
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : 'Falha ao carregar estado do servidor.';
