@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createInitialGutoState } from './guto-seed';
 import { auditFeedbackProvenance, recoverFeedbackProvenance, findApplicableLearnedLoadRecommendations } from './guto-engine';
-import type { GutoState } from './guto-types';
+import type { GutoState, WorkoutSession } from './guto-types';
 
 // FIX-E: feedback gravado antes da FIN-2 carregava proveniência incorreta
 // (vinculado à sessão/data atuais sem prova) e as cargas aprendidas dele
@@ -88,7 +88,7 @@ test('FIX-E: carga de proveniência não comprovada não se aplica à próxima s
     exercises: [
       { id: 'ex1', name: 'Supino com halteres', equipment: 'halteres' as const, restSeconds: 60, sets: [{ id: 's1', reps: 10, weightKg: 20, completed: false }] },
     ],
-  };
+  } as unknown as WorkoutSession;
   const before = findApplicableLearnedLoadRecommendations(workout, s.learnedLoadsByExercise);
   assert.equal(before.length, 1, 'antes da recuperação, a carga legada ainda se aplicava (o defeito)');
   const { nextState } = recoverFeedbackProvenance(s);

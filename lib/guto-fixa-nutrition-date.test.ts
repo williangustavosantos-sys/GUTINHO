@@ -44,9 +44,10 @@ test('FIX-A: dieta histórica soma as refeições da data pedida', () => {
   const read = executeGutoCapability(s, 'get_nutrition_plan', { view: 'diet', date: yesterday });
   assert.equal(read.result.ok, true, read.result.error);
   assert.equal(read.result.data?.date, yesterday);
-  assert.equal(read.result.data?.consumed?.calories, 500);
-  assert.equal(read.result.data?.loggedMeals?.length, 1);
-  assert.equal(read.result.data?.loggedMeals?.[0]?.date, yesterday);
+  const data = read.result.data as { consumed?: { calories: number }; loggedMeals?: Array<{ date: string }> } | undefined;
+  assert.equal(data?.consumed?.calories, 500);
+  assert.equal(data?.loggedMeals?.length, 1);
+  assert.equal(data?.loggedMeals?.[0]?.date, yesterday);
 });
 
 test('FIX-A: renderização oficial usa a data consultada', () => {
