@@ -37,27 +37,104 @@ export function isDirectDeclaration(clause: string): boolean {
   );
 }
 
+const CONDITION_MENTION_RE =
+  /\b(?:dor|dores|dolore|dolori|pain|pains|painful|limitacao|limitacoes|limitazione|limitazioni|limitation|limitations|lesao|lesoes|lesione|lesioni|lesion|lesions|injur\w{1,3}|sintomas?|symptoms?|alerg\w*|allerg\w*|intoler\w*|restric\w*|restrictions?|problemas?|problems?|condicao|condicoes|condizione|condizioni|conditions?|patologia\w*|celiac\w*)/u;
+
+const NEGATED_HAVING_RE =
+  /\b(?:nao\s+(?:tenho|sinto|sofro|estou\s+com)|non\s+(?:ho|sento|provo|soffro)|i\s+(?:don'?t|do\s+not)\s+(?:have|feel)|i\s+have\s+no|nunca\s+tive|never\s+had)\b/u;
+
+const ABSENCE_OPERATOR_RE = /\b(?:sem|senza|without|no|nessun\w*|nenhum\w*|alcun\w*)\b/u;
+const AFFIRMED_HAVING_RE = /\b(?:tenho|ho|have|sinto|sento|sofro|provo|tive)\b/u;
+
+function conditionMentions(norm: string): Array<{ start: number; end: number }> {
+  return [...norm.matchAll(new RegExp(CONDITION_MENTION_RE.source, 'gu'))].map((m) => ({
+    start: m.index ?? 0,
+    end: (m.index ?? 0) + m[0].length,
+  }));
+}
+
+function lastMatch(re: RegExp, text: string): { start: number; end: number } | null {
+  const matches = [...text.matchAll(new RegExp(re.source, 'gu'))];
+  if (matches.length === 0) return null;
+  const m = matches[matches.length - 1];
+  return { start: m.index ?? 0, end: (m.index ?? 0) + m[0].length };
+}
+
 /**
- * Polaridade negativa da CONDIÇÃO (não da capacidade): "não tenho dor",
- * "não sinto dor", "sem dor", "non ho dolore", "no pain" declaram AUSÊNCIA
- * da condição — nunca podem gravar limitação nem restrição. Conjunto fechado
- * e estável de formas de negação PT/IT/EN (não é lista de doenças nem de
- * sintomas): exige a negação de ter/sentir + menção à condição, ou a forma
- * direta "sem dor/senza dolore/no pain".
+ * Uma menção à condição está negada quando (a) um verbo de ter/sentir negado a
+ * governa — sem verbo afirmado nem pontuação entre o verbo negado e a menção
+ * (a coordenação "non ho allergie o dolori" estende o escopo; "…and I have a
+ * knee injury" o interrompe) — ou (b) um operador de ausência (sem/senza/no/
+ * nessun/nenhum/without) a precede nas mesmas condições ("No food restrictions
+ * or injuries"). Classe fechada de formas de negação PT/IT/EN; o vocabulário de
+ * condições usa radicais flexionáveis, não frases de exemplo.
+ */
+function mentionIsNegated(norm: string, mentionStart: number): boolean {
+  const prefix = norm.slice(0, mentionStart);
+  const negVerb = lastMatch(NEGATED_HAVING_RE, prefix);
+  if (negVerb) {
+    const between = prefix.slice(negVerb.end);
+    if (!AFFIRMED_HAVING_RE.test(between) && !/[.;!?]/u.test(between)) return true;
+  }
+  const op = lastMatch(ABSENCE_OPERATOR_RE, prefix);
+  if (op) {
+    const between = prefix.slice(op.end);
+    // A vírgula delimita a oração do determinante de ausência: "No, sono
+    // allergico…" é a partícula de resposta seguida de afirmação, não o
+    // determinante de "No food restrictions…" (que nunca leva vírgula).
+    if (!AFFIRMED_HAVING_RE.test(between) && !/[.,;!?]/u.test(between)) return true;
+  }
+  return false;
+}
+
+/**
+ * Polaridade negativa da CONDIÇÃO (não da capacidade): a oração declara
+ * AUSÊNCIA da condição quando TODAS as menções a condições estão sob negação.
+ * Nunca pode gravar limitação nem restrição.
  */
 export function isNegatedConditionDeclaration(text: string): boolean {
   const norm = normalizeDeclaration(text);
-  if (/\b(?:sem|senza)\s+(?:dor|dolore|limitacao|pain)\b/u.test(norm)) return true;
-  if (/\bno\s+pain\b/u.test(norm)) return true;
-  const negatesHaving =
-    /\b(?:nao\s+(?:tenho|sinto|estou\s+com)|non\s+(?:ho|sento|provo)|i\s+(?:don'?t|do\s+not)\s+(?:have|feel)|nunca\s+tive)\b/u.test(
-      norm,
-    );
-  const mentionsCondition =
-    /\b(?:dor|pain|dolore|limitacao|lesao|injur|sintoma|symptom|alergi|allerg|intoler|restricao|problem)\b/u.test(
-      norm,
-    );
-  return negatesHaving && mentionsCondition;
+  const mentions = conditionMentions(norm);
+  if (mentions.length === 0) return false;
+  return mentions.every((m) => mentionIsNegated(norm, m.start));
+}
+
+/**
+ * Versão por sentenças para mensagens inteiras: nega a condição quando toda
+ * sentença que menciona condição está negada. Uma sentença afirmada no meio
+ * ("Sou celíaco. Não tenho dor.") impede o bloqueio dos fatos afirmados.
+ */
+export function messageNegatesCondition(message: string): boolean {
+  const sentences = normalizeDeclaration(message)
+    .split(/[.;!?\n]+/u)
+    .map((value) => value.trim())
+    .filter(Boolean);
+  let sawMention = false;
+  for (const sentence of sentences) {
+    const mentions = conditionMentions(sentence);
+    if (mentions.length === 0) continue;
+    sawMention = true;
+    if (!mentions.every((m) => mentionIsNegated(sentence, m.start))) return false;
+  }
+  return sawMention;
+}
+
+/** Sentença (delimitada por . ; ! ? ou quebra de linha) que contém o trecho [start, end). */
+export function sentenceContainingSpan(message: string, start: number, end: number): string {
+  const points = Array.from(message);
+  const segments: Array<{ from: number; to: number }> = [];
+  let segStart = 0;
+  for (let i = 0; i < points.length; i++) {
+    if (/[.;!?\n]/u.test(points[i])) {
+      segments.push({ from: segStart, to: i });
+      segStart = i + 1;
+    }
+  }
+  segments.push({ from: segStart, to: points.length });
+  const seg =
+    segments.find((sg) => start >= sg.from && start <= sg.to) ?? segments[segments.length - 1];
+  const text = points.slice(seg.from, seg.to).join('').trim();
+  return text || message;
 }
 
 function scopedOperator<T>(
@@ -281,13 +358,13 @@ export function hasUnexecutedMutationClaim(
     );
 
   return (
-    /\b(?:agendei|marquei|remarquei|mudei|alterei|corrigi|cancelei|retirei|removi|confirmei|atualizei|atualizad[oa]|adicionei|adicionad[oa]|inclui|incluid[oa]|ajustei|ajustad[oa]|salvei|registrei|programei|coloquei|apliquei|subi|aumentei|reduzi|troquei|movi|movid[oa]|encurtei|encurtad[oa]|diminui|diminuid[oa]|ho\s+(?:fissato|spostato|cancellato|aggiornato|salvato|aggiunto|messo|inserito|registrato|modificato|applicato|aumentato|ridotto|rimosso|scambiato|cambiato|sostituito)|i(?:'ve|\s+have)?\s+(?:scheduled|changed|cancelled|canceled|updated|saved|booked|added|put|placed|logged|recorded|applied|adjusted|moved|swapped|increased|reduced|removed)|ficou\s+(?:agendado|marcado|alterado|cancelado|salvo|registrado|atualizado))\b/u.test(
+    /\b(?:agendei|marquei|remarquei|mudei|alterei|corrigi|cancelei|retirei|removi|confirmei|atualizei|atualizad[oa]|adicionei|adicionad[oa]|inclui|incluid[oa]|ajustei|ajustad[oa]|salvei|registrei|programei|coloquei|apliquei|subi|aumentei|reduzi|troquei|movi|movid[oa]|encurtei|encurtad[oa]|diminui|diminuid[oa]|ho\s+(?:fissato|spostato|cancellato|aggiornato|salvato|aggiunto|messo|inserito|registrato|modificato|applicato|aumentato|ridotto|rimosso|scambiato|cambiato|sostituito)|i(?:'ve|\s+have)?\s+(?:scheduled|changed|cancelled|canceled|updated|saved|booked|added|put|placed|logged|recorded|applied|adjusted|moved|swapped|increased|reduced|removed|cleared)|ficou\s+(?:agendado|marcado|alterado|cancelado|salvo|registrado|atualizado))\b/u.test(
       negated,
     ) ||
-    /(?:^|[.!?]\s+)(?:updated|changed|saved|booked|scheduled|logged|applied|recorded)\s+(?:your|the|a|this)\s+(?:proposal|card|workout|training|plan|diet|load|weight|hydration|water|xp|calendar|schedule|commitment|restriction)\b/u.test(
+    /(?:^|[.!?]\s+)(?:updated|changed|saved|booked|scheduled|logged|applied|recorded|cleared)\s+(?:your|the|a|this)\s+(?:proposal|card|workout|training|plan|diet|load|weight|hydration|water|xp|calendar|schedule|commitment|restriction)\b/u.test(
       negated,
     ) ||
-    /\b(?:your|the|this)\s+(?:proposal|card|workout|training|plan|diet|load|weight|hydration|water|xp|calendar|schedule|commitment|restriction)\s+(?:was|has\s+been|is\s+now)\s+(?:updated|changed|saved|booked|scheduled|logged|applied|recorded|added|cancelled|canceled)\b/u.test(
+    /\b(?:your|the|this)\s+(?:proposal|card|workout|training|plan|diet|load|weight|hydration|water|xp|calendar|schedule|commitment|restriction)\s+(?:was|has\s+been|is\s+now)\s+(?:updated|changed|saved|booked|scheduled|logged|applied|recorded|added|cancelled|canceled|cleared)\b/u.test(
       negated,
     ) ||
     /\b(?:it'?s\s+(?:now\s+)?on\s+your\s+calendar|ja\s+esta\s+na\s+(?:sua\s+)?agenda|e\s+gia\s+in\s+calendario)\b/u.test(

@@ -946,7 +946,7 @@ export async function runGutoTurn(params: {
       userMessage: params.userMessage,
     });
 
-    if (groundedTurnProtocol) systemInstruction += '\nUse declare_turn_coverage para reunir as consultas, mesmo com escritas. Use record_operational_fact com citação literal e classificação por oração; só afirme fatos próprios. Responda em todas as frentes, sem misturar proposta e execução.';
+    if (groundedTurnProtocol) systemInstruction += '\nUse declare_turn_coverage para reunir as consultas, mesmo com escritas. Use record_operational_fact com citação literal e classificação por oração; só afirme fatos próprios. Se a pessoa NEGA ter a condição ou restrição ("não tenho", "non ho", "I have no", "no restrictions"), classifique assertion=self_denied: nunca grave a negação como fato novo — ela encerra o registro falso do mesmo tipo, mesmo sem id do fato. Responda em todas as frentes, sem misturar proposta e execução.';
     // Coleta deltas por rodada em buffer isolado: rodadas intermediárias com tool-calling
     // NUNCA vazam texto especulativo para o stream antes do desfecho oficial final.
     const roundDeltas: string[] = [];

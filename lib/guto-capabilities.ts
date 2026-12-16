@@ -64,7 +64,7 @@ import {
   upsertOperationalFact,
 } from './guto-memory';
 import { interpretFoodDeclarationsSemantically } from './guto-food-safety';
-import { hasPhysicalSymptomDeclaration, interpretFoodDeclaration, isDirectDeclaration, isDurablePhysicalConstraintDeclaration, isNegatedConditionDeclaration } from './guto-declaration-semantics';
+import { hasPhysicalSymptomDeclaration, interpretFoodDeclaration, isDirectDeclaration, isDurablePhysicalConstraintDeclaration, isNegatedConditionDeclaration, messageNegatesCondition, sentenceContainingSpan } from './guto-declaration-semantics';
 import {
   buildPersonalizedDietPlan,
   getDayOfWeekIndex,
@@ -267,13 +267,93 @@ function executeRecordOperationalFactSync(
       },
     };
   }
+  // Declaração de AUSÊNCIA (self_denied): a pessoa afirma não ter a condição.
+  // Nunca grava fato novo; encerra o fato ativo — o alvo indicado ou, sem
+  // alvo, todos os fatos ativos do mesmo tipo de saúde. É o caminho de
+  // correção quando um registro nasceu errado e a pessoa nega o domínio:
+  // antes, corrigir exigia o ID do fato, que a conversa não conhece.
+  if (
+    args.assertion === 'self_denied' &&
+    (rawType === 'PHYSICAL_CONSTRAINT' || rawType === 'FOOD_CONSTRAINT' || rawType === 'FOOD_EXCLUSION')
+  ) {
+    const targetId = asString(args.supersedesFactId) ?? undefined;
+    const activeOfType = getActiveOperationalFacts(state.operationalFacts, state.activeDate, {
+      factType: rawType,
+    });
+    const targets = targetId ? activeOfType.filter((f) => f.id === targetId) : activeOfType;
+    if (targetId && targets.length === 0) {
+      return {
+        nextState: state,
+        result: {
+          ok: false,
+          summary: 'Alvo da negação não está ativo',
+          error: 'O fato indicado não está ativo neste domínio; nada foi encerrado.',
+        },
+      };
+    }
+    let facts = state.operationalFacts;
+    let closed = 0;
+    for (const target of targets) {
+      const step = upsertOperationalFact({
+        existingFacts: facts,
+        factType: rawType,
+        canonicalKey: target.canonicalKey,
+        summary,
+        scope: target.scope,
+        activeDate: state.activeDate,
+        supersedesFactId: target.id,
+        resolveOnly: true,
+        source: 'user_declared',
+        newId: generateDeterministicId('fact'),
+        nowIso,
+      });
+      facts = step.facts;
+      closed += step.supersededCount;
+    }
+    let deniedState: GutoState = { ...state, operationalFacts: facts };
+    if (rawType === 'PHYSICAL_CONSTRAINT' && closed > 0) {
+      deniedState = {
+        ...deniedState,
+        physicalSafetyVersion: (deniedState.physicalSafetyVersion ?? 0) + 1,
+      };
+    }
+    const deniedAudit = `Declaração de ausência registrada (${rawType}): ${closed} fato(s) ativo(s) encerrado(s) — a pessoa nega a condição.`;
+    deniedState = appendDecisionAudit(deniedState, {
+      toolName: 'record_operational_fact',
+      humanLabel: 'Ausência declarada — fato encerrado',
+      summary: deniedAudit,
+      ok: true,
+      timestamp: nowIso,
+    });
+    return {
+      nextState: deniedState,
+      result: {
+        ok: true,
+        humanLabel: 'Ausência declarada — fato encerrado',
+        summary: deniedAudit,
+        data: {
+          appliedToState: closed > 0,
+          factType: rawType,
+          supersededCount: closed,
+          closedFactIds: targets.map((f) => f.id),
+        },
+      },
+    };
+  }
   // Polaridade negativa da condição: "não tenho dor/alergia" declara AUSÊNCIA.
   // Nunca grava fato de saúde — nem pelo caminho com evidência (a citação é a
   // própria negação) nem pelo legado. Fail-closed e sem lista de doenças.
+  // Com evidência, a fonte é a oração completa citada; sem evidência, a
+  // mensagem inteira é avaliada por sentenças (uma afirmação no meio da
+  // mensagem impede o bloqueio dos fatos afirmados).
+  const negationSource = runtime?.userMessage ?? summary;
+  const conditionNegated = runtime?.factEvidence
+    ? isNegatedConditionDeclaration(negationSource)
+    : messageNegatesCondition(negationSource) || isNegatedConditionDeclaration(negationSource);
   if (
     (rawType === 'FOOD_CONSTRAINT' || rawType === 'FOOD_EXCLUSION' || rawType === 'PHYSICAL_CONSTRAINT') &&
     !resolveOnly &&
-    isNegatedConditionDeclaration(runtime?.userMessage ?? summary)
+    conditionNegated
   ) {
     return {
       nextState: state,
@@ -660,13 +740,13 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
     declaration: {
       name: 'record_operational_fact',
       description:
-        'Salva, atualiza ou encerra um FATO OPERACIONAL estruturado da pessoa com impacto automático por domínio (FactImpactMap). Use FOOD_EXCLUSION para alimentos que a pessoa não gosta (ex: tilápia — nunca use PHYSICAL_CONSTRAINT!), FOOD_CONSTRAINT para alergia/intolerância, PHYSICAL_CONSTRAINT apenas para dor/lesão física, BEHAVIORAL_PREFERENCE para preferências permanentes (ex: prefere treinar de manhã), LOCATION para local de treino, GOAL/BODY_WEIGHT/TRAINING_FREQUENCY/EXPERIENCE_LEVEL para mudanças de perfil.',
+        'Salva, atualiza ou encerra um FATO OPERACIONAL estruturado da pessoa com impacto automático por domínio (FactImpactMap). Use FOOD_EXCLUSION para alimentos que a pessoa não gosta (ex: tilápia — nunca use PHYSICAL_CONSTRAINT!), FOOD_CONSTRAINT para alergia/intolerância, PHYSICAL_CONSTRAINT apenas para dor/lesão física, BEHAVIORAL_PREFERENCE para preferências permanentes (ex: prefere treinar de manhã), LOCATION para local de treino, GOAL/BODY_WEIGHT/TRAINING_FREQUENCY/EXPERIENCE_LEVEL para mudanças de perfil. Se a pessoa DECLARA A AUSÊNCIA de condição ou do domínio inteiro (não tenho/não sinto/non ho/I have no/no restrictions), use assertion=self_denied: nunca grava fato novo; com supersedesFactId encerra aquele fato; sem id e factType=PHYSICAL_CONSTRAINT ou FOOD_RESTRICTION, encerra TODOS os fatos ativos desse tipo (caminho para corrigir registro falso quando a pessoa afirma não ter nada).',
       parameters: {
         type: Type.OBJECT,
         properties: {
           sourceSpan: sourceSpanSchema,
           supersedesFactId: { type: Type.STRING, description: 'ID do fato oficial do mesmo domínio que está sendo corrigido.' },
-          assertion: { type: Type.STRING, enum: ['self_asserted', 'self_corrected', 'other', 'uncertain', 'question'], description: 'Classifique esta oração individual, nunca a mensagem toda.' },
+          assertion: { type: Type.STRING, enum: ['self_asserted', 'self_corrected', 'self_denied', 'other', 'uncertain', 'question'], description: 'Classifique esta oração individual, nunca a mensagem toda. self_denied = a pessoa afirma explicitamente a AUSÊNCIA da condição/domínio nesta oração (não tenho, non ho, no…, I have no…): nunca grava restrição/limitação e encerra fato falso ativo do mesmo tipo.' },
 
           factType: {
             type: Type.STRING,
@@ -722,6 +802,28 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
       if (runtime?.requireFactEvidence || args.sourceSpan !== undefined) {
         const message = runtime?.userMessage ?? '';
         const evidence = resolveTurnSourceSpan(message, args.sourceSpan);
+        // Declaração de AUSÊNCIA: validada sobre a ORAÇÃO inteira que contém a
+        // citação (a negação pode governar um fragmento citado menor — "o dolori"
+        // sozinho não mostra o "non ho"). Sem oração negada, nada se encerra.
+        if (args.assertion === 'self_denied') {
+          if (!evidence) {
+            return { nextState: state, result: { ok: false, summary: 'Origem da declaração não verificada',
+              error: 'Use a citação exata da declaração de ausência própria. Não encerre fato por inferência.' } };
+          }
+          const clause = sentenceContainingSpan(message, evidence.start, evidence.end);
+          const healthType = rawType === 'PHYSICAL_CONSTRAINT' || rawType === 'FOOD_CONSTRAINT' || rawType === 'FOOD_EXCLUSION';
+          if (!healthType || !isNegatedConditionDeclaration(clause)) {
+            return { nextState: state, result: { ok: false, summary: 'Ausência não verificada na declaração',
+              error: 'self_denied exige uma oração que negue explicitamente a condição ou o domínio de saúde.' } };
+          }
+          const deniedTarget = asString(args.supersedesFactId);
+          if (deniedTarget && !getActiveOperationalFacts(state.operationalFacts, state.activeDate, { factType: rawType }).some((f) => f.id === deniedTarget)) {
+            return { nextState: state, result: { ok: false, summary: 'Alvo da negação não está ativo',
+              error: 'O fato indicado não está ativo neste domínio; nada foi encerrado.' } };
+          }
+          const scopedDenied = { ...runtime, userMessage: clause, factEvidence: evidence };
+          return executeRecordOperationalFactSync(state, { ...args, summary: clause }, scopedDenied);
+        }
         const asserted = args.assertion === 'self_asserted' || args.assertion === 'self_corrected';
         if (!asserted) {
           const nonAssertion = ['other', 'uncertain', 'question'].includes(String(args.assertion));
@@ -741,7 +843,10 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
           return { nextState: state, result: { ok: false, summary: 'Correção exige alvo oficial e autorização',
             error: foodFact ? 'Use a retratação alimentar oficial e seu card para retirar proteção.' : 'Informe o ID do fato ativo do mesmo domínio que a citação corrige.' } };
         }
-        const scoped = { ...runtime, userMessage: evidence.quote, factEvidence: evidence };
+        // O executor avalia a ORAÇÃO completa que contém a citação, não só o
+        // fragmento citado: a negação que governa a condição pode estar fora
+        // do fragmento ("Non ho allergie o dolori" citado como "o dolori").
+        const scoped = { ...runtime, userMessage: sentenceContainingSpan(message, evidence.start, evidence.end), factEvidence: evidence };
         if ((rawType === 'FOOD_CONSTRAINT' || rawType === 'FOOD_EXCLUSION') && !resolveOnly) {
           const found = parseNaoComoRestrictions(evidence.quote, 'chat');
           if (found.length === 0) {
