@@ -827,12 +827,36 @@ test('P0.3b: Bloqueia criação de card no_restrictions quando já há alergia r
     0,
   );
 
+  // FECHAMENTO (§03): eatsEverything virou campo do CARD de perfil —
+  // nada é liberado na criação do card; a proteção vale na CONFIRMAÇÃO:
+  // o card genérico de prontidão segue bloqueado pela alergia registrada.
   const blockedGeneric = executeGutoCapability(withAllergy.nextState, 'update_calibration_profile', {
     eatsEverything: true,
     confirmFoodReadiness: true,
   });
-  assert.equal(blockedGeneric.result.ok, false);
-  assert.equal(evaluateDietPlanSafetyStatus(blockedGeneric.nextState).suspended, true);
+  assert.equal(blockedGeneric.result.ok, true);
+  const profileCard = blockedGeneric.nextState.proposals.find(
+    (p) => p.type === 'update_calibration_profile' && p.status === 'pending',
+  );
+  assert.ok(profileCard, 'correção com campos deve preparar o card de perfil');
+  assert.equal(
+    blockedGeneric.nextState.proposals.some(
+      (p) => p.type === 'confirm_safety_readiness' && p.status === 'pending',
+    ),
+    false,
+    'nenhum card de prontidão pode nascer antes da confirmação do perfil',
+  );
+  const committedProfile = commitProposal(blockedGeneric.nextState, profileCard.id);
+  assert.equal(committedProfile.ok, true);
+  assert.match(committedProfile.message ?? '', /bloquead|impede liberação/);
+  assert.equal(
+    committedProfile.nextState.proposals.some(
+      (p) => p.type === 'confirm_safety_readiness' && p.status === 'pending',
+    ),
+    false,
+    'confirmação genérica de ausência de restrições segue bloqueada com alergia ativa',
+  );
+  assert.equal(evaluateDietPlanSafetyStatus(committedProfile.nextState).suspended, true);
 });
 
 test('P0.4b: resolve_pending_proposal encerra proposta específica preservando compromissos independentes já confirmados', () => {

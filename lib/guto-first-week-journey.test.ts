@@ -228,8 +228,9 @@ test('Dupla A (GUTO interno): bloqueia prescrição pós-Pacto, exige card ofici
   assert.equal(physCardAttempt.result.ok, true);
   assert.equal(physCardAttempt.result.data?.appliedToState, false, 'Modelo NÃO pode confirmar prontidão física sozinho');
   assert.ok(physCardAttempt.result.proposalCreated, 'update_calibration_profile encaminha para card oficial');
-  assert.equal(physCardAttempt.result.proposalCreated!.type, 'confirm_safety_readiness');
-  assert.equal(physCardAttempt.result.proposalCreated!.payload.domain, 'physical');
+  // FECHAMENTO (§03): a correção com campos cria o CARD DE PERFIL;
+  // o card oficial de prontidão física nasce ENCADEADO na confirmação.
+  assert.equal(physCardAttempt.result.proposalCreated!.type, 'update_calibration_profile');
   assert.equal(
     resolveSafetyReadiness(physCardAttempt.nextState).physical,
     'pending_confirmation',
@@ -237,13 +238,35 @@ test('Dupla A (GUTO interno): bloqueia prescrição pós-Pacto, exige card ofici
   );
   await repo.save(userId, physCardAttempt.nextState);
 
+  const beforeProfileCommit = (await repo.load(userId))!;
+  const profileCommitted = await executeAuthoritativeDuoCommand({
+    userId,
+    command: {
+      type: 'confirm_proposal',
+      proposalId: physCardAttempt.result.proposalCreated!.id,
+    },
+    expectedRevision: beforeProfileCommit.revision,
+    idempotencyKey: 'idem-confirm-profile-card-a',
+    repository: repo,
+  });
+  assert.equal(profileCommitted.ok, true);
+  const chainedReadinessCard = profileCommitted.state.proposals.find(
+    (p) => p.type === 'confirm_safety_readiness' && p.status === 'pending' && p.payload.domain === 'physical',
+  );
+  assert.ok(chainedReadinessCard, 'confirmar o perfil encadeia o card oficial de prontidão física');
+  assert.equal(
+    resolveSafetyReadiness(profileCommitted.state).physical,
+    'pending_confirmation',
+    'Confirmar o perfil NÃO confirma a prontidão sozinho',
+  );
+
   // Aprovação explícita do card físico -> libera treino, mantém dieta bloqueada!
   const beforePhysCommit = (await repo.load(userId))!;
   const confirmedPhysical = await executeAuthoritativeDuoCommand({
     userId,
     command: {
       type: 'confirm_proposal',
-      proposalId: physCardAttempt.result.proposalCreated!.id,
+      proposalId: chainedReadinessCard.id,
     },
     expectedRevision: beforePhysCommit.revision,
     idempotencyKey: 'idem-confirm-physical-card-a',

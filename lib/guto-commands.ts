@@ -3324,13 +3324,13 @@ export function verifyTurnOfficialOutcome(params: {
     const historicalWorkoutData = workoutReads
       .map((e) => e.data)
       .find(
-        (d): d is HistoricalWorkoutReadData =>
+        (d) =>
           Boolean(d) &&
           typeof (d as { date?: unknown }).date === 'string' &&
           (d as { date: string }).date !== postState.activeDate &&
           typeof (d as { found?: unknown }).found === 'boolean' &&
           'session' in (d as Record<string, unknown>),
-      );
+      ) as HistoricalWorkoutReadData | undefined;
     if (historicalWorkoutData) {
       parts.push(buildOfficialHistoricalWorkoutReply(lang, historicalWorkoutData));
     } else if (workoutContextRan || views.has('workout')) {

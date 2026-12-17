@@ -957,23 +957,32 @@ test('P1 Commitment Cancel Cascade: canceling commitment via tool or engine re-e
   });
 
   assert.equal(toolRes.result.ok, true);
+  // FECHAMENTO (Contrato §06.3/§06.4): cancelar pelo chat prepara o
+  // CARD de cancelamento — a cascata roda na CONFIRMAÇÃO do card.
+  const cancelCard = toolRes.nextState.proposals.find(
+    (p) => p.type === 'reschedule_commitment' && p.status === 'pending',
+  );
+  assert.ok(cancelCard, 'cancelar pelo chat deve preparar o card de cancelamento');
+  const committedCancel = commitProposal(toolRes.nextState, cancelCard.id);
+  assert.equal(committedCancel.ok, true);
+  const cascadeState = committedCancel.nextState;
   assert.equal(
-    toolRes.nextState.proactivePlannedActions?.[0]?.status,
+    cascadeState.proactivePlannedActions?.[0]?.status,
     'invalidated',
-    'resolve_commitment_status(cancelado) MUST invalidate linked proactive actions',
+    'confirmar o card de cancelamento MUST invalidate linked proactive actions',
   );
   assert.equal(
-    toolRes.nextState.xpProtection?.active,
+    cascadeState.xpProtection?.active,
     false,
-    'resolve_commitment_status(cancelado) MUST revert XP protection bound to the cancelled commitment',
+    'confirmar o card de cancelamento MUST revert XP protection bound to the cancelled commitment',
   );
   assert.equal(
-    toolRes.nextState.memories.find((m) => m.id === 'mem-roma-1')?.status,
+    cascadeState.memories.find((m) => m.id === 'mem-roma-1')?.status,
     'resolved',
     'Canceling a commitment MUST resolve linked temporary memory',
   );
   assert.equal(
-    toolRes.nextState.workout.durationMin,
+    cascadeState.workout.durationMin,
     base.workout.baseDurationMin,
     'Canceling a commitment that caused today workout adaptation MUST restore base workout duration when workout is still pending',
   );

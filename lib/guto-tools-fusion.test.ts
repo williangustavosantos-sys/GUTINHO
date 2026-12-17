@@ -6,6 +6,7 @@ import {
   executeGutoCapability,
   executeGutoCapabilityAsync,
 } from './guto-capabilities';
+import { commitProposal } from './guto-engine';
 import type { GutoState } from './guto-types';
 
 // Est.1 (fusão) — Declarações canônicas com discriminador; executores
@@ -67,7 +68,7 @@ test('find_exercise_alternatives: mode=catalog delega ao catálogo', () => {
   assert.equal(res.result.ok, true, res.result.summary);
 });
 
-test('cancel_or_reschedule: action=complete marca concluído pelo executor legado', () => {
+test('cancel_or_reschedule: action=complete prepara o CARD de encerramento; confirmar conclui (FECHAMENTO §06.4)', () => {
   const state = baseState();
   state.commitments = [
     {
@@ -87,7 +88,16 @@ test('cancel_or_reschedule: action=complete marca concluído pelo executor legad
     action: 'complete',
   });
   assert.equal(res.result.ok, true, res.result.summary);
-  assert.equal(res.nextState.commitments[0].status, 'concluido');
+  // FECHAMENTO (§06.4): concluir pelo chat prepara o card de
+  // encerramento — nada é concluído antes da confirmação.
+  assert.equal(res.nextState.commitments[0].status, 'pendente');
+  const closeCard = res.nextState.proposals.find(
+    (p) => p.type === 'close_commitment' && p.status === 'pending',
+  );
+  assert.ok(closeCard, 'action=complete deve preparar o card de encerramento');
+  const committed = commitProposal(res.nextState, closeCard.id);
+  assert.equal(committed.ok, true);
+  assert.equal(committed.nextState.commitments[0].status, 'concluido');
 });
 
 test('query_memory_and_journey: view=trajectory delega à trajetória da Dupla', () => {

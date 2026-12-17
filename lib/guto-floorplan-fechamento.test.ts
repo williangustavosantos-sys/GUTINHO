@@ -99,7 +99,12 @@ test('FECHAMENTO 2a: prontidão física volta a ficar pendente após a criação
   // reabre a confirmação) DEPOIS que o card foi criado.
   const readinessReverted: GutoState = {
     ...withCard,
-    safetyReadiness: { ...withCard.safetyReadiness, physical: 'pending_confirmation', physicalConfirmedAt: undefined },
+    safetyReadiness: {
+      physical: 'pending_confirmation',
+      food: withCard.safetyReadiness?.food ?? 'confirmed',
+      physicalConfirmedAt: undefined,
+      foodConfirmedAt: withCard.safetyReadiness?.foodConfirmedAt,
+    },
   };
   const committed = commitProposal(readinessReverted, proposalId);
   assert.equal(committed.ok, false, 'a confirmação deve recusar com a prontidão pendente');
@@ -464,7 +469,12 @@ test('FECHAMENTO FACH-2: confirmar perfil com limitações esvaziadas encadeia o
   const trip = makeTripState();
   const base: GutoState = {
     ...trip,
-    safetyReadiness: { ...trip.safetyReadiness, physical: 'pending_confirmation', physicalConfirmedAt: undefined },
+    safetyReadiness: {
+      physical: 'pending_confirmation',
+      food: trip.safetyReadiness?.food ?? 'confirmed',
+      physicalConfirmedAt: undefined,
+      foodConfirmedAt: trip.safetyReadiness?.foodConfirmedAt,
+    },
   };
   assert.notEqual(base.safetyReadiness?.physical, 'confirmed');
   const proposed = executeGutoCapability(base, 'update_calibration_profile', { limitations: '' });
@@ -484,7 +494,12 @@ test('FECHAMENTO FACH-3: só prontidão (sem campos) NÃO cria card de perfil �
   const trip = makeTripState();
   const base: GutoState = {
     ...trip,
-    safetyReadiness: { ...trip.safetyReadiness, food: 'pending_confirmation', foodConfirmedAt: undefined },
+    safetyReadiness: {
+      physical: trip.safetyReadiness?.physical ?? 'confirmed',
+      food: 'pending_confirmation',
+      physicalConfirmedAt: trip.safetyReadiness?.physicalConfirmedAt,
+      foodConfirmedAt: undefined,
+    },
   };
   const r = executeGutoCapability(base, 'update_calibration_profile', { confirmFoodReadiness: true });
   assert.equal(r.nextState.proposals.some((p) => p.type === 'update_calibration_profile'), false);
