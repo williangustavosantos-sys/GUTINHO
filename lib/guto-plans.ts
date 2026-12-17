@@ -184,8 +184,8 @@ function makeExerciseFromKb(params: {
   kbId: string;
   setsCount: number;
   reps: number;
-  weightKg: number;
   language: AppLanguage;
+  block?: { id: string; kind: 'superset' | 'circuit' | 'interval'; position: number };
 }): WorkoutExercise {
   const kb = lookupExerciseInKb(params.kbId);
   const catalogId = KB_TO_CATALOG_ID[params.kbId];
@@ -198,10 +198,13 @@ function makeExerciseFromKb(params: {
     kb?.name ??
     params.kbId;
 
+  // Contrato de treino v1.2: nenhuma carga e calculada ou prescrita
+  // pelo GUTO. Series nascem sem carga registrada; exercicio com
+  // equipamento nasce com carga pendente (definida na execucao).
   const sets = Array.from({ length: params.setsCount }, (_, i) => ({
     id: `${params.id}-s${i + 1}`,
     reps: params.reps,
-    weightKg: kb?.equipment === 'peso_corporal' ? 0 : params.weightKg,
+    weightKg: 0,
     completed: false,
   }));
   return {
@@ -213,6 +216,10 @@ function makeExerciseFromKb(params: {
     movementPattern: kb?.movementPattern,
     equipment: kb?.equipment,
     techniqueType: 'STRAIGHT_SET',
+    loadPending: kb?.equipment !== 'peso_corporal',
+    blockId: params.block?.id,
+    blockKind: params.block?.kind,
+    blockPosition: params.block?.position,
     repRangeLow: Math.max(6, params.reps - 2),
     repRangeHigh: params.reps + 2,
     restSeconds: kb?.defaultRestSeconds ?? 75,
@@ -351,13 +358,15 @@ export function enforceEquipmentAvailability(
     const fallbackId =
       alt?.id ?? (ex.movementPattern ? BODYWEIGHT_FALLBACK_BY_PATTERN[ex.movementPattern] : undefined);
     if (!fallbackId) continue;
+    // Exercicio substituido por restricao de equipamento NAO herda nem
+    // recebe carga: nasce com carga pendente (regra ja existente na
+    // troca de equipamento — engine: "Carga nao prescrita").
     out.push(
       makeExerciseFromKb({
         id: ex.id,
         kbId: fallbackId,
         setsCount: ex.sets.length || 3,
         reps: ex.sets[0]?.reps ?? 10,
-        weightKg: alt ? (ex.sets[0]?.weightKg ?? 0) : 0,
         language,
       }),
     );
@@ -400,7 +409,6 @@ export function enforceNoEquipmentExercises(
         kbId: fallbackId,
         setsCount: ex.sets.length || 3,
         reps: ex.sets[0]?.reps ?? 10,
-        weightKg: 0,
         language,
       }),
     );
@@ -413,7 +421,8 @@ export function enforceNoEquipmentExercises(
  * - Local (casa vs academia)
  * - Nível (parado/voltando = 3x Full Body; treinando/avancado = 4x Upper/Lower)
  * - Limitações físicas (ombro, lombar, joelho, punho) já protegidas desde o Dia 1
- * - Cargas iniciais proporcionais ao peso corporal, sexo e experiência
+ * - SEM carga calculada (contrato de treino v1.2): a carga e do usuario
+ *   na execucao ou do profissional; o GUTO nao inventa kg por formula
  * - 100% localizado em pt-BR, it-IT e en-US sem vazamento de idioma
  */
 export function buildPersonalizedWeeklyPlan(params: {
@@ -439,17 +448,8 @@ export function buildPersonalizedWeeklyPlan(params: {
   const hasKnee = limFlags.includes('joelho');
 
   const isBeginner = calibration.fitnessLevel === 'parado' || calibration.fitnessLevel === 'voltando';
-  const baseFactor =
-    (calibration.sex === 'feminino' ? 0.65 : 1.0) *
-    (calibration.fitnessLevel === 'parado'
-      ? 0.55
-      : calibration.fitnessLevel === 'voltando'
-        ? 0.72
-        : calibration.fitnessLevel === 'avancado'
-          ? 1.15
-          : 0.9);
-  const w = (refKg: number) => Math.max(4, Math.round((refKg * baseFactor) / 2) * 2);
-  const sets = isBeginner ? 3 : objective === 'hipertrofia' ? 3 : 3;
+  const isAdvanced = calibration.fitnessLevel === 'avancado';
+  const sets = 3;
   const reps = objective === 'definicao' ? 12 : objective === 'performance' ? 8 : 10;
 
   // Choose biomechanically safe exercises respecting environment & limitations
@@ -482,67 +482,35 @@ export function buildPersonalizedWeeklyPlan(params: {
       ? 'mesa-flexora'
       : 'stiff-halteres';
   const coreEx = isHome ? 'prancha-isometrica' : hasLumbar ? 'pallof-press-cabo' : 'prancha-isometrica';
+  // Variantes A/B dos mesmos padrões (variedade real entre sessões, com as
+  // mesmas travas de ambiente e limitação da escolha principal).
+  const pushH2 = isHome
+    ? 'flexao-inclinada-controle'
+    : hasShoulder
+      ? 'supino-halteres-neutro'
+      : 'supino-reto-barra';
+  // Variantes restritas ao pool com midia validada (KB_TO_CATALOG_ID):
+  // 'agachamento-livre', 'barra-fixa-assistida' e 'crucifixo-cabo-medio'
+  // NAO tem demonstracao oficial valida — fora da prescricao.
+  const pullV2 = pullV;
+  const kneeEx2 = isHome
+    ? 'agachamento-peso-corporal'
+    : kneeEx === 'leg-press-45'
+      ? 'agachamento-goblet'
+      : 'leg-press-45';
+  const hingeEx2 = isHome ? 'elevacao-pelvica' : hasLumbar ? 'stiff-halteres' : 'mesa-flexora';
+  const chestIso = isHome ? pushH : 'elevacao-lateral-cabo';
 
-  const labels =
-    lang === 'it-IT'
-      ? {
-          rest: 'Recupero attivo / Riposo',
-          restFocus: 'Mobilità leggera, camminata e recupero',
-          fbA: 'Full Body A — Base & Spinta',
-          fbAFocus: 'Corpo intero equilibrato',
-          fbB: 'Full Body B — Tirata & Core',
-          fbBFocus: 'Catena posteriore e stabilità',
-          fbC: 'Full Body C — Forza & Stabilità',
-          fbCFocus: 'Costanza e forza funzionale',
-          upA: 'Parte Superiore A — Spinta & Dorso',
-          upAFocus: 'Petto, dorso e spalle',
-          lowA: 'Parte Inferiore A — Gambe & Core',
-          lowAFocus: 'Quadricipiti, femorali e core',
-          upB: 'Parte Superiore B — Dorso & Spalle',
-          upBFocus: 'Dorso, petto e stabilità scapolare',
-          lowB: 'Parte Inferiore B — Glutei & Posteriore',
-          lowBFocus: 'Catena posteriore e glutei',
-          source: 'Piano iniziale calibrato dal GUTO (adattabile dal Coach)',
-        }
-      : lang === 'en-US'
-        ? {
-            rest: 'Active Recovery / Rest',
-            restFocus: 'Light mobility, walking and recovery',
-            fbA: 'Full Body A — Base & Push',
-            fbAFocus: 'Balanced full body foundation',
-            fbB: 'Full Body B — Pull & Core',
-            fbBFocus: 'Posterior chain and stability',
-            fbC: 'Full Body C — Strength & Stability',
-            fbCFocus: 'Consistency and functional strength',
-            upA: 'Upper Body A — Push & Back',
-            upAFocus: 'Chest, back and shoulders',
-            lowA: 'Lower Body A — Legs & Core',
-            lowAFocus: 'Quads, posterior chain and core',
-            upB: 'Upper Body B — Back & Shoulders',
-            upBFocus: 'Back, chest and scapular stability',
-            lowB: 'Lower Body B — Glutes & Posterior',
-            lowBFocus: 'Posterior chain and glutes',
-            source: 'Initial plan calibrated by GUTO (Coach-editable)',
-          }
-        : {
-            rest: 'Descanso / Recuperação Ativa',
-            restFocus: 'Caminhada leve, mobilidade e recuperação',
-            fbA: 'Full Body A — Base & Empurrar',
-            fbAFocus: 'Corpo inteiro equilibrado',
-            fbB: 'Full Body B — Puxar & Core',
-            fbBFocus: 'Cadeia posterior e estabilidade',
-            fbC: 'Full Body C — Força & Estabilidade',
-            fbCFocus: 'Consistência e força funcional',
-            upA: 'Superiores A — Peito & Costas',
-            upAFocus: 'Peito, costas e ombros',
-            lowA: 'Inferiores A — Pernas & Core',
-            lowAFocus: 'Quadríceps, posterior e core',
-            upB: 'Superiores B — Costas & Ombros',
-            upBFocus: 'Costas, peito e estabilidade escapular',
-            lowB: 'Inferiores B — Posterior & Glúteos',
-            lowBFocus: 'Cadeia posterior e glúteos',
-            source: 'Plano inicial calibrado pelo GUTO (editável pelo Coach)',
-          };
+  const L = (pt: string, en: string, it: string) => (lang === 'en-US' ? en : lang === 'it-IT' ? it : pt);
+  const labels = {
+    rest: L('Descanso / Recuperação Ativa', 'Active Recovery / Rest', 'Recupero attivo / Riposo'),
+    restFocus: L('Caminhada leve, mobilidade e recuperação', 'Light mobility, walking and recovery', 'Mobilità leggera, camminata e recupero'),
+    source: L(
+      'Plano inicial calibrado pelo GUTO (editável pelo Coach)',
+      'Initial plan calibrated by GUTO (Coach-editable)',
+      'Piano iniziale calibrato dal GUTO (adattabile dal Coach)',
+    ),
+  };
 
   const makeRestDay = (dayOfWeek: DayOfWeekIndex): WeeklyPlanDay => ({
     dayOfWeek,
@@ -554,72 +522,220 @@ export function buildPersonalizedWeeklyPlan(params: {
     exercises: [],
   });
 
-  let days: WeeklyPlanDay[];
-  if (isBeginner) {
-    // 3x Full Body (Mon, Wed, Fri)
-    const fbAExercises = [
-      makeExerciseFromKb({ id: 'fbA-1', kbId: kneeEx, setsCount: sets, reps, weightKg: w(40), language: lang }),
-      makeExerciseFromKb({ id: 'fbA-2', kbId: pushH, setsCount: sets, reps, weightKg: w(36), language: lang }),
-      makeExerciseFromKb({ id: 'fbA-3', kbId: pullH, setsCount: sets, reps, weightKg: w(34), language: lang }),
-      makeExerciseFromKb({ id: 'fbA-4', kbId: coreEx, setsCount: 3, reps: 40, weightKg: w(10), language: lang }),
-    ];
-    const fbBExercises = [
-      makeExerciseFromKb({ id: 'fbB-1', kbId: hingeEx, setsCount: sets, reps, weightKg: w(32), language: lang }),
-      makeExerciseFromKb({ id: 'fbB-2', kbId: pullV, setsCount: sets, reps, weightKg: w(38), language: lang }),
-      makeExerciseFromKb({ id: 'fbB-3', kbId: pushV, setsCount: sets, reps, weightKg: w(12), language: lang }),
-      makeExerciseFromKb({ id: 'fbB-4', kbId: coreEx, setsCount: 3, reps: 40, weightKg: w(10), language: lang }),
-    ];
-    const fbCExercises = [
-      makeExerciseFromKb({ id: 'fbC-1', kbId: kneeEx, setsCount: sets, reps, weightKg: w(40), language: lang }),
-      makeExerciseFromKb({ id: 'fbC-2', kbId: hingeEx, setsCount: sets, reps, weightKg: w(32), language: lang }),
-      makeExerciseFromKb({ id: 'fbC-3', kbId: pushH, setsCount: sets, reps, weightKg: w(36), language: lang }),
-      makeExerciseFromKb({ id: 'fbC-4', kbId: pullH, setsCount: sets, reps, weightKg: w(34), language: lang }),
-    ];
-    days = [
-      makeRestDay(0),
-      { dayOfWeek: 1, isRestDay: false, title: labels.fbA, focus: labels.fbAFocus, durationMin: 40, scheduledTime, exercises: fbAExercises },
-      makeRestDay(2),
-      { dayOfWeek: 3, isRestDay: false, title: labels.fbB, focus: labels.fbBFocus, durationMin: 40, scheduledTime, exercises: fbBExercises },
-      makeRestDay(4),
-      { dayOfWeek: 5, isRestDay: false, title: labels.fbC, focus: labels.fbCFocus, durationMin: 40, scheduledTime, exercises: fbCExercises },
-      makeRestDay(6),
-    ];
+  // ---------------------------------------------------------------------
+  // CONTRATO DE TREINO v1.2 — disponibilidade e divisão.
+  // Frequência, dias e duração vêm da pessoa quando declarados na
+  // calibração; sem declaração, vale o fallback histórico por nível
+  // (iniciante 3x, demais 4x). A divisão é escolhida entre possibilidades
+  // profissionais conforme frequência, nível, objetivo e tempo — não é
+  // hierarquia fixa por nível, e nenhuma carga é calculada: os exercícios
+  // nascem com carga NÃO prescrita (o usuário define na execução, ou o
+  // profissional prescreve na ficha dele).
+  // ---------------------------------------------------------------------
+  const declaredWeekdays = [...new Set((calibration.availableWeekdays ?? []).filter((d) => Number.isInteger(d) && d >= 0 && d <= 6))].sort(
+    (a, b) => a - b,
+  );
+  const frequency =
+    declaredWeekdays.length > 0
+      ? Math.min(6, declaredWeekdays.length)
+      : Math.max(1, Math.min(6, Math.round(calibration.trainingDaysPerWeek ?? (isBeginner ? 3 : 4))));
+  const defaultWeekdays = (freq: number): number[] =>
+    freq <= 1 ? [1] : freq === 2 ? [1, 4] : freq === 3 ? [1, 3, 5] : freq === 4 ? [1, 2, 4, 5] : freq === 5 ? [1, 2, 3, 4, 5] : [1, 2, 3, 4, 5, 6];
+  const trainingWeekdays = declaredWeekdays.length > 0 ? declaredWeekdays.slice(0, 6) : defaultWeekdays(frequency);
+  const durationMin = Math.max(20, Math.min(120, Math.round(calibration.sessionDurationMin ?? (isBeginner ? 40 : 50))));
+
+  type Slot = { kbId: string; setsCount?: number; reps?: number };
+  type SessionTemplate = { title: string; focus: string; slots: Slot[]; circuit?: boolean; supersetLastPair?: boolean };
+  const mainSets = isAdvanced ? 4 : 3;
+  const exCount = durationMin <= 35 ? 4 : durationMin <= 55 ? 5 : 6;
+  const trim = (slots: Slot[]) => slots.slice(0, Math.max(3, exCount));
+
+  const fullBodyA: SessionTemplate = {
+    title: L('Full Body A — Base & Empurrar', 'Full Body A — Base & Push', 'Full Body A — Base & Spinta'),
+    focus: L('Corpo inteiro equilibrado', 'Balanced full body foundation', 'Corpo intero equilibrato'),
+    slots: trim([
+      { kbId: kneeEx, setsCount: mainSets },
+      { kbId: pushH, setsCount: mainSets },
+      { kbId: pullH },
+      { kbId: pushV },
+      { kbId: coreEx, reps: 40 },
+    ]),
+  };
+  const fullBodyB: SessionTemplate = {
+    title: L('Full Body B — Puxar & Core', 'Full Body B — Pull & Core', 'Full Body B — Tirata & Core'),
+    focus: L('Cadeia posterior e estabilidade', 'Posterior chain and stability', 'Catena posteriore e stabilità'),
+    slots: trim([
+      { kbId: hingeEx, setsCount: mainSets },
+      { kbId: pullV, setsCount: mainSets },
+      { kbId: pushV },
+      { kbId: kneeEx2 },
+      { kbId: coreEx, reps: 40 },
+    ]),
+  };
+  const fullBodyC: SessionTemplate = {
+    title: L('Full Body C — Força & Estabilidade', 'Full Body C — Strength & Stability', 'Full Body C — Forza & Stabilità'),
+    focus: L('Consistência e força funcional', 'Consistency and functional strength', 'Costanza e forza funzionale'),
+    slots: trim([
+      { kbId: pushH2, setsCount: mainSets },
+      { kbId: pullH, setsCount: mainSets },
+      { kbId: kneeEx },
+      { kbId: hingeEx2 },
+      { kbId: coreEx, reps: 40 },
+    ]),
+  };
+  const upperA: SessionTemplate = {
+    title: L('Superiores A — Peito & Costas', 'Upper Body A — Push & Back', 'Parte Superiore A — Spinta & Dorso'),
+    focus: L('Peito, costas e ombros', 'Chest, back and shoulders', 'Petto, dorso e spalle'),
+    slots: trim([
+      { kbId: pushH, setsCount: mainSets },
+      { kbId: pullH, setsCount: mainSets },
+      { kbId: pushV },
+      { kbId: pullV },
+      { kbId: chestIso },
+    ]),
+    supersetLastPair: isAdvanced && !isHome,
+  };
+  const lowerA: SessionTemplate = {
+    title: L('Inferiores A — Pernas & Core', 'Lower Body A — Legs & Core', 'Parte Inferiore A — Gambe & Core'),
+    focus: L('Quadríceps, posterior e core', 'Quads, posterior chain and core', 'Quadricipiti, femorali e core'),
+    slots: trim([
+      { kbId: kneeEx, setsCount: mainSets },
+      { kbId: hingeEx, setsCount: mainSets },
+      { kbId: 'elevacao-pelvica', reps: 12 },
+      { kbId: kneeEx2 },
+      { kbId: coreEx, reps: 45 },
+    ]),
+  };
+  const upperB: SessionTemplate = {
+    title: L('Superiores B — Costas & Ombros', 'Upper Body B — Back & Shoulders', 'Parte Superiore B — Dorso & Spalle'),
+    focus: L('Costas, peito e estabilidade escapular', 'Back, chest and scapular stability', 'Dorso, petto e stabilità scapolare'),
+    slots: trim([
+      { kbId: pullV, setsCount: mainSets },
+      { kbId: isHome ? 'flexao-inclinada-controle' : 'supino-maquina-convergente', setsCount: mainSets },
+      { kbId: isHome ? 'remada-unilateral-halter' : 'remada-maquina-peito-apoiado' },
+      { kbId: 'elevacao-lateral-cabo', reps: 12 },
+      { kbId: coreEx, reps: 45 },
+    ]),
+    supersetLastPair: isAdvanced && !isHome,
+  };
+  const lowerB: SessionTemplate = {
+    title: L('Inferiores B — Posterior & Glúteos', 'Lower Body B — Glutes & Posterior', 'Parte Inferiore B — Glutei & Posteriore'),
+    focus: L('Cadeia posterior e glúteos', 'Posterior chain and glutes', 'Catena posteriore e glutei'),
+    slots: trim([
+      { kbId: hingeEx, setsCount: mainSets },
+      { kbId: kneeEx2, setsCount: mainSets },
+      { kbId: 'elevacao-pelvica', reps: 15 },
+      { kbId: kneeEx },
+      { kbId: coreEx, reps: 45 },
+    ]),
+  };
+  const pushDay: SessionTemplate = {
+    title: L('Empurrar — Peito, Ombros & Tríceps', 'Push — Chest, Shoulders & Triceps', 'Spinta — Petto, Spalle & Tricipiti'),
+    focus: L('Empurrar horizontal e vertical', 'Horizontal and vertical push', 'Spinta orizzontale e verticale'),
+    slots: trim([
+      { kbId: pushH, setsCount: mainSets },
+      { kbId: pushH2, setsCount: mainSets },
+      { kbId: pushV },
+      { kbId: chestIso },
+      { kbId: coreEx, reps: 40 },
+    ]),
+    supersetLastPair: isAdvanced && !isHome,
+  };
+  const pullDay: SessionTemplate = {
+    title: L('Puxar — Costas & Bíceps', 'Pull — Back & Biceps', 'Tirata — Dorso & Bicipiti'),
+    focus: L('Puxar horizontal e vertical', 'Horizontal and vertical pull', 'Tirata orizzontale e verticale'),
+    slots: trim([
+      { kbId: pullH, setsCount: mainSets },
+      { kbId: pullV, setsCount: mainSets },
+      { kbId: pullV2 },
+      { kbId: isHome ? 'remada-unilateral-halter' : 'remada-maquina-peito-apoiado' },
+      { kbId: coreEx, reps: 40 },
+    ]),
+    supersetLastPair: isAdvanced && !isHome,
+  };
+  const legsDay: SessionTemplate = {
+    title: L('Pernas — Quadríceps, Posterior & Glúteos', 'Legs — Quads, Posterior & Glutes', 'Gambe — Quadricipiti, Femorali & Glutei'),
+    focus: L('Membros inferiores completos', 'Complete lower body', 'Arti inferiori completi'),
+    slots: trim([
+      { kbId: kneeEx, setsCount: mainSets },
+      { kbId: hingeEx, setsCount: mainSets },
+      { kbId: kneeEx2 },
+      { kbId: 'elevacao-pelvica', reps: 12 },
+      { kbId: coreEx, reps: 45 },
+    ]),
+  };
+  const circuitDay = (letter: string): SessionTemplate => ({
+    title: L(`Circuito ${letter} — Corpo Inteiro`, `Circuit ${letter} — Full Body`, `Circuito ${letter} — Corpo Intero`),
+    focus: L('Circuito contínuo com pausas entre voltas', 'Continuous circuit with rest between rounds', 'Circuito continuo con pause tra i giri'),
+    slots: [
+      { kbId: kneeEx, setsCount: 3, reps: 12 },
+      { kbId: pushH, setsCount: 3, reps: 12 },
+      { kbId: pullH, setsCount: 3, reps: 12 },
+      { kbId: hingeEx, setsCount: 3, reps: 12 },
+      { kbId: coreEx, setsCount: 3, reps: 40 },
+    ],
+    circuit: true,
+  });
+
+  // Escolha da divisão (organização aproveitada das rotinas profissionais
+  // e do OpenGym: twice-a-week, full body, upper/lower, A/B/C, PPL,
+  // divisão por grupos e circuitos — aplicadas sobre o catálogo admitido).
+  let templates: SessionTemplate[];
+  if (durationMin <= 30) {
+    templates = trainingWeekdays.map((_, i) => circuitDay(String.fromCharCode(65 + i)));
+  } else if (frequency <= 1) {
+    templates = [fullBodyA];
+  } else if (frequency === 2) {
+    templates = [fullBodyA, fullBodyB];
+  } else if (frequency === 3) {
+    templates = isBeginner ? [fullBodyA, fullBodyB, fullBodyC] : [upperA, lowerA, fullBodyC];
+  } else if (frequency === 4) {
+    templates = isAdvanced ? [pushDay, pullDay, legsDay, fullBodyC] : [upperA, lowerA, upperB, lowerB];
+  } else if (frequency === 5) {
+    templates =
+      isAdvanced && objective === 'hipertrofia'
+        ? [pushDay, pullDay, legsDay, upperB, lowerB]
+        : [pushDay, pullDay, legsDay, upperA, lowerA];
   } else {
-    // 4x Upper/Lower (Mon, Tue, Thu, Fri)
-    const upperA = [
-      makeExerciseFromKb({ id: 'upA-1', kbId: pushH, setsCount: sets, reps, weightKg: w(54), language: lang }),
-      makeExerciseFromKb({ id: 'upA-2', kbId: pullH, setsCount: sets, reps, weightKg: w(50), language: lang }),
-      makeExerciseFromKb({ id: 'upA-3', kbId: pushV, setsCount: sets, reps, weightKg: w(16), language: lang }),
-      makeExerciseFromKb({ id: 'upA-4', kbId: pullV, setsCount: sets, reps, weightKg: w(48), language: lang }),
-    ];
-    const lowerA = [
-      makeExerciseFromKb({ id: 'lowA-1', kbId: kneeEx, setsCount: sets, reps, weightKg: w(70), language: lang }),
-      makeExerciseFromKb({ id: 'lowA-2', kbId: hingeEx, setsCount: sets, reps, weightKg: w(40), language: lang }),
-      makeExerciseFromKb({ id: 'lowA-3', kbId: 'elevacao-pelvica', setsCount: sets, reps: 12, weightKg: 0, language: lang }),
-      makeExerciseFromKb({ id: 'lowA-4', kbId: coreEx, setsCount: 3, reps: 45, weightKg: w(12), language: lang }),
-    ];
-    const upperB = [
-      makeExerciseFromKb({ id: 'upB-1', kbId: pullV, setsCount: sets, reps, weightKg: w(50), language: lang }),
-      makeExerciseFromKb({ id: 'upB-2', kbId: isHome ? 'flexao-inclinada-controle' : 'supino-maquina-convergente', setsCount: sets, reps, weightKg: w(52), language: lang }),
-      makeExerciseFromKb({ id: 'upB-3', kbId: isHome ? 'remada-unilateral-halter' : 'remada-maquina-peito-apoiado', setsCount: sets, reps, weightKg: w(46), language: lang }),
-      makeExerciseFromKb({ id: 'upB-4', kbId: 'elevacao-lateral-cabo', setsCount: sets, reps: 12, weightKg: w(10), language: lang }),
-    ];
-    const lowerB = [
-      makeExerciseFromKb({ id: 'lowB-1', kbId: hingeEx, setsCount: sets, reps, weightKg: w(44), language: lang }),
-      makeExerciseFromKb({ id: 'lowB-2', kbId: kneeEx, setsCount: sets, reps, weightKg: w(64), language: lang }),
-      makeExerciseFromKb({ id: 'lowB-3', kbId: 'elevacao-pelvica', setsCount: sets, reps: 15, weightKg: 0, language: lang }),
-      makeExerciseFromKb({ id: 'lowB-4', kbId: coreEx, setsCount: 3, reps: 45, weightKg: w(12), language: lang }),
-    ];
-    days = [
-      makeRestDay(0),
-      { dayOfWeek: 1, isRestDay: false, title: labels.upA, focus: labels.upAFocus, durationMin: 50, scheduledTime, exercises: upperA },
-      { dayOfWeek: 2, isRestDay: false, title: labels.lowA, focus: labels.lowAFocus, durationMin: 50, scheduledTime, exercises: lowerA },
-      makeRestDay(3),
-      { dayOfWeek: 4, isRestDay: false, title: labels.upB, focus: labels.upBFocus, durationMin: 50, scheduledTime, exercises: upperB },
-      { dayOfWeek: 5, isRestDay: false, title: labels.lowB, focus: labels.lowBFocus, durationMin: 50, scheduledTime, exercises: lowerB },
-      makeRestDay(6),
-    ];
+    templates = [pushDay, pullDay, legsDay, { ...pushDay, title: L('Empurrar B — Volume & Controle', 'Push B — Volume & Control', 'Spinta B — Volume & Controllo'), slots: trim([{ kbId: pushH2, setsCount: mainSets }, { kbId: pushV, setsCount: mainSets }, { kbId: chestIso }, { kbId: pushH }, { kbId: coreEx, reps: 40 }]) }, { ...pullDay, title: L('Puxar B — Volume & Controle', 'Pull B — Volume & Control', 'Tirata B — Volume & Controllo'), slots: trim([{ kbId: pullV2, setsCount: mainSets }, { kbId: pullH, setsCount: mainSets }, { kbId: pullV }, { kbId: coreEx, reps: 40 }]) }, { ...legsDay, title: L('Pernas B — Posterior & Glúteos', 'Legs B — Posterior & Glutes', 'Gambe B — Femorali & Glutei'), slots: trim([{ kbId: hingeEx, setsCount: mainSets }, { kbId: kneeEx2, setsCount: mainSets }, { kbId: 'elevacao-pelvica', reps: 15 }, { kbId: coreEx, reps: 45 }]) }];
   }
+
+  const buildDay = (dayOfWeek: DayOfWeekIndex, template: SessionTemplate, dayIndex: number): WeeklyPlanDay => {
+    const exercises = template.slots.map((slot, i) => {
+      const block =
+        template.circuit
+          ? { id: `d${dayIndex}-circuit`, kind: 'circuit' as const, position: i + 1 }
+          : template.supersetLastPair && i >= template.slots.length - 2
+            ? { id: `d${dayIndex}-ss`, kind: 'superset' as const, position: i - (template.slots.length - 2) + 1 }
+            : undefined;
+      return makeExerciseFromKb({
+        id: `d${dayIndex}-e${i + 1}`,
+        kbId: slot.kbId,
+        setsCount: slot.setsCount ?? sets,
+        reps: slot.reps ?? reps,
+        language: lang,
+        block,
+      });
+    });
+    return {
+      dayOfWeek,
+      isRestDay: false,
+      title: template.title,
+      focus: template.focus,
+      durationMin,
+      scheduledTime,
+      exercises,
+    };
+  };
+
+  const byWeekday = new Map<number, WeeklyPlanDay>();
+  trainingWeekdays.forEach((weekday, i) => {
+    const template = templates[i % templates.length];
+    byWeekday.set(weekday, buildDay(weekday as DayOfWeekIndex, template, i));
+  });
+  const days: WeeklyPlanDay[] = [0, 1, 2, 3, 4, 5, 6].map(
+    (dow) => byWeekday.get(dow) ?? makeRestDay(dow as DayOfWeekIndex),
+  );
 
   // Invariante final (DOT-04): ambiente sem equipamento ⇒ plano inteiro só
   // com peso corporal, qualquer que tenha sido a escolha de slot acima

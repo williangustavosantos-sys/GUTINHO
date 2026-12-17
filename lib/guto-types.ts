@@ -79,6 +79,19 @@ export interface WorkoutExercise {
   movementPattern?: MovementPattern;
   equipment?: EquipmentType;
   techniqueType?: 'STRAIGHT_SET' | 'SUPERSET' | 'DROP_SET' | 'REST_PAUSE';
+  /**
+   * CONTRATO DE TREINO v1.2: a carga NAO e prescrita pelo GUTO — o
+   * exercicio nasce com carga pendente (o usuario define na execucao ou
+   * o profissional prescreve na ficha dele). weightKg 0 = ausencia de
+   * registro, nunca zero realizado.
+   */
+  loadPending?: boolean;
+  /** Vinculo estrutural de metodo: exercicios com o mesmo blockId sao
+   *  executados em bloco (superserie/circuito), na ordem de
+   *  blockPosition; o descanso ocorre ao fim da volta do bloco. */
+  blockId?: string;
+  blockKind?: 'superset' | 'circuit' | 'interval';
+  blockPosition?: number;
   repRangeLow?: number;
   repRangeHigh?: number;
   restSeconds: number;
@@ -655,6 +668,11 @@ export interface BodyCalibration {
   eatsEverything: boolean;
   limitations: string;
   trainingLocation: string;
+  /** Disponibilidade declarada (contrato de treino v1.2): frequencia,
+   *  dias possiveis e duracao de sessao. Ausente = fallback por nivel. */
+  trainingDaysPerWeek?: number;
+  availableWeekdays?: number[];
+  sessionDurationMin?: number;
 }
 
 export type DomainReadinessStatus = 'pending_confirmation' | 'confirmed';

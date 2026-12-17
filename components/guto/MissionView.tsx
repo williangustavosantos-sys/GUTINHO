@@ -305,14 +305,54 @@ export default function MissionView({
       };
     });
 
+    // CONTRATO DE TREINO v1.2 — execucao de metodos:
+    // - Exercicio em BLOCO (superserie/circuito): o descanso so ocorre
+    //   quando TODOS os exercicios do bloco concluem a volta; antes
+    //   disso o foco avanca para o proximo exercicio do bloco, sem
+    //   cronometro — e assim que a associacao e executada de verdade.
+    // - DROP_SET / REST_PAUSE: as series sao estagios — sem descanso
+    //   automatico entre estagios; o descanso vale apos o ultimo.
+    let nextActiveId = exerciseId;
+    let effectiveRest = restSec;
+    if (justCompleted) {
+      const target = nextExercises.find((ex) => ex.id === exerciseId);
+      const setIndex = target?.sets.findIndex((s) => s.id === setId) ?? -1;
+      if (target?.blockId && setIndex >= 0) {
+        const members = nextExercises
+          .filter((ex) => ex.blockId === target.blockId)
+          .sort((a, b) => (a.blockPosition ?? 0) - (b.blockPosition ?? 0));
+        const roundDone = members.every((m) => m.sets[setIndex]?.completed);
+        if (roundDone) {
+          effectiveRest = Math.max(...members.map((m) => m.restSeconds));
+        } else {
+          effectiveRest = 0;
+          const pos = members.findIndex((m) => m.id === exerciseId);
+          for (let k = 1; k <= members.length; k++) {
+            const cand = members[(pos + k) % members.length];
+            if (!cand.sets[setIndex]?.completed) {
+              nextActiveId = cand.id;
+              break;
+            }
+          }
+        }
+      } else if (
+        target &&
+        (target.techniqueType === 'DROP_SET' || target.techniqueType === 'REST_PAUSE') &&
+        setIndex >= 0 &&
+        setIndex < target.sets.length - 1
+      ) {
+        effectiveRest = 0;
+      }
+    }
     onUpdateWorkout({
       ...workout,
       status: workout.status === 'pendente' ? 'em_andamento' : workout.status,
-      activeExerciseId: exerciseId,
+      activeExerciseId: nextActiveId,
       exercises: nextExercises,
     });
-    if (justCompleted && restSec > 0) {
-      setRestSecondsLeft(restSec);
+    if (nextActiveId !== exerciseId) setFocusedExerciseId(nextActiveId);
+    if (justCompleted && effectiveRest > 0) {
+      setRestSecondsLeft(effectiveRest);
     }
   };
 
@@ -874,6 +914,23 @@ export default function MissionView({
           const doneCount = exercise.sets.filter((s) => s.completed).length;
           const allDone = doneCount === exercise.sets.length && exercise.sets.length > 0;
           const setsInfo = `${exercise.sets.length}×${exercise.sets[0]?.reps ?? 10}`;
+          const methodLabel = exercise.blockKind
+            ? ` · ${
+                exercise.blockKind === 'circuit'
+                  ? lang === 'it-IT'
+                    ? 'Circuito'
+                    : 'Circuito'
+                  : lang === 'it-IT'
+                    ? 'Superserie'
+                    : lang === 'en-US'
+                      ? 'Superset'
+                      : 'Supersérie'
+              } ${exercise.blockPosition ?? ''}`
+            : exercise.techniqueType === 'DROP_SET'
+              ? ' · Drop set'
+              : exercise.techniqueType === 'REST_PAUSE'
+                ? ' · Rest-pause'
+                : '';
           return (
             <div
               key={exercise.id}
@@ -901,7 +958,7 @@ export default function MissionView({
                     <span className="font-bold text-cyan-700 dark:text-cyan-400">
                       {exercise.muscleGroup}
                     </span>{' '}
-                    · {setsInfo} · {exercise.restSeconds}s
+                    · {setsInfo} · {exercise.restSeconds}s{methodLabel}
                   </p>
                 </div>
               </button>
@@ -1275,7 +1332,8 @@ export default function MissionView({
                           setItem.weightKg === 0 &&
                           focusedExercise.equipment !== 'peso_corporal' &&
                           Boolean(
-                            focusedExercise.adaptedFromName ||
+                            focusedExercise.loadPending ||
+                              focusedExercise.adaptedFromName ||
                               (focusedExercise.notes ?? '').includes('Carga não prescrita'),
                           );
                         return (
