@@ -389,3 +389,145 @@ test('PR-1: a abertura da semana vira gatilho proativo determinístico na data m
   assert.ok(trigger);
   assert.match(trigger.headline, /^Abertura da semana:/);
 });
+
+// ---------------------------------------------------------------------------
+// Rodada de correção (auditoria independente sobre 3ec1b77):
+// 1) o fechamento semanal roda ANTES de preparar a primeira sessão;
+// 2) dor é encaminhada na hora, em qualquer desfecho.
+// ---------------------------------------------------------------------------
+
+function makeOrderState(feedbackVersion: number, planVersion: number): GutoState {
+  const base = makeState('2026-12-20');
+  const mondayExercise = exercise('ex-sup-barra', 'Supino reto com barra', 'Peito', 8, 12, 28, 12, false);
+  const days = [0, 1, 2, 3, 4, 5, 6].map((dow) => ({
+    dayOfWeek: dow as 0 | 1 | 2 | 3 | 4 | 5 | 6,
+    isRestDay: dow !== 1,
+    title: dow === 1 ? 'Peito' : 'Descanso',
+    focus: dow === 1 ? 'Peito' : 'Descanso',
+    durationMin: 60,
+    scheduledTime: '07:00',
+    exercises: dow === 1 ? [mondayExercise] : [],
+  }));
+  return {
+    ...base,
+    weeklyPlan: { ...base.weeklyPlan, planVersion, days },
+    workoutHistory: [historyEntry('wh-1', '2026-12-16')],
+    exerciseFeedbackHistory: [
+      supinoFeedback('2026-12-16', 'wh-1', {
+        exerciseName: 'Supino reto com barra',
+        exerciseId: 'supino_reto_com_barra',
+        prescriptionVersion: feedbackVersion,
+        sets: [1, 2, 3].map((n) => ({
+          setNumber: n,
+          loadKg: 28,
+          reps: 12,
+          techniqueType: 'STRAIGHT_SET' as const,
+          completed: true,
+        })),
+      }),
+    ],
+  };
+}
+
+test('ORD-1: progressão do fechamento já vale na PRIMEIRA sessão da nova semana (28 -> 30)', () => {
+  const advanced = advanceStateToDate(makeOrderState(1, 1), '2026-12-21');
+  const report = advanced.weeklyCycleReports?.[0];
+  assert.ok(report);
+  assert.equal(report.decisions[0]?.nextLoadKg, 30);
+  const monday = advanced.workout.exercises.find((e) => e.name === 'Supino reto com barra');
+  assert.ok(monday, 'sessão de segunda materializada a partir do plano');
+  assert.ok(
+    monday.sets.every((s) => s.weightKg === 30),
+    `primeira sessão já deveria estar em 30kg, veio ${monday.sets.map((s) => s.weightKg).join('/')}`,
+  );
+  const opening = (advanced.proactivePlannedActions ?? []).find((a) => a.kind === 'weekly_opening');
+  assert.ok(opening);
+  assert.match(opening.summary, /28kg → 30kg/);
+});
+
+test('ORD-2: feedback de versão anterior da prescrição não progride nem é anunciado', () => {
+  const advanced = advanceStateToDate(makeOrderState(1, 2), '2026-12-21');
+  const monday = advanced.workout.exercises.find((e) => e.name === 'Supino reto com barra');
+  assert.ok(monday);
+  assert.ok(monday.sets.every((s) => s.weightKg === 28));
+  assert.equal(advanced.learnedLoadsByExercise?.['supino_reto_com_barra'], undefined);
+  assert.equal((advanced.proactivePlannedActions ?? []).some((a) => a.kind === 'weekly_opening'), false);
+  const report = advanced.weeklyCycleReports?.[0];
+  assert.ok(report);
+  assert.equal(report.decisions.length, 0);
+});
+
+test('DOR-1: treino INTERROMPIDO com dor encaminha a segurança na hora', async () => {
+  const base = makeState();
+  const interrupted: GutoState = {
+    ...base,
+    workout: {
+      ...base.workout,
+      exercises: base.workout.exercises.map((ex) => ({
+        ...ex,
+        sets: ex.sets.map((s) => ({ ...s, completed: false, reps: 0 })),
+      })),
+    },
+  };
+  const repo = makeInMemoryRepo(interrupted);
+  const userId = interrupted.access.userId;
+  const res = await executeAuthoritativeDuoCommand({
+    userId,
+    command: { type: 'finalize_workout', outcome: 'interrupted', feedbackDifficulty: 'DOR' },
+    expectedRevision: interrupted.revision,
+    idempotencyKey: 'circuito-dor-1',
+    repository: repo,
+  });
+  assert.equal(res.ok, true, JSON.stringify(res));
+  const after = (await repo.load(userId))!;
+  const painEntries = (after.exerciseFeedbackHistory ?? []).filter((f) => f.pain);
+  assert.ok(painEntries.length >= 3, `esperava feedback de dor dos 3 exercícios, veio ${painEntries.length}`);
+  assert.equal(after.learnedLoadsByExercise?.['supino_com_halteres']?.decision, 'PAIN_SAFETY_HOLD');
+  assert.equal(after.learnedLoadsByExercise?.['remada_curvada']?.decision, 'PAIN_SAFETY_HOLD');
+  assert.ok((after.coachAlerts ?? []).some((a) => a.kind === 'limitation_flagged'));
+});
+
+test('DOR-2: no fechamento semanal, dor é avaliada mesmo SEM séries válidas', () => {
+  const base = makeState('2026-12-16');
+  const painNoEvidence = supinoFeedback('2026-12-16', 'wh-1', {
+    difficulty: 'DOR' as const,
+    pain: true,
+    sets: [1, 2, 3].map((n) => ({
+      setNumber: n,
+      loadKg: 10,
+      reps: 0,
+      techniqueType: 'STRAIGHT_SET' as const,
+      completed: false,
+    })),
+  });
+  const state: GutoState = {
+    ...base,
+    workoutHistory: [historyEntry('wh-1', '2026-12-16')],
+    exerciseFeedbackHistory: [painNoEvidence],
+  };
+  const closed = closeWeeklyCycle(state, '2026-12-14');
+  const report = closed.weeklyCycleReports?.[0];
+  assert.ok(report);
+  assert.equal(report.decisions[0]?.decision, 'PAIN_SAFETY_HOLD');
+  assert.equal(report.decisions[0]?.appliedVia, 'safety_hold');
+});
+
+test('DOR-3: concluído com dor cobre também o exercício sem série concluída', async () => {
+  const state = makeState();
+  const repo = makeInMemoryRepo(state);
+  const userId = state.access.userId;
+  const res = await executeAuthoritativeDuoCommand({
+    userId,
+    command: { type: 'finalize_workout', outcome: 'completed', feedbackDifficulty: 'DOR' },
+    expectedRevision: state.revision,
+    idempotencyKey: 'circuito-dor-3',
+    repository: repo,
+  });
+  assert.equal(res.ok, true, JSON.stringify(res));
+  const after = (await repo.load(userId))!;
+  const remada = (after.exerciseFeedbackHistory ?? []).find((f) => f.exerciseName === 'Remada curvada');
+  assert.ok(remada, 'feedback de dor da remada (sem série concluída) precisa existir');
+  assert.equal(remada.pain, true);
+  assert.equal(after.learnedLoadsByExercise?.['remada_curvada']?.decision, 'PAIN_SAFETY_HOLD');
+  assert.ok((after.coachAlerts ?? []).some((a) => a.kind === 'limitation_flagged'));
+});
