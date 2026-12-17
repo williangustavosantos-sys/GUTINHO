@@ -241,7 +241,7 @@ test('CMD-1: finalize_workout pelo app com percepção grava o feedback; sem per
   assert.equal((after2.exerciseFeedbackHistory ?? []).length, 0);
 });
 
-test('WK-1: fechamento semanal progride com evidência verificada, registra relatório e agenda a abertura', () => {
+test('WK-1 (v1.2): uma sessão e um feedback Fácil NÃO evoluem o programa — a revisão mantém e nada agenda', () => {
   const base = makeState('2026-12-16');
   const state: GutoState = {
     ...base,
@@ -255,21 +255,12 @@ test('WK-1: fechamento semanal progride com evidência verificada, registra rela
   assert.equal(reports[0].weekEnd, '2026-12-20');
   assert.equal(reports[0].sessionsCompleted, 1);
   assert.equal(reports[0].feedbackEntries, 1);
-  assert.equal(reports[0].decisions.length, 1);
-  const decision = reports[0].decisions[0];
-  assert.equal(decision.decision, 'PROGRESS');
-  assert.equal(decision.appliedVia, 'learned_load');
-  assert.equal(decision.previousLoadKg, 10);
-  assert.equal(decision.nextLoadKg, 11);
-  const learned = closed.learnedLoadsByExercise?.['supino_com_halteres'];
-  assert.ok(learned);
-  assert.equal(learned.decision, 'PROGRESS');
-  assert.equal(learned.provenanceStatus, 'verified');
-  assert.equal(learned.nextLoadKg, decision.nextLoadKg);
-  const opening = (closed.proactivePlannedActions ?? []).find((a) => a.kind === 'weekly_opening');
-  assert.ok(opening);
-  assert.equal(opening.scheduledDate, '2026-12-21');
-  assert.equal(opening.status, 'planned');
+  // Contrato v1.2: o fechamento é revisão do PROGRAMA. Evidência de uma
+  // única sessão é insuficiente para evoluir — e carga nunca é decidida.
+  assert.equal(reports[0].decisions.length, 0);
+  assert.equal(reports[0].outcome, 'MAINTAIN');
+  assert.equal(closed.learnedLoadsByExercise?.['supino_com_halteres'], undefined);
+  assert.equal((closed.proactivePlannedActions ?? []).some((a) => a.kind === 'weekly_opening'), false);
 });
 
 test('WK-2: sem evidência de séries, o fechamento não inventa progressão; semana vazia não gera relatório', () => {
@@ -298,7 +289,7 @@ test('WK-2: sem evidência de séries, o fechamento não inventa progressão; se
   assert.equal((empty.weeklyCycleReports ?? []).length, 0);
 });
 
-test('WK-3: sem autorização de adaptação (allowSessionAdaptation=false), a progressão vai para revisão do Coach', () => {
+test('WK-3 (v1.2): allowSessionAdaptation=false não é portão da revisão de programa — sem evidência suficiente, mantém e nada vai a revisão de carga', () => {
   const base = makeState('2026-12-16');
   const state: GutoState = {
     ...base,
@@ -307,13 +298,13 @@ test('WK-3: sem autorização de adaptação (allowSessionAdaptation=false), a p
     exerciseFeedbackHistory: [supinoFeedback('2026-12-16', 'wh-1')],
   };
   const closed = closeWeeklyCycle(state, '2026-12-14');
-  const decision = closed.weeklyCycleReports![0].decisions[0];
-  assert.equal(decision.appliedVia, 'coach_review');
+  assert.equal(closed.weeklyCycleReports![0].outcome, 'MAINTAIN');
+  assert.equal(closed.weeklyCycleReports![0].decisions.length, 0);
   assert.equal(closed.learnedLoadsByExercise?.['supino_com_halteres'], undefined);
-  assert.equal(closed.coachAlerts.some((a) => a.kind === 'progression_review'), true);
+  assert.equal(closed.coachAlerts.some((a) => a.kind === 'progression_review'), false);
 });
 
-test('WK-4: dor no feedback trava a progressão (safety hold) e a carga aprendida NÃO é aplicada', () => {
+test('WK-4 (v1.2): dor no fechamento PROTEGE o programa (safety hold), alerta o Coach e nenhuma carga é aplicada', () => {
   const base = makeState('2026-12-16');
   const painFeedback = supinoFeedback('2026-12-16', 'wh-1', { difficulty: 'DOR', pain: true });
   const state: GutoState = {
@@ -322,17 +313,17 @@ test('WK-4: dor no feedback trava a progressão (safety hold) e a carga aprendid
     exerciseFeedbackHistory: [painFeedback],
   };
   const closed = closeWeeklyCycle(state, '2026-12-14');
-  const decision = closed.weeklyCycleReports![0].decisions[0];
-  assert.equal(decision.decision, 'PAIN_SAFETY_HOLD');
-  assert.equal(decision.appliedVia, 'safety_hold');
+  assert.equal(closed.weeklyCycleReports![0].outcome, 'PROTECT');
+  assert.equal(closed.learnedLoadsByExercise?.['supino_com_halteres']?.decision, 'PAIN_SAFETY_HOLD');
   assert.equal(closed.coachAlerts.some((a) => a.kind === 'limitation_flagged'), true);
   const session = closed.workout;
+  const before = session.exercises.find((e) => e.name === 'Supino com halteres')!.sets.map((s) => s.weightKg);
   const applied = applyLearnedLoadsToWorkoutSession(session, closed.learnedLoadsByExercise, 1);
   const supino = applied.exercises.find((e) => e.name === 'Supino com halteres')!;
-  assert.equal(supino.sets.every((s) => s.weightKg === 20), true);
+  assert.deepEqual(supino.sets.map((s) => s.weightKg), before, 'a trava de dor nunca vira aplicação de carga');
 });
 
-test('WK-5: fechamento é idempotente, a virada de semana o dispara e o Percurso reflete a evolução', () => {
+test('WK-5 (v1.2): fechamento é idempotente, a virada de semana o dispara e o Percurso reflete a decisão do programa', () => {
   const base = makeState('2026-12-16');
   const state: GutoState = {
     ...base,
@@ -350,7 +341,7 @@ test('WK-5: fechamento é idempotente, a virada de semana o dispara e o Percurso
   const events = buildPercursoMaterialEvents(advanced);
   const weekly = events.find((e) => e.kind === 'weekly_progression');
   assert.ok(weekly);
-  assert.match(weekly.detail, /Supino com halteres/);
+  assert.match(weekly.detail, /Programa mantido/);
 });
 
 test('WK-6: séries abaixo do topo da faixa mantêm a carga (sem progressão prematura)', () => {
@@ -375,7 +366,7 @@ test('WK-6: séries abaixo do topo da faixa mantêm a carga (sem progressão pre
   assert.equal(closed.learnedLoadsByExercise?.['supino_com_halteres'], undefined);
 });
 
-test('PR-1: a abertura da semana vira gatilho proativo determinístico na data marcada', () => {
+test('PR-1 (v1.2): semana MANTIDA não agenda abertura — silêncio é o comportamento correto (o gatilho da evolução vive em guto-treino-v12)', () => {
   const base = makeState('2026-12-16');
   const state: GutoState = {
     ...base,
@@ -386,8 +377,7 @@ test('PR-1: a abertura da semana vira gatilho proativo determinístico na data m
   const monday: GutoState = { ...closed, activeDate: '2026-12-21' };
   const scan = scanDeterministicProactiveTriggers(monday);
   const trigger = scan.triggers.find((t) => t.kind === 'planned_action_due');
-  assert.ok(trigger);
-  assert.match(trigger.headline, /^Abertura da semana:/);
+  assert.equal(trigger, undefined, 'sem evolução estrutural, não há abertura para comunicar');
 });
 
 // ---------------------------------------------------------------------------
@@ -429,20 +419,23 @@ function makeOrderState(feedbackVersion: number, planVersion: number): GutoState
   };
 }
 
-test('ORD-1: progressão do fechamento já vale na PRIMEIRA sessão da nova semana (28 -> 30)', () => {
+test('ORD-1 (v1.2): o fechamento roda antes da primeira sessão e NÃO reescreve cargas — os 28 kg registrados ficam 28 kg', () => {
   const advanced = advanceStateToDate(makeOrderState(1, 1), '2026-12-21');
   const report = advanced.weeklyCycleReports?.[0];
   assert.ok(report);
-  assert.equal(report.decisions[0]?.nextLoadKg, 30);
+  // Um único feedback verificado não sustenta evolução (contrato v1.2) e
+  // o fechamento nunca decide carga: a sessão nasce com o que o plano tem.
+  assert.equal(report.outcome, 'MAINTAIN');
+  assert.equal(report.decisions.length, 0);
+  assert.equal(advanced.weeklyPlan.planVersion, 1);
   const monday = advanced.workout.exercises.find((e) => e.name === 'Supino reto com barra');
   assert.ok(monday, 'sessão de segunda materializada a partir do plano');
   assert.ok(
-    monday.sets.every((s) => s.weightKg === 30),
-    `primeira sessão já deveria estar em 30kg, veio ${monday.sets.map((s) => s.weightKg).join('/')}`,
+    monday.sets.every((s) => s.weightKg === 28),
+    `a carga registrada não pode ser reescrita pelo fechamento, veio ${monday.sets.map((s) => s.weightKg).join('/')}`,
   );
-  const opening = (advanced.proactivePlannedActions ?? []).find((a) => a.kind === 'weekly_opening');
-  assert.ok(opening);
-  assert.match(opening.summary, /28kg → 30kg/);
+  assert.equal(advanced.learnedLoadsByExercise?.['supino_reto_com_barra'], undefined);
+  assert.equal((advanced.proactivePlannedActions ?? []).some((a) => a.kind === 'weekly_opening'), false);
 });
 
 test('ORD-2: feedback de versão anterior da prescrição não progride nem é anunciado', () => {
@@ -508,8 +501,12 @@ test('DOR-2: no fechamento semanal, dor é avaliada mesmo SEM séries válidas',
   const closed = closeWeeklyCycle(state, '2026-12-14');
   const report = closed.weeklyCycleReports?.[0];
   assert.ok(report);
-  assert.equal(report.decisions[0]?.decision, 'PAIN_SAFETY_HOLD');
-  assert.equal(report.decisions[0]?.appliedVia, 'safety_hold');
+  // v1.2: a dor no fechamento protege o programa mesmo sem evidência de
+  // séries — trava registrada e alerta ao Coach, sem decisão de carga.
+  assert.equal(report.outcome, 'PROTECT');
+  assert.equal(report.decisions.length, 0);
+  assert.equal(closed.learnedLoadsByExercise?.['supino_com_halteres']?.decision, 'PAIN_SAFETY_HOLD');
+  assert.ok(closed.coachAlerts.some((a) => a.kind === 'limitation_flagged'));
 });
 
 test('DOR-3: concluído com dor cobre também o exercício sem série concluída', async () => {

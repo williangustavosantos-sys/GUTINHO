@@ -62,7 +62,7 @@ test('9.2 Low-signal greeting "Oi" returns ZERO unrelated memories', async () =>
   assert.equal(unrelated.matches.length, 0);
 });
 
-test('9.3 Progression does NOT progress on 1/3 completed sets AND applies earned load to next session without mutating Coach weeklyPlan', () => {
+test('9.3 (v1.2) Progression does NOT progress on 1/3 completed sets AND a recomendação registrada NÃO é aplicada automaticamente à próxima sessão', () => {
   const incomplete = evaluateDoubleProgression({
     prescribedWorkingSetsCount: 3,
     latest: {
@@ -85,7 +85,9 @@ test('9.3 Progression does NOT progress on 1/3 completed sets AND applies earned
   assert.equal(incomplete.reasonCode, 'INCOMPLETE_PRESCRIBED_VOLUME');
   assert.equal(incomplete.recommendedNextLoadKg, 24);
 
-  // Now complete ALL prescribed sets at top of rep range -> progresses AND applies to next applicable session
+  // Séries completas no topo da faixa com a carga que o USUÁRIO registrou
+  // (20 kg): a avaliação classifica PROGRESS como evidência — mas, pelo
+  // contrato v1.2, ela NÃO vira prescrição automática da próxima sessão.
   const baseState = advanceStateToDate(createInitialGutoState('2026-06-07'), '2026-06-08'); // Monday built from weeklyPlan
   const firstEx = baseState.workout.exercises[0];
   const originalPlanLoad = baseState.weeklyPlan.days.find((d) => d.dayOfWeek === 1)?.exercises[0]?.sets[0]?.weightKg;
@@ -99,21 +101,24 @@ test('9.3 Progression does NOT progress on 1/3 completed sets AND applies earned
     difficulty: 'BOA',
     sets: Array.from({ length: prescribedSetsCount }, () => ({
       reps: 12,
-      loadKg: firstEx.sets[0].weightKg,
+      loadKg: 20,
       completed: true,
     })),
   });
   assert.equal(exec.result.ok, true);
   assert.equal(exec.result.data?.decision, 'PROGRESS');
+  assert.equal(exec.result.data?.appliedToNextSession, false, 'v1.2: a capability não promete aplicação automática');
   assert.ok(exec.nextState.learnedLoadsByExercise && Object.keys(exec.nextState.learnedLoadsByExercise).length > 0);
 
-  // Advance to next Monday (2026-06-15): next session receives learned load, weeklyPlan base untouched!
+  // Advance to next Monday (2026-06-15): a recomendação NÃO é aplicada —
+  // a sessão nasce exatamente como o plano prescreve (sem carga inventada).
   const nextMonday = advanceStateToDate(exec.nextState, '2026-06-15');
   const nextWeekPlanLoad = nextMonday.weeklyPlan.days.find((d) => d.dayOfWeek === 1)?.exercises[0]?.sets[0]?.weightKg;
-  assert.equal(nextWeekPlanLoad, originalPlanLoad, 'Coach weeklyPlan base must remain intact');
-  assert.ok(
-    nextMonday.workout.exercises[0].sets[0].weightKg > (originalPlanLoad ?? 0),
-    'Next session should apply learned progressed load',
+  assert.equal(nextWeekPlanLoad, originalPlanLoad, 'weeklyPlan base must remain intact');
+  assert.equal(
+    nextMonday.workout.exercises[0].sets[0].weightKg,
+    originalPlanLoad ?? 0,
+    'v1.2: nenhuma carga é aplicada automaticamente à próxima sessão',
   );
 });
 

@@ -442,7 +442,9 @@ test('2. Sessão futura (virada de data acelerada): compara com vs sem feedback,
   const indNoFbReloaded = await repo.load('ind-no-fb');
   assert.equal(indNoFbReloaded?.workout.exercises[0].sets[0].weightKg, 28);
 
-  // Com feedback -> grava feedback + recomendação 30 kg -> virada acelerada -> recarrega -> entregue 30 kg (weeklyPlan segue 28 kg)
+  // Com feedback -> grava feedback + recomendação 30 kg -> virada acelerada -> recarrega.
+  // CONTRATO v1.2: a recomendação é evidência registrada, NÃO prescrição —
+  // a sessão seguinte mantém os 28 kg do plano (weeklyPlan segue 28 kg).
   const indProg = executeGutoCapability(
     indWithFeedback,
     'evaluate_exercise_progression',
@@ -451,12 +453,12 @@ test('2. Sessão futura (virada de data acelerada): compara com vs sem feedback,
   assert.equal(indProg.result.ok, true);
   assert.equal(indProg.result.data?.decision, 'PROGRESS');
   assert.equal(indProg.result.data?.recommendedNextLoadKg, 30);
-  assert.equal(indProg.result.data?.appliedToNextSession, true);
+  assert.equal(indProg.result.data?.appliedToNextSession, false);
 
   const indWithFbNext = advanceStateToDate(indProg.nextState, nextMonday);
   await repo.save('ind-with-fb', indWithFbNext);
   const indWithFbReloaded = await repo.load('ind-with-fb');
-  assert.equal(indWithFbReloaded?.workout.exercises[0].sets[0].weightKg, 30);
+  assert.equal(indWithFbReloaded?.workout.exercises[0].sets[0].weightKg, 28);
   assert.equal(
     indWithFbReloaded?.weeklyPlan.days.find((d) => d.dayOfWeek === 1)?.exercises[0].sets[0].weightKg,
     28,
@@ -475,11 +477,11 @@ test('2. Sessão futura (virada de data acelerada): compara com vs sem feedback,
     'evaluate_exercise_progression',
     PROGRESSION_FEEDBACK_ARGS,
   );
-  assert.equal(coachAllowedProg.result.data?.appliedToNextSession, true);
+  assert.equal(coachAllowedProg.result.data?.appliedToNextSession, false);
   const coachAllowedNext = advanceStateToDate(coachAllowedProg.nextState, nextMonday);
   await repo.save('coach-allowed', coachAllowedNext);
   const coachAllowedReloaded = await repo.load('coach-allowed');
-  assert.equal(coachAllowedReloaded?.workout.exercises[0].sets[0].weightKg, 30);
+  assert.equal(coachAllowedReloaded?.workout.exercises[0].sets[0].weightKg, 28);
   assert.equal(
     coachAllowedReloaded?.weeklyPlan.days.find((d) => d.dayOfWeek === 1)?.exercises[0].sets[0].weightKg,
     28,
@@ -541,7 +543,11 @@ test('2. Sessão futura (virada de data acelerada): compara com vs sem feedback,
   );
 
   // --- D) Troca de permissão ENTRE coleta do feedback e a próxima sessão ---
-  // D1: Coleta sob bloqueio (false) -> Coach libera (true) antes da virada -> aplica 30 kg na virada!
+  // D1 (v1.2): coleta sob bloqueio (false) -> Coach libera (true) antes da
+  // virada. allowSessionAdaptation NÃO é autorização de carga: mesmo com a
+  // permissão ligada, a recomendação continua sendo evidência para revisão
+  // e a sessão mantém os 28 kg prescritos. Só uma aprovação pontual do
+  // Coach (single_session) ou uma nova ficha aplicam carga diferente.
   const flippedFalseToTrue: GutoState = {
     ...structuredClone(coachLockedProg.nextState),
     weeklyPlan: {
@@ -551,7 +557,7 @@ test('2. Sessão futura (virada de data acelerada): compara com vs sem feedback,
   };
   const nextAfterUnlock = advanceStateToDate(flippedFalseToTrue, nextMonday);
   await repo.save('coach-flip-unlock', nextAfterUnlock);
-  assert.equal((await repo.load('coach-flip-unlock'))?.workout.exercises[0].sets[0].weightKg, 30);
+  assert.equal((await repo.load('coach-flip-unlock'))?.workout.exercises[0].sets[0].weightKg, 28);
 
   // D2: Coleta sob permissão (true) -> Coach bloqueia (false) antes da virada -> mantém 28 kg e gera revisão!
   const flippedTrueToFalse: GutoState = {

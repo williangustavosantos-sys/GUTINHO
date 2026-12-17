@@ -492,7 +492,11 @@ export function buildPersonalizedWeeklyPlan(params: {
   // Variantes restritas ao pool com midia validada (KB_TO_CATALOG_ID):
   // 'agachamento-livre', 'barra-fixa-assistida' e 'crucifixo-cabo-medio'
   // NAO tem demonstracao oficial valida — fora da prescricao.
-  const pullV2 = pullV;
+  // Segunda puxada do dia de costas: variacao distinta da principal
+  // (nunca o mesmo exercicio duas vezes no mesmo dia). Sem equipamentos,
+  // o pool corporal de puxada tem um unico exercicio — limitacao real
+  // do catalogo admitido, nao duplicacao disfarcada.
+  const pullV2 = noEquipment ? pullV : isHome ? 'remada-invertida-corporal' : 'remada-unilateral-halter';
   const kneeEx2 = isHome
     ? 'agachamento-peso-corporal'
     : kneeEx === 'leg-press-45'
@@ -545,7 +549,15 @@ export function buildPersonalizedWeeklyPlan(params: {
   const durationMin = Math.max(20, Math.min(120, Math.round(calibration.sessionDurationMin ?? (isBeginner ? 40 : 50))));
 
   type Slot = { kbId: string; setsCount?: number; reps?: number };
-  type SessionTemplate = { title: string; focus: string; slots: Slot[]; circuit?: boolean; supersetLastPair?: boolean };
+  type SessionTemplate = {
+    title: string;
+    focus: string;
+    slots: Slot[];
+    circuit?: boolean;
+    /** Par de supersérie ESTRUTURAL (índices dos slots associados): os
+     *  dois exercícios executam em bloco, descanso só ao fim da volta. */
+    supersetPair?: readonly [number, number];
+  };
   const mainSets = isAdvanced ? 4 : 3;
   const exCount = durationMin <= 35 ? 4 : durationMin <= 55 ? 5 : 6;
   const trim = (slots: Slot[]) => slots.slice(0, Math.max(3, exCount));
@@ -593,7 +605,7 @@ export function buildPersonalizedWeeklyPlan(params: {
       { kbId: pullV },
       { kbId: chestIso },
     ]),
-    supersetLastPair: isAdvanced && !isHome,
+    supersetPair: isAdvanced && !isHome ? ([2, 3] as const) : undefined,
   };
   const lowerA: SessionTemplate = {
     title: L('Inferiores A — Pernas & Core', 'Lower Body A — Legs & Core', 'Parte Inferiore A — Gambe & Core'),
@@ -616,7 +628,7 @@ export function buildPersonalizedWeeklyPlan(params: {
       { kbId: 'elevacao-lateral-cabo', reps: 12 },
       { kbId: coreEx, reps: 45 },
     ]),
-    supersetLastPair: isAdvanced && !isHome,
+    supersetPair: isAdvanced && !isHome ? ([2, 3] as const) : undefined,
   };
   const lowerB: SessionTemplate = {
     title: L('Inferiores B — Posterior & Glúteos', 'Lower Body B — Glutes & Posterior', 'Parte Inferiore B — Glutei & Posteriore'),
@@ -639,7 +651,7 @@ export function buildPersonalizedWeeklyPlan(params: {
       { kbId: chestIso },
       { kbId: coreEx, reps: 40 },
     ]),
-    supersetLastPair: isAdvanced && !isHome,
+    supersetPair: isAdvanced && !isHome ? ([2, 3] as const) : undefined,
   };
   const pullDay: SessionTemplate = {
     title: L('Puxar — Costas & Bíceps', 'Pull — Back & Biceps', 'Tirata — Dorso & Bicipiti'),
@@ -651,7 +663,7 @@ export function buildPersonalizedWeeklyPlan(params: {
       { kbId: isHome ? 'remada-unilateral-halter' : 'remada-maquina-peito-apoiado' },
       { kbId: coreEx, reps: 40 },
     ]),
-    supersetLastPair: isAdvanced && !isHome,
+    supersetPair: isAdvanced && !isHome ? ([2, 3] as const) : undefined,
   };
   const legsDay: SessionTemplate = {
     title: L('Pernas — Quadríceps, Posterior & Glúteos', 'Legs — Quads, Posterior & Glutes', 'Gambe — Quadricipiti, Femorali & Glutei'),
@@ -705,8 +717,12 @@ export function buildPersonalizedWeeklyPlan(params: {
       const block =
         template.circuit
           ? { id: `d${dayIndex}-circuit`, kind: 'circuit' as const, position: i + 1 }
-          : template.supersetLastPair && i >= template.slots.length - 2
-            ? { id: `d${dayIndex}-ss`, kind: 'superset' as const, position: i - (template.slots.length - 2) + 1 }
+          : template.supersetPair && (i === template.supersetPair[0] || i === template.supersetPair[1])
+            ? {
+                id: `d${dayIndex}-ss`,
+                kind: 'superset' as const,
+                position: i === template.supersetPair[0] ? 1 : 2,
+              }
             : undefined;
       return makeExerciseFromKb({
         id: `d${dayIndex}-e${i + 1}`,

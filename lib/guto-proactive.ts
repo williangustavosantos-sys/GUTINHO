@@ -194,8 +194,18 @@ function replyMentionsStructuralFacts(
   summary: string,
 ): boolean {
   const norm = normalizeForCoverage(reply);
+  // Na abertura v1.2 o GUTO nao comunica cargas: texto do modelo que
+  // menciona carga (ex.: a negacao "ainda nao subiu para 11 kg") faz
+  // afirmacao sobre um fato que nao e dele — fica fora da mensagem.
+  if (/\d+(?:\.\d+)?kg/.test(norm)) return true;
   for (const c of structural.changes) {
     if (norm.includes(normalizeForCoverage(c.exerciseName))) return true;
+    // Token distintivo do nome oficial (ex.: "supino", "agachamento")
+    // tambem e mencao ao fato — afirmacao sobre o exercicio alterado.
+    const tokens = normalizeForCoverage(c.exerciseName)
+      .split(' ')
+      .filter((t) => t.length >= 4);
+    if (tokens.some((t) => norm.includes(t))) return true;
     // O nome do exercicio NOVO (troca) tambem e fato oficial.
     const detailNorm = normalizeForCoverage(c.detail);
     if (c.kind === 'exercise_swap') {

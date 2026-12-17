@@ -702,14 +702,48 @@ test('JRN01-9 (CONTRAPROVA LITERAL 2 do auditor): "Seu supino ainda nao subiu pa
   assert.equal(actions.find((a) => a.id === PLANNED_A1.id)?.status, 'executed');
 });
 
-test('JRN01-10: ponta a ponta — o fechamento semanal real gera a acao e a comunicacao sai do WeeklyCycleReport, nao do modelo', async () => {
-  const state = makeState();
-  state.workoutHistory = [historyEntry('wh-1', '2026-12-14')];
-  state.exerciseFeedbackHistory = [supinoFeedback('2026-12-14', 'wh-1')];
+test('JRN01-10 (v1.2): ponta a ponta — o fechamento gera a ação e a comunicação sai do resultado ESTRUTURAL oficial, não do modelo', async () => {
+  const base = makeState();
+  // Plano controlado de 3 dias (seg/qua/sex) sem catalogId: a alavanca de
+  // evolução determinística é o volume (+1 série nos exercícios Fáceis).
+  const days = [0, 1, 2, 3, 4, 5, 6].map((dow) => {
+    const training = dow === 1 || dow === 3 || dow === 5;
+    return {
+      dayOfWeek: dow as 0 | 1 | 2 | 3 | 4 | 5 | 6,
+      isRestDay: !training,
+      title: training ? 'Treino' : 'Descanso',
+      focus: training ? 'Corpo inteiro' : 'Descanso',
+      durationMin: training ? 50 : 0,
+      scheduledTime: '07:30',
+      exercises: training
+        ? [
+            exercise('ex-sup', 'Supino com halteres', 'Peito', 8, 12, 0, 10, false),
+            exercise('ex-agach', 'Agachamento com barra', 'Pernas', 6, 10, 0, 10, false),
+          ]
+        : [],
+    };
+  });
+  const state: GutoState = {
+    ...base,
+    weeklyPlan: { ...base.weeklyPlan, planVersion: 1, prescribedBy: 'guto_initial', days },
+    workoutHistory: [
+      historyEntry('wh-1', '2026-12-14'),
+      historyEntry('wh-2', '2026-12-16'),
+      historyEntry('wh-3', '2026-12-18'),
+    ],
+    exerciseFeedbackHistory: [
+      supinoFeedback('2026-12-14', 'wh-1'),
+      supinoFeedback('2026-12-16', 'wh-2', {
+        exerciseId: 'agachamento_com_barra',
+        exerciseName: 'Agachamento com barra',
+      }),
+    ],
+  };
   const advanced = advanceStateToDate(state, '2026-12-21');
   const opening = (advanced.proactivePlannedActions ?? []).find((a) => a.kind === 'weekly_opening');
   assert.ok(opening, 'o fechamento gerou a abertura da semana');
   assert.equal((advanced.weeklyCycleReports ?? []).length, 1);
+  assert.equal(advanced.weeklyCycleReports?.[0]?.outcome, 'EVOLVE');
   const res = await runProactiveCheck({
     state: advanced,
     now: new Date('2026-12-21T15:00:00.000Z'),
@@ -719,10 +753,12 @@ test('JRN01-10: ponta a ponta — o fechamento semanal real gera a acao e a comu
   assert.equal(res.contacted, true);
   const content = res.proactiveMessage?.content ?? '';
   assert.ok(
-    content.includes('Supino com halteres de 10kg para 11kg'),
-    `a comunicacao vem do resultado oficial do motor; recebido: ${content}`,
+    content.includes('Séries de Supino com halteres: 3 → 4'),
+    `a comunicacao vem da mudanca estrutural oficial; recebido: ${content}`,
   );
-  assert.ok(!content.includes('ainda não subiu'));
+  assert.ok(content.includes('já evoluí seu treino'));
+  assert.ok(!content.includes('ainda não subiu'), 'a negação de carga do modelo fica fora');
+  assert.ok(!content.includes('11 kg'));
   const actions = res.nextState.proactivePlannedActions ?? [];
   assert.equal(actions.find((a) => a.id === opening.id)?.status, 'executed');
 });

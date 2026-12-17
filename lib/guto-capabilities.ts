@@ -4651,16 +4651,15 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
         };
       }
 
-      const sessionAdaptationAuth = authorizePrescriptionChange({
-        state,
-        domain: 'workout',
-        changeKind: 'session_adaptation',
-        actor: { role: 'student' },
-      });
+      // CONTRATO DE TREINO v1.2: a avaliacao de progressao e LEITURA DE
+      // EVIDENCIA — nenhuma carga e aplicada automaticamente a sessao
+      // seguinte (algoritmo nao prescreve carga). A recomendacao fica
+      // registrada como evidencia; em ficha do profissional, ela vai
+      // para revisao do Coach.
       const hasLoadChangeRecommendation =
         evaluation.decision === 'PROGRESS' || evaluation.decision === 'REGRESS';
       const requiresProfessionalReview =
-        hasLoadChangeRecommendation && !sessionAdaptationAuth.allowed;
+        hasLoadChangeRecommendation && isProfessionalProtectedWeeklyPlan(state.weeklyPlan);
 
       let nextState: GutoState = {
         ...state,
@@ -4711,11 +4710,11 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
             : `Progressão: ${evaluation.decision}`,
           summary: requiresProfessionalReview
             ? `${evaluation.explanation} Como a adaptação automática está desabilitada pelo Coach, a carga prescrita será mantida e esta recomendação ficará disponível para revisão profissional.`
-            : evaluation.explanation,
+            : `${evaluation.explanation} A recomendação fica registrada como evidência para a revisão semanal do programa; nenhuma carga é aplicada automaticamente.`,
           data: {
             exerciseName,
             ...evaluation,
-            appliedToNextSession: hasLoadChangeRecommendation && sessionAdaptationAuth.allowed,
+            appliedToNextSession: false, // v1.2: carga nunca e aplicada automaticamente
             requiresProfessionalReview,
             isProfessionalProtected: isProfessionalProtectedWeeklyPlan(state.weeklyPlan),
             preservesCoachBasePlan: true,
