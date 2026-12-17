@@ -8,6 +8,7 @@ import {
   authorizeMissionCompletion,
   authorizePrescriptionChange,
   cancelOrRescheduleCommitmentWithCascade,
+  closeCommitmentWithEffects,
   commitProposal,
   completeOfficialDailyMission,
   evaluateDietPlanSafetyStatus,
@@ -1350,26 +1351,35 @@ export async function executeAuthoritativeDuoCommand(params: {
             };
           }
           const nextStatus = target.status === 'concluido' ? 'pendente' : 'concluido';
+          // FECHAMENTO (Contrato §05/§06.4): concluir pela interface
+          // direta aplica os MESMOS efeitos do card de encerramento
+          // confirmado no chat — salvar é a autorização, sem segundo card.
+          if (nextStatus === 'concluido') {
+            const closed = closeCommitmentWithEffects(serverState, target.id);
+            if (!closed.ok) {
+              return {
+                nextState: serverState,
+                shouldPersist: false,
+                result: { ok: false, xpAwarded: 0, error: closed.message },
+              };
+            }
+            const closeResult = { ok: true, xpAwarded: 0, message: closed.message };
+            return {
+              nextState: stampKey(closed.nextState),
+              shouldPersist: true,
+              result: closeResult,
+              idempotencyResult: makeIdemResult(closeResult),
+            };
+          }
           const updated: GutoState = {
             ...serverState,
             commitments: serverState.commitments.map((c) =>
               c.id === cmd.commitmentId ? { ...c, status: nextStatus } : c,
             ),
           };
-          const audited =
-            nextStatus === 'concluido'
-              ? appendDecisionAudit(updated, {
-                  toolName: 'update_commitment_status',
-                  humanLabel: 'Compromisso concluído',
-                  summary: target.title,
-                  ok: true,
-                  timestamp: nowIso,
-                  xpAwarded: 0,
-                })
-              : updated;
           const result = { ok: true, xpAwarded: 0, message: `Compromisso marcado como ${nextStatus}.` };
           return {
-            nextState: stampKey(audited),
+            nextState: stampKey(updated),
             shouldPersist: true,
             result,
             idempotencyResult: makeIdemResult(result),
@@ -1872,6 +1882,7 @@ function proposalTypeClaimDomains(type: string): MutationClaimDomain[] {
   switch (type) {
     case 'schedule_commitment':
     case 'reschedule_commitment':
+    case 'close_commitment':
       return ['agenda'];
     case 'update_weekly_plan':
     case 'adapt_today_workout':

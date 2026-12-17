@@ -129,14 +129,22 @@ test('D1: recusar o card mantém o compromisso intacto', () => {
   assert.equal(rejected.commitments.find((c) => c.id === 'cmt-trip-1')?.date, '2026-12-20');
 });
 
-test('D1: registrar desfecho (complete) segue direto, sem card', () => {
+test('D1/FECHAMENTO §06.4: registrar desfecho (complete) vira CARD de encerramento; confirmar conclui', () => {
+  // O FECHAMENTO (fundador, 17/12/2026) supersede o desenho original da
+  // D1: 'complete' é o encerramento composto do §06.4 — alteração
+  // material pelo chat, logo passa pelo card como cancelar/remarcar.
   const state = makeState();
   const { nextState, result } = executeGutoCapability(state, 'cancel_or_reschedule_commitment', {
     commitmentIdOrTitle: 'Viagem',
     action: 'complete',
   });
   assert.equal(result.ok, true);
-  assert.equal(nextState.commitments.find((c) => c.id === 'cmt-trip-1')?.status, 'concluido');
+  assert.equal(nextState.commitments.find((c) => c.id === 'cmt-trip-1')?.status, 'pendente');
+  const proposal = nextState.proposals.find((p) => p.type === 'close_commitment' && p.status === 'pending');
+  assert.ok(proposal, 'card de encerramento pendente');
+  const committed = commitProposal(nextState, proposal!.id);
+  assert.equal(committed.ok, true, committed.message);
+  assert.equal(committed.nextState.commitments.find((c) => c.id === 'cmt-trip-1')?.status, 'concluido');
 });
 
 // ---------- D3: adaptação do treino de hoje ----------

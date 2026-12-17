@@ -466,6 +466,7 @@ export interface MemoryEntry {
 export type ProposalType =
   | 'schedule_commitment'
   | 'reschedule_commitment'
+  | 'close_commitment'
   | 'update_official_diet'
   | 'update_settings'
   | 'save_permanent_memory'

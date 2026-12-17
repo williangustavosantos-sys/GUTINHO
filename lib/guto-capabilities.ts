@@ -1620,11 +1620,11 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
   {
     name: 'resolve_commitment_status',
     domain: 'core',
-    permission: 'safe_autonomous',
+    permission: 'requires_consent',
     humanLabel: 'Compromisso encerrado',
     declaration: {
       name: 'resolve_commitment_status',
-      description: 'Marca compromisso existente no Percurso como "concluido" ou "cancelado".',
+      description: 'Prepara o CARD de encerramento (concluido) ou de cancelamento (cancelado) de um compromisso do Percurso. Nada muda até o usuário confirmar o card; o encerramento descarta as condições temporárias vinculadas e preserva os fatos de segurança.',
       parameters: {
         type: Type.OBJECT,
         properties: {
@@ -1678,59 +1678,70 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
       const nowIso = new Date().toISOString();
 
       if (targetStatus === 'cancelado') {
-        const cascaded = cancelOrRescheduleCommitmentWithCascade(state, {
-          commitmentId: target.id,
+        // FECHAMENTO (porta irmã da D1): cancelar por esta porta seguia
+        // DIRETO para a cascata, sem card. Agora delega à porta única de
+        // cancelamento, que cria o card — a cascata só roda na confirmação.
+        return executeGutoCapability(state, 'cancel_or_reschedule_commitment', {
+          commitmentIdOrTitle: target.id,
           action: 'cancel',
           reason: 'Cancelado via conversa com o GUTO',
         });
-        if (!cascaded.ok) {
-          return {
-            nextState: state,
-            result: { ok: false, summary: cascaded.message, error: cascaded.message },
-          };
-        }
+      }
+
+      // FECHAMENTO (Contrato Floor Plan §06.4): 'concluido' pelo chat é
+      // o ENCERRAMENTO composto — alteração material que vira CARD. A
+      // confirmação executa closeCommitmentWithEffects via commitProposal:
+      // o compromisso vira história, as condições temporárias vinculadas
+      // são descartadas e os fatos de segurança são preservados.
+      if (target.status !== 'pendente') {
         return {
-          nextState: cascaded.nextState,
+          nextState: state,
           result: {
-            ok: true,
-            humanLabel: 'Compromisso cancelado (cascata reavaliada)',
-            summary: cascaded.message,
-            data: {
-              commitmentId: target.id,
-              title: target.title,
-              status: 'cancelado',
-              cascade: {
-                invalidatedActionsCount: cascaded.invalidatedActionsCount,
-                resolvedMemoriesCount: cascaded.resolvedMemoriesCount,
-                restoredWorkout: cascaded.restoredWorkout,
-                revertedXpProtection: cascaded.revertedXpProtection,
-              },
-            },
+            ok: false,
+            summary: 'Compromisso já resolvido',
+            error: `"${target.title}" já está ${target.status}; não há encerramento a preparar.`,
           },
         };
       }
-
-      const nextCommitments = state.commitments.map((c) =>
-        c.id === target.id ? { ...c, status: targetStatus as 'concluido' | 'cancelado' } : c,
-      );
-      const summary = `"${target.title}" (${target.date}) marcado como ${targetStatus}.`;
-
+      const copy = getCommitmentCardCopy(state.settings.language);
+      const proposalId = generateDeterministicId('prop');
+      let proposalsState: GutoState = state;
+      for (const p of state.proposals) {
+        if (p.status === 'pending' && p.type === 'close_commitment' && p.payload.commitmentId === target.id) {
+          proposalsState = rejectProposal(
+            proposalsState,
+            p.id,
+            'Substituída por card de encerramento atualizado.',
+            proposalId,
+            'superseded',
+          );
+        }
+      }
+      const closeSummary = `Encerrar "${target.title}" (${target.date}): o compromisso vira história no Percurso, as condições temporárias vinculadas a ele são descartadas e a rotina habitual volta a governar. Fatos de segurança não são apagados.`;
+      const proposal: PendingProposal = {
+        id: proposalId,
+        type: 'close_commitment',
+        title: `${copy.closePrefix}"${target.title}"`,
+        summary: closeSummary,
+        impactDetail: closeSummary,
+        createdAt: nowIso,
+        status: 'pending',
+        payload: { commitmentId: target.id, title: target.title },
+      };
       return {
-        nextState: appendDecisionAudit(
-          { ...state, commitments: nextCommitments },
-          {
-            toolName: 'resolve_commitment_status',
-            humanLabel: 'Compromisso encerrado',
-            summary,
-            ok: true,
-            timestamp: nowIso,
-          },
-        ),
+        nextState: { ...proposalsState, proposals: [...proposalsState.proposals, proposal] },
         result: {
           ok: true,
-          humanLabel: 'Compromisso encerrado',
-          summary,
-          data: { commitmentId: target.id, title: target.title, status: targetStatus },
+          humanLabel: 'Card de encerramento criado',
+          summary: `Preparei o card para encerrar "${target.title}". Nada foi encerrado ainda: confirme no card para concluir o compromisso e descartar as condições temporárias vinculadas.`,
+          data: {
+            commitmentId: target.id,
+            title: target.title,
+            status: target.status,
+            proposalId,
+            proposalCreated: true,
+            appliedToState: false,
+          },
         },
       };
     },

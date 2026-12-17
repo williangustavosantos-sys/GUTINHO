@@ -417,6 +417,7 @@ export interface CommitmentCardCopy {
   confirmPrefix: string;
   reschedulePrefix: string;
   cancelPrefix: string;
+  closePrefix: string;
   revisedPrefix: string;
   dateConnector: string;
   timeUnknownLabel: string;
@@ -436,6 +437,7 @@ export function getCommitmentCardCopy(language: AppLanguage): CommitmentCardCopy
       confirmPrefix: 'Conferma nel Percorso: ',
       reschedulePrefix: 'Ripianifica: ',
       cancelPrefix: 'Annulla: ',
+      closePrefix: 'Chiudi: ',
       revisedPrefix: 'Conferma (aggiornato): ',
       dateConnector: 'il',
       timeUnknownLabel: 'orario da definire',
@@ -457,6 +459,7 @@ export function getCommitmentCardCopy(language: AppLanguage): CommitmentCardCopy
       confirmPrefix: 'Confirm in Journey: ',
       reschedulePrefix: 'Reschedule: ',
       cancelPrefix: 'Cancel: ',
+      closePrefix: 'Close: ',
       revisedPrefix: 'Confirm (updated): ',
       dateConnector: 'on',
       timeUnknownLabel: 'time to be defined',
@@ -477,6 +480,7 @@ export function getCommitmentCardCopy(language: AppLanguage): CommitmentCardCopy
     confirmPrefix: 'Confirmar no Percurso: ',
     reschedulePrefix: 'Reagendar: ',
     cancelPrefix: 'Cancelar: ',
+    closePrefix: 'Encerrar: ',
     revisedPrefix: 'Confirmar (atualizado): ',
     dateConnector: 'em',
     timeUnknownLabel: 'horário a definir',

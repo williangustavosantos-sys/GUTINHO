@@ -3,8 +3,9 @@ import assert from 'node:assert/strict';
 import { createCleanOnboardingState } from './guto-seed';
 import { applyInitialCalibration, collectActivePhysicalLimitations, completeActivationPacto, commitProposal } from './guto-engine';
 import { executeGutoCapability } from './guto-capabilities';
-import { verifyTurnOfficialOutcome } from './guto-commands';
-import type { Commitment, GutoState, WorkoutExercise, WorkoutSession } from './guto-types';
+import { executeAuthoritativeDuoCommand, verifyTurnOfficialOutcome } from './guto-commands';
+import { RevisionConflictError, type GutoRepository } from './guto-storage';
+import type { Commitment, GutoState, MemoryEntry, WorkoutExercise, WorkoutSession } from './guto-types';
 
 // FECHAMENTO FLOORPLAN (auditoria independente sobre 6024daf + conclusão
 // dos contratos pelo fundador, 17/12/2026): (1) a renderização oficial de
@@ -304,4 +305,163 @@ test('FECHAMENTO D4c: fato operacional PHYSICAL_CONSTRAINT e calibragem são os 
   const limitations = collectActivePhysicalLimitations(withFact);
   assert.ok(limitations.some((l) => l.includes('lombar')), JSON.stringify(limitations));
   assert.ok(limitations.some((l) => l.includes('Tendinite')), JSON.stringify(limitations));
+});
+
+// ---------- Encerramento (§06.4): card, efeitos compostos e porta irmã ----------
+
+function makeTripState(): GutoState {
+  const base = makeState();
+  const trip: Commitment = {
+    id: 'cmt-trip-close',
+    date: '2026-12-10',
+    endDate: '2026-12-12',
+    startTime: '08:00',
+    endTime: '20:00',
+    title: 'Viagem a trabalho',
+    category: 'viagem',
+    priority: 'alta',
+    status: 'pendente',
+    source: 'guto',
+  };
+  const memories: MemoryEntry[] = [
+    {
+      id: 'mem-trip-ctx',
+      category: 'ambiente',
+      scope: 'temporary',
+      status: 'active',
+      content: 'Hospedado em hotel durante a viagem a trabalho',
+      createdAt: '2026-12-11T09:00:00.000Z',
+      pinned: false,
+      source: 'manual',
+    },
+    {
+      id: 'mem-trip-lim',
+      category: 'limitacao',
+      scope: 'temporary',
+      status: 'active',
+      content: 'Dor no joelho durante a viagem',
+      createdAt: '2026-12-11T09:30:00.000Z',
+      pinned: true,
+      source: 'manual',
+    },
+    {
+      id: 'mem-perm-pref',
+      category: 'preferencia',
+      scope: 'permanent',
+      status: 'active',
+      content: 'Prefere treinar no começo da manhã',
+      createdAt: '2026-12-11T10:00:00.000Z',
+      pinned: false,
+      source: 'manual',
+    },
+  ];
+  return { ...base, commitments: [trip], memories };
+}
+
+test('FECHAMENTO ENC-1: encerrar pelo chat cria CARD; a confirmação encerra e descarta só o temporário vinculado', () => {
+  const state = makeTripState();
+  const { nextState, result } = executeGutoCapability(state, 'resolve_commitment_status', {
+    commitmentId: 'cmt-trip-close',
+    status: 'concluido',
+  });
+  assert.equal(result.ok, true, result.summary);
+  assert.equal(result.data?.proposalCreated, true);
+  assert.equal(result.data?.appliedToState, false);
+  // Nada encerrado ainda:
+  assert.equal(nextState.commitments.find((c) => c.id === 'cmt-trip-close')?.status, 'pendente');
+  assert.equal(nextState.memories.find((m) => m.id === 'mem-trip-ctx')?.status, 'active');
+  const proposal = nextState.proposals.find((p) => p.type === 'close_commitment' && p.status === 'pending');
+  assert.ok(proposal, 'card de encerramento pendente');
+
+  const committed = commitProposal(nextState, proposal!.id);
+  assert.equal(committed.ok, true, committed.message);
+  assert.equal(committed.nextState.commitments.find((c) => c.id === 'cmt-trip-close')?.status, 'concluido');
+  // Temporário vinculado descartado; segurança e permanente preservados:
+  assert.equal(committed.nextState.memories.find((m) => m.id === 'mem-trip-ctx')?.status, 'resolved');
+  assert.equal(committed.nextState.memories.find((m) => m.id === 'mem-trip-lim')?.status, 'active');
+  assert.equal(committed.nextState.memories.find((m) => m.id === 'mem-perm-pref')?.status, 'active');
+});
+
+test('FECHAMENTO ENC-2: cancelar por resolve_commitment_status delega à porta do CARD (não cancela direto)', () => {
+  const state = makeTripState();
+  const { nextState, result } = executeGutoCapability(state, 'resolve_commitment_status', {
+    commitmentId: 'cmt-trip-close',
+    status: 'cancelado',
+  });
+  assert.equal(result.ok, true, result.summary);
+  assert.equal(nextState.commitments.find((c) => c.id === 'cmt-trip-close')?.status, 'pendente');
+  const proposal = nextState.proposals.find((p) => p.type === 'reschedule_commitment' && p.status === 'pending');
+  assert.ok(proposal, 'card de cancelamento pendente');
+  assert.equal(proposal!.payload.cancel, true);
+  const committed = commitProposal(nextState, proposal!.id);
+  assert.equal(committed.ok, true, committed.message);
+  assert.equal(committed.nextState.commitments.find((c) => c.id === 'cmt-trip-close')?.status, 'cancelado');
+});
+
+test('FECHAMENTO ENC-3: card de encerramento obsoleto (compromisso já concluído por outro caminho) é rejeitado sem reaplicar efeitos', () => {
+  const state = makeTripState();
+  const { nextState } = executeGutoCapability(state, 'resolve_commitment_status', {
+    commitmentId: 'cmt-trip-close',
+    status: 'concluido',
+  });
+  const proposal = nextState.proposals.find((p) => p.type === 'close_commitment' && p.status === 'pending');
+  assert.ok(proposal);
+  // Outro caminho conclui antes (ex.: interface direta):
+  const concludedElsewhere: GutoState = {
+    ...nextState,
+    commitments: nextState.commitments.map((c) => (c.id === 'cmt-trip-close' ? { ...c, status: 'concluido' as const } : c)),
+  };
+  const committed = commitProposal(concludedElsewhere, proposal!.id);
+  assert.equal(committed.ok, false);
+  assert.match(committed.message, /obsoleto/);
+  // O contexto temporário NÃO foi descartado por um card vencido:
+  assert.equal(committed.nextState.memories.find((m) => m.id === 'mem-trip-ctx')?.status, 'active');
+});
+
+function makeInMemoryRepo(initial: GutoState): GutoRepository {
+  let current = structuredClone(initial);
+  return {
+    async load(userId: string) {
+      return userId === current.access.userId ? structuredClone(current) : null;
+    },
+    async save(_userId: string, state: GutoState) {
+      current = structuredClone({ ...state, revision: current.revision + 1 });
+      return structuredClone(current);
+    },
+    async saveWithRevisionCheck(_userId: string, state: GutoState, expectedRevision?: number) {
+      if (typeof expectedRevision === 'number' && expectedRevision !== current.revision) {
+        throw new RevisionConflictError(expectedRevision, structuredClone(current));
+      }
+      current = structuredClone({ ...state, revision: current.revision + 1 });
+      return structuredClone(current);
+    },
+    async listAllUserIds() {
+      return [current.access.userId];
+    },
+    async migrateLegacySingleFileIfPresent() {
+      return { legacyFileFound: false, legacyFilePreserved: true, migratedUserIds: [], skippedUserIds: [], invalidUserIds: [] };
+    },
+    async migrateLocalSqliteToPostgres() {
+      return { postgresConfigured: false, sqlitePreserved: true, migratedUserIds: [], skippedUserIds: [], failedUserIds: [] };
+    },
+  } as GutoRepository;
+}
+
+test('FECHAMENTO ENC-4: concluir pela INTERFACE (toggle) aplica os mesmos efeitos do encerramento, sem card', async () => {
+  const state = makeTripState();
+  const repo = makeInMemoryRepo(state);
+  const userId = state.access.userId;
+  await executeAuthoritativeDuoCommand({
+    userId,
+    command: { type: 'toggle_commitment', commitmentId: 'cmt-trip-close' },
+    idempotencyKey: 'fech-enc4-toggle',
+    expectedRevision: state.revision,
+    repository: repo,
+  });
+  const after = await repo.load(userId);
+  assert.ok(after);
+  assert.equal(after!.commitments.find((c) => c.id === 'cmt-trip-close')?.status, 'concluido');
+  assert.equal(after!.memories.find((m) => m.id === 'mem-trip-ctx')?.status, 'resolved');
+  assert.equal(after!.memories.find((m) => m.id === 'mem-trip-lim')?.status, 'active');
+  assert.equal(after!.proposals.filter((p) => p.status === 'pending').length, 0, 'interface direta não cria card');
 });

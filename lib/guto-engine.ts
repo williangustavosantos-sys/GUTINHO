@@ -3386,6 +3386,181 @@ export function cancelOrRescheduleCommitmentWithCascade(
 }
 
 /**
+ * FECHAMENTO (Contrato Floor Plan §06.4): encerra um compromisso com os
+ * efeitos compostos do encerramento — o compromisso vira história
+ * ('concluido'), as condições temporárias VINCULADAS a ele são
+ * descartadas (a rotina habitual volta a governar), propostas pendentes
+ * dependentes são invalidadas e o Percurso preserva que o compromisso
+ * aconteceu e foi encerrado. Evidência de segurança NUNCA é descartada:
+ * memórias e fatos de restrição alimentar e de limitação física ficam
+ * fora do descarte. Ações proativas NÃO são invalidadas aqui: a
+ * pergunta de desfecho pós-evento é justamente o gatilho do
+ * encerramento (§06.4). Usada pelo card de encerramento (commitProposal)
+ * e pelo toggle direto da interface (§05: efeitos equivalentes).
+ */
+export function closeCommitmentWithEffects(
+  state: GutoState,
+  commitmentId: string,
+): {
+  ok: boolean;
+  nextState: GutoState;
+  discardedContextsCount: number;
+  invalidatedProposalsCount: number;
+  message: string;
+} {
+  const target = state.commitments.find((c) => c.id === commitmentId);
+  if (!target) {
+    return {
+      ok: false,
+      nextState: state,
+      discardedContextsCount: 0,
+      invalidatedProposalsCount: 0,
+      message: 'Compromisso não encontrado.',
+    };
+  }
+  if (target.status !== 'pendente') {
+    return {
+      ok: false,
+      nextState: state,
+      discardedContextsCount: 0,
+      invalidatedProposalsCount: 0,
+      message: `Compromisso "${target.title}" não está pendente (status atual: ${target.status}); o encerramento não se aplica.`,
+    };
+  }
+  const nowIso = new Date().toISOString();
+  // Mesmo pareamento textual da cascata de cancelamento/remarcação.
+  const normTargetTitle = normalizeText(target.title);
+  const targetKeyPrefix = normTargetTitle.slice(0, Math.min(14, normTargetTitle.length));
+  const COMMITMENT_STOPWORDS = new Set([
+    'para', 'com', 'sem', 'uma', 'uns', 'umas', 'das', 'dos', 'pelo', 'pela',
+    'this', 'that', 'with', 'from', 'have', 'class', 'event', 'meeting',
+    'della', 'dello', 'delle', 'degli', 'nella', 'nelle', 'con', 'per',
+  ]);
+  const significantTitleTokens = normTargetTitle
+    .split(/[^a-z0-9]+/)
+    .filter((tok) => tok.length >= 4 && !COMMITMENT_STOPWORDS.has(tok));
+  const textReferencesCommitment = (rawText: string | undefined): boolean => {
+    if (!rawText) return false;
+    const norm = normalizeText(rawText);
+    if (!norm) return false;
+    if (targetKeyPrefix.length >= 5 && norm.includes(targetKeyPrefix)) return true;
+    if (significantTitleTokens.length === 1) {
+      return significantTitleTokens[0].length >= 5 && norm.includes(significantTitleTokens[0]);
+    }
+    if (significantTitleTokens.length >= 2) {
+      const matchedCount = significantTitleTokens.filter((tok) => norm.includes(tok)).length;
+      return matchedCount >= Math.min(2, significantTitleTokens.length);
+    }
+    return false;
+  };
+
+  const periodStart = target.date;
+  const periodEnd = target.endDate ?? target.date;
+
+  // 1) Descartar as condições temporárias vinculadas (nunca segurança).
+  let discardedContextsCount = 0;
+  const nextMemories = state.memories.map((mem) => {
+    if (mem.scope !== 'temporary') return mem;
+    if (mem.status !== 'active' && mem.status !== 'needs_followup') return mem;
+    if (mem.category === 'restricao' || mem.category === 'limitacao') return mem;
+    const createdDate = typeof mem.createdAt === 'string' ? mem.createdAt.slice(0, 10) : '';
+    const createdWithinPeriod = createdDate >= periodStart && createdDate <= periodEnd;
+    if (!textReferencesCommitment(mem.content) && !createdWithinPeriod) return mem;
+    discardedContextsCount += 1;
+    return {
+      ...mem,
+      status: 'resolved' as const,
+      resolvedAt: nowIso,
+      expiresAt: state.activeDate,
+      pinned: false,
+    };
+  });
+
+  // 2) Fatos operacionais vinculados (nunca os de segurança).
+  const nextFacts = (state.operationalFacts ?? []).map((fact) => {
+    if (fact.supersededAt) return fact;
+    if (
+      fact.factType === 'FOOD_CONSTRAINT' ||
+      fact.factType === 'FOOD_EXCLUSION' ||
+      fact.factType === 'PHYSICAL_CONSTRAINT'
+    ) {
+      return fact;
+    }
+    const matchesFact =
+      textReferencesCommitment(fact.summary) ||
+      fact.canonicalKey.includes(target.id) ||
+      textReferencesCommitment(fact.canonicalKey.replace(/[_-]+/g, ' '));
+    if (!matchesFact) return fact;
+    return { ...fact, supersededAt: nowIso, validTo: state.activeDate };
+  });
+
+  // 3) Propostas pendentes dependentes invalidadas (mecanismo da cascata).
+  const proposalRoots = state.proposals.filter(
+    (p) =>
+      p.status === 'pending' &&
+      (p.dependsOnCommitmentId ??
+        (typeof p.payload.commitmentId === 'string' ? p.payload.commitmentId : undefined)) ===
+        target.id,
+  );
+  const proposalState = proposalRoots.reduce(
+    (current, p) =>
+      rejectProposal(
+        current,
+        p.id,
+        `Compromisso "${target.title}" encerrado — proposta dependente encerrada.`,
+        undefined,
+        'cancelled',
+      ),
+    state,
+  );
+  const nextProposals = proposalState.proposals;
+  const invalidatedProposalsCount = nextProposals.filter(
+    (p, index) => p.status === 'rejected' && state.proposals[index]?.status === 'pending',
+  ).length;
+
+  const nextCommitments = state.commitments.map((c) =>
+    c.id === target.id ? { ...c, status: 'concluido' as const } : c,
+  );
+
+  const details = [
+    discardedContextsCount > 0
+      ? `${discardedContextsCount} condição(ões) temporária(s) vinculada(s) descartada(s)`
+      : 'nenhuma condição temporária vinculada',
+    invalidatedProposalsCount > 0
+      ? `${invalidatedProposalsCount} proposta(s) dependente(s) encerrada(s)`
+      : null,
+  ]
+    .filter(Boolean)
+    .join('; ');
+
+  const updated = appendDecisionAudit(
+    {
+      ...state,
+      commitments: nextCommitments,
+      proposals: nextProposals,
+      memories: nextMemories,
+      operationalFacts: nextFacts,
+    },
+    {
+      toolName: 'close_commitment',
+      humanLabel: 'Compromisso encerrado',
+      summary: `"${target.title}" encerrado (${details}).`,
+      ok: true,
+      timestamp: nowIso,
+      xpAwarded: 0,
+    },
+  );
+
+  return {
+    ok: true,
+    nextState: updated,
+    discardedContextsCount,
+    invalidatedProposalsCount,
+    message: `Compromisso "${target.title}" encerrado (${details}). A história fica no Percurso e a rotina habitual volta a governar.`,
+  };
+}
+
+/**
  * Executa uma proposta previamente negociada APENAS mediante aprovação explícita do usuário.
  */
 export function commitProposal(
@@ -3584,6 +3759,31 @@ export function commitProposal(
       nextState: cascaded.nextState,
       message: cascaded.message,
     };
+  }
+
+  if (proposal.type === 'close_commitment') {
+    // FECHAMENTO (Contrato Floor Plan §06.4): a confirmação executa o
+    // encerramento composto. Se o compromisso já foi concluído ou
+    // cancelado por outro caminho, o card está obsoleto e é rejeitado —
+    // os efeitos nunca são reaplicados.
+    const commitmentId = typeof payload.commitmentId === 'string' ? payload.commitmentId : '';
+    const titleQuery = typeof payload.title === 'string' ? normalizeText(payload.title) : '';
+    const target = working.commitments.find(
+      (c) => (commitmentId && c.id === commitmentId) || (titleQuery && normalizeText(c.title).includes(titleQuery)),
+    );
+    if (!target) {
+      return { ok: false, nextState: state, message: 'Compromisso original não encontrado para encerrar.' };
+    }
+    if (target.status !== 'pendente') {
+      const staleReason = `Card de encerramento obsoleto: "${target.title}" já está ${target.status}.`;
+      return {
+        ok: false,
+        nextState: rejectProposal(state, proposalId, staleReason, undefined, 'rejected'),
+        message: staleReason,
+      };
+    }
+    const closed = closeCommitmentWithEffects(working, target.id);
+    return { ok: closed.ok, nextState: closed.nextState, message: closed.message };
   }
 
   if (proposal.type === 'update_official_diet') {
