@@ -4236,6 +4236,25 @@ export function commitProposal(
     } else if (state.workout.id !== storedWorkout.id) {
       return rejectStale('Adaptação obsoleta: a sessão de hoje mudou após a criação deste card. Reavalie antes de confirmar.');
     }
+    // FECHAMENTO (auditoria sobre 6024daf): a confirmação revalida a
+    // prontidão física ATUAL. Um card criado com prontidão confirmada NÃO
+    // pode ser executado depois que ela volta a ficar pendente, nem aplicar
+    // uma sessão que se tornou insegura — §04 passo 6: na execução o
+    // aplicativo verifica novamente a segurança; uma confirmação não
+    // autoriza uma ação insegura.
+    const commitReadiness = evaluatePhysicalReadinessStatus(working);
+    if (commitReadiness.status === 'pending_confirmation') {
+      return rejectStale(
+        commitReadiness.reason ??
+          'Adaptação não aplicada: a prontidão física voltou a ficar pendente de confirmação. Confirme suas condições físicas e proponha a adaptação novamente.',
+      );
+    }
+    const commitSafety = evaluateWorkoutSessionSafety(working, storedWorkout);
+    if (!commitSafety.safe) {
+      return rejectStale(
+        `Adaptação não aplicada: a sessão proposta conflita com sua limitação física ativa (${commitSafety.unsafeExercises.map((u) => u.name).join(', ')}). Reavalie a adaptação.`,
+      );
+    }
     const sessionAuth = authorizePrescriptionChange({
       state: working,
       domain: 'workout',
