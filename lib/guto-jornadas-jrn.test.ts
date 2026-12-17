@@ -587,3 +587,74 @@ test('JRN01-4: concorrência — duas varreduras sobre a mesma revisão executam
   assert.equal(finalActs.find((a) => a.id === PLANNED_A1.id)?.status, 'executed');
   assert.equal(finalActs.find((a) => a.id === PLANNED_A2.id)?.status, 'executed');
 });
+
+test('JRN01-5 (CONTRAPROVA LITERAL do auditor): weekly_opening 10->11kg com resposta generica do modelo — a evolucao E comunicada na mensagem entregue', async () => {
+  const state = { ...proactiveState(), proactivePlannedActions: [PLANNED_A1] };
+  const res = await runProactiveCheck({
+    state,
+    now: PROACTIVE_NOW,
+    enforceQuietHours: false,
+    modelRunner: createScriptedRunner([
+      () => ({ text: 'Faz tempo que não conversamos. Como você está?' }),
+    ]),
+  });
+  assert.equal(res.contacted, true);
+  const actions = res.nextState.proactivePlannedActions ?? [];
+  assert.equal(actions.find((a) => a.id === PLANNED_A1.id)?.status, 'executed');
+  assert.ok(res.nextState.proactive.handledTriggerKeys.includes(`planned:${PLANNED_A1.id}`));
+  const content = res.proactiveMessage?.content ?? '';
+  // O fato oficial verificado abre a mensagem entregue...
+  assert.ok(
+    content.startsWith('Abertura da semana: Evolução da semana aplicada: Supino com halteres 10kg → 11kg.'),
+    `a mensagem entregue comunica a evolucao oficial; recebido: ${content}`,
+  );
+  // ...e a voz do modelo e preservada na mesma mensagem.
+  assert.ok(content.includes('Faz tempo que não conversamos. Como você está?'));
+  // A push carrega o mesmo conteudo oficial.
+  const push = res.nextState.proactive.queuedPushOutbox?.[0];
+  assert.ok((push?.body ?? '').includes('11kg'));
+});
+
+test('JRN01-6: quando o modelo comunica o resultado, a mensagem e a dele — sem linha oficial duplicada', async () => {
+  const state = { ...proactiveState(), proactivePlannedActions: [PLANNED_A1] };
+  const modelText = 'Vi que o supino ficou fácil na semana passada — evoluí sua carga de 10kg pra 11kg. Bora!';
+  const res = await runProactiveCheck({
+    state,
+    now: PROACTIVE_NOW,
+    enforceQuietHours: false,
+    modelRunner: createScriptedRunner([() => ({ text: modelText })]),
+  });
+  assert.equal(res.contacted, true);
+  assert.equal(res.proactiveMessage?.content, modelText);
+  const actions = res.nextState.proactivePlannedActions ?? [];
+  assert.equal(actions.find((a) => a.id === PLANNED_A1.id)?.status, 'executed');
+});
+
+test('JRN01-7: summary sem seta ("de 10 para 11 kg") — generica recebe a linha oficial; quem comunica o resultado nao duplica', async () => {
+  const action = {
+    ...PLANNED_A1,
+    id: 'act-weekly-noseta',
+    summary: 'Evolução do supino de 10 para 11 kg.',
+  };
+  const base = { ...proactiveState(), proactivePlannedActions: [action] };
+  const generic = await runProactiveCheck({
+    state: base,
+    now: PROACTIVE_NOW,
+    enforceQuietHours: false,
+    modelRunner: createScriptedRunner([
+      () => ({ text: 'Faz tempo que não conversamos. Como você está?' }),
+    ]),
+  });
+  assert.ok(
+    (generic.proactiveMessage?.content ?? '').startsWith('Abertura da semana: Evolução do supino de 10 para 11 kg.'),
+  );
+  const speaking = await runProactiveCheck({
+    state: base,
+    now: PROACTIVE_NOW,
+    enforceQuietHours: false,
+    modelRunner: createScriptedRunner([
+      () => ({ text: 'Seu supino subiu pra 11 kg essa semana!' }),
+    ]),
+  });
+  assert.equal(speaking.proactiveMessage?.content, 'Seu supino subiu pra 11 kg essa semana!');
+});

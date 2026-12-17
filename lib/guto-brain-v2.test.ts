@@ -879,3 +879,40 @@ test('[Family 6 - JRN-01] Com 2 acoes planejadas vencidas, a comunicacao V2 exec
   assert.ok(result.nextState.proactive.handledTriggerKeys.includes('planned:jrn-a1'));
   assert.ok(!result.nextState.proactive.handledTriggerKeys.includes('planned:jrn-a2'));
 });
+
+test('[Family 7 - JRN-01] V2: resposta generica do modelo NAO encerra weekly_opening sem comunicar — a linha oficial abre a mensagem entregue', async () => {
+  const state = makeActiveDuoState('pt-BR', {
+    proactivePlannedActions: [
+      {
+        id: 'jrn-b1',
+        kind: 'weekly_opening',
+        scheduledDate: '2026-12-11',
+        summary: 'Evolução da semana aplicada: Supino com halteres 10kg → 11kg.',
+        status: 'planned',
+        createdAt: '2026-12-10T09:00:00.000Z',
+      },
+    ],
+  });
+  const decisionClient = makeDecisionClient(() => ({
+    noul: { should_contact: 0.92 },
+    score: { helpfulness: { score: 4, confidence: 0.9, probabilities: [0.02, 0.03, 0.1, 0.25, 0.6] } },
+  }));
+  const voiceRunner = makeScriptedRunner([
+    () => ({ text: 'Faz tempo que não conversamos. Como você está?', modelUsed: 'gemini-4-hydrogen' }),
+  ]);
+  const result = await runProactiveCheckV2({
+    state,
+    decisionClient,
+    voiceRunner,
+    now: new Date('2026-12-11T17:15:00.000Z'),
+  });
+  assert.equal(result.contacted, true);
+  const content = result.proactiveMessage?.content ?? '';
+  assert.ok(
+    content.startsWith('Abertura da semana: Evolução da semana aplicada: Supino com halteres 10kg → 11kg.'),
+    `a mensagem entregue comunica a evolucao oficial; recebido: ${content}`,
+  );
+  assert.ok(content.includes('Faz tempo que não conversamos. Como você está?'));
+  const acts = result.nextState.proactivePlannedActions ?? [];
+  assert.equal(acts.find((a) => a.id === 'jrn-b1')?.status, 'executed');
+});
