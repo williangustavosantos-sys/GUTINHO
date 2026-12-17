@@ -1,0 +1,20 @@
+{
+  "name": "routine-engine",
+  "version": "0.1.0",
+  "description": "Deterministic strength-training program generator. Programs by movement pattern, rotates on four-week blocks, and works from any exercise catalogue.",
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "files": ["dist", "README.md", "LICENSE"],
+  "scripts": {
+    "build": "tsc",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "keywords": ["fitness", "strength-training", "programming", "periodization", "deterministic"],
+  "license": "MIT",
+  "devDependencies": {
+    "typescript": "^5.9.0",
+    "vitest": "^3.0.0"
+  }
+}
