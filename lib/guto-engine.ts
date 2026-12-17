@@ -3761,6 +3761,34 @@ export function commitProposal(
     };
   }
 
+  if (proposal.type === 'update_calibration_profile') {
+    // FECHAMENTO (Contrato Floor Plan §03): a confirmação aplica a
+    // correção de perfil com a MESMA reavaliação da porta direta e
+    // encadeia os cards de prontidão que a correção exigir — decididos
+    // sobre o estado atual, pela função única do motor.
+    const applied = applyCalibrationUpdateWithReadinessCards(working, {
+      age: typeof payload.age === 'number' ? payload.age : undefined,
+      weightKg: typeof payload.weightKg === 'number' ? payload.weightKg : undefined,
+      heightCm: typeof payload.heightCm === 'number' ? payload.heightCm : undefined,
+      limitations: typeof payload.limitations === 'string' ? payload.limitations : undefined,
+      dietaryRestrictions: typeof payload.naoComoText === 'string' ? payload.naoComoText : undefined,
+      eatsEverything: typeof payload.eatsEverything === 'boolean' ? payload.eatsEverything : undefined,
+      interpretedFoodRestrictions: Array.isArray(payload.interpretedFoodRestrictions)
+        ? (payload.interpretedFoodRestrictions as FoodRestrictionItem[])
+        : undefined,
+      confirmPhysicalReadiness: payload.confirmPhysicalReadiness === true,
+      confirmFoodReadiness: payload.confirmFoodReadiness === true,
+    });
+    const parts = ['Perfil atualizado e reavaliado.'];
+    if (applied.createdProposals.length > 0) {
+      parts.push(`Card(s) de prontidão criado(s): ${applied.createdProposals.map((p) => p.title).join(', ')} — aguardam confirmação.`);
+    }
+    if (applied.foodConfirmBlockedReason) {
+      parts.push(applied.foodConfirmBlockedReason);
+    }
+    return { ok: true, nextState: applied.nextState, message: parts.join(' ') };
+  }
+
   if (proposal.type === 'close_commitment') {
     // FECHAMENTO (Contrato Floor Plan §06.4): a confirmação executa o
     // encerramento composto. Se o compromisso já foi concluído ou
@@ -5023,6 +5051,173 @@ export function completeActivationPacto(
  * - Atualiza fatos operacionais e fuso/mercado (país/cidade separado do idioma).
  * - Se o plano atual for de autoria profissional protegida, NÃO sobrescreve silenciosamente — marca `needsProfessionalReview`.
  */
+export interface CalibrationUpdateFields {
+  age?: number;
+  weightKg?: number;
+  heightCm?: number;
+  limitations?: string;
+  dietaryRestrictions?: string;
+  eatsEverything?: boolean;
+  interpretedFoodRestrictions?: FoodRestrictionItem[];
+  confirmPhysicalReadiness?: boolean;
+  confirmFoodReadiness?: boolean;
+}
+
+/**
+ * FECHAMENTO (Contrato Floor Plan §03): aplica uma atualização de
+ * calibragem/Fachada com a reavaliação oficial e encadeia os cards de
+ * prontidão que a atualização exigir (limitações esvaziadas ou
+ * eatsEverything) — a MESMA lógica sirva à porta direta de prontidão e
+ * à confirmação do card de perfil (commitProposal), para os dois
+ * caminhos nunca divergirem. eatsEverything só é aplicado quando a
+ * prontidão alimentar já está confirmada; caso contrário ele alimenta
+ * o card de prontidão, nunca uma liberação silenciosa.
+ */
+export function applyCalibrationUpdateWithReadinessCards(
+  state: GutoState,
+  fields: CalibrationUpdateFields,
+): {
+  nextState: GutoState;
+  createdProposals: PendingProposal[];
+  foodConfirmBlockedReason: string | null;
+} {
+  const rawLimitations = fields.limitations;
+  const rawNaoComo = fields.dietaryRestrictions;
+  const eatsEverything = fields.eatsEverything;
+  const prevReadiness = resolveSafetyReadiness(state);
+  const wantsPhysicalConfirmCard =
+    fields.confirmPhysicalReadiness === true ||
+    (rawLimitations !== undefined && rawLimitations.trim() === '' && prevReadiness.physical !== 'confirmed');
+  const wantsFoodConfirmCard =
+    fields.confirmFoodReadiness === true ||
+    (eatsEverything === true && prevReadiness.food !== 'confirmed');
+
+  let nextState = updateCalibrationProfileAndReevaluate(
+    state,
+    {
+      age: fields.age,
+      weightKg: fields.weightKg,
+      heightCm: fields.heightCm,
+      limitations: rawLimitations,
+      dietaryRestrictions: rawNaoComo,
+      eatsEverything: prevReadiness.food === 'confirmed' ? eatsEverything : undefined,
+      interpretedFoodRestrictions: fields.interpretedFoodRestrictions,
+    },
+    'chat',
+  );
+
+  const createdProposals: PendingProposal[] = [];
+  const nowIso = new Date().toISOString();
+  const lang = nextState.settings.language;
+  if (wantsPhysicalConfirmCard && resolveSafetyReadiness(nextState).physical !== 'confirmed') {
+    const trimmedLim = rawLimitations?.trim() ?? '';
+    const prop: PendingProposal = {
+      id: generateDeterministicId('prop-ready-phys'),
+      type: 'confirm_safety_readiness',
+      title:
+        lang === 'it-IT'
+          ? 'Conferma prontezza fisica'
+          : lang === 'en-US'
+            ? 'Confirm physical readiness'
+            : 'Confirmar prontidão física',
+      summary: trimmedLim
+        ? lang === 'it-IT'
+          ? `Confermare la limitazione fisica segnalata: ${trimmedLim}`
+          : lang === 'en-US'
+            ? `Confirm reported physical limitation: ${trimmedLim}`
+            : `Confirmar limitação física registrada: ${trimmedLim}`
+        : lang === 'it-IT'
+          ? 'Confermare che non ci sono dolori o limitazioni fisiche per sbloccare l’allenamento.'
+          : lang === 'en-US'
+            ? 'Confirm there is no pain or physical limitation to unlock your workout.'
+            : 'Confirmar que não há dores ou limitações físicas para liberar o treino.',
+      impactDetail:
+        lang === 'it-IT'
+          ? 'Confermando, la tua prontezza fisica viene convalidata e l’allenamento controllato rispetto a eventuali limitazioni.'
+          : lang === 'en-US'
+            ? 'By approving, your physical readiness is confirmed and your workout is validated against any limitations.'
+            : 'Ao aprovar, sua prontidão física é confirmada e a sessão de treino é validada contra eventuais limitações.',
+      payload: {
+        domain: 'physical',
+        declarationKind: trimmedLim ? 'restrictions_declared' : 'no_restrictions',
+        ...(rawLimitations !== undefined ? { limitations: trimmedLim } : {}),
+      },
+      status: 'pending',
+      createdAt: nowIso,
+    };
+    createdProposals.push(prop);
+    nextState = {
+      ...nextState,
+      proposals: [
+        prop,
+        ...nextState.proposals.filter((p) => !(p.type === 'confirm_safety_readiness' && p.status === 'pending' && p.payload.domain === 'physical')),
+      ],
+    };
+  }
+  let foodConfirmBlockedReason: string | null = null;
+  if (wantsFoodConfirmCard && resolveSafetyReadiness(nextState).food !== 'confirmed') {
+    const pendingBlock = hasMaterialPendingFoodSafetyBlock(nextState);
+    const activeFoodList = (nextState.foodRestrictions ?? []).filter((r) => r.status !== 'retracted');
+    const contradictsNoRestrictions = eatsEverything === true && activeFoodList.length > 0;
+    if (pendingBlock.blocked) {
+      foodConfirmBlockedReason = `Pendência alimentar em aberto (${pendingBlock.pendingItems.map((p) => p.rawText).join(', ')}) impede liberação genérica da dieta.`;
+    } else if (contradictsNoRestrictions) {
+      foodConfirmBlockedReason = 'Já existem restrições/alergias alimentares registradas — confirmação genérica de ausência de restrições bloqueada.';
+    } else {
+      const newFoodPropId = generateDeterministicId('prop-ready-food');
+      const prop: PendingProposal = {
+        id: newFoodPropId,
+        type: 'confirm_safety_readiness',
+        title:
+          lang === 'it-IT'
+            ? 'Conferma prontezza alimentare'
+            : lang === 'en-US'
+              ? 'Confirm nutrition readiness'
+              : 'Confirmar prontidão alimentar',
+        summary: eatsEverything === true
+          ? lang === 'it-IT'
+            ? 'Confermare assenza di allergie o restrizioni alimentari per sbloccare il piano.'
+            : lang === 'en-US'
+              ? 'Confirm no food allergies or restrictions to unlock your nutrition plan.'
+              : 'Confirmar ausência de alergias ou restrições alimentares para liberar a dieta.'
+          : lang === 'it-IT'
+            ? 'Confermare le condizioni alimentari dichiarate per sbloccare un piano sicuro.'
+            : lang === 'en-US'
+              ? 'Confirm declared dietary conditions to unlock a safe nutrition plan.'
+              : 'Confirmar condições alimentares declaradas para liberar a dieta segura.',
+        impactDetail:
+          lang === 'it-IT'
+            ? 'Confermando, la tua prontezza alimentare viene convalidata nel rispetto di tutte le restrizioni attive.'
+            : lang === 'en-US'
+              ? 'By approving, your nutrition readiness is confirmed while respecting all active restrictions.'
+              : 'Ao aprovar, sua prontidão alimentar é confirmada e a dieta é liberada respeitando restrições ativas.',
+        payload: {
+          domain: 'food',
+          declarationKind: eatsEverything === true ? 'no_restrictions' : 'restrictions_declared',
+          ...(eatsEverything !== undefined ? { eatsEverything } : {}),
+          ...(rawNaoComo !== undefined ? { naoComoText: rawNaoComo.trim() } : {}),
+        },
+        basedOnRestrictionIds: activeFoodList.map((r) => r.id),
+        status: 'pending',
+        createdAt: nowIso,
+      };
+      createdProposals.push(prop);
+      nextState = {
+        ...nextState,
+        proposals: [
+          prop,
+          ...nextState.proposals.map((p) =>
+            p.type === 'confirm_safety_readiness' && p.status === 'pending' && p.payload.domain === 'food'
+              ? { ...p, status: 'rejected' as const, resolvedAt: nowIso, invalidationReason: 'Substituída por nova proposta de prontidão alimentar.', supersededByProposalId: newFoodPropId }
+              : p,
+          ),
+        ],
+      };
+    }
+  }
+  return { nextState, createdProposals, foodConfirmBlockedReason };
+}
+
 export function updateCalibrationProfileAndReevaluate(
   state: GutoState,
   patch: Partial<BodyCalibration> & {

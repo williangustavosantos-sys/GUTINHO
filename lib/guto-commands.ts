@@ -2004,6 +2004,8 @@ function proposalTypeClaimDomains(type: string): MutationClaimDomain[] {
       return ['workout'];
     case 'update_official_diet':
       return ['diet'];
+    case 'update_calibration_profile':
+      return ['memory', 'diet', 'workout'];
     case 'permanent_memory_or_setting':
       return ['memory'];
     case 'safety_readiness_confirmation':

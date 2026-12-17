@@ -447,6 +447,53 @@ function makeInMemoryRepo(initial: GutoState): GutoRepository {
   } as GutoRepository;
 }
 
+test('FECHAMENTO FACH-1: correção de perfil com campos vira CARD; confirmar aplica a reavaliação', () => {
+  const base = makeState();
+  const proposed = executeGutoCapability(base, 'update_calibration_profile', { weightKg: 82 });
+  assert.equal(proposed.result.ok, true);
+  // Nada aplicado antes da confirmação:
+  assert.equal(proposed.nextState.activation.calibration.weightKg, base.activation.calibration.weightKg);
+  const proposal = proposed.nextState.proposals.find((p) => p.type === 'update_calibration_profile' && p.status === 'pending');
+  assert.ok(proposal, 'card de perfil criado');
+  const committed = commitProposal(proposed.nextState, proposal!.id);
+  assert.equal(committed.ok, true);
+  assert.equal(committed.nextState.activation.calibration.weightKg, 82);
+});
+
+test('FECHAMENTO FACH-2: confirmar perfil com limitações esvaziadas encadeia o card de prontidão física', () => {
+  const trip = makeTripState();
+  const base: GutoState = {
+    ...trip,
+    safetyReadiness: { ...trip.safetyReadiness, physical: 'pending_confirmation', physicalConfirmedAt: undefined },
+  };
+  assert.notEqual(base.safetyReadiness?.physical, 'confirmed');
+  const proposed = executeGutoCapability(base, 'update_calibration_profile', { limitations: '' });
+  const proposal = proposed.nextState.proposals.find((p) => p.type === 'update_calibration_profile' && p.status === 'pending');
+  assert.ok(proposal);
+  const committed = commitProposal(proposed.nextState, proposal!.id);
+  assert.equal(committed.ok, true);
+  const readinessCard = committed.nextState.proposals.find(
+    (p) => p.type === 'confirm_safety_readiness' && p.status === 'pending' && p.payload.domain === 'physical',
+  );
+  assert.ok(readinessCard, 'card de prontidão física encadeado na confirmação');
+  // A prontidão NÃO foi auto-confirmada pelo card de perfil:
+  assert.notEqual(committed.nextState.safetyReadiness?.physical, 'confirmed');
+});
+
+test('FECHAMENTO FACH-3: só prontidão (sem campos) NÃO cria card de perfil — fluxo direto de prontidão preservado', () => {
+  const trip = makeTripState();
+  const base: GutoState = {
+    ...trip,
+    safetyReadiness: { ...trip.safetyReadiness, food: 'pending_confirmation', foodConfirmedAt: undefined },
+  };
+  const r = executeGutoCapability(base, 'update_calibration_profile', { confirmFoodReadiness: true });
+  assert.equal(r.nextState.proposals.some((p) => p.type === 'update_calibration_profile'), false);
+  assert.equal(
+    r.nextState.proposals.some((p) => p.type === 'confirm_safety_readiness' && p.status === 'pending' && p.payload.domain === 'food'),
+    true,
+  );
+});
+
 test('FECHAMENTO EDIT-1: editar no Percurso remarca pela cascata (invalida o card aberto), renomeia e NÃO cria card', async () => {
   const base = makeTripState();
   // Card de remarcação aberto no chat para o mesmo compromisso:
