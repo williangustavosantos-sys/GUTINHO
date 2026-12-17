@@ -368,10 +368,7 @@ export default function MissionView({
 
   const handleFinalize = async () => {
     if (!confirmCompleted || isRestDay) return;
-    const result = await onFinalizeWorkout(
-      selectedOutcome,
-      selectedOutcome === 'completed' ? (feedbackDifficulty ?? undefined) : undefined,
-    );
+    const result = await onFinalizeWorkout(selectedOutcome, feedbackDifficulty ?? undefined);
     if (result && !result.ok) {
       setFeedback(
         result.error ??

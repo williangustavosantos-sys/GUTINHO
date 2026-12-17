@@ -1931,6 +1931,109 @@ export function deriveSessionFeedbackEntries(params: {
   return entries;
 }
 
+/**
+ * Segurança imediata de dor relatada PELO APLICATIVO (ui.feedback):
+ * NÃO espera conclusão do treino, séries válidas nem o fechamento
+ * semanal. No ato do encerramento da sessão (concluída, parcial ou
+ * interrompida), registra o feedback de dor de cada exercício da sessão,
+ * substitui qualquer progressão aprendida pela trava de segurança
+ * (PAIN_SAFETY_HOLD — a recomendação antiga não continua valendo) e
+ * emite o alerta oficial ao Coach. A proveniência é 'verified' quando a
+ * sessão já virou histórico oficial; fora isso é declarada 'unverified',
+ * sem que isso enfraqueça a trava (que age pela substituição).
+ */
+export function registerSessionPainSafety(params: {
+  state: GutoState;
+  session: WorkoutSession;
+  date: string;
+  historyEntryId?: string;
+}): GutoState {
+  const { state, session, date } = params;
+  const provenanceStatus = params.historyEntryId
+    ? ('verified' as const)
+    : ('unverified' as const);
+  const sourceSessionId = params.historyEntryId ?? session.id;
+  const existing = state.exerciseFeedbackHistory ?? [];
+  const newEntries: StoredFeedbackEntry[] = [];
+  const learned: NonNullable<GutoState['learnedLoadsByExercise']> = {
+    ...(state.learnedLoadsByExercise ?? {}),
+  };
+  const heldNames: string[] = [];
+  const nowIso = new Date().toISOString();
+
+  for (const ex of session.exercises) {
+    if (typeof ex.repRangeLow !== 'number' || typeof ex.repRangeHigh !== 'number') continue;
+    const exerciseId = feedbackExerciseSlug(ex.name);
+    const sets = ex.sets.map((s, idx) => ({
+      setNumber: idx + 1,
+      loadKg: s.weightKg,
+      reps: s.reps,
+      techniqueType: (ex.techniqueType ?? 'STRAIGHT_SET') as
+        | 'STRAIGHT_SET'
+        | 'SUPERSET'
+        | 'DROP_SET'
+        | 'REST_PAUSE',
+      completed: s.completed,
+    }));
+    const alreadyRecorded =
+      existing.some(
+        (f) =>
+          f.date === date &&
+          f.sourceSessionId === sourceSessionId &&
+          (f.exerciseId === exerciseId || feedbackExerciseSlug(f.exerciseName) === exerciseId),
+      ) || newEntries.some((f) => f.exerciseId === exerciseId);
+    if (!alreadyRecorded) {
+      newEntries.push({
+        date,
+        sourceSessionId,
+        provenanceStatus,
+        prescriptionVersion: state.weeklyPlan.planVersion ?? 1,
+        exerciseId,
+        exerciseName: ex.name,
+        repRangeLow: ex.repRangeLow,
+        repRangeHigh: ex.repRangeHigh,
+        sets,
+        difficulty: 'DOR',
+        cause: null,
+        pain: true,
+      });
+    }
+    const workingLoad = sets.reduce((max, s) => Math.max(max, s.loadKg), 0);
+    learned[exerciseId] = {
+      exerciseKey: exerciseId,
+      exerciseName: ex.name,
+      previousLoadKg: workingLoad,
+      nextLoadKg: workingLoad,
+      decision: 'PAIN_SAFETY_HOLD',
+      reasonCode: 'PAIN_REPORTED_IN_APP',
+      repTarget: `${ex.repRangeLow}-${ex.repRangeHigh}`,
+      updatedOnDate: date,
+      updatedAt: nowIso,
+      sourceSessionId,
+      provenanceStatus,
+      prescriptionVersion: state.weeklyPlan.planVersion ?? 1,
+    };
+    heldNames.push(ex.name);
+  }
+
+  if (heldNames.length === 0) return state;
+
+  let working: GutoState = {
+    ...state,
+    exerciseFeedbackHistory: [...existing, ...newEntries].slice(-120),
+    learnedLoadsByExercise: learned,
+  };
+  working = appendCoachAdaptationAlert(working, {
+    date,
+    kind: 'limitation_flagged',
+    originalTitle: session.title,
+    summary: `Dor relatada pelo aplicativo ao encerrar o treino de ${date} (${session.title}). Progressão travada por segurança de imediato, sem depender de conclusão do treino ou de séries válidas.`,
+    appliedChanges: heldNames.map((name) => `PAIN_SAFETY_HOLD em ${name}`),
+    preservesOriginalPrescription: true,
+  });
+  return working;
+}
+
 const LOWER_BODY_HINTS = [
   'perna',
   'glute',
@@ -1985,6 +2088,29 @@ export function closeWeeklyCycle(state: GutoState, weekStart: string): GutoState
   for (const [key, entries] of groups) {
     const latest = entries[entries.length - 1];
     const prior = entries.slice(0, -1);
+    const isPainSignal = latest.pain || latest.difficulty === 'DOR';
+    // Portão de versão: feedback de uma versão ANTERIOR da prescrição não
+    // sustenta progressão nem anúncio na versão atual — a mesma regra que
+    // o findApplicableLearnedLoadRecommendations aplica na preparação da
+    // sessão. Dor é segurança: o alerta ao Coach sai mesmo assim.
+    const currentPlanVersion = state.weeklyPlan.planVersion;
+    if (
+      typeof currentPlanVersion === 'number' &&
+      typeof latest.prescriptionVersion === 'number' &&
+      latest.prescriptionVersion !== currentPlanVersion
+    ) {
+      if (isPainSignal) {
+        working = appendCoachAdaptationAlert(working, {
+          date: state.activeDate,
+          kind: 'limitation_flagged',
+          originalTitle: latest.exerciseName,
+          summary: `Dor sinalizada durante ${latest.exerciseName} na semana de ${weekStart} (feedback da versão ${latest.prescriptionVersion} da prescrição; atual é ${currentPlanVersion}). Nenhuma progressão foi calculada sobre a versão anterior.`,
+          appliedChanges: [`Sinal de dor registrado para ${latest.exerciseName}`],
+          preservesOriginalPrescription: true,
+        });
+      }
+      continue;
+    }
     const hasSetEvidence = latest.sets.some(
       (s) =>
         s.completed &&
@@ -1992,7 +2118,9 @@ export function closeWeeklyCycle(state: GutoState, weekStart: string): GutoState
         s.techniqueType !== 'DROP_SET' &&
         s.techniqueType !== 'REST_PAUSE',
     );
-    if (!hasSetEvidence) continue;
+    // Dor NÃO depende de séries válidas: o avaliador trata o ramo de dor
+    // antes de qualquer exigência de evidência de execução.
+    if (!hasSetEvidence && !isPainSignal) continue;
     const prescribedWorkingSetsCount = latest.sets.filter(
       (s) => s.techniqueType !== 'DROP_SET' && s.techniqueType !== 'REST_PAUSE',
     ).length;
@@ -2278,6 +2406,16 @@ export function advanceStateToDate(state: GutoState, targetDate: string): GutoSt
     return state;
   }
 
+  // CIRCUITO SEMANAL (cycle.week): o fechamento da semana anterior roda
+  // ANTES de preparar qualquer sessão da nova semana — a progressão
+  // calculada precisa já estar nas cargas aprendidas quando a primeira
+  // sessão for montada, para o treino exibido e o anúncio de evolução
+  // nunca divergirem.
+  const previousWeekStart = weekStartOf(state.activeDate);
+  if (weekStartOf(targetDate) > previousWeekStart) {
+    state = closeWeeklyCycle(state, previousWeekStart);
+  }
+
   let nextHistory = [...(state.workoutHistory ?? [])];
   let nextAlerts = [...(state.coachAlerts ?? [])];
   const prevWorkout = state.workout;
@@ -2521,7 +2659,7 @@ export function advanceStateToDate(state: GutoState, targetDate: string): GutoSt
 
   const nextMemories = normalizeMemoriesForDate(workingAfterPenalty.memories, targetDate);
 
-  const advancedState: GutoState = {
+  return {
     ...workingAfterPenalty,
     activeDate: targetDate,
     workout: nextWorkout,
@@ -2531,15 +2669,6 @@ export function advanceStateToDate(state: GutoState, targetDate: string): GutoSt
     dailyMissions: nextDailyMissions,
     memories: nextMemories,
   };
-
-  // CIRCUITO SEMANAL (cycle.week): ao cruzar para uma nova semana, fecha a
-  // semana anterior com os dados oficiais já persistidos — progressões só
-  // com evidência verificada e dentro da autoridade existente.
-  const previousWeekStart = weekStartOf(state.activeDate);
-  if (weekStartOf(targetDate) > previousWeekStart) {
-    return closeWeeklyCycle(advancedState, previousWeekStart);
-  }
-  return advancedState;
 }
 
 /**

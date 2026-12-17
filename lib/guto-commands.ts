@@ -10,6 +10,7 @@ import {
   cancelOrRescheduleCommitmentWithCascade,
   closeCommitmentWithEffects,
   deriveSessionFeedbackEntries,
+  registerSessionPainSafety,
   commitProposal,
   completeOfficialDailyMission,
   evaluateDietPlanSafetyStatus,
@@ -1149,7 +1150,6 @@ export async function executeAuthoritativeDuoCommand(params: {
                 });
           let finalizedState = res.nextState;
           if (
-            outcomeVal === 'completed' &&
             cmd.feedbackDifficulty &&
             targetOperationalDate === serverState.activeDate &&
             !(res as { alreadyValidated?: boolean }).alreadyValidated
@@ -1157,7 +1157,17 @@ export async function executeAuthoritativeDuoCommand(params: {
             const historyEntry = finalizedState.workoutHistory.find(
               (h) => h.date === targetOperationalDate && h.status === 'concluido',
             );
-            if (historyEntry) {
+            if (cmd.feedbackDifficulty === 'DOR') {
+              // SEGURANÇA IMEDIATA: dor relatada pelo app é encaminhada no
+              // ato — concluído, parcial ou interrompido — sem depender de
+              // séries válidas nem do fechamento semanal.
+              finalizedState = registerSessionPainSafety({
+                state: finalizedState,
+                session: finalizedState.workout,
+                date: targetOperationalDate,
+                historyEntryId: historyEntry?.id,
+              });
+            } else if (outcomeVal === 'completed' && historyEntry) {
               const derived = deriveSessionFeedbackEntries({
                 state: finalizedState,
                 session: finalizedState.workout,
