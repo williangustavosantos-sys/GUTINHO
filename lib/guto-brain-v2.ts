@@ -56,7 +56,11 @@ import {
 import { collectAllConfirmedFoodExclusions } from './guto-memory';
 import { type GutoMemoryPort } from './guto-memory-port';
 import { getLocalizedWeekdayName } from './guto-plans';
-import { scanDeterministicProactiveTriggers, selectProactiveFocusTriggers } from './guto-proactive';
+import {
+  ensurePlannedActionCommunication,
+  scanDeterministicProactiveTriggers,
+  selectProactiveFocusTriggers,
+} from './guto-proactive';
 import { recordOfficialUserPresence } from './guto-time-and-bond';
 import type { OfficialReadView } from './guto-turn-intents';
 import { buildGutoVoiceInstruction } from './guto-voice';
@@ -2184,6 +2188,14 @@ export async function runProactiveCheckV2(
     };
   }
 
+  // JRN-01 (contrato de comunicacao): mesmo garantia da V1 — a
+  // mensagem entregue carrega o fato oficial da acao em foco.
+  const finalReplyText = ensurePlannedActionCommunication({
+    reply: replyText,
+    focusTriggers,
+    plannedActions: params.state.proactivePlannedActions ?? [],
+  });
+
   const nextHandled = Array.from(
     new Set([
       ...workingState.proactive.handledTriggerKeys,
@@ -2200,7 +2212,7 @@ export async function runProactiveCheckV2(
   const proactiveMessage: DuplaMessage = {
     id: generateDeterministicId('msg-pro'),
     role: 'guto',
-    content: replyText,
+    content: finalReplyText,
     timestamp: nowIso,
     isProactive: true,
     actions: proactiveActions.length > 0 ? proactiveActions : undefined,
@@ -2223,7 +2235,7 @@ export async function runProactiveCheckV2(
     createdAt: nowIso,
     date: workingState.activeDate,
     title: `GUTO & ${workingState.settings.userName}`,
-    body: replyText.slice(0, 180),
+    body: finalReplyText.slice(0, 180),
     url: `/?${pushParams.toString()}`,
     tag: `guto-${workingState.activeDate}-${focusTriggers[0]?.key?.slice(0, 48) ?? 'proactive'}`,
     commitmentId: primaryCommitmentId,

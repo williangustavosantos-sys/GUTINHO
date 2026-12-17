@@ -71,6 +71,74 @@ export function selectProactiveFocusTriggers(
   return [sorted[0]];
 }
 
+
+/**
+ * JRN-01 (contrato de comunicacao): 'executed' exige que a comunicacao
+ * do acontecimento oficial REALMENTE conste da mensagem entregue. O
+ * foco dedicado garante que so UMA acao e encerrada por vez; esta
+ * funcao garante o conteudo, sem interpretar a semantica do modelo:
+ * as ancoras sao deterministicas e extraidas do proprio summary
+ * oficial ja verificado (cargas resultantes dos pares "Akg -> Bkg",
+ * datas, ou o summary integral). Se o texto do modelo nao carrega o
+ * fato, a linha oficial do scanner (headline) abre a mensagem e o
+ * texto do modelo segue como a voz pessoal do GUTO. Nenhuma chamada
+ * adicional ao modelo.
+ */
+export function ensurePlannedActionCommunication(params: {
+  reply: string;
+  focusTriggers: ProactiveTriggerSignal[];
+  plannedActions: NonNullable<GutoState['proactivePlannedActions']>;
+}): string {
+  const { reply, focusTriggers, plannedActions } = params;
+  const byId = new Map(plannedActions.map((a) => [a.id, a]));
+  let finalText = reply;
+  for (const trigger of focusTriggers) {
+    if (trigger.kind !== 'planned_action_due' || !trigger.key.startsWith('planned:')) continue;
+    const action = byId.get(trigger.key.slice('planned:'.length));
+    if (!action) continue;
+    if (proactiveReplyCoversOfficialSummary(finalText, action.summary)) continue;
+    finalText = `${trigger.headline}
+${finalText}`;
+  }
+  return finalText;
+}
+
+function normalizeForCoverage(text: string): string {
+  return normalizeText(text)
+    .replace(/(\d),(\d)/g, '$1.$2')
+    .replace(/(\d)\s+kg/g, '$1kg')
+    .replace(/\s+/g, ' ');
+}
+
+function proactiveReplyCoversOfficialSummary(reply: string, summary: string): boolean {
+  const normReply = normalizeForCoverage(reply);
+  const normSummary = normalizeForCoverage(summary);
+  // Ancoras de carga: pares "Akg -> Bkg" do summary oficial (formato do
+  // motor em closeWeeklyCycle); o fato a comunicar e o valor RESULTANTE
+  // (primeira carga de cada segmento apos a seta).
+  const resultLoads: string[] = [];
+  for (const segment of normSummary.split('→').slice(1)) {
+    const m = segment.match(/\d+(?:\.\d+)?kg/);
+    if (m) resultLoads.push(m[0]);
+  }
+  if (resultLoads.length === 0) {
+    // Formato sem seta (ex.: "de 10 para 11 kg"): a ancora e a ultima
+    // carga do summary — o valor resultante.
+    const allLoads = normSummary.match(/\d+(?:\.\d+)?kg/g) ?? [];
+    if (allLoads.length > 0) resultLoads.push(allLoads[allLoads.length - 1]);
+  }
+  if (resultLoads.length > 0) {
+    return resultLoads.every((tok) => normReply.includes(tok));
+  }
+  // Ancoras de data presentes no summary oficial.
+  const dates = normSummary.match(/\d{4}-\d{2}-\d{2}|\d{2}\/\d{2}\/\d{4}/g) ?? [];
+  if (dates.length > 0) {
+    return dates.every((d) => normReply.includes(d));
+  }
+  // Sem ancora estrutural: so o summary integral conta como cobertura.
+  return normSummary.length > 0 && normReply.includes(normSummary);
+}
+
 export function isLocalQuietHours(now: Date, timeZone: string): boolean {
   try {
     const parts = new Intl.DateTimeFormat('en-GB', {

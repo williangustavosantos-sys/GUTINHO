@@ -56,6 +56,7 @@ import { canCompleteOfficialRead, captureOfficialActionChanges, effectiveActionT
 import { buildGutoVoiceInstruction } from './guto-voice';
 import {
   scanDeterministicProactiveTriggers,
+  ensurePlannedActionCommunication,
   selectProactiveFocusTriggers,
   type ProactiveTriggerSignal,
 } from './guto-proactive';
@@ -1444,6 +1445,15 @@ export async function runProactiveCheck(params: {
     };
   }
 
+  // JRN-01 (contrato de comunicacao): a mensagem entregue precisa
+  // carregar o fato oficial da acao em foco — senao a linha oficial
+  // do scanner abre a mensagem (o texto do modelo segue como voz).
+  const finalReply = ensurePlannedActionCommunication({
+    reply: turn.reply,
+    focusTriggers,
+    plannedActions: params.state.proactivePlannedActions ?? [],
+  });
+
   const nextHandled = Array.from(
     new Set([
       ...turn.nextState.proactive.handledTriggerKeys,
@@ -1460,7 +1470,7 @@ export async function runProactiveCheck(params: {
   const proactiveMessage: DuplaMessage = {
     id: generateDeterministicId('msg-pro'),
     role: 'guto',
-    content: turn.reply,
+    content: finalReply,
     timestamp: nowIso,
     isProactive: true,
     actions: turn.actions.length > 0 ? turn.actions : undefined,
@@ -1487,7 +1497,7 @@ export async function runProactiveCheck(params: {
     createdAt: nowIso,
     date: params.state.activeDate,
     title: `GUTO & ${params.state.settings.userName}`,
-    body: turn.reply.slice(0, 180),
+    body: finalReply.slice(0, 180),
     url: pushUrl,
     tag: pushTag,
     commitmentId: primaryCommitmentId,
