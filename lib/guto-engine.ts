@@ -5391,6 +5391,7 @@ export function applyInitialCalibration(
         calibration,
         objective,
         language: state.settings.language,
+        seed: state.access.userId,
       });
 
   const builtWorkout = buildWorkoutSessionForDate(nextWeeklyPlan, state.activeDate, objective);
@@ -6273,6 +6274,7 @@ export function updateCalibrationProfileAndReevaluate(
             calibration: nextCal,
             objective: nextObjective,
             language: state.settings.language,
+            seed: state.access.userId,
           })
         : state.weeklyPlan;
 

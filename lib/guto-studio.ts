@@ -1135,6 +1135,7 @@ export async function generateGutoWeeklyPlanForStudent(params: {
         objective: state.settings.objective,
         calibration: state.activation.calibration,
         language: state.settings.language,
+        seed: params.userId,
       });
       const nextWeeklyPlan: WeeklyTrainingPlan = {
         ...built,
@@ -1206,6 +1207,7 @@ export async function proposeGutoWorkoutCollaborationDraft(params: {
         objective: state.settings.objective,
         calibration: state.activation.calibration,
         language: state.settings.language,
+        seed: params.userId,
       });
       const draft: PrescriptionCollaborationDraft = {
         id: generateDeterministicId('collab-w'),

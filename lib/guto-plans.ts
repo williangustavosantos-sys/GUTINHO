@@ -7,6 +7,19 @@ import {
   type UnifiedFoodItem,
 } from './guto-highs-nutrition';
 import { parseNaoComoRestrictions } from './guto-memory';
+import {
+  buildRoutineEngineCatalogue,
+  buildRoutineEnginePlan,
+  evaluateEngineWeekCoverage,
+  resolveEnginePick,
+  KB_TO_CATALOG_ID,
+  ROUTINE_ENGINE_REVISION,
+} from './guto-routine-engine-adapter';
+import {
+  buildWeek as buildRoutineEngineWeek,
+  estimatedMinutes as routineEngineEstimatedMinutes,
+  BLOCK_WEEKS as ROUTINE_ENGINE_BLOCK_WEEKS,
+} from '../vendor/routine-engine/src/index';
 import type {
   AppLanguage,
   BodyCalibration,
@@ -30,27 +43,10 @@ const WEEKDAY_NAMES: Record<AppLanguage, ReadonlyArray<string>> = {
   'en-US': ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'],
 };
 
-export const KB_TO_CATALOG_ID: Record<string, string> = {
-  'supino-reto-barra': 'supino_reto',
-  'supino-inclinado-halteres': 'supino_inclinado_halter',
-  'flexao-inclinada-controle': 'flexao',
-  'supino-maquina-convergente': 'supino_reto_maquina',
-  'supino-halteres-neutro': 'supino_reto_fechado_halter',
-  'remada-unilateral-halter': 'serrote',
-  'remada-maquina-peito-apoiado': 'remada_neutra_maquina',
-  'remada-curvada-barra': 'remada_cavalinho',
-  'elevacao-lateral-cabo': 'elevacao_lateral_halter_sentado',
-  'desenvolvimento-halteres': 'desenvolvimento_sentado',
-  'puxada-frontal-neutra': 'puxada_frente',
-  'agachamento-peso-corporal': 'agachamento_livre',
-  'leg-press-45': 'legpress_45',
-  'agachamento-goblet': 'agachamento_halter_frente',
-  'elevacao-pelvica': 'elevacao_quadril_barra_solo',
-  'mesa-flexora': 'posterior_deitado_maquina',
-  'stiff-halteres': 'posterior_maquina',
-  'prancha-isometrica': 'prancha_isometrica',
-  'pallof-press-cabo': 'perdigueiro',
-};
+/** A correspondência KB <-> catálogo oficial vive no adaptador do Routine
+ * Engine (dono da fronteira KB <-> catálogo <-> motor) e é re-exportada
+ * aqui para preservar a API pública histórica deste módulo. */
+export { KB_TO_CATALOG_ID } from './guto-routine-engine-adapter';
 
 const LOCALIZED_EXERCISE_FALLBACKS: Record<string, Record<AppLanguage, string>> = {
   'flexao-inclinada-controle': {
@@ -430,6 +426,9 @@ export function buildPersonalizedWeeklyPlan(params: {
   objective: FitnessObjective;
   language?: AppLanguage;
   preferredTime?: string;
+  /** Seed estável por atleta para o Routine Engine (ex.: userId). Sem ela,
+   * usa-se uma seed derivada só do perfil de treino declarado. */
+  seed?: string;
 }): WeeklyTrainingPlan {
   const { calibration, objective } = params;
   const lang = params.language ?? 'pt-BR';
@@ -547,6 +546,9 @@ export function buildPersonalizedWeeklyPlan(params: {
     freq <= 1 ? [1] : freq === 2 ? [1, 4] : freq === 3 ? [1, 3, 5] : freq === 4 ? [1, 2, 4, 5] : freq === 5 ? [1, 2, 3, 4, 5] : [1, 2, 3, 4, 5, 6];
   const trainingWeekdays = declaredWeekdays.length > 0 ? declaredWeekdays.slice(0, 6) : defaultWeekdays(frequency);
   const durationMin = Math.max(20, Math.min(120, Math.round(calibration.sessionDurationMin ?? (isBeginner ? 40 : 50))));
+  // Disponibilidade de equipamentos (modelo único CONTR-04/FIN-1): alimenta
+  // o Plan do Routine Engine e a guarda final de invariante — mesma fonte.
+  const availability = deriveEquipmentAvailability(calibration.trainingLocation);
 
   type Slot = { kbId: string; setsCount?: number; reps?: number };
   type SessionTemplate = {
@@ -676,6 +678,37 @@ export function buildPersonalizedWeeklyPlan(params: {
       { kbId: coreEx, reps: 45 },
     ]),
   };
+  const pushDayB: SessionTemplate = {
+    ...pushDay,
+    title: L('Empurrar B — Volume & Controle', 'Push B — Volume & Control', 'Spinta B — Volume & Controllo'),
+    slots: trim([
+      { kbId: pushH2, setsCount: mainSets },
+      { kbId: pushV, setsCount: mainSets },
+      { kbId: chestIso },
+      { kbId: pushH },
+      { kbId: coreEx, reps: 40 },
+    ]),
+  };
+  const pullDayB: SessionTemplate = {
+    ...pullDay,
+    title: L('Puxar B — Volume & Controle', 'Pull B — Volume & Control', 'Tirata B — Volume & Controllo'),
+    slots: trim([
+      { kbId: pullV2, setsCount: mainSets },
+      { kbId: pullH, setsCount: mainSets },
+      { kbId: pullV },
+      { kbId: coreEx, reps: 40 },
+    ]),
+  };
+  const legsDayB: SessionTemplate = {
+    ...legsDay,
+    title: L('Pernas B — Posterior & Glúteos', 'Legs B — Posterior & Glutes', 'Gambe B — Femorali & Glutei'),
+    slots: trim([
+      { kbId: hingeEx, setsCount: mainSets },
+      { kbId: kneeEx2, setsCount: mainSets },
+      { kbId: 'elevacao-pelvica', reps: 15 },
+      { kbId: coreEx, reps: 45 },
+    ]),
+  };
   const circuitDay = (letter: string): SessionTemplate => ({
     title: L(`Circuito ${letter} — Corpo Inteiro`, `Circuit ${letter} — Full Body`, `Circuito ${letter} — Corpo Intero`),
     focus: L('Circuito contínuo com pausas entre voltas', 'Continuous circuit with rest between rounds', 'Circuito continuo con pause tra i giri'),
@@ -689,6 +722,226 @@ export function buildPersonalizedWeeklyPlan(params: {
     circuit: true,
   });
 
+  // ---------------------------------------------------------------------
+  // INTEGRAÇÃO ROUTINE ENGINE (fundador, 2026-12-18) — quem decide a
+  // semana. O Routine Engine original (vendor/routine-engine, MIT, rev.
+  // 57351436) é a autoridade de SELEÇÃO de exercícios e de forma da semana
+  // nos casos padrão (2–6 dias): buildWeek sobre o catálogo oficial
+  // adaptado (lib/guto-routine-engine-adapter.ts). O GUTO mantém: entradas
+  // da Fachada, calendário (o motor é silencioso sobre dias da semana),
+  // títulos/localização, métodos estruturais, aparo de duração, guarda de
+  // equipamentos e TODA a segurança/autoridade. A periodização de blocos
+  // de 4 semanas do motor é registrada como metadado (recurso
+  // disponível), NÃO como regra: gera-se a semana 0 do bloco e a evolução
+  // continua sendo do closeWeeklyCycle, por feedback real.
+  //
+  // A camada de organização abaixo (templates históricos informados pelo
+  // OpenGym) decide SOMENTE o que o motor não cobre, com a decisão
+  // registrada em plan.generation:
+  // - circuito de sessão curta (<= 30 min): o motor não tem circuito;
+  // - 1 dia de treino: o motor exige 2–6 dias;
+  // - piso de completude: quando o pool admitido para o ambiente
+  //   declarado não sustenta o piso do produto (ex.: só peso corporal —
+  //   o pool do motor tem 4 exercícios), a semana do motor não é adotada.
+  // ---------------------------------------------------------------------
+  const engineLabels = (engineTitle: string, occurrence: number): SessionTemplate => {
+    switch (engineTitle) {
+      case 'full_body_a':
+        return fullBodyA;
+      case 'full_body_b':
+        return fullBodyB;
+      case 'full_body_c':
+        return fullBodyC;
+      case 'upper':
+        return occurrence === 0 ? upperA : upperB;
+      case 'lower':
+        return occurrence === 0 ? lowerA : lowerB;
+      case 'push':
+        return occurrence === 0 ? pushDay : pushDayB;
+      case 'pull':
+        return occurrence === 0 ? pullDay : pullDayB;
+      case 'legs':
+        return occurrence === 0 ? legsDay : legsDayB;
+      default:
+        return fullBodyA;
+    }
+  };
+
+  const makeExerciseFromEnginePick = (pickParams: {
+    id: string;
+    catalogId: string;
+    setsCount: number;
+    repsRange: string;
+    restSeconds: number;
+    block?: { id: string; kind: 'superset' | 'circuit' | 'interval'; position: number };
+  }): WorkoutExercise | null => {
+    const resolved = resolveEnginePick(pickParams.catalogId);
+    if (!resolved) return null;
+    const { kb, catalog: catalogEntry } = resolved;
+    const localizedName =
+      getExerciseName(catalogEntry.id, lang) ??
+      LOCALIZED_EXERCISE_FALLBACKS[resolved.kbId]?.[lang] ??
+      kb.name;
+    const parts = pickParams.repsRange.split('-').map((part) => Number(part.trim()));
+    const repLow = Number.isFinite(parts[0]) ? (parts[0] as number) : reps;
+    const repHigh = Number.isFinite(parts[1]) ? (parts[1] as number) : repLow;
+    // Contrato de treino v1.2: nenhuma carga calculada — séries nascem sem
+    // carga registrada; exercício com equipamento nasce com carga pendente.
+    const engineSets = Array.from({ length: pickParams.setsCount }, (_, i) => ({
+      id: `${pickParams.id}-s${i + 1}`,
+      reps: repHigh,
+      weightKg: 0,
+      completed: false,
+    }));
+    return {
+      id: pickParams.id,
+      kbId: kb.id,
+      catalogId: catalogEntry.id,
+      name: localizedName,
+      muscleGroup: mapKbMuscleToLocalized(kb.primaryMuscle, lang),
+      movementPattern: kb.movementPattern,
+      equipment: kb.equipment,
+      techniqueType: 'STRAIGHT_SET',
+      loadPending: kb.equipment !== 'peso_corporal',
+      blockId: pickParams.block?.id,
+      blockKind: pickParams.block?.kind,
+      blockPosition: pickParams.block?.position,
+      repRangeLow: repLow,
+      repRangeHigh: repHigh,
+      restSeconds: pickParams.restSeconds,
+      notes: lang === 'pt-BR' ? kb.cue : undefined,
+      sets: engineSets,
+    };
+  };
+
+  const buildEngineDays = (): { days: WeeklyPlanDay[]; blockIndex: number; deload: boolean } | null => {
+    if (frequency < 2 || frequency > 6) return null;
+    const { catalogue } = buildRoutineEngineCatalogue({ limitationFlags: limFlags });
+    // Seed estável por atleta: chamadores com identidade passam params.seed
+    // (userId); o fallback deriva SÓ do perfil de treino declarado — nunca
+    // de sexo/peso/idade (GEN-2: essas variáveis não mudam o programa).
+    const seed =
+      params.seed ??
+      `guto-profile:${objective}:${calibration.fitnessLevel}:${frequency}:${trainingWeekdays.join('.')}`;
+    const enginePlan = buildRoutineEnginePlan({
+      objective,
+      fitnessLevel: calibration.fitnessLevel,
+      daysPerWeek: frequency as 2 | 3 | 4 | 5 | 6,
+      availability,
+      seed,
+    });
+    const sessions = buildRoutineEngineWeek(catalogue, enginePlan, 0);
+    const coverage = evaluateEngineWeekCoverage(sessions, frequency);
+    if (!coverage.ok) return null;
+    // A duração declarada é entrada da Fachada que o motor não recebe: ele
+    // estima a própria sessão (estimatedMinutes) e o GUTO apara acessórios
+    // do fim até caber — sem trocar exercícios nem alterar séries ou
+    // descanso do que o motor prescreveu.
+    const trimmedSessions = sessions.map((session) => {
+      let exercises = session.exercises;
+      while (
+        routineEngineEstimatedMinutes({ ...session, exercises }) > durationMin &&
+        exercises.length > 3
+      ) {
+        let dropIdx = -1;
+        for (let i = exercises.length - 1; i >= 0; i--) {
+          if (exercises[i].role === 'accessory') {
+            dropIdx = i;
+            break;
+          }
+        }
+        if (dropIdx < 0) dropIdx = exercises.length - 1;
+        exercises = exercises.filter((_, i) => i !== dropIdx);
+      }
+      return { ...session, exercises };
+    });
+    const occurrences = new Map<string, number>();
+    const builtDays: WeeklyPlanDay[] = trimmedSessions.map((session, dayIndex) => {
+      const occurrence = occurrences.get(session.title) ?? 0;
+      occurrences.set(session.title, occurrence + 1);
+      const dayLabels = engineLabels(session.title, occurrence);
+      // Método estrutural (regra existente do produto): avançado em
+      // academia associa os slots 3 e 4 dos dias de superiores/empurrar/
+      // puxar em supersérie executável na Missão.
+      const supersetApplies =
+        isAdvanced &&
+        !isHome &&
+        session.exercises.length >= 4 &&
+        (session.title === 'upper' || session.title === 'push' || session.title === 'pull');
+      const exercises: WorkoutExercise[] = [];
+      session.exercises.forEach((pick, i) => {
+        const block =
+          supersetApplies && (i === 2 || i === 3)
+            ? { id: `d${dayIndex}-ss`, kind: 'superset' as const, position: i === 2 ? 1 : 2 }
+            : undefined;
+        const exercise = makeExerciseFromEnginePick({
+          id: `d${dayIndex}-e${i + 1}`,
+          catalogId: pick.exerciseId,
+          setsCount: pick.sets,
+          repsRange: pick.reps,
+          restSeconds: pick.restSeconds,
+          block,
+        });
+        if (exercise) exercises.push(exercise);
+      });
+      // Bloco estrutural nunca fica com um membro só: sem o par, o vínculo cai.
+      const blockCounts = new Map<string, number>();
+      for (const ex of exercises) {
+        if (ex.blockId) blockCounts.set(ex.blockId, (blockCounts.get(ex.blockId) ?? 0) + 1);
+      }
+      for (const ex of exercises) {
+        if (ex.blockId && (blockCounts.get(ex.blockId) ?? 0) < 2) {
+          ex.blockId = undefined;
+          ex.blockKind = undefined;
+          ex.blockPosition = undefined;
+        }
+      }
+      return {
+        dayOfWeek: trainingWeekdays[dayIndex] as DayOfWeekIndex,
+        isRestDay: false,
+        title: dayLabels.title,
+        focus: dayLabels.focus,
+        durationMin,
+        scheduledTime,
+        exercises,
+      };
+    });
+    return { days: builtDays, blockIndex: sessions[0]?.block ?? 0, deload: sessions[0]?.deload ?? false };
+  };
+
+  // Decisão registrada: quem gera ESTA semana e por quê (plan.generation).
+  let generation: WeeklyTrainingPlan['generation'];
+  let engineDays: WeeklyPlanDay[] | null = null;
+  if (durationMin <= 30) {
+    generation = { decidedBy: 'guto-organization', reason: 'circuit_short_session' };
+  } else if (frequency <= 1) {
+    generation = { decidedBy: 'guto-organization', reason: 'single_day' };
+  } else {
+    const engineResult = buildEngineDays();
+    if (engineResult) {
+      engineDays = engineResult.days;
+      generation = {
+        decidedBy: 'routine-engine',
+        reason: 'standard',
+        routineEngineRevision: ROUTINE_ENGINE_REVISION,
+        blockWeeks: ROUTINE_ENGINE_BLOCK_WEEKS,
+        blockIndex: engineResult.blockIndex,
+        deload: engineResult.deload,
+      };
+    } else {
+      generation = { decidedBy: 'guto-organization', reason: 'engine_pool_coverage' };
+    }
+  }
+
+  let days: WeeklyPlanDay[];
+  if (engineDays) {
+    const engineByWeekday = new Map<number, WeeklyPlanDay>(
+      engineDays.map((d) => [d.dayOfWeek as number, d]),
+    );
+    days = [0, 1, 2, 3, 4, 5, 6].map(
+      (dow) => engineByWeekday.get(dow) ?? makeRestDay(dow as DayOfWeekIndex),
+    );
+  } else {
   // Escolha da divisão (organização aproveitada das rotinas profissionais
   // e do OpenGym: twice-a-week, full body, upper/lower, A/B/C, PPL,
   // divisão por grupos e circuitos — aplicadas sobre o catálogo admitido).
@@ -709,7 +962,7 @@ export function buildPersonalizedWeeklyPlan(params: {
         ? [pushDay, pullDay, legsDay, upperB, lowerB]
         : [pushDay, pullDay, legsDay, upperA, lowerA];
   } else {
-    templates = [pushDay, pullDay, legsDay, { ...pushDay, title: L('Empurrar B — Volume & Controle', 'Push B — Volume & Control', 'Spinta B — Volume & Controllo'), slots: trim([{ kbId: pushH2, setsCount: mainSets }, { kbId: pushV, setsCount: mainSets }, { kbId: chestIso }, { kbId: pushH }, { kbId: coreEx, reps: 40 }]) }, { ...pullDay, title: L('Puxar B — Volume & Controle', 'Pull B — Volume & Control', 'Tirata B — Volume & Controllo'), slots: trim([{ kbId: pullV2, setsCount: mainSets }, { kbId: pullH, setsCount: mainSets }, { kbId: pullV }, { kbId: coreEx, reps: 40 }]) }, { ...legsDay, title: L('Pernas B — Posterior & Glúteos', 'Legs B — Posterior & Glutes', 'Gambe B — Femorali & Glutei'), slots: trim([{ kbId: hingeEx, setsCount: mainSets }, { kbId: kneeEx2, setsCount: mainSets }, { kbId: 'elevacao-pelvica', reps: 15 }, { kbId: coreEx, reps: 45 }]) }];
+    templates = [pushDay, pullDay, legsDay, pushDayB, pullDayB, legsDayB];
   }
 
   const buildDay = (dayOfWeek: DayOfWeekIndex, template: SessionTemplate, dayIndex: number): WeeklyPlanDay => {
@@ -749,14 +1002,15 @@ export function buildPersonalizedWeeklyPlan(params: {
     const template = templates[i % templates.length];
     byWeekday.set(weekday, buildDay(weekday as DayOfWeekIndex, template, i));
   });
-  const days: WeeklyPlanDay[] = [0, 1, 2, 3, 4, 5, 6].map(
+  days = [0, 1, 2, 3, 4, 5, 6].map(
     (dow) => byWeekday.get(dow) ?? makeRestDay(dow as DayOfWeekIndex),
   );
+  }
+
 
   // Invariante final (DOT-04): ambiente sem equipamento ⇒ plano inteiro só
   // com peso corporal, qualquer que tenha sido a escolha de slot acima
   // (inclui os exercícios fixos dos dias Upper, como a elevação no cabo).
-  const availability = deriveEquipmentAvailability(calibration.trainingLocation);
   const guardedDays =
     availability.mode !== 'unrestricted'
       ? days.map((d) => ({ ...d, exercises: enforceEquipmentAvailability(d.exercises, availability, lang) }))
@@ -766,6 +1020,7 @@ export function buildPersonalizedWeeklyPlan(params: {
     updatedAt: new Date().toISOString(),
     prescribedBy: 'guto_initial',
     sourceLabel: labels.source,
+    generation,
     days: guardedDays,
   };
 }

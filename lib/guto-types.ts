@@ -152,6 +152,23 @@ export interface WeeklyTrainingPlan {
   safetyBlocked?: boolean;
   safetyConflictReason?: string;
   sourceLabel: string;
+  /**
+   * Quem decidiu a geração deste plano (integração Routine Engine, 2026-12-18):
+   * o motor vendorizado decide seleção de exercícios e forma da semana nos
+   * casos padrão (2–6 dias); a camada de organização do GUTO decide os casos
+   * que o motor não cobre (1 dia, circuito de sessão curta, pool admitido
+   * insuficiente para o ambiente declarado). A periodização do motor
+   * (blocos de 4 semanas com deload) é registrada como recurso disponível —
+   * não é regra: a evolução semanal continua sendo do closeWeeklyCycle.
+   */
+  generation?: {
+    decidedBy: 'routine-engine' | 'guto-organization';
+    reason: 'standard' | 'circuit_short_session' | 'single_day' | 'engine_pool_coverage';
+    routineEngineRevision?: string;
+    blockWeeks?: number;
+    blockIndex?: number;
+    deload?: boolean;
+  };
   days: WeeklyPlanDay[];
 }
 
