@@ -2145,6 +2145,75 @@ export function buildOfficialWorkoutContextReply(
   return `Sessão oficial de hoje — ${workout.title}${timePart}: ${exerciseSummaries.join(', ')}. Nenhuma nova troca foi aplicada neste turno.`;
 }
 
+export interface HistoricalWorkoutReadData {
+  date: string;
+  found: boolean;
+  session: {
+    title: string;
+    status: string;
+    durationMin: number;
+    adapted?: boolean;
+    adaptationSummary?: string | null;
+  } | null;
+  feedback?: Array<{
+    exerciseName: string;
+    difficulty?: string | null;
+    cause?: string | null;
+    pain?: unknown;
+    painRegion?: string | null;
+    sets?: Array<{ loadKg: number; reps: number; completed: boolean }>;
+  }>;
+}
+
+/**
+ * FECHAMENTO (auditoria sobre 6024daf): renderização oficial da consulta de
+ * treino ENDEREÇADA POR DATA (D2). A leitura devolvia a sessão certa, mas a
+ * resposta final montava sempre o treino de hoje. Como no FIX-A da dieta, a
+ * renderização usa a data e os dados da leitura executada — sessão daquela
+ * data ou ausência explícita, nunca o presente no lugar do passado.
+ */
+export function buildOfficialHistoricalWorkoutReply(
+  lang: AppLanguage,
+  data: HistoricalWorkoutReadData,
+): string {
+  const date = data.date;
+  if (!data.found || !data.session) {
+    return lang === 'it-IT'
+      ? `Il ${date} non c’è nessuna sessione registrata.`
+      : lang === 'en-US'
+        ? `No workout was recorded on ${date}.`
+        : `Em ${date} não há registro de treino.`;
+  }
+  const s = data.session;
+  const adaptedPart = s.adapted
+    ? lang === 'it-IT'
+      ? ', sessione adattata'
+      : lang === 'en-US'
+        ? ', adapted session'
+        : ', sessão adaptada'
+    : '';
+  const head =
+    lang === 'it-IT'
+      ? `Il ${date}: "${s.title}" (${s.status}, ${s.durationMin} min${adaptedPart}).`
+      : lang === 'en-US'
+        ? `On ${date}: "${s.title}" (${s.status}, ${s.durationMin} min${adaptedPart}).`
+        : `Em ${date}: "${s.title}" (${s.status}, ${s.durationMin} min${adaptedPart}).`;
+  const feedback = (data.feedback ?? []).map((f) => {
+    const sets = (f.sets ?? []).map((set) => `${set.loadKg} kg×${set.reps}`).join(', ');
+    const extras = [
+      f.difficulty ? String(f.difficulty) : null,
+      typeof f.pain === 'string' && f.pain ? f.pain : null,
+      f.painRegion ? String(f.painRegion) : null,
+    ]
+      .filter(Boolean)
+      .join(', ');
+    return `${f.exerciseName}${sets ? ` — ${sets}` : ''}${extras ? ` (${extras})` : ''}`;
+  });
+  if (!feedback.length) return head;
+  const label = lang === 'it-IT' ? 'Feedback' : lang === 'en-US' ? 'Feedback' : 'Feedback';
+  return `${head} ${label}: ${feedback.join('; ')}.`;
+}
+
 const PENDING_CONFIRMATION_CUE_RE =
   /\b(?:card|confirm|conferm|proposta|proposal|aprova|approva|accept|accett|aguard|attesa|await|pending|pendente|basta\s+confirmar|clic|toccar|tap)\b/i;
 
@@ -3123,7 +3192,22 @@ export function verifyTurnOfficialOutcome(params: {
   const views = new Set(turnResult.requestedOfficialReads ?? []);
   const parts: string[] = [];
   if (!turnResult.preserveNaturalVoice) {
-    if (workoutContextRan || views.has('workout')) parts.push(buildOfficialWorkoutContextReply(lang, postState));
+    const workoutReads = executions.filter((e) => e.ok && e.toolName === 'get_workout_context');
+    const historicalWorkoutData = workoutReads
+      .map((e) => e.data)
+      .find(
+        (d): d is HistoricalWorkoutReadData =>
+          Boolean(d) &&
+          typeof (d as { date?: unknown }).date === 'string' &&
+          (d as { date: string }).date !== postState.activeDate &&
+          typeof (d as { found?: unknown }).found === 'boolean' &&
+          'session' in (d as Record<string, unknown>),
+      );
+    if (historicalWorkoutData) {
+      parts.push(buildOfficialHistoricalWorkoutReply(lang, historicalWorkoutData));
+    } else if (workoutContextRan || views.has('workout')) {
+      parts.push(buildOfficialWorkoutContextReply(lang, postState));
+    }
     const nutritionReads = executions.filter((e) => e.ok && e.toolName === 'get_nutrition_plan');
     if (officialReads.has('get_nutrition_plan') || views.has('water') || views.has('diet')) {
       // FIX-A: a renderização oficial usa a data que a leitura consultou

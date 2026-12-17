@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createCleanOnboardingState } from './guto-seed';
 import { applyInitialCalibration, completeActivationPacto, commitProposal } from './guto-engine';
 import { executeGutoCapability } from './guto-capabilities';
+import { verifyTurnOfficialOutcome } from './guto-commands';
 import type { Commitment, GutoState, WorkoutExercise, WorkoutSession } from './guto-types';
 
 // FECHAMENTO FLOORPLAN (auditoria independente sobre 6024daf + conclusão
@@ -135,4 +136,104 @@ test('FECHAMENTO 2c: com prontidão confirmada e sessão segura, a confirmação
   const committed = commitProposal(withCard, proposalId);
   assert.equal(committed.ok, true, committed.message);
   assert.equal(committed.nextState.workout.durationMin, 20);
+});
+
+// ---------- Lacuna 1: a renderização oficial usa a data consultada ----------
+
+function makeStateWithHistory(): GutoState {
+  const base = makeState();
+  return {
+    ...base,
+    workoutHistory: [
+      {
+        id: 'hist-1213',
+        date: '2026-12-13',
+        title: 'Costas e bíceps',
+        status: 'concluido',
+        durationMin: 45,
+        baseDurationMin: 45,
+        adapted: false,
+        completedSets: 9,
+        totalSets: 9,
+        tonnageKg: 1800,
+      },
+    ],
+    exerciseFeedbackHistory: [
+      {
+        date: '2026-12-13',
+        sourceSessionId: 'hist-1213',
+        provenanceStatus: 'verified',
+        exerciseId: 'ex-row',
+        exerciseName: 'Remada curvada',
+        repRangeLow: 8,
+        repRangeHigh: 12,
+        sets: [{ setNumber: 1, loadKg: 40, reps: 10, techniqueType: 'STRAIGHT_SET', completed: true }],
+        difficulty: 'PESADA',
+        cause: 'user_state',
+        pain: false,
+      },
+    ],
+  };
+}
+
+function renderTurn(state: GutoState, exec: { toolName: string; ok: boolean; summary: string; data?: unknown }, reply: string): string {
+  const v = verifyTurnOfficialOutcome({
+    preState: state,
+    postState: state,
+    attempt: 1,
+    committedRevision: 3,
+    turnResult: {
+      reply,
+      nextState: state,
+      actions: [exec],
+      actionExecutions: [exec],
+      createdProposals: [],
+      requestedOfficialReads: ['workout'],
+      modelsUsed: ['test'],
+      latencyMs: 1,
+    } as never,
+  });
+  return v.governedReply;
+}
+
+test('FECHAMENTO 1a: consulta ao treino de 13/12 é renderizada com a sessão DE 13/12, não com o treino de hoje', () => {
+  const state = makeStateWithHistory();
+  const read = executeGutoCapability(state, 'get_workout_context', { date: '2026-12-13' });
+  assert.equal(read.result.ok, true, read.result.summary);
+  assert.equal(read.result.data?.found, true);
+  const reply = renderTurn(
+    state,
+    { toolName: 'get_workout_context', ok: true, summary: read.result.summary, data: read.result.data },
+    'Foi um treino puxado.',
+  );
+  assert.match(reply, /Em 2026-12-13: "Costas e bíceps"/);
+  assert.match(reply, /Remada curvada/);
+  assert.doesNotMatch(reply, /Full Body A/, 'o treino de hoje não pode substituir o passado na resposta');
+  assert.doesNotMatch(reply, /Sessão oficial de hoje/);
+});
+
+test('FECHAMENTO 1b: data sem registro é renderizada como ausência naquela data', () => {
+  const state = makeStateWithHistory();
+  const read = executeGutoCapability(state, 'get_workout_context', { date: '2026-12-10' });
+  assert.equal(read.result.ok, true, read.result.summary);
+  assert.equal(read.result.data?.found, false);
+  const reply = renderTurn(
+    state,
+    { toolName: 'get_workout_context', ok: true, summary: read.result.summary, data: read.result.data },
+    'Não encontrei nada.',
+  );
+  assert.match(reply, /Em 2026-12-10 não há registro de treino\./);
+  assert.doesNotMatch(reply, /Full Body A/);
+});
+
+test('FECHAMENTO 1c: consulta ao treino de hoje segue renderizando a sessão de hoje', () => {
+  const state = makeStateWithHistory();
+  const read = executeGutoCapability(state, 'get_workout_context', {});
+  assert.equal(read.result.ok, true, read.result.summary);
+  const reply = renderTurn(
+    state,
+    { toolName: 'get_workout_context', ok: true, summary: read.result.summary, data: read.result.data },
+    'Hoje tem treino.',
+  );
+  assert.match(reply, /Full Body A/);
 });
