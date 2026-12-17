@@ -389,7 +389,9 @@ export function scanDeterministicProactiveTriggers(
         headline:
           act.kind === 'post_event_outcome'
             ? `Checagem de desfecho: ${act.summary}`
-            : `Preparo combinado: ${act.summary}`,
+            : act.kind === 'weekly_opening'
+              ? `Abertura da semana: ${act.summary}`
+              : `Preparo combinado: ${act.summary}`,
         detail: `${act.summary} (agendado para ${act.scheduledDate}). Avalie se vale acompanhar agora ou ficar em silêncio.`,
         severity: act.kind === 'pre_event_prep' ? 'alta' : 'media',
       });

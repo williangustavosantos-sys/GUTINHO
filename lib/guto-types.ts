@@ -734,6 +734,29 @@ export interface LearnedExerciseLoad {
   reviewNote?: string;
 }
 
+export interface WeeklyCycleDecision {
+  exerciseKey: string;
+  exerciseName: string;
+  decision: 'PROGRESS' | 'REGRESS' | 'PAIN_SAFETY_HOLD';
+  previousLoadKg: number;
+  nextLoadKg: number;
+  reasonCode: string;
+  /** learned_load = aplicada pela autoridade existente; coach_review = retida para o Coach; safety_hold = trava de segurança. */
+  appliedVia: 'learned_load' | 'coach_review' | 'safety_hold';
+  sourceDate: string; // data do feedback que sustentou a decisão
+}
+
+/** Fechamento semanal do circuito de feedback/evolução (cycle.week): organização oficial dos resultados da semana. */
+export interface WeeklyCycleReport {
+  id: string;
+  weekStart: string; // segunda-feira YYYY-MM-DD
+  weekEnd: string; // domingo YYYY-MM-DD
+  closedAt: string; // ISO
+  sessionsCompleted: number;
+  feedbackEntries: number;
+  decisions: WeeklyCycleDecision[];
+}
+
 export type CognitiveDomain =
   | 'training'
   | 'nutrition'
@@ -860,6 +883,7 @@ export interface GutoState {
   weeklyPlan: WeeklyTrainingPlan;
   workoutHistory: WorkoutHistoryEntry[];
   learnedLoadsByExercise?: Record<string, LearnedExerciseLoad>;
+  weeklyCycleReports?: WeeklyCycleReport[];
   /** Versões monotônicas de segurança alimentar e física (validação por origem e versão). */
   foodSafetyVersion?: number;
   physicalSafetyVersion?: number;

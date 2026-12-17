@@ -9,6 +9,7 @@ import {
   authorizePrescriptionChange,
   cancelOrRescheduleCommitmentWithCascade,
   closeCommitmentWithEffects,
+  deriveSessionFeedbackEntries,
   commitProposal,
   completeOfficialDailyMission,
   evaluateDietPlanSafetyStatus,
@@ -98,7 +99,12 @@ export type DuoDomainCommand =
       suggestedWeightKg?: number;
     }
   | { type: 'reset_workout_adaptation' }
-  | { type: 'finalize_workout'; outcome?: DailyMissionOutcome }
+  | {
+      type: 'finalize_workout';
+      outcome?: DailyMissionOutcome;
+      /** Percepção única e opcional ao finalizar PELO APP (ui.feedback): um toque, sem questionário e sem IA. */
+      feedbackDifficulty?: 'FACIL' | 'BOA' | 'PESADA' | 'DOR';
+    }
   | {
       type: 'complete_official_mission';
       missionType?: DailyMissionType;
@@ -1141,7 +1147,36 @@ export async function executeAuthoritativeDuoCommand(params: {
               : finalizeWorkoutSession(serverState, {
                   operationalDate: targetOperationalDate,
                 });
-          const nextState = stampKey(res.nextState);
+          let finalizedState = res.nextState;
+          if (
+            outcomeVal === 'completed' &&
+            cmd.feedbackDifficulty &&
+            targetOperationalDate === serverState.activeDate &&
+            !(res as { alreadyValidated?: boolean }).alreadyValidated
+          ) {
+            const historyEntry = finalizedState.workoutHistory.find(
+              (h) => h.date === targetOperationalDate && h.status === 'concluido',
+            );
+            if (historyEntry) {
+              const derived = deriveSessionFeedbackEntries({
+                state: finalizedState,
+                session: finalizedState.workout,
+                date: targetOperationalDate,
+                historyEntryId: historyEntry.id,
+                difficulty: cmd.feedbackDifficulty,
+              });
+              if (derived.length > 0) {
+                finalizedState = {
+                  ...finalizedState,
+                  exerciseFeedbackHistory: [
+                    ...(finalizedState.exerciseFeedbackHistory ?? []),
+                    ...derived,
+                  ].slice(-120),
+                };
+              }
+            }
+          }
+          const nextState = stampKey(finalizedState);
           const result = {
             ok: true,
             xpAwarded: res.xpAwarded,

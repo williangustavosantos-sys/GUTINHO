@@ -859,9 +859,10 @@ export default function GutoApp({
 
   const handleFinalizeWorkout = async (
     outcome: DailyMissionOutcome = 'completed',
+    feedbackDifficulty?: 'FACIL' | 'BOA' | 'PESADA' | 'DOR',
   ): Promise<{ ok: boolean; xpAwarded: number; error?: string }> => {
     const res = await dispatchServerCommand(
-      { type: 'finalize_workout', outcome },
+      { type: 'finalize_workout', outcome, feedbackDifficulty },
       { celebrateOnXp: true },
     );
     return { ok: res.ok && res.persisted, xpAwarded: res.xpAwarded, error: res.error };

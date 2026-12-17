@@ -40,6 +40,7 @@ const MATERIAL_KIND_LABELS: Record<string, { pt: string; en: string; it: string 
   plan_updated: { pt: 'Plano atualizado', en: 'Plan updated', it: 'Piano aggiornato' },
   readiness_confirmed: { pt: 'Prontidão confirmada', en: 'Readiness confirmed', it: 'Prontezza confermata' },
   mission_outcome: { pt: 'Missão', en: 'Mission', it: 'Missione' },
+  weekly_progression: { pt: 'Evolução semanal', en: 'Weekly progression', it: 'Evoluzione settimanale' },
 };
 
 import { getPhase2Copy } from '@/lib/guto-i18n';

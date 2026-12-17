@@ -102,6 +102,7 @@ interface MissionViewProps {
   onResetAdaptation: () => void;
   onFinalizeWorkout: (
     outcome?: DailyMissionOutcome,
+    feedbackDifficulty?: 'FACIL' | 'BOA' | 'PESADA' | 'DOR',
   ) => Promise<{ ok: boolean; xpAwarded: number; error?: string } | void> | void;
   onCompleteOfficialMission?: (params: {
     type?: DailyMissionType;
@@ -173,6 +174,7 @@ export default function MissionView({
   const [minutesInput, setMinutesInput] = useState(String(workout.adaptedForMinutes ?? 20));
   const [confirmCompleted, setConfirmCompleted] = useState(isAlreadyValidated);
   const [selectedOutcome, setSelectedOutcome] = useState<DailyMissionOutcome>('completed');
+  const [feedbackDifficulty, setFeedbackDifficulty] = useState<'FACIL' | 'BOA' | 'PESADA' | 'DOR' | null>(null);
   const [restSecondsLeft, setRestSecondsLeft] = useState<number>(0);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [mediaMap, setMediaMap] = useState<Record<string, ExerciseMediaInfo>>(
@@ -366,7 +368,10 @@ export default function MissionView({
 
   const handleFinalize = async () => {
     if (!confirmCompleted || isRestDay) return;
-    const result = await onFinalizeWorkout(selectedOutcome);
+    const result = await onFinalizeWorkout(
+      selectedOutcome,
+      selectedOutcome === 'completed' ? (feedbackDifficulty ?? undefined) : undefined,
+    );
     if (result && !result.ok) {
       setFeedback(
         result.error ??
@@ -958,6 +963,41 @@ export default function MissionView({
                   onClick={() => setSelectedOutcome(val)}
                   className={`rounded-full px-2 py-0.5 text-[9.5px] font-extrabold cursor-pointer transition-all ${
                     selectedOutcome === val
+                      ? 'bg-cyan-500 text-white'
+                      : 'bg-white/80 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-cyan-200/70'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {!isAlreadyValidated && (
+          <div className="flex items-center justify-between gap-1">
+            <span className="text-[9.5px] font-bold uppercase tracking-wider text-slate-500">
+              {lang === 'it-IT'
+                ? "Com'e andata? (facoltativo)"
+                : lang === 'en-US'
+                  ? 'How was it? (optional)'
+                  : 'Como foi? (opcional)'}
+            </span>
+            <div className="flex items-center gap-1">
+              {(
+                [
+                  ['FACIL', lang === 'it-IT' ? 'Facile' : lang === 'en-US' ? 'Easy' : 'Fácil'],
+                  ['BOA', lang === 'it-IT' ? 'Giusto' : lang === 'en-US' ? 'Just right' : 'Na medida'],
+                  ['PESADA', lang === 'it-IT' ? 'Pesante' : lang === 'en-US' ? 'Hard' : 'Pesado'],
+                  ['DOR', lang === 'it-IT' ? 'Dolore' : lang === 'en-US' ? 'Pain' : 'Com dor'],
+                ] as const
+              ).map(([val, label]) => (
+                <button
+                  key={val}
+                  type="button"
+                  onClick={() => setFeedbackDifficulty((cur) => (cur === val ? null : val))}
+                  className={`rounded-full px-2 py-0.5 text-[9.5px] font-extrabold cursor-pointer transition-all ${
+                    feedbackDifficulty === val
                       ? 'bg-cyan-500 text-white'
                       : 'bg-white/80 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-cyan-200/70'
                   }`}
