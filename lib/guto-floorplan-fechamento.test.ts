@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createCleanOnboardingState } from './guto-seed';
-import { applyInitialCalibration, completeActivationPacto, commitProposal } from './guto-engine';
+import { applyInitialCalibration, collectActivePhysicalLimitations, completeActivationPacto, commitProposal } from './guto-engine';
 import { executeGutoCapability } from './guto-capabilities';
 import { verifyTurnOfficialOutcome } from './guto-commands';
 import type { Commitment, GutoState, WorkoutExercise, WorkoutSession } from './guto-types';
@@ -236,4 +236,72 @@ test('FECHAMENTO 1c: consulta ao treino de hoje segue renderizando a sessão de 
     'Hoje tem treino.',
   );
   assert.match(reply, /Full Body A/);
+});
+
+// ---------- Memória de segurança (D4): um endereço oficial por natureza ----------
+
+test('FECHAMENTO D4a: memória RELACIONAL permanente de limitação NÃO governa a segurança', () => {
+  const base = makeState();
+  const withRelationalShadow: GutoState = {
+    ...base,
+    memories: [
+      {
+        id: 'mem-shadow-1',
+        category: 'limitacao',
+        scope: 'permanent',
+        status: 'active',
+        content: 'Dor no ombro registrada como memória relacional',
+        createdAt: '2026-12-01T10:00:00.000Z',
+        pinned: true,
+        source: 'guto',
+      },
+    ],
+  };
+  const limitations = collectActivePhysicalLimitations(withRelationalShadow);
+  assert.ok(
+    !limitations.some((l) => l.includes('memória relacional')),
+    `a sombra relacional não pode entrar no coletor oficial: ${JSON.stringify(limitations)}`,
+  );
+});
+
+test('FECHAMENTO D4b: contexto TEMPORÁRIO de limitação (endereço do Treino) governa enquanto ativo', () => {
+  const base = makeState();
+  const { nextState, result } = executeGutoCapability(base, 'record_temporary_context', {
+    category: 'limitacao',
+    content: 'Dor no punho ao apoiar',
+    validForDays: 2,
+  });
+  assert.equal(result.ok, true, result.summary);
+  const limitations = collectActivePhysicalLimitations(nextState);
+  assert.ok(limitations.some((l) => l.includes('punho')), JSON.stringify(limitations));
+});
+
+test('FECHAMENTO D4c: fato operacional PHYSICAL_CONSTRAINT e calibragem são os endereços permanentes', () => {
+  const base = makeState();
+  const withFact: GutoState = {
+    ...base,
+    operationalFacts: [
+      {
+        id: 'fact-pc-1',
+        factType: 'PHYSICAL_CONSTRAINT',
+        canonicalKey: 'physical_constraint_lombar',
+        summary: 'Hérnia de disco lombar declarada',
+        value: {},
+        scope: 'profile',
+        source: 'user_declared',
+        validFrom: '2026-12-01',
+        validTo: null,
+        recordedAt: '2026-12-01T10:00:00.000Z',
+        supersededAt: null,
+        supersededBy: null,
+      },
+    ],
+    activation: {
+      ...base.activation,
+      calibration: { ...base.activation.calibration, limitations: 'Tendinite no punho' },
+    },
+  };
+  const limitations = collectActivePhysicalLimitations(withFact);
+  assert.ok(limitations.some((l) => l.includes('lombar')), JSON.stringify(limitations));
+  assert.ok(limitations.some((l) => l.includes('Tendinite')), JSON.stringify(limitations));
 });

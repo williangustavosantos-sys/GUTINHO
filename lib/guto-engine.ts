@@ -889,8 +889,16 @@ export function collectActivePhysicalLimitations(state: GutoState): string[] {
         ...getActiveOperationalFacts(state.operationalFacts, state.activeDate, {
           factType: 'PHYSICAL_CONSTRAINT',
         }).map((f) => f.summary || f.canonicalKey),
+        // FECHAMENTO D4 (Contrato Floor Plan §03): fato de segurança tem UM
+        // endereço oficial por natureza — limitação permanente vive em fato
+        // operacional PHYSICAL_CONSTRAINT e na calibragem (Fachada); condição
+        // temporária vive no contexto temporário do Treino (scope 'temporary',
+        // com validade/acompanhamento próprios). Memória RELACIONAL
+        // permanente (scope 'permanent') NÃO governa segurança: é relação,
+        // não endereço oficial — a sombra relacional foi removida.
         ...getActiveMemories(state, {
           category: 'limitacao',
+          scope: 'temporary',
           includeNeedsFollowUp: true,
         }).map((m) => m.content),
         state.activation.calibration.limitations?.trim() || '',
@@ -2405,20 +2413,10 @@ export function createOpportunisticWorkoutSession(
     };
   }
 
-  const activeLimitations = Array.from(
-    new Set(
-      [
-        ...getActiveOperationalFacts(state.operationalFacts, state.activeDate, {
-          factType: 'PHYSICAL_CONSTRAINT',
-        }).map((f) => f.summary || f.canonicalKey),
-        ...getActiveMemories(state, {
-          category: 'limitacao',
-          includeNeedsFollowUp: true,
-        }).map((m) => m.content),
-        state.activation.calibration.limitations?.trim() || '',
-      ].filter(Boolean),
-    ),
-  );
+  // Coletor oficial único (FECHAMENTO D4): a sessão oportunista usa as
+  // mesmas fontes de limitação que o restante do Treino — sem duplicar a
+  // coleta inline, que mantinha a sombra relacional viva neste caminho.
+  const activeLimitations = collectActivePhysicalLimitations(state);
   const joinedLimitationsNorm = normalizeText(activeLimitations.join(' '));
 
   const candidateDays =
