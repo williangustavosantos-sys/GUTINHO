@@ -5051,6 +5051,127 @@ export function completeActivationPacto(
  * - Atualiza fatos operacionais e fuso/mercado (país/cidade separado do idioma).
  * - Se o plano atual for de autoria profissional protegida, NÃO sobrescreve silenciosamente — marca `needsProfessionalReview`.
  */
+export type PercursoMaterialEventKind =
+  | 'commitment_created'
+  | 'commitment_rescheduled'
+  | 'commitment_cancelled'
+  | 'commitment_closed'
+  | 'workout_adapted'
+  | 'workout_session'
+  | 'diet_updated'
+  | 'profile_updated'
+  | 'plan_updated'
+  | 'readiness_confirmed'
+  | 'mission_outcome';
+
+export interface PercursoMaterialEvent {
+  id: string;
+  date: string; // YYYY-MM-DD
+  timestamp: string;
+  kind: PercursoMaterialEventKind;
+  title: string;
+  detail: string;
+}
+
+/**
+ * FECHAMENTO (Contrato Floor Plan §07): a história material da Dupla,
+ * projetada SOMENTE das fontes oficiais — propostas EXECUTADAS,
+ * histórico de treinos, compromissos resolvidos e desfechos de missão.
+ * O decisionLog (auditoria técnica, teto de 50/15) NÃO é esta história:
+ * proposta pendente não aparece, e nada aqui é inventado a partir de
+ * texto livre. Sem teto de itens: é a história, não um resumo.
+ */
+export function buildPercursoMaterialEvents(state: GutoState): PercursoMaterialEvent[] {
+  const events: PercursoMaterialEvent[] = [];
+  const coveredCommitments = new Set<string>();
+  for (const proposal of state.proposals) {
+    if (proposal.status !== 'approved' || !proposal.resolvedAt) continue;
+    const base = {
+      date: proposal.resolvedAt.slice(0, 10),
+      timestamp: proposal.resolvedAt,
+      title: proposal.title,
+      detail: proposal.summary,
+    };
+    const commitmentId =
+      typeof proposal.payload.commitmentId === 'string' ? proposal.payload.commitmentId : undefined;
+    switch (proposal.type) {
+      case 'adapt_today_workout':
+        events.push({ id: `ev-${proposal.id}`, kind: 'workout_adapted', ...base });
+        break;
+      case 'reschedule_commitment':
+        if (commitmentId) coveredCommitments.add(commitmentId);
+        events.push({
+          id: `ev-${proposal.id}`,
+          kind: proposal.payload.cancel === true ? 'commitment_cancelled' : 'commitment_rescheduled',
+          ...base,
+        });
+        break;
+      case 'close_commitment':
+        if (commitmentId) coveredCommitments.add(commitmentId);
+        events.push({ id: `ev-${proposal.id}`, kind: 'commitment_closed', ...base });
+        break;
+      case 'schedule_commitment':
+        events.push({ id: `ev-${proposal.id}`, kind: 'commitment_created', ...base });
+        break;
+      case 'update_official_diet':
+        events.push({ id: `ev-${proposal.id}`, kind: 'diet_updated', ...base });
+        break;
+      case 'update_calibration_profile':
+        events.push({ id: `ev-${proposal.id}`, kind: 'profile_updated', ...base });
+        break;
+      case 'update_weekly_plan':
+        events.push({ id: `ev-${proposal.id}`, kind: 'plan_updated', ...base });
+        break;
+      case 'confirm_safety_readiness':
+        events.push({ id: `ev-${proposal.id}`, kind: 'readiness_confirmed', ...base });
+        break;
+      default:
+        break;
+    }
+  }
+  for (const entry of state.workoutHistory) {
+    if (entry.status !== 'concluido' && entry.status !== 'adaptado') continue;
+    events.push({
+      id: `ev-hist-${entry.id}`,
+      date: entry.date,
+      timestamp: entry.validatedAt ?? `${entry.date}T12:00:00.000Z`,
+      kind: 'workout_session',
+      title: entry.title,
+      detail:
+        entry.adapted && entry.adaptationSummary
+          ? entry.adaptationSummary
+          : `${entry.durationMin} min · ${entry.completedSets}/${entry.totalSets} séries`,
+    });
+  }
+  const historyDates = new Set(state.workoutHistory.map((e) => e.date));
+  for (const commitment of state.commitments) {
+    if (coveredCommitments.has(commitment.id)) continue;
+    if (commitment.status !== 'concluido' && commitment.status !== 'cancelado') continue;
+    events.push({
+      id: `ev-cmt-${commitment.id}`,
+      date: commitment.date,
+      timestamp: `${commitment.date}T12:00:00.000Z`,
+      kind: commitment.status === 'cancelado' ? 'commitment_cancelled' : 'commitment_closed',
+      title: commitment.title,
+      detail: '',
+    });
+  }
+  for (const mission of state.dailyMissions ?? []) {
+    if (mission.status === 'OPEN') continue;
+    if (mission.type === 'WORKOUT' && historyDates.has(mission.operationalDay)) continue;
+    events.push({
+      id: `ev-mission-${mission.operationalDay}-${mission.type}`,
+      date: mission.operationalDay,
+      timestamp: mission.completedAt ?? `${mission.operationalDay}T12:00:00.000Z`,
+      kind: 'mission_outcome',
+      title: mission.type,
+      detail: mission.outcome ?? mission.status,
+    });
+  }
+  events.sort((a, b) => b.date.localeCompare(a.date) || b.timestamp.localeCompare(a.timestamp));
+  return events;
+}
+
 export interface CalibrationUpdateFields {
   age?: number;
   weightKg?: number;

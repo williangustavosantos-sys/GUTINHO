@@ -26,7 +26,22 @@ import {
   normalizeMemoriesForDate,
   parseTimeToMinutes,
   sortCommitmentsChronologically,
+  buildPercursoMaterialEvents,
 } from '@/lib/guto-engine';
+const MATERIAL_KIND_LABELS: Record<string, { pt: string; en: string; it: string }> = {
+  commitment_created: { pt: 'Compromisso criado', en: 'Commitment created', it: 'Impegno creato' },
+  commitment_rescheduled: { pt: 'Compromisso remarcado', en: 'Commitment rescheduled', it: 'Impegno riprogrammato' },
+  commitment_cancelled: { pt: 'Compromisso cancelado', en: 'Commitment cancelled', it: 'Impegno annullato' },
+  commitment_closed: { pt: 'Compromisso encerrado', en: 'Commitment closed', it: 'Impegno concluso' },
+  workout_adapted: { pt: 'Treino adaptado', en: 'Workout adapted', it: 'Allenamento adattato' },
+  workout_session: { pt: 'Treino realizado', en: 'Workout done', it: 'Allenamento svolto' },
+  diet_updated: { pt: 'Dieta atualizada', en: 'Diet updated', it: 'Dieta aggiornata' },
+  profile_updated: { pt: 'Perfil atualizado', en: 'Profile updated', it: 'Profilo aggiornato' },
+  plan_updated: { pt: 'Plano atualizado', en: 'Plan updated', it: 'Piano aggiornato' },
+  readiness_confirmed: { pt: 'Prontidão confirmada', en: 'Readiness confirmed', it: 'Prontezza confermata' },
+  mission_outcome: { pt: 'Missão', en: 'Mission', it: 'Missione' },
+};
+
 import { getPhase2Copy } from '@/lib/guto-i18n';
 import { getActiveOperationalFacts } from '@/lib/guto-memory';
 import { shiftIsoDate } from '@/lib/guto-seed';
@@ -105,6 +120,9 @@ export default function JourneyView({
     initialSection ?? (focusedCommitmentId || focusedProposalId ? 'agenda' : 'calendario'),
   );
   const [historyTab, setHistoryTab] = useState<'decisoes' | 'memoria'>('decisoes');
+  // FECHAMENTO (§07): a aba de histórico mostra a HISTÓRIA MATERIAL
+  // da Dupla projetada das fontes oficiais — não o log técnico.
+  const materialEvents = buildPercursoMaterialEvents(state);
   const [showArchivedMemories, setShowArchivedMemories] = useState(false);
   const [showAddCmt, setShowAddCmt] = useState(false);
   const [editingCmtId, setEditingCmtId] = useState<string | null>(null);
@@ -748,8 +766,8 @@ export default function JourneyView({
                     : 'text-slate-500 dark:text-slate-400'
                 }`}
               >
-                {lang === 'it-IT' ? 'Decisioni' : lang === 'en-US' ? 'Decisions' : 'Decisões'} (
-                {state.decisionLog.length})
+                {lang === 'it-IT' ? 'Storia' : lang === 'en-US' ? 'History' : 'História'} (
+                {materialEvents.length})
               </button>
               <button
                 type="button"
@@ -783,30 +801,33 @@ export default function JourneyView({
 
           <div className="flex-1 min-h-0 overflow-y-auto space-y-2 pr-0.5">
             {historyTab === 'decisoes' ? (
-              state.decisionLog.length === 0 ? (
+              materialEvents.length === 0 ? (
                 <p className="text-xs text-slate-500 p-2">{p2.journeyNoAudit}</p>
               ) : (
-                state.decisionLog.slice(0, 15).map((entry, idx) => (
+                materialEvents.map((event) => (
                   <div
-                    key={`${entry.timestamp}-${idx}`}
+                    key={event.id}
                     className="flex items-start justify-between gap-2 guto-card rounded-2xl px-3 py-2"
                   >
                     <div className="flex items-start gap-2 min-w-0">
                       <CheckCircle2 className="w-3.5 h-3.5 text-cyan-600 shrink-0 mt-0.5" />
                       <div className="min-w-0">
                         <p className="text-[9.5px] font-extrabold uppercase tracking-[0.1em] text-cyan-700 dark:text-cyan-400">
-                          {entry.humanLabel}
+                          {MATERIAL_KIND_LABELS[event.kind]?.[lang === 'it-IT' ? 'it' : lang === 'en-US' ? 'en' : 'pt'] ?? event.kind}
                         </p>
                         <p className="text-[11.5px] font-medium text-[#0D2235] dark:text-slate-100 leading-snug">
-                          {entry.summary}
+                          {event.title}
                         </p>
+                        {event.detail ? (
+                          <p className="text-[10.5px] text-slate-500 dark:text-slate-400 leading-snug">
+                            {event.detail}
+                          </p>
+                        ) : null}
                       </div>
                     </div>
-                    {entry.xpAwarded ? (
-                      <span className="shrink-0 font-mono text-[9.5px] font-bold text-cyan-700 bg-cyan-50 px-2 py-0.5 rounded-full">
-                        +{entry.xpAwarded}
-                      </span>
-                    ) : null}
+                    <span className="shrink-0 font-mono text-[9.5px] font-bold text-slate-500 dark:text-slate-400">
+                      {event.date}
+                    </span>
                   </div>
                 ))
               )

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createCleanOnboardingState } from './guto-seed';
-import { applyInitialCalibration, collectActivePhysicalLimitations, completeActivationPacto, commitProposal } from './guto-engine';
+import { applyInitialCalibration, buildPercursoMaterialEvents, collectActivePhysicalLimitations, completeActivationPacto, commitProposal } from './guto-engine';
 import { executeGutoCapability } from './guto-capabilities';
 import { executeAuthoritativeDuoCommand, verifyTurnOfficialOutcome } from './guto-commands';
 import { RevisionConflictError, type GutoRepository } from './guto-storage';
@@ -572,4 +572,111 @@ test('FECHAMENTO ENC-4: concluir pela INTERFACE (toggle) aplica os mesmos efeito
   assert.equal(after!.memories.find((m) => m.id === 'mem-trip-ctx')?.status, 'resolved');
   assert.equal(after!.memories.find((m) => m.id === 'mem-trip-lim')?.status, 'active');
   assert.equal(after!.proposals.filter((p) => p.status === 'pending').length, 0, 'interface direta não cria card');
+});
+
+test('FECHAMENTO PERC-1: história material vem das fontes oficiais — sem decisionLog, sem teto de 15, sem duplicar compromisso cancelado por card', () => {
+  const base = makeTripState();
+  const state: GutoState = {
+    ...base,
+    decisionLog: Array.from({ length: 20 }, (_, i) => ({
+      timestamp: `2026-12-1${i % 10}T10:00:00.000Z`,
+      toolName: 'log_tecnico',
+      humanLabel: 'Log técnico',
+      summary: `linha técnica ${i}`,
+      xpAwarded: 0,
+    })) as GutoState['decisionLog'],
+    proposals: [
+      {
+        id: 'prop-adapt-done',
+        type: 'adapt_today_workout',
+        title: 'Adaptar treino de hoje',
+        summary: 'Treino de 60 virou 20 minutos por falta de tempo.',
+        payload: {},
+        status: 'approved',
+        createdAt: '2026-12-11T09:00:00.000Z',
+        resolvedAt: '2026-12-11T09:05:00.000Z',
+      },
+      {
+        id: 'prop-cancel-done',
+        type: 'reschedule_commitment',
+        title: 'Cancelar: Viagem a trabalho',
+        summary: 'Compromisso cancelado.',
+        payload: { commitmentId: 'cmt-trip-close', cancel: true },
+        status: 'approved',
+        createdAt: '2026-12-11T10:00:00.000Z',
+        resolvedAt: '2026-12-11T10:05:00.000Z',
+      },
+      {
+        id: 'prop-pending',
+        type: 'update_official_diet',
+        title: 'Dieta nova pendente',
+        summary: 'Ainda não confirmada.',
+        payload: {},
+        status: 'pending',
+        createdAt: '2026-12-12T10:00:00.000Z',
+      },
+    ] as GutoState['proposals'],
+    commitments: [
+      {
+        id: 'cmt-trip-close',
+        title: 'Viagem a trabalho',
+        date: '2026-12-10',
+        endDate: '2026-12-12',
+        startTime: '08:00',
+        endTime: '20:00',
+        category: 'trabalho',
+        priority: 'alta',
+        status: 'cancelado',
+      },
+    ] as GutoState['commitments'],
+    workoutHistory: [
+      {
+        id: 'hist-1',
+        date: '2026-12-13',
+        title: 'Full Body A',
+        status: 'concluido',
+        durationMin: 45,
+        baseDurationMin: 45,
+        adapted: false,
+        completedSets: 12,
+        totalSets: 12,
+        tonnageKg: 3000,
+        validatedAt: '2026-12-13T19:00:00.000Z',
+      },
+    ] as GutoState['workoutHistory'],
+    dailyMissions: [
+      {
+        operationalDay: '2026-12-13',
+        type: 'WORKOUT',
+        status: 'COMPLETED',
+        outcome: 'completed',
+        validationMode: 'REAL_VALIDATION',
+        completedAt: '2026-12-13T19:05:00.000Z',
+      },
+      {
+        operationalDay: '2026-12-13',
+        type: 'HYDRATION',
+        status: 'COMPLETED',
+        outcome: 'completed',
+        validationMode: 'SELF_REPORT',
+        completedAt: '2026-12-13T20:00:00.000Z',
+      },
+    ] as GutoState['dailyMissions'],
+  };
+  const events = buildPercursoMaterialEvents(state);
+  const kinds = events.map((e) => e.kind);
+  // Adaptação executada e cancelamento executado aparecem:
+  assert.ok(kinds.includes('workout_adapted'));
+  assert.equal(kinds.filter((k) => k === 'commitment_cancelled').length, 1, 'cancelamento aparece UMA vez (card cobre o compromisso)');
+  // Sessão de treino aparece; missão WORKOUT do mesmo dia NÃO duplica; HYDRATION aparece:
+  assert.ok(kinds.includes('workout_session'));
+  assert.equal(events.filter((e) => e.kind === 'mission_outcome').length, 1);
+  assert.equal(events.find((e) => e.kind === 'mission_outcome')?.title, 'HYDRATION');
+  // Proposta PENDENTE não é história:
+  assert.equal(events.some((e) => e.title.includes('pendente')), false);
+  // NADA vem do decisionLog:
+  assert.equal(events.some((e) => e.detail.includes('linha técnica')), false);
+  // Ordem temporal desc:
+  assert.equal(events[0].date, '2026-12-13');
+  assert.equal(events[events.length - 1].date, '2026-12-11');
 });
