@@ -2192,6 +2192,7 @@ export async function runProactiveCheckV2(
   // mensagem entregue carrega o fato oficial da acao em foco.
   const finalReplyText = ensurePlannedActionCommunication({
     reply: replyText,
+    state: params.state,
     focusTriggers,
     plannedActions: params.state.proactivePlannedActions ?? [],
   });

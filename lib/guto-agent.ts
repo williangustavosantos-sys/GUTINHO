@@ -1450,6 +1450,7 @@ export async function runProactiveCheck(params: {
   // do scanner abre a mensagem (o texto do modelo segue como voz).
   const finalReply = ensurePlannedActionCommunication({
     reply: turn.reply,
+    state: params.state,
     focusTriggers,
     plannedActions: params.state.proactivePlannedActions ?? [],
   });

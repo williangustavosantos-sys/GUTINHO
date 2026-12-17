@@ -86,21 +86,145 @@ export function selectProactiveFocusTriggers(
  */
 export function ensurePlannedActionCommunication(params: {
   reply: string;
+  state: GutoState;
   focusTriggers: ProactiveTriggerSignal[];
   plannedActions: NonNullable<GutoState['proactivePlannedActions']>;
 }): string {
-  const { reply, focusTriggers, plannedActions } = params;
+  const { reply, state, focusTriggers, plannedActions } = params;
   const byId = new Map(plannedActions.map((a) => [a.id, a]));
   let finalText = reply;
   for (const trigger of focusTriggers) {
     if (trigger.kind !== 'planned_action_due' || !trigger.key.startsWith('planned:')) continue;
     const action = byId.get(trigger.key.slice('planned:'.length));
     if (!action) continue;
+    if (action.kind === 'weekly_opening') {
+      const facts = weeklyOpeningFacts(state, action);
+      if (facts.length > 0) {
+        // JRN-01 (resultado oficial): a comunicacao da evolucao e
+        // COMPOSTA do resultado oficial do motor — nunca do texto do
+        // modelo (presenca da carga nao garante o acontecimento certo:
+        // "A remada esta com 11 kg" e "Seu supino ainda nao subiu para
+        // 11 kg" passavam no teste de ancoras). O texto do modelo so
+        // entra como dimensao relacional, e somente quando NAO menciona
+        // os fatos oficiais — nao pode substituir nem contradizer.
+        const official = composeWeeklyOpeningMessage(state, facts);
+        finalText = replyMentionsWeeklyFacts(finalText, facts, action.summary)
+          ? official
+          : `${official}
+${finalText}`;
+        continue;
+      }
+    }
     if (proactiveReplyCoversOfficialSummary(finalText, action.summary)) continue;
     finalText = `${trigger.headline}
 ${finalText}`;
   }
   return finalText;
+}
+
+interface WeeklyOpeningFact {
+  exerciseName: string;
+  previousLoadKg: number;
+  nextLoadKg: number;
+  decision: 'PROGRESS' | 'REGRESS';
+}
+
+type PlannedAction = NonNullable<GutoState['proactivePlannedActions']>[number];
+
+/**
+ * O resultado oficial do motor para a abertura da semana: primeiro o
+ * WeeklyCycleReport da semana da acao (decisoes aplicadas como carga
+ * aprendida); na ausencia dele, os pares do proprio summary oficial
+ * renderizado pelo motor ("Nome Akg -> Bkg; ...").
+ */
+function weeklyOpeningFacts(state: GutoState, action: PlannedAction): WeeklyOpeningFact[] {
+  const report = (state.weeklyCycleReports ?? []).find(
+    (r) => r.weekStart === shiftIsoDate(action.scheduledDate, -7),
+  );
+  const fromReport = (report?.decisions ?? [])
+    .filter(
+      (d) =>
+        d.appliedVia === 'learned_load' && (d.decision === 'PROGRESS' || d.decision === 'REGRESS'),
+    )
+    .map((d) => ({
+      exerciseName: d.exerciseName,
+      previousLoadKg: d.previousLoadKg,
+      nextLoadKg: d.nextLoadKg,
+      decision: d.decision as 'PROGRESS' | 'REGRESS',
+    }));
+  if (fromReport.length > 0) return fromReport;
+  const facts: WeeklyOpeningFact[] = [];
+  for (const segment of action.summary.split(';')) {
+    const m = segment.match(/(.+?)\s+(\d+(?:\.\d+)?)kg\s*→\s*(\d+(?:\.\d+)?)kg/);
+    if (!m) continue;
+    const name = m[1].replace(/^.*?aplicada:\s*/i, '').trim();
+    const prev = Number(m[2]);
+    const next = Number(m[3]);
+    if (!name || next === prev) continue;
+    facts.push({
+      exerciseName: name,
+      previousLoadKg: prev,
+      nextLoadKg: next,
+      decision: next > prev ? 'PROGRESS' : 'REGRESS',
+    });
+  }
+  return facts;
+}
+
+/**
+ * Comunicacao afirmativa da evolucao, composta SOMENTE das evidencias
+ * do motor (exercicio, carga anterior, carga nova), na identidade e no
+ * idioma do GUTO — sem inventar facilidade, evolucao ou execucao alem
+ * do que o fechamento semanal aplicou.
+ */
+function composeWeeklyOpeningMessage(state: GutoState, facts: WeeklyOpeningFact[]): string {
+  const lang = state.settings.language;
+  const userName = state.settings.userName?.trim() ?? '';
+  const greet = userName ? `${userName}, ` : '';
+  const list = facts
+    .map((f) =>
+      lang === 'en-US'
+        ? `${f.exerciseName} from ${f.previousLoadKg}kg to ${f.nextLoadKg}kg`
+        : lang === 'it-IT'
+          ? `${f.exerciseName} da ${f.previousLoadKg}kg a ${f.nextLoadKg}kg`
+          : `${f.exerciseName} de ${f.previousLoadKg}kg para ${f.nextLoadKg}kg`,
+    )
+    .join('; ');
+  const hasRegress = facts.some((f) => f.decision === 'REGRESS');
+  if (lang === 'en-US') {
+    return hasRegress
+      ? `${greet}I closed out the week and adjusted your training: ${list}. Let's go together! We're on the right track!`
+      : `${greet}I closed out last week and already evolved your training: ${list}. Let's go together! We're on the right track!`;
+  }
+  if (lang === 'it-IT') {
+    return hasRegress
+      ? `${greet}ho chiuso la settimana e ho aggiustato il tuo allenamento: ${list}. Andiamo insieme! Siamo sulla strada giusta!`
+      : `${greet}ho chiuso la settimana scorsa e ho già fatto evolvere il tuo allenamento: ${list}. Andiamo insieme! Siamo sulla strada giusta!`;
+  }
+  return hasRegress
+    ? `${greet}fechei a semana e ajustei seu treino: ${list}. Vamos juntos nessa! Estamos no caminho certo!`
+    : `${greet}fechei a semana passada e já evoluí seu treino: ${list}. Vamos juntos nessa! Estamos no caminho certo!`;
+}
+
+/**
+ * O texto do modelo menciona algum fato oficial (nome do exercicio ou
+ * qualquer carga do summary)? Mencionar e fazer afirmacao sobre o
+ * resultado — e afirmacao do modelo sobre o fato oficial nao e
+ * verificavel sem semantica (negacao e troca de exercicio passavam).
+ * Por isso, quem menciona fica FORA da mensagem entregue.
+ */
+function replyMentionsWeeklyFacts(
+  reply: string,
+  facts: WeeklyOpeningFact[],
+  summary: string,
+): boolean {
+  const norm = normalizeForCoverage(reply);
+  for (const f of facts) {
+    if (norm.includes(normalizeForCoverage(f.exerciseName))) return true;
+    if (norm.includes(`${f.previousLoadKg}kg`) || norm.includes(`${f.nextLoadKg}kg`)) return true;
+  }
+  const loads = normalizeForCoverage(summary).match(/\d+(?:\.\d+)?kg/g) ?? [];
+  return loads.some((tok) => norm.includes(tok));
 }
 
 function normalizeForCoverage(text: string): string {
