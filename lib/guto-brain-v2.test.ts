@@ -830,3 +830,52 @@ test('[Congelado] GUTO_BRAIN_V2 nunca liga no Beta 1 (kill switch da Missão, Es
   assert.equal(isGutoBrainV2Enabled({ NODE_ENV: 'test', GUTO_BRAIN_V2: '1' }), false);
   assert.equal(isGutoBrainV2Enabled({ NODE_ENV: 'test', GUTO_BRAIN_V2: 'true' }), false);
 });
+
+
+// ============================================================================
+// FAMILY 6 (JRN-01): foco proativo — executed so do acontecimento comunicado
+// ============================================================================
+test('[Family 6 - JRN-01] Com 2 acoes planejadas vencidas, a comunicacao V2 executa apenas a mais antiga; a outra permanece planned e nao consumida', async () => {
+  const state = makeActiveDuoState('pt-BR', {
+    proactivePlannedActions: [
+      {
+        id: 'jrn-a1',
+        kind: 'weekly_opening',
+        scheduledDate: '2026-12-11',
+        summary: 'Evolucao da semana aplicada: Supino com halteres 10kg para 11kg.',
+        status: 'planned',
+        createdAt: '2026-12-10T09:00:00.000Z',
+      },
+      {
+        id: 'jrn-a2',
+        kind: 'opportunity_check',
+        scheduledDate: '2026-12-11',
+        summary: 'Check-in leve para acompanhar energia no fim da tarde',
+        status: 'planned',
+        createdAt: '2026-12-11T08:00:00.000Z',
+      },
+    ],
+  });
+
+  const decisionClient = makeDecisionClient(() => ({
+    noul: { should_contact: 0.92 },
+    score: { helpfulness: { score: 4, confidence: 0.9, probabilities: [0.02, 0.03, 0.1, 0.25, 0.6] } },
+  }));
+  const voiceRunner = makeScriptedRunner([
+    () => ({ text: 'Semana nova: seu supino evoluiu para 11 kg. Vamos juntos!', modelUsed: 'gemini-4-hydrogen' }),
+  ]);
+
+  const result = await runProactiveCheckV2({
+    state,
+    decisionClient,
+    voiceRunner,
+    now: new Date('2026-12-11T17:15:00.000Z'),
+  });
+
+  assert.equal(result.contacted, true);
+  const acts = result.nextState.proactivePlannedActions ?? [];
+  assert.equal(acts.find((a) => a.id === 'jrn-a1')?.status, 'executed');
+  assert.equal(acts.find((a) => a.id === 'jrn-a2')?.status, 'planned');
+  assert.ok(result.nextState.proactive.handledTriggerKeys.includes('planned:jrn-a1'));
+  assert.ok(!result.nextState.proactive.handledTriggerKeys.includes('planned:jrn-a2'));
+});
