@@ -906,6 +906,13 @@ export default function GutoApp({
     void dispatchServerCommand({ type: 'toggle_commitment', commitmentId });
   };
 
+  const handleEditCommitment = (
+    commitmentId: string,
+    changes: { title?: string; date?: string; startTime?: string; endTime?: string },
+  ) => {
+    void dispatchServerCommand({ type: 'edit_commitment', commitmentId, ...changes });
+  };
+
   const handleDeleteCommitment = (commitmentId: string) => {
     void dispatchServerCommand({
       type: 'cancel_or_delete_commitment',
@@ -1356,6 +1363,7 @@ export default function GutoApp({
                   onAddCommitment={handleAddCommitment}
                   onToggleCommitment={handleToggleCommitment}
                   onDeleteCommitment={handleDeleteCommitment}
+                  onEditCommitment={handleEditCommitment}
                   onAddMemory={handleAddMemory}
                   onTogglePinMemory={handleTogglePinMemory}
                   onDeleteMemory={handleDeleteMemory}

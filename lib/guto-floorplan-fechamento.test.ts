@@ -447,6 +447,67 @@ function makeInMemoryRepo(initial: GutoState): GutoRepository {
   } as GutoRepository;
 }
 
+test('FECHAMENTO EDIT-1: editar no Percurso remarca pela cascata (invalida o card aberto), renomeia e NÃO cria card', async () => {
+  const base = makeTripState();
+  // Card de remarcação aberto no chat para o mesmo compromisso:
+  const withCard = executeGutoCapability(base, 'cancel_or_reschedule_commitment', {
+    commitmentIdOrTitle: 'cmt-trip-close',
+    action: 'reschedule',
+    newDate: '2026-12-20',
+    newStartTime: '10:00',
+    newEndTime: '21:00',
+  }).nextState;
+  assert.equal(withCard.proposals.filter((p) => p.status === 'pending').length, 1);
+
+  const repo = makeInMemoryRepo(withCard);
+  const userId = withCard.access.userId;
+  await executeAuthoritativeDuoCommand({
+    userId,
+    command: {
+      type: 'edit_commitment',
+      commitmentId: 'cmt-trip-close',
+      title: 'Viagem a trabalho (SP)',
+      date: '2026-12-15',
+      startTime: '09:00',
+      endTime: '19:00',
+    },
+    idempotencyKey: 'fech-edit1',
+    expectedRevision: withCard.revision,
+    repository: repo,
+  });
+  const after = await repo.load(userId);
+  assert.ok(after);
+  const cmt = after!.commitments.find((c) => c.id === 'cmt-trip-close');
+  assert.equal(cmt?.date, '2026-12-15');
+  assert.equal(cmt?.startTime, '09:00');
+  assert.equal(cmt?.title, 'Viagem a trabalho (SP)');
+  assert.equal(cmt?.status, 'pendente');
+  // O card aberto no chat foi invalidado pela edição direta (§11.1):
+  assert.equal(after!.proposals.filter((p) => p.status === 'pending').length, 0);
+  assert.equal(after!.proposals.filter((p) => p.status === 'rejected').length, 1);
+});
+
+test('FECHAMENTO EDIT-2: editar compromisso já concluído é recusado', async () => {
+  const base = makeTripState();
+  const concluded: GutoState = {
+    ...base,
+    commitments: base.commitments.map((c) => ({ ...c, status: 'concluido' as const })),
+  };
+  const repo = makeInMemoryRepo(concluded);
+  const userId = concluded.access.userId;
+  const execution = await executeAuthoritativeDuoCommand({
+    userId,
+    command: { type: 'edit_commitment', commitmentId: 'cmt-trip-close', date: '2026-12-15' },
+    idempotencyKey: 'fech-edit2',
+    expectedRevision: concluded.revision,
+    repository: repo,
+  });
+  assert.equal(execution.ok, false);
+  assert.match(execution.error ?? '', /já está concluido/);
+  const after = await repo.load(userId);
+  assert.equal(after!.commitments.find((c) => c.id === 'cmt-trip-close')?.date, '2026-12-10');
+});
+
 test('FECHAMENTO ENC-4: concluir pela INTERFACE (toggle) aplica os mesmos efeitos do encerramento, sem card', async () => {
   const state = makeTripState();
   const repo = makeInMemoryRepo(state);

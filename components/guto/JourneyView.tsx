@@ -12,6 +12,7 @@ import {
   Circle,
   Clock,
   History,
+  Pencil,
   Pin,
   Plus,
   Trash2,
@@ -49,6 +50,10 @@ interface JourneyViewProps {
   onAddCommitment: (commitment: Commitment) => void;
   onToggleCommitment: (commitmentId: string) => void;
   onDeleteCommitment: (commitmentId: string) => void;
+  onEditCommitment: (
+    commitmentId: string,
+    changes: { title?: string; date?: string; startTime?: string; endTime?: string },
+  ) => void;
   onAddMemory: (memory: MemoryEntry) => void;
   onTogglePinMemory: (memoryId: string) => void;
   onDeleteMemory: (memoryId: string) => void;
@@ -86,6 +91,7 @@ export default function JourneyView({
   onAddCommitment,
   onToggleCommitment,
   onDeleteCommitment,
+  onEditCommitment,
   onAddMemory,
   onTogglePinMemory,
   onDeleteMemory,
@@ -101,6 +107,7 @@ export default function JourneyView({
   const [historyTab, setHistoryTab] = useState<'decisoes' | 'memoria'>('decisoes');
   const [showArchivedMemories, setShowArchivedMemories] = useState(false);
   const [showAddCmt, setShowAddCmt] = useState(false);
+  const [editingCmtId, setEditingCmtId] = useState<string | null>(null);
   const [showAddMem, setShowAddMem] = useState(false);
 
   const [cmtTitle, setCmtTitle] = useState('');
@@ -194,6 +201,20 @@ export default function JourneyView({
     }
   };
 
+  // FECHAMENTO (lacuna 3): editar compromisso existente no Percurso —
+  // o mesmo formulário de criação, pré-preenchido; salvar é a autorização.
+  const startEditCommitment = (item: Commitment) => {
+    setEditingCmtId(item.id);
+    setCmtTitle(item.title);
+    setCmtDate(item.date);
+    setCmtStart(item.startTime);
+    setCmtEnd(item.endTime);
+    setCmtCategory(item.category);
+    setCmtPriority(item.priority);
+    setCmtError(null);
+    setShowAddCmt(true);
+  };
+
   const handleSubmitCommitment = (e: React.FormEvent) => {
     e.preventDefault();
     setCmtError(null);
@@ -218,6 +239,20 @@ export default function JourneyView({
             ? 'End time must be after start time.'
             : 'Término deve ser após o início.',
       );
+      return;
+    }
+
+    if (editingCmtId) {
+      onEditCommitment(editingCmtId, {
+        title,
+        date: cmtDate || state.activeDate,
+        startTime: cmtStart,
+        endTime: cmtEnd,
+      });
+      setEditingCmtId(null);
+      setCmtTitle('');
+      setCmtDate(state.activeDate);
+      setShowAddCmt(false);
       return;
     }
 
@@ -624,14 +659,26 @@ export default function JourneyView({
                       </p>
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => onDeleteCommitment(item.id)}
-                    aria-label={`Remove ${item.title}`}
-                    className="text-slate-400 hover:text-rose-600 p-1 cursor-pointer shrink-0"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
+                  <div className="flex items-center gap-0.5 shrink-0">
+                    {item.status === 'pendente' && (
+                      <button
+                        type="button"
+                        onClick={() => startEditCommitment(item)}
+                        aria-label={`Edit ${item.title}`}
+                        className="text-slate-400 hover:text-cyan-600 p-1 cursor-pointer shrink-0"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => onDeleteCommitment(item.id)}
+                      aria-label={`Remove ${item.title}`}
+                      className="text-slate-400 hover:text-rose-600 p-1 cursor-pointer shrink-0"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
                 </div>
               );
             })}
@@ -659,14 +706,26 @@ export default function JourneyView({
                         {item.category}
                       </p>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => onDeleteCommitment(item.id)}
-                      aria-label={`Remove ${item.title}`}
-                      className="text-slate-400 hover:text-rose-600 p-1 cursor-pointer shrink-0"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
+                    <div className="flex items-center gap-0.5 shrink-0">
+                      {item.status === 'pendente' && (
+                        <button
+                          type="button"
+                          onClick={() => startEditCommitment(item)}
+                          aria-label={`Edit ${item.title}`}
+                          className="text-slate-400 hover:text-cyan-600 p-1 cursor-pointer shrink-0"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => onDeleteCommitment(item.id)}
+                        aria-label={`Remove ${item.title}`}
+                        className="text-slate-400 hover:text-rose-600 p-1 cursor-pointer shrink-0"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
                   </div>
                 ))}
               </div>

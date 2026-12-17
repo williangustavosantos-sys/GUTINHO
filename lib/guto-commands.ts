@@ -112,6 +112,16 @@ export type DuoDomainCommand =
   | { type: 'add_commitment'; commitment: Commitment }
   | { type: 'toggle_commitment'; commitmentId: string }
   | {
+      type: 'edit_commitment';
+      commitmentId: string;
+      title?: string;
+      date?: string;
+      endDate?: string;
+      startTime?: string;
+      endTime?: string;
+      clearTime?: boolean;
+    }
+  | {
       type: 'cancel_or_delete_commitment';
       commitmentId: string;
       removeFromList?: boolean;
@@ -184,6 +194,7 @@ export const STATE_EDIT_COMMANDS = new Set<DuoDomainCommand['type']>([
   'delete_memory',
   'toggle_pin_memory',
   'toggle_commitment',
+  'edit_commitment',
   'cancel_or_delete_commitment',
   'confirm_proposal',
   'reject_proposal',
@@ -1335,6 +1346,110 @@ export async function executeAuthoritativeDuoCommand(params: {
           const result = { ok: true, xpAwarded: 0, message: `Compromisso "${cmt.title}" salvo.` };
           return {
             nextState: stampKey(audited),
+            shouldPersist: true,
+            result,
+            idempotencyResult: makeIdemResult(result),
+          };
+        }
+
+        case 'edit_commitment': {
+          // FECHAMENTO (Contrato §05/§06.3 + blueprint v1.1, fluxo
+          // viagem-direta): editar no Percurso e salvar É a autorização —
+          // sem card duplicado. A remarcação passa pela MESMA cascata do
+          // chat (invalida o card antigo incompatível e os efeitos
+          // dependentes); o título é atualizado no mesmo ato.
+          const target = serverState.commitments.find((c) => c.id === cmd.commitmentId);
+          if (!target) {
+            return {
+              nextState: serverState,
+              shouldPersist: false,
+              result: { ok: false, xpAwarded: 0, error: 'Compromisso não encontrado.' },
+            };
+          }
+          if (target.status !== 'pendente') {
+            return {
+              nextState: serverState,
+              shouldPersist: false,
+              result: {
+                ok: false,
+                xpAwarded: 0,
+                error: `Compromisso "${target.title}" já está ${target.status}; não pode ser editado.`,
+              },
+            };
+          }
+          const nextTitle = typeof cmd.title === 'string' ? cmd.title.trim().slice(0, 140) : '';
+          const titleChanged = nextTitle.length > 0 && nextTitle !== target.title;
+          const effDate = cmd.date ?? target.date;
+          const effEndDate = cmd.endDate ?? target.endDate;
+          const effStart = cmd.startTime ?? target.startTime;
+          const effEnd = cmd.endTime ?? target.endTime;
+          const scheduleChanged =
+            effDate !== target.date ||
+            effEndDate !== target.endDate ||
+            effStart !== target.startTime ||
+            effEnd !== target.endTime;
+          if (cmd.date !== undefined) {
+            const dateCheck = validateOperationalDate({
+              date: cmd.date,
+              activeDate: serverState.activeDate,
+              timeZone: serverState.timezone,
+              allowFuture: true,
+            });
+            if (!dateCheck.ok) {
+              throw new CommandValidationError(dateCheck.error, 400);
+            }
+          }
+          if (!titleChanged && !scheduleChanged && cmd.clearTime !== true) {
+            const result = { ok: true, xpAwarded: 0, message: `Nenhuma alteração em "${target.title}".` };
+            return { nextState: serverState, shouldPersist: false, result, idempotencyResult: makeIdemResult(result) };
+          }
+          let working = serverState;
+          if (scheduleChanged || cmd.clearTime === true) {
+            const cascaded = cancelOrRescheduleCommitmentWithCascade(working, {
+              commitmentId: target.id,
+              action: 'reschedule',
+              nextDate: cmd.date,
+              nextEndDate: cmd.endDate,
+              nextStartTime: cmd.startTime,
+              nextEndTime: cmd.endTime,
+              clearTime: cmd.clearTime === true,
+              reason: 'Editado pelo usuário no Percurso',
+            });
+            if (!cascaded.ok) {
+              return {
+                nextState: serverState,
+                shouldPersist: false,
+                result: { ok: false, xpAwarded: 0, error: cascaded.message },
+              };
+            }
+            working = cascaded.nextState;
+          }
+          if (titleChanged) {
+            working = appendDecisionAudit(
+              {
+                ...working,
+                commitments: working.commitments.map((c) =>
+                  c.id === target.id ? { ...c, title: nextTitle } : c,
+                ),
+              },
+              {
+                toolName: 'edit_commitment',
+                humanLabel: 'Compromisso editado no Percurso',
+                summary: `"${target.title}" renomeado para "${nextTitle}".`,
+                ok: true,
+                timestamp: nowIso,
+                xpAwarded: 0,
+              },
+            );
+          }
+          const edited = working.commitments.find((c) => c.id === target.id);
+          const result = {
+            ok: true,
+            xpAwarded: 0,
+            message: `Compromisso "${edited?.title ?? target.title}" atualizado no Percurso (${edited?.date ?? effDate}).`,
+          };
+          return {
+            nextState: stampKey(working),
             shouldPersist: true,
             result,
             idempotencyResult: makeIdemResult(result),
