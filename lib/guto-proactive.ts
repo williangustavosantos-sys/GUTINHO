@@ -40,6 +40,37 @@ export interface DeterministicProactiveScan {
   silenceReason: string;
 }
 
+/**
+ * JRN-01 — foco da comunicacao proativa. Uma acao planejada (planned)
+ * so pode virar 'executed' quando a comunicacao foi gerada PARA ela:
+ * mensagem sobre ausencia/motivacao nao resolve o compromisso de
+ * comunicar a evolucao semanal. Por isso, quando ha acoes planejadas
+ * vencidas no scan, a avaliacao se dedica a UMA delas — a mais antiga
+ * (scheduledDate, depois createdAt) — e os demais gatilhos NAO sao
+ * consumidos: voltam no proximo scan, com deduplicacao, validade e
+ * oportunidade preservadas. Sem acao planejada vencida, o foco e o
+ * scan inteiro (comportamento anterior).
+ */
+export function selectProactiveFocusTriggers(
+  triggers: ProactiveTriggerSignal[],
+  plannedActions: NonNullable<GutoState['proactivePlannedActions']>,
+): ProactiveTriggerSignal[] {
+  const planned = triggers.filter((t) => t.kind === 'planned_action_due');
+  if (planned.length === 0) return triggers;
+  const byId = new Map(plannedActions.map((a) => [a.id, a]));
+  const sorted = [...planned].sort((a, b) => {
+    const aa = byId.get(a.key.slice('planned:'.length));
+    const bb = byId.get(b.key.slice('planned:'.length));
+    const da = aa?.scheduledDate ?? '9999-12-31';
+    const db = bb?.scheduledDate ?? '9999-12-31';
+    if (da !== db) return da < db ? -1 : 1;
+    const ca = aa?.createdAt ?? '';
+    const cb = bb?.createdAt ?? '';
+    return ca < cb ? -1 : ca > cb ? 1 : 0;
+  });
+  return [sorted[0]];
+}
+
 export function isLocalQuietHours(now: Date, timeZone: string): boolean {
   try {
     const parts = new Intl.DateTimeFormat('en-GB', {

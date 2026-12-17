@@ -1918,7 +1918,9 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
         const dayFeedback = (state.exerciseFeedbackHistory ?? []).filter((f) => f.date === requestedDate);
         const dayMission = (state.dailyMissions ?? []).find((m) => m.operationalDay === requestedDate) ?? null;
         const missionData = dayMission ? { type: dayMission.type, status: dayMission.status, xpDelta: dayMission.xpDelta ?? 0 } : null;
-        if (!historyEntry && dayFeedback.length === 0) {
+        // JRN-03: a missao oficial de treino do dia E um fato da historia —
+        // desfecho parcial/interrompido sem sessao arquivada nao e ausencia.
+        if (!historyEntry && dayFeedback.length === 0 && dayMission?.type !== 'WORKOUT') {
           return {
             nextState: state,
             result: {
@@ -1943,7 +1945,9 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
             humanLabel: 'Treino consultado',
             summary: historyEntry
               ? `Em ${requestedDate}: "${historyEntry.title}" (${historyEntry.status}, ${historyEntry.durationMin} min${historyEntry.adapted ? ', sessão adaptada' : ''}). ${dayFeedback.length} feedback(s) de exercício registrado(s) nesse dia.`
-              : `Em ${requestedDate}: sem sessão no histórico, mas ${dayFeedback.length} feedback(s) de exercício registrado(s).`,
+              : dayMission?.type === 'WORKOUT'
+                ? `Em ${requestedDate}: missão oficial de treino com desfecho ${dayMission.status} (${dayMission.xpDelta ?? 0} XP), sem sessão arquivada no histórico. ${dayFeedback.length} feedback(s) de exercício registrado(s) nesse dia.`
+                : `Em ${requestedDate}: sem sessão no histórico, mas ${dayFeedback.length} feedback(s) de exercício registrado(s).`,
             data: {
               outcomeKind: 'read_only',
               date: requestedDate,

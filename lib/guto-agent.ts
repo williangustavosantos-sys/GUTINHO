@@ -56,6 +56,7 @@ import { canCompleteOfficialRead, captureOfficialActionChanges, effectiveActionT
 import { buildGutoVoiceInstruction } from './guto-voice';
 import {
   scanDeterministicProactiveTriggers,
+  selectProactiveFocusTriggers,
   type ProactiveTriggerSignal,
 } from './guto-proactive';
 import type { LocalWeatherSnapshot } from './guto-weather';
@@ -1330,6 +1331,12 @@ export async function runProactiveCheck(params: {
     now: params.now,
     enforceQuietHours: params.enforceQuietHours,
   });
+  // JRN-01: com acao planejada vencida, a avaliacao se dedica a ela —
+  // 'executed' so nasce de comunicacao gerada para aquele acontecimento.
+  const focusTriggers = selectProactiveFocusTriggers(
+    scan.triggers,
+    params.state.proactivePlannedActions ?? [],
+  );
   const nowIso = new Date().toISOString();
 
   if (!scan.shouldInvokeAi) {
@@ -1379,7 +1386,7 @@ export async function runProactiveCheck(params: {
   const proactivePrompt = [
     `[AVALIAÇÃO PROATIVA INTERNA — ${params.state.activeDate} (${weekday})]`,
     'O scanner determinístico encontrou estes sinais inéditos:',
-    JSON.stringify(scan.triggers.map((t) => ({ kind: t.kind, headline: t.headline, detail: t.detail }))),
+    JSON.stringify(focusTriggers.map((t) => ({ kind: t.kind, headline: t.headline, detail: t.detail }))),
     'Se quiser consultar treino/semana/memória antes de falar, use suas ferramentas. Se julgar melhor não interromper agora, chame stay_silent(reason). Caso fale, escreva como um amigo de verdade: curto, natural e útil (1 a 3 frases), sem parecer notificação automática.',
   ].join('\n');
 
@@ -1388,13 +1395,13 @@ export async function runProactiveCheck(params: {
     userMessage: proactivePrompt,
     modelRunner: params.modelRunner,
     mode: 'proactive',
-    proactiveTriggerKinds: scan.triggers.map((t) => t.kind),
+    proactiveTriggerKinds: focusTriggers.map((t) => t.kind),
     liveWeather: params.weather,
     maxRounds: 3,
   });
 
   const executedPlannedIds = new Set(
-    scan.triggers
+    focusTriggers
       .filter((t) => t.kind === 'planned_action_due' && t.key.startsWith('planned:'))
       .map((t) => t.key.slice('planned:'.length)),
   );
@@ -1405,7 +1412,7 @@ export async function runProactiveCheck(params: {
     const nonPlannedHandled = Array.from(
       new Set([
         ...turn.nextState.proactive.handledTriggerKeys,
-        ...scan.triggers
+        ...focusTriggers
           .filter((t) => t.kind !== 'planned_action_due')
           .map((t) => t.key),
       ]),
@@ -1440,7 +1447,7 @@ export async function runProactiveCheck(params: {
   const nextHandled = Array.from(
     new Set([
       ...turn.nextState.proactive.handledTriggerKeys,
-      ...scan.triggers.map((t) => t.key),
+      ...focusTriggers.map((t) => t.key),
     ]),
   ).slice(-120);
 
@@ -1461,7 +1468,7 @@ export async function runProactiveCheck(params: {
       turn.createdProposals.length > 0 ? turn.createdProposals.map((p) => p.id) : undefined,
   };
 
-  const primaryCommitmentId = scan.triggers.find((t) => Boolean(t.commitmentId))?.commitmentId;
+  const primaryCommitmentId = focusTriggers.find((t) => Boolean(t.commitmentId))?.commitmentId;
   const primaryProposalId = turn.createdProposals[0]?.id;
   const pushParams = new URLSearchParams();
   if (primaryCommitmentId || primaryProposalId) {
@@ -1473,7 +1480,7 @@ export async function runProactiveCheck(params: {
     pushParams.set('tab', 'guto');
   }
   const pushUrl = `/?${pushParams.toString()}`;
-  const pushTag = `guto-${params.state.activeDate}-${scan.triggers[0]?.key?.slice(0, 48) ?? 'proactive'}`;
+  const pushTag = `guto-${params.state.activeDate}-${focusTriggers[0]?.key?.slice(0, 48) ?? 'proactive'}`;
 
   const pushEntry = {
     id: generateDeterministicId('push'),
@@ -1485,7 +1492,7 @@ export async function runProactiveCheck(params: {
     tag: pushTag,
     commitmentId: primaryCommitmentId,
     proposalId: primaryProposalId,
-    triggerKinds: scan.triggers.map((t) => t.kind),
+    triggerKinds: focusTriggers.map((t) => t.kind),
     delivered: false,
   };
 

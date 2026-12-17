@@ -1167,12 +1167,20 @@ export async function executeAuthoritativeDuoCommand(params: {
                 date: targetOperationalDate,
                 historyEntryId: historyEntry?.id,
               });
-            } else if (outcomeVal === 'completed' && historyEntry) {
+            } else if (
+              outcomeVal !== 'not_done' &&
+              (outcomeVal !== 'completed' || historyEntry)
+            ) {
+              // JRN-02: percepção não dolorosa também é preservada em
+              // desfecho parcial/interrompido — sem promover a execução a
+              // treino concluído, sem XP e sem inventar séries. Com
+              // histórico concluído, a proveniência é 'verified'; sem
+              // ele, 'unverified' ancorada na sessão (não progride).
               const derived = deriveSessionFeedbackEntries({
                 state: finalizedState,
                 session: finalizedState.workout,
                 date: targetOperationalDate,
-                historyEntryId: historyEntry.id,
+                historyEntryId: historyEntry?.id,
                 difficulty: cmd.feedbackDifficulty,
               });
               if (derived.length > 0) {
@@ -2336,6 +2344,7 @@ export interface HistoricalWorkoutReadData {
     painRegion?: string | null;
     sets?: Array<{ loadKg: number; reps: number; completed: boolean }>;
   }>;
+  mission?: { type: string; status: string; xpDelta: number } | null;
 }
 
 /**
@@ -2345,12 +2354,28 @@ export interface HistoricalWorkoutReadData {
  * renderização usa a data e os dados da leitura executada — sessão daquela
  * data ou ausência explícita, nunca o presente no lugar do passado.
  */
+const MISSION_STATUS_LABELS: Record<string, { pt: string; en: string; it: string }> = {
+  PARTIAL: { pt: 'parcial', en: 'partial', it: 'parziale' },
+  INTERRUPTED: { pt: 'interrompida', en: 'interrupted', it: 'interrotta' },
+  COMPLETED: { pt: 'concluída', en: 'completed', it: 'completata' },
+  FAILED: { pt: 'não concluída', en: 'not completed', it: 'non completata' },
+  PROTECTED: { pt: 'protegida', en: 'protected', it: 'protetta' },
+  OPEN: { pt: 'em aberto', en: 'open', it: 'aperta' },
+};
+
 export function buildOfficialHistoricalWorkoutReply(
   lang: AppLanguage,
   data: HistoricalWorkoutReadData,
 ): string {
   const date = data.date;
-  if (!data.found || !data.session) {
+  // JRN-03: a leitura representa CONJUNTAMENTE a sessao arquivada, o
+  // desfecho oficial da missao do dia e o feedback existente. Fato valido
+  // nao e descartado so porque nao existe sessao concluida no historico:
+  // missao parcial/interrompida e feedback de dor sao a historia daquele
+  // dia. Ausencia so e declarada quando nada disso existe.
+  const mission = data.mission?.type === 'WORKOUT' ? data.mission : null;
+  const feedbackCount = (data.feedback ?? []).length;
+  if (!data.found || (!data.session && !mission && feedbackCount === 0)) {
     return lang === 'it-IT'
       ? `Il ${date} non c’è nessuna sessione registrata.`
       : lang === 'en-US'
@@ -2358,19 +2383,49 @@ export function buildOfficialHistoricalWorkoutReply(
         : `Em ${date} não há registro de treino.`;
   }
   const s = data.session;
-  const adaptedPart = s.adapted
+  const adaptedPart = s?.adapted
     ? lang === 'it-IT'
       ? ', sessione adattata'
       : lang === 'en-US'
         ? ', adapted session'
         : ', sessão adaptada'
     : '';
-  const head =
-    lang === 'it-IT'
-      ? `Il ${date}: "${s.title}" (${s.status}, ${s.durationMin} min${adaptedPart}).`
+  const missionStatusLabel = mission
+    ? (MISSION_STATUS_LABELS[mission.status]?.[
+        lang === 'it-IT' ? 'it' : lang === 'en-US' ? 'en' : 'pt'
+      ] ?? mission.status)
+    : '';
+  const missionClause = mission
+    ? lang === 'it-IT'
+      ? `Missione ufficiale del giorno: ${missionStatusLabel} (${mission.xpDelta} XP).`
       : lang === 'en-US'
-        ? `On ${date}: "${s.title}" (${s.status}, ${s.durationMin} min${adaptedPart}).`
-        : `Em ${date}: "${s.title}" (${s.status}, ${s.durationMin} min${adaptedPart}).`;
+        ? `Official mission for the day: ${missionStatusLabel} (${mission.xpDelta} XP).`
+        : `Missão oficial do dia: ${missionStatusLabel} (${mission.xpDelta} XP).`
+    : '';
+  let head: string;
+  if (s) {
+    head =
+      lang === 'it-IT'
+        ? `Il ${date}: "${s.title}" (${s.status}, ${s.durationMin} min${adaptedPart}).`
+        : lang === 'en-US'
+          ? `On ${date}: "${s.title}" (${s.status}, ${s.durationMin} min${adaptedPart}).`
+          : `Em ${date}: "${s.title}" (${s.status}, ${s.durationMin} min${adaptedPart}).`;
+    if (mission && mission.status !== 'COMPLETED') head = `${head} ${missionClause}`;
+  } else if (mission) {
+    head =
+      lang === 'it-IT'
+        ? `Il ${date}: allenamento con esito ufficiale ${missionStatusLabel} (${mission.xpDelta} XP), senza sessione archiviata nello storico.`
+        : lang === 'en-US'
+          ? `On ${date}: workout officially closed as ${missionStatusLabel} (${mission.xpDelta} XP), with no session archived in the history.`
+          : `Em ${date}: treino com desfecho oficial ${missionStatusLabel} (${mission.xpDelta} XP), sem sessão arquivada no histórico.`;
+  } else {
+    head =
+      lang === 'it-IT'
+        ? `Il ${date}: nessuna sessione archiviata nello storico, ma c'è feedback di allenamento registrato quel giorno.`
+        : lang === 'en-US'
+          ? `On ${date}: no session archived in the history, but workout feedback was recorded that day.`
+          : `Em ${date}: sem sessão arquivada no histórico, mas há feedback de treino registrado nesse dia.`;
+  }
   const feedback = (data.feedback ?? []).map((f) => {
     const sets = (f.sets ?? []).map((set) => `${set.loadKg} kg×${set.reps}`).join(', ');
     const extras = [

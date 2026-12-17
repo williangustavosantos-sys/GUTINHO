@@ -1879,9 +1879,21 @@ export function deriveSessionFeedbackEntries(params: {
   state: GutoState;
   session: WorkoutSession;
   date: string;
-  historyEntryId: string;
+  historyEntryId?: string;
   difficulty: SessionFeedbackDifficulty;
 }): StoredFeedbackEntry[] {
+  // JRN-02: a percepção registrada vale também para treino PARCIAL ou
+  // INTERROMPIDO — a experiência do usuário não depende de conclusão
+  // integral. Sem sessão arquivada no histórico, a proveniência é
+  // declarada 'unverified' e a âncora é a própria sessão (mesmo padrão
+  // honesto de registerSessionPainSafety): a percepção persiste e é
+  // lida, mas NÃO serve de evidência para progressão semanal (o
+  // fechamento só consome proveniência verificada). Nada é inventado:
+  // exercício sem série regular concluída não gera entrada.
+  const sourceSessionId = params.historyEntryId ?? params.session.id;
+  const provenanceStatus = params.historyEntryId
+    ? ('verified' as const)
+    : ('unverified' as const);
   const existing = params.state.exerciseFeedbackHistory ?? [];
   const entries: StoredFeedbackEntry[] = [];
   for (const ex of params.session.exercises) {
@@ -1909,14 +1921,14 @@ export function deriveSessionFeedbackEntries(params: {
     const alreadyRecorded = existing.some(
       (f) =>
         f.date === params.date &&
-        f.sourceSessionId === params.historyEntryId &&
+        f.sourceSessionId === sourceSessionId &&
         (f.exerciseId === exerciseId || feedbackExerciseSlug(f.exerciseName) === exerciseId),
     );
     if (alreadyRecorded) continue;
     entries.push({
       date: params.date,
-      sourceSessionId: params.historyEntryId,
-      provenanceStatus: 'verified',
+      sourceSessionId,
+      provenanceStatus,
       prescriptionVersion: params.state.weeklyPlan.planVersion ?? 1,
       exerciseId,
       exerciseName: ex.name,
@@ -5593,7 +5605,14 @@ export function buildPercursoMaterialEvents(state: GutoState): PercursoMaterialE
           : `${entry.durationMin} min · ${entry.completedSets}/${entry.totalSets} séries`,
     });
   }
-  const historyDates = new Set(state.workoutHistory.map((e) => e.date));
+  // JRN-03: a missao so e suprimida quando a sessao daquela data REALMENTE
+  // vira evento (concluido/adaptado). Arquivo 'em_andamento' nao rende
+  // evento nem pode apagar o desfecho oficial da missao do Percurso.
+  const historyDates = new Set(
+    state.workoutHistory
+      .filter((e) => e.status === 'concluido' || e.status === 'adaptado')
+      .map((e) => e.date),
+  );
   for (const commitment of state.commitments) {
     if (coveredCommitments.has(commitment.id)) continue;
     if (commitment.status !== 'concluido' && commitment.status !== 'cancelado') continue;

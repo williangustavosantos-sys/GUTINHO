@@ -56,7 +56,7 @@ import {
 import { collectAllConfirmedFoodExclusions } from './guto-memory';
 import { type GutoMemoryPort } from './guto-memory-port';
 import { getLocalizedWeekdayName } from './guto-plans';
-import { scanDeterministicProactiveTriggers } from './guto-proactive';
+import { scanDeterministicProactiveTriggers, selectProactiveFocusTriggers } from './guto-proactive';
 import { recordOfficialUserPresence } from './guto-time-and-bond';
 import type { OfficialReadView } from './guto-turn-intents';
 import { buildGutoVoiceInstruction } from './guto-voice';
@@ -1819,6 +1819,12 @@ export async function runProactiveCheckV2(
     weather: params.weather,
     enforceQuietHours: params.enforceQuietHours,
   });
+  // JRN-01: mesmo foco dedicado da V1 — 'executed' so para a acao
+  // planejada que a comunicacao efetivamente trata.
+  const focusTriggers = selectProactiveFocusTriggers(
+    scan.triggers,
+    params.state.proactivePlannedActions ?? [],
+  );
 
   if (!scan.shouldInvokeAi) {
     return {
@@ -1875,7 +1881,7 @@ export async function runProactiveCheckV2(
     `Date: ${params.state.activeDate} (${weekday}) | Current time: ${nowIso}`,
     `Last proactive decision: ${params.state.proactive.lastDecision ?? 'none'} at ${params.state.proactive.lastEvaluatedAt ?? 'never'}`,
     `Deterministic triggers detected:\n${JSON.stringify(
-      scan.triggers.map((t) => ({ kind: t.kind, headline: t.headline, detail: t.detail })),
+      focusTriggers.map((t) => ({ kind: t.kind, headline: t.headline, detail: t.detail })),
     )}`,
     recentMessages ? `Recent conversation:\n${recentMessages}` : 'Recent conversation: none',
   ].join('\n');
@@ -1913,7 +1919,7 @@ export async function runProactiveCheckV2(
     helpfulnessScore >= MIN_PROACTIVE_HELPFULNESS_SCORE;
 
   const executedPlannedIds = new Set(
-    scan.triggers
+    focusTriggers
       .filter((t) => t.kind === 'planned_action_due' && t.key.startsWith('planned:'))
       .map((t) => t.key.slice('planned:'.length)),
   );
@@ -1930,7 +1936,7 @@ export async function runProactiveCheckV2(
     const nonPlannedHandled = Array.from(
       new Set([
         ...params.state.proactive.handledTriggerKeys,
-        ...scan.triggers
+        ...focusTriggers
           .filter((t) => t.kind !== 'planned_action_due')
           .map((t) => t.key),
       ]),
@@ -1969,7 +1975,7 @@ export async function runProactiveCheckV2(
     ? await params.memoryPort
         .reflectProfile({
           userId,
-          query: scan.triggers.map((t) => t.headline).join(' '),
+          query: focusTriggers.map((t) => t.headline).join(' '),
           state: params.state,
           topK: 5,
         })
@@ -1983,7 +1989,7 @@ export async function runProactiveCheckV2(
     'severe_weather',
     'injury_vs_workout',
   ]);
-  const hasActionableTrigger = scan.triggers.some((t) => ACTIONABLE_PROACTIVE_KINDS.has(t.kind));
+  const hasActionableTrigger = focusTriggers.some((t) => ACTIONABLE_PROACTIVE_KINDS.has(t.kind));
   const proactiveDeclarations: FunctionDeclaration[] = hasActionableTrigger
     ? [
         CANONICAL_DECLARATIONS.schedule_action,
@@ -2018,7 +2024,7 @@ export async function runProactiveCheckV2(
       parts: [
         {
           text: `Reach out naturally to ${params.state.settings.userName} about:\n${JSON.stringify(
-            scan.triggers.map((t) => ({
+            focusTriggers.map((t) => ({
               kind: t.kind,
               headline: t.headline,
               detail: t.detail,
@@ -2104,7 +2110,7 @@ export async function runProactiveCheckV2(
         memoryPort: params.memoryPort,
         userId,
         liveWeather: params.weather,
-        userMessage: scan.triggers.map((t) => t.headline).join('; '),
+        userMessage: focusTriggers.map((t) => t.headline).join('; '),
         mode: 'proactive',
       });
       workingState = dispatched.nextState;
@@ -2181,7 +2187,7 @@ export async function runProactiveCheckV2(
   const nextHandled = Array.from(
     new Set([
       ...workingState.proactive.handledTriggerKeys,
-      ...scan.triggers.map((t) => t.key),
+      ...focusTriggers.map((t) => t.key),
     ]),
   ).slice(-120);
 
@@ -2202,7 +2208,7 @@ export async function runProactiveCheckV2(
       proactiveProposals.length > 0 ? proactiveProposals.map((p) => p.id) : undefined,
   };
 
-  const primaryCommitmentId = scan.triggers.find((t) => Boolean(t.commitmentId))?.commitmentId;
+  const primaryCommitmentId = focusTriggers.find((t) => Boolean(t.commitmentId))?.commitmentId;
   const pushParams = new URLSearchParams();
   if (primaryCommitmentId) {
     pushParams.set('tab', 'percurso');
@@ -2219,9 +2225,9 @@ export async function runProactiveCheckV2(
     title: `GUTO & ${workingState.settings.userName}`,
     body: replyText.slice(0, 180),
     url: `/?${pushParams.toString()}`,
-    tag: `guto-${workingState.activeDate}-${scan.triggers[0]?.key?.slice(0, 48) ?? 'proactive'}`,
+    tag: `guto-${workingState.activeDate}-${focusTriggers[0]?.key?.slice(0, 48) ?? 'proactive'}`,
     commitmentId: primaryCommitmentId,
-    triggerKinds: scan.triggers.map((t) => t.kind),
+    triggerKinds: focusTriggers.map((t) => t.kind),
     delivered: false,
   };
 
