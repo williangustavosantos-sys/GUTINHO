@@ -98,6 +98,19 @@ export function ensurePlannedActionCommunication(params: {
     const action = byId.get(trigger.key.slice('planned:'.length));
     if (!action) continue;
     if (action.kind === 'weekly_opening') {
+      // CONTRATO DE TREINO v1.2: havendo relatorio de revisao de
+      // programa, a comunicacao e composta das MUDANCAS ESTRUTURAIS
+      // oficiais (nunca de cargas). O caminho de cargas abaixo resta
+      // apenas para acoes legadas sem relatorio v1.2.
+      const structural = weeklyOpeningStructural(state, action);
+      if (structural) {
+        const official = composeStructuralOpeningMessage(state, structural);
+        finalText = replyMentionsStructuralFacts(finalText, structural, action.summary)
+          ? official
+          : `${official}
+${finalText}`;
+        continue;
+      }
       const facts = weeklyOpeningFacts(state, action);
       if (facts.length > 0) {
         // JRN-01 (resultado oficial): a comunicacao da evolucao e
@@ -120,6 +133,83 @@ ${finalText}`;
 ${finalText}`;
   }
   return finalText;
+}
+
+interface WeeklyOpeningStructural {
+  outcome: 'EVOLVE' | 'ADAPT_REDUCE';
+  changes: NonNullable<WeeklyCycleReport['changes']>;
+}
+
+type WeeklyCycleReport = NonNullable<GutoState['weeklyCycleReports']>[number];
+
+/** Relatorio de revisao de programa (v1.2) da semana da acao, quando a
+ *  abertura comunica evolucao/ajuste estrutural oficial. */
+function weeklyOpeningStructural(
+  state: GutoState,
+  action: PlannedAction,
+): WeeklyOpeningStructural | null {
+  const report = (state.weeklyCycleReports ?? []).find(
+    (r) => r.weekStart === shiftIsoDate(action.scheduledDate, -7),
+  );
+  if (!report?.outcome || (report.outcome !== 'EVOLVE' && report.outcome !== 'ADAPT_REDUCE')) {
+    return null;
+  }
+  const changes = report.changes ?? [];
+  if (changes.length === 0) return null;
+  return { outcome: report.outcome, changes };
+}
+
+/** Comunicacao afirmativa da evolucao ESTRUTURAL, composta somente do
+ *  resultado oficial da revisao de programa — sem cargas, sem inventar
+ *  facilidade ou execucao alem do relatorio. */
+function composeStructuralOpeningMessage(
+  state: GutoState,
+  structural: WeeklyOpeningStructural,
+): string {
+  const lang = state.settings.language;
+  const userName = state.settings.userName?.trim() ?? '';
+  const greet = userName ? `${userName}, ` : '';
+  const list = structural.changes.map((c) => c.detail).join('; ');
+  if (lang === 'en-US') {
+    return structural.outcome === 'EVOLVE'
+      ? `${greet}I closed out last week and already evolved your training: ${list}. Let's go together! We're on the right track!`
+      : `${greet}I closed out the week and adjusted your training: ${list}. Let's go together! We're on the right track!`;
+  }
+  if (lang === 'it-IT') {
+    return structural.outcome === 'EVOLVE'
+      ? `${greet}ho chiuso la settimana scorsa e ho già fatto evolvere il tuo allenamento: ${list}. Andiamo insieme! Siamo sulla strada giusta!`
+      : `${greet}ho chiuso la settimana e ho aggiustato il tuo allenamento: ${list}. Andiamo insieme! Siamo sulla strada giusta!`;
+  }
+  return structural.outcome === 'EVOLVE'
+    ? `${greet}fechei a semana passada e já evoluí seu treino: ${list}. Vamos juntos nessa! Estamos no caminho certo!`
+    : `${greet}fechei a semana e ajustei seu treino: ${list}. Vamos juntos nessa! Estamos no caminho certo!`;
+}
+
+/** O texto do modelo menciona fato estrutural oficial (exercicio
+ *  alterado ou numero da mudanca)? Quem menciona faz afirmacao sobre o
+ *  resultado — nao verificavel sem semantica — e fica fora da mensagem. */
+function replyMentionsStructuralFacts(
+  reply: string,
+  structural: WeeklyOpeningStructural,
+  summary: string,
+): boolean {
+  const norm = normalizeForCoverage(reply);
+  for (const c of structural.changes) {
+    if (norm.includes(normalizeForCoverage(c.exerciseName))) return true;
+    // O nome do exercicio NOVO (troca) tambem e fato oficial.
+    const detailNorm = normalizeForCoverage(c.detail);
+    if (c.kind === 'exercise_swap') {
+      const target = detailNorm.split(/substituido por|replaced by|sostituito con/).pop()?.trim();
+      if (target && norm.includes(target)) return true;
+    }
+    void detailNorm;
+  }
+  const summaryNumbers = new Set(summary.match(/\d+(?:\.\d+)?/g) ?? []);
+  const replyNumbers = new Set(reply.match(/\d+(?:\.\d+)?/g) ?? []);
+  for (const n of summaryNumbers) {
+    if (replyNumbers.has(n)) return true;
+  }
+  return false;
 }
 
 interface WeeklyOpeningFact {

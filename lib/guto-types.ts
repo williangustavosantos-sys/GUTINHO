@@ -764,6 +764,22 @@ export interface WeeklyCycleDecision {
   sourceDate: string; // data do feedback que sustentou a decisão
 }
 
+/**
+ * CONTRATO DE TREINO v1.2: desfecho da revisão semanal do PROGRAMA.
+ * MAINTAIN (manter é decisão válida) · EVOLVE (evolução estrutural) ·
+ * ADAPT_REDUCE (reduzir estímulo) · PROTECT (dor/segurança) · REFER
+ * (ficha do profissional: encaminhado ao Coach, sem alteração).
+ */
+export type WeeklyProgramOutcome = 'MAINTAIN' | 'EVOLVE' | 'ADAPT_REDUCE' | 'PROTECT' | 'REFER';
+
+/** Mudança estrutural oficial aplicada ao programa (nunca carga). */
+export interface WeeklyStructuralChange {
+  kind: 'exercise_swap' | 'sets_change' | 'rest_change';
+  exerciseName: string;
+  /** Descrição factual da mudança, ex.: "Séries de Supino: 3 → 4". */
+  detail: string;
+}
+
 /** Fechamento semanal do circuito de feedback/evolução (cycle.week): organização oficial dos resultados da semana. */
 export interface WeeklyCycleReport {
   id: string;
@@ -772,7 +788,13 @@ export interface WeeklyCycleReport {
   closedAt: string; // ISO
   sessionsCompleted: number;
   feedbackEntries: number;
+  /** Legado (pré-v1.2): decisões de carga por exercício. Relatórios novos
+   *  nascem com a lista vazia e usam outcome/changes. */
   decisions: WeeklyCycleDecision[];
+  /** Revisão de programa v1.2 (ausente em relatórios legados). */
+  outcome?: WeeklyProgramOutcome;
+  changes?: WeeklyStructuralChange[];
+  reasonCodes?: string[];
 }
 
 export type CognitiveDomain =

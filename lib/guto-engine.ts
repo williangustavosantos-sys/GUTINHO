@@ -10,7 +10,7 @@ import {
   hasNoEquipmentDeclaration,
 } from './guto-plans';
 import { getCommitmentCardCopy } from './guto-i18n';
-import { evaluateDoubleProgression } from './guto-progression';
+import { evaluateDifficultyPolicy, evaluateDoubleProgression } from './guto-progression';
 import { createCleanOnboardingState, createInitialGutoState, shiftIsoDate } from './guto-seed';
 import {
   CANONICAL_EVOLUTION_THRESHOLDS,
@@ -93,6 +93,8 @@ import type {
   WorkoutSession,
   WeeklyCycleDecision,
   WeeklyCycleReport,
+  WeeklyProgramOutcome,
+  WeeklyStructuralChange,
   WorkoutSummary,
 } from './guto-types';
 
@@ -2087,159 +2089,288 @@ export function closeWeeklyCycle(state: GutoState, weekStart: string): GutoState
     return state;
   }
 
+  // =====================================================================
+  // CONTRATO DE TREINO v1.2 — o fechamento semanal e a REVISAO DO
+  // PROGRAMA, nao uma fabrica de cargas. O motor decide entre MANTER,
+  // EVOLUIR a estrutura, ADAPTAR/REDUZIR o estimulo, PROTEGER (dor) ou
+  // ENCAMINHAR ao profissional (ficha protegida). Nenhuma carga e
+  // calculada, prescrita ou aplicada aqui: carga e do usuario na
+  // execucao ou do profissional. A evolucao mexe em UMA variavel por
+  // semana (complexidade, volume ou densidade), sustentada pela
+  // evidencia da semana — um unico "Facil" nunca autoriza evoluir.
+  // =====================================================================
+  const nowIso = new Date().toISOString();
+  let working = state;
+  const changes: WeeklyStructuralChange[] = [];
+  const reasonCodes: string[] = [];
+
+  const reviewLang = state.settings.language;
+  const loc = (pt: string, en: string, it: string) =>
+    reviewLang === 'en-US' ? en : reviewLang === 'it-IT' ? it : pt;
+  const setsDetail = (name: string, from: number, to: number) =>
+    loc(`Séries de ${name}: ${from} → ${to}`, `Sets for ${name}: ${from} → ${to}`, `Serie di ${name}: ${from} → ${to}`);
+  const restDetail = (name: string, from: number, to: number) =>
+    loc(
+      `Descanso de ${name}: ${from}s → ${to}s`,
+      `Rest for ${name}: ${from}s → ${to}s`,
+      `Recupero di ${name}: ${from}s → ${to}s`,
+    );
+  const swapDetail = (a: string, b: string) =>
+    loc(`${a} substituído por ${b}`, `${a} replaced by ${b}`, `${a} sostituito con ${b}`);
+
   const groups = new Map<string, StoredFeedbackEntry[]>();
   for (const f of verifiedFeedback) {
     const key = feedbackExerciseSlug(f.exerciseName);
     groups.set(key, [...(groups.get(key) ?? []), f]);
   }
 
-  const nowIso = new Date().toISOString();
-  let working = state;
-  const decisions: WeeklyCycleDecision[] = [];
-
-  for (const [key, entries] of groups) {
-    const latest = entries[entries.length - 1];
-    const prior = entries.slice(0, -1);
-    const isPainSignal = latest.pain || latest.difficulty === 'DOR';
-    // Portão de versão: feedback de uma versão ANTERIOR da prescrição não
-    // sustenta progressão nem anúncio na versão atual — a mesma regra que
-    // o findApplicableLearnedLoadRecommendations aplica na preparação da
-    // sessão. Dor é segurança: o alerta ao Coach sai mesmo assim.
-    const currentPlanVersion = state.weeklyPlan.planVersion;
-    if (
-      typeof currentPlanVersion === 'number' &&
-      typeof latest.prescriptionVersion === 'number' &&
-      latest.prescriptionVersion !== currentPlanVersion
-    ) {
-      if (isPainSignal) {
-        working = appendCoachAdaptationAlert(working, {
-          date: state.activeDate,
-          kind: 'limitation_flagged',
-          originalTitle: latest.exerciseName,
-          summary: `Dor sinalizada durante ${latest.exerciseName} na semana de ${weekStart} (feedback da versão ${latest.prescriptionVersion} da prescrição; atual é ${currentPlanVersion}). Nenhuma progressão foi calculada sobre a versão anterior.`,
-          appliedChanges: [`Sinal de dor registrado para ${latest.exerciseName}`],
-          preservesOriginalPrescription: true,
-        });
-      }
-      continue;
-    }
-    const hasSetEvidence = latest.sets.some(
-      (s) =>
-        s.completed &&
-        s.reps > 0 &&
-        s.techniqueType !== 'DROP_SET' &&
-        s.techniqueType !== 'REST_PAUSE',
-    );
-    // Dor NÃO depende de séries válidas: o avaliador trata o ramo de dor
-    // antes de qualquer exigência de evidência de execução.
-    if (!hasSetEvidence && !isPainSignal) continue;
-    const prescribedWorkingSetsCount = latest.sets.filter(
-      (s) => s.techniqueType !== 'DROP_SET' && s.techniqueType !== 'REST_PAUSE',
-    ).length;
-    const planExercise = state.weeklyPlan.days
-      .flatMap((d) => d.exercises)
-      .find((e) => feedbackExerciseSlug(e.name) === key);
-    const muscle = (planExercise?.muscleGroup ?? '').toLowerCase();
-    const isLowerBody = LOWER_BODY_HINTS.some((h) => muscle.includes(h));
-
-    const evaluation = evaluateDoubleProgression({
-      latest,
-      priorHistoryForExercise: prior,
-      isLowerBody,
-      prescribedWorkingSetsCount,
-    });
-    if (evaluation.decision === 'MAINTAIN') continue;
-
-    const learnedEntry = {
-      exerciseKey: key,
-      exerciseName: latest.exerciseName,
-      previousLoadKg: evaluation.currentWorkingLoadKg,
-      nextLoadKg: evaluation.recommendedNextLoadKg,
-      decision: evaluation.decision,
-      reasonCode: evaluation.reasonCode,
-      repTarget: evaluation.recommendedRepTarget,
-      updatedOnDate: latest.date,
-      updatedAt: nowIso,
-      sourceSessionId: latest.sourceSessionId,
-      provenanceStatus: 'verified' as const,
-      prescriptionVersion: latest.prescriptionVersion,
-    };
-
-    if (evaluation.decision === 'PAIN_SAFETY_HOLD') {
+  // --- Dor: protecao imediata no fechamento tambem (a primeira linha e
+  // o registro na sessao, em registerSessionPainSafety). A trava e
+  // escrita como PAIN_SAFETY_HOLD e o Coach e alertado; nenhuma outra
+  // decisao de estimulo sai numa semana com dor.
+  const painGroups = [...groups.entries()].filter(([, entries]) =>
+    entries.some((e) => e.pain || e.difficulty === 'DOR'),
+  );
+  const hasPain = painGroups.length > 0;
+  if (hasPain) {
+    reasonCodes.push('PAIN_REPORTED');
+    for (const [key, entries] of painGroups) {
+      const latest = entries[entries.length - 1];
       working = {
         ...working,
         learnedLoadsByExercise: {
           ...(working.learnedLoadsByExercise ?? {}),
-          [key]: learnedEntry,
+          [key]: {
+            exerciseKey: key,
+            exerciseName: latest.exerciseName,
+            previousLoadKg: 0,
+            nextLoadKg: 0,
+            decision: 'PAIN_SAFETY_HOLD',
+            reasonCode: 'PAIN_REPORTED_AT_WEEKLY_CLOSE',
+            repTarget:
+              latest.repRangeLow != null && latest.repRangeHigh != null
+                ? `${latest.repRangeLow}-${latest.repRangeHigh}`
+                : '', 
+            updatedOnDate: latest.date,
+            updatedAt: nowIso,
+            sourceSessionId: latest.sourceSessionId,
+            provenanceStatus: 'verified' as const,
+            prescriptionVersion: latest.prescriptionVersion,
+          },
         },
       };
       working = appendCoachAdaptationAlert(working, {
         date: state.activeDate,
         kind: 'limitation_flagged',
         originalTitle: latest.exerciseName,
-        summary: `Dor sinalizada durante ${latest.exerciseName} na semana de ${weekStart}. Progressão travada por segurança no fechamento semanal.`,
+        summary: `Dor sinalizada durante ${latest.exerciseName} na semana de ${weekStart}. Programa protegido no fechamento semanal; nenhuma evolucao de estimulo foi aplicada.`,
         appliedChanges: [`PAIN_SAFETY_HOLD em ${latest.exerciseName}`],
         preservesOriginalPrescription: true,
       });
-      decisions.push({
-        exerciseKey: key,
-        exerciseName: latest.exerciseName,
-        decision: evaluation.decision,
-        previousLoadKg: evaluation.currentWorkingLoadKg,
-        nextLoadKg: evaluation.recommendedNextLoadKg,
-        reasonCode: evaluation.reasonCode,
-        appliedVia: 'safety_hold',
-        sourceDate: latest.date,
-      });
-      continue;
     }
+  }
 
-    const auth = authorizePrescriptionChange({
-      state: working,
-      domain: 'workout',
-      changeKind: 'session_adaptation',
-      actor: { role: 'student' },
-    });
-    if (auth.allowed) {
-      working = {
-        ...working,
-        learnedLoadsByExercise: {
-          ...(working.learnedLoadsByExercise ?? {}),
-          [key]: learnedEntry,
-        },
-      };
-      decisions.push({
-        exerciseKey: key,
-        exerciseName: latest.exerciseName,
-        decision: evaluation.decision,
-        previousLoadKg: evaluation.currentWorkingLoadKg,
-        nextLoadKg: evaluation.recommendedNextLoadKg,
-        reasonCode: evaluation.reasonCode,
-        appliedVia: 'learned_load',
-        sourceDate: latest.date,
+  // Evidencia valida = feedback da versao ATUAL da prescricao (feedback
+  // de versao anterior nao sustenta decisao sobre a versao atual).
+  const currentPlanVersion = state.weeklyPlan.planVersion;
+  const currentEntries = verifiedFeedback.filter(
+    (f) =>
+      typeof currentPlanVersion !== 'number' ||
+      typeof f.prescriptionVersion !== 'number' ||
+      f.prescriptionVersion === currentPlanVersion,
+  );
+
+  const plannedSessions = weeklyFrequencyFromPlan(state.weeklyPlan);
+  const adherenceComplete = plannedSessions > 0 && sessionsCompleted >= plannedSessions;
+  const facilCount = currentEntries.filter((f) => f.difficulty === 'FACIL').length;
+  const pesadaEntries = currentEntries.filter((f) => f.difficulty === 'PESADA');
+  const anyPesada = pesadaEntries.length > 0;
+  const userStateRecovery = pesadaEntries.some((f) => f.cause === 'user_state');
+
+  // Exercicios com PESADA de causa TREINO repetida: o criterio e o da
+  // politica de dificuldade existente (evaluateDifficultyPolicy:
+  // ADAPT_REDUCE a partir de 3 sessoes duras consecutivas por treino).
+  const reduceKeys = new Set<string>();
+  if (!hasPain) {
+    for (const [key, entries] of groups) {
+      const currentForExercise = entries.filter((f) => currentEntries.includes(f));
+      const hardTraining = currentForExercise.filter(
+        (f) => f.difficulty === 'PESADA' && f.cause === 'training',
+      ).length;
+      const policy = evaluateDifficultyPolicy({
+        difficulty: 'PESADA',
+        cause: 'training',
+        consecutiveTrainingHardSessions: hardTraining,
       });
-    } else {
+      if (policy === 'ADAPT_REDUCE') reduceKeys.add(key);
+    }
+  }
+
+  const auth = authorizePrescriptionChange({
+    state: working,
+    domain: 'workout',
+    changeKind: 'guto_generation',
+    actor: { role: 'guto' },
+  });
+
+  let outcome: WeeklyProgramOutcome;
+  let nextPlan = state.weeklyPlan;
+
+  if (hasPain) {
+    outcome = 'PROTECT';
+  } else if (reduceKeys.size > 0) {
+    reasonCodes.push('PESADA_TRAINING_REPEATED');
+    if (!auth.allowed) {
+      outcome = 'REFER';
+      reasonCodes.push('PROFESSIONAL_PLAN');
       working = appendCoachAdaptationAlert(working, {
         date: state.activeDate,
         kind: 'progression_review',
-        originalTitle: latest.exerciseName,
-        summary: `Recomendação de progressão do fechamento semanal registrada para revisão do Coach (${evaluation.currentWorkingLoadKg}kg → ${evaluation.recommendedNextLoadKg}kg); aplicação automática bloqueada pela regra atual.`,
-        appliedChanges: [
-          `${latest.exerciseName}: ${evaluation.currentWorkingLoadKg}kg → ${evaluation.recommendedNextLoadKg}kg (${evaluation.decision})`,
-        ],
+        originalTitle: state.weeklyPlan.days.find((d) => !d.isRestDay)?.title ?? 'Treino',
+        summary: `Revisão semanal: estímulo pesado repetido por causa de treino (${[...reduceKeys].join(', ')}). A ficha é do profissional — redução de volume registrada para revisão do Coach, sem alteração automática.`,
+        appliedChanges: [...reduceKeys].map((k) => `Redução de volume sugerida: ${k}`),
         preservesOriginalPrescription: true,
       });
-      decisions.push({
-        exerciseKey: key,
-        exerciseName: latest.exerciseName,
-        decision: evaluation.decision,
-        previousLoadKg: evaluation.currentWorkingLoadKg,
-        nextLoadKg: evaluation.recommendedNextLoadKg,
-        reasonCode: evaluation.reasonCode,
-        appliedVia: 'coach_review',
-        sourceDate: latest.date,
+    } else {
+      outcome = 'ADAPT_REDUCE';
+      const reduceNames = new Set<string>();
+      for (const key of reduceKeys) {
+        const entry = (groups.get(key) ?? [])[(groups.get(key) ?? []).length - 1];
+        if (entry) reduceNames.add(entry.exerciseName);
+      }
+      nextPlan = mapPlanExercises(state.weeklyPlan, (ex) => {
+        if (!reduceNames.has(ex.name) || ex.sets.length <= 2) return ex;
+        const from = ex.sets.length;
+        const to = from - 1;
+        changes.push({
+          kind: 'sets_change',
+          exerciseName: ex.name,
+          detail: setsDetail(ex.name, from, to),
+        });
+        return { ...ex, sets: ex.sets.slice(0, to) };
       });
     }
+  } else if (
+    adherenceComplete &&
+    currentEntries.length >= 2 &&
+    facilCount * 2 >= currentEntries.length &&
+    !anyPesada
+  ) {
+    // Semana completa e sustentadamente facil: evolui UMA variavel.
+    reasonCodes.push('EASY_SUSTAINED_FULL_ADHERENCE');
+    if (!auth.allowed) {
+      outcome = 'REFER';
+      reasonCodes.push('PROFESSIONAL_PLAN');
+      working = appendCoachAdaptationAlert(working, {
+        date: state.activeDate,
+        kind: 'progression_review',
+        originalTitle: state.weeklyPlan.days.find((d) => !d.isRestDay)?.title ?? 'Treino',
+        summary:
+          'Revisão semanal: semana completa com treinos fáceis de forma sustentada. A ficha é do profissional — evolução estrutural registrada para revisão do Coach, sem alteração automática.',
+        appliedChanges: ['Evolução estrutural sugerida ao Coach'],
+        preservesOriginalPrescription: true,
+      });
+    } else {
+      outcome = 'EVOLVE';
+      const lang = state.settings.language;
+      // Prioridade 1 — complexidade: substituto do catalogo oficial com
+      // nivel maior que o do exercicio atual (o substituto preserva o
+      // estimulo por definicao do catalogo; a dose nao muda).
+      const levelRank: Record<string, number> = { beginner: 0, intermediate: 1, advanced: 2 };
+      let swapped = false;
+      nextPlan = mapPlanExercises(state.weeklyPlan, (ex) => {
+        if (swapped || !ex.catalogId) return ex;
+        const entry = getCatalogById(ex.catalogId);
+        if (!entry?.level || !entry.substitutes) return ex;
+        for (const subId of entry.substitutes) {
+          const sub = getCatalogById(subId);
+          if (!sub?.level) continue;
+          if ((levelRank[sub.level] ?? 0) <= (levelRank[entry.level] ?? 0)) continue;
+          changes.push({
+            kind: 'exercise_swap',
+            exerciseName: ex.name,
+            detail: swapDetail(ex.name, getExerciseName(sub.id, lang)),
+          });
+          swapped = true;
+          return {
+            ...ex,
+            kbId: undefined,
+            catalogId: sub.id,
+            name: getExerciseName(sub.id, lang),
+            adaptedFromName: ex.name,
+          };
+        }
+        return ex;
+      });
+      if (!swapped) {
+        // Prioridade 2 — volume nos exercicios com evidencia FACIL.
+        const facilNames = new Set(
+          currentEntries.filter((f) => f.difficulty === 'FACIL').map((f) => f.exerciseName),
+        );
+        nextPlan = mapPlanExercises(nextPlan, (ex) => {
+          if (!facilNames.has(ex.name) || ex.sets.length === 0) return ex;
+          const from = ex.sets.length;
+          const to = from + 1;
+          const last = ex.sets[ex.sets.length - 1];
+          changes.push({
+            kind: 'sets_change',
+            exerciseName: ex.name,
+            detail: setsDetail(ex.name, from, to),
+          });
+          return {
+            ...ex,
+            sets: [
+              ...ex.sets,
+              { id: `${ex.id}-s${to}`, reps: last.reps, weightKg: 0, completed: false },
+            ],
+          };
+        });
+      }
+      if (changes.length === 0) {
+        // Prioridade 3 — densidade nos exercicios faceis.
+        const facilNames = new Set(
+          currentEntries.filter((f) => f.difficulty === 'FACIL').map((f) => f.exerciseName),
+        );
+        nextPlan = mapPlanExercises(nextPlan, (ex) => {
+          if (!facilNames.has(ex.name) || ex.restSeconds <= 45) return ex;
+          const from = ex.restSeconds;
+          const to = Math.max(45, from - 15);
+          changes.push({
+            kind: 'rest_change',
+            exerciseName: ex.name,
+            detail: restDetail(ex.name, from, to),
+          });
+          return { ...ex, restSeconds: to };
+        });
+      }
+      if (changes.length === 0) {
+        outcome = 'MAINTAIN';
+        reasonCodes.push('NO_APPLICABLE_LEVER');
+      }
+    }
+  } else {
+    outcome = 'MAINTAIN';
+    if (userStateRecovery) reasonCodes.push('USER_STATE_RECOVERY');
+    else if (!adherenceComplete && sessionsCompleted > 0) reasonCodes.push('INSUFFICIENT_ADHERENCE');
+    else if (currentEntries.length > 0 && facilCount > 0 && facilCount * 2 < currentEntries.length)
+      reasonCodes.push('EVIDENCE_MIXED');
+    else if (currentEntries.length < 2 && facilCount > 0) reasonCodes.push('INSUFFICIENT_EVIDENCE');
+    else reasonCodes.push('ON_TRACK');
+  }
+
+  // Um exercício pode aparecer em mais de um dia do plano: a mudança é
+  // do programa (aplica nos dias), mas o fato comunicado é um só.
+  const uniqueChanges = [...new Map(changes.map((c) => [c.detail, c])).values()];
+  changes.length = 0;
+  changes.push(...uniqueChanges);
+
+  if (changes.length > 0) {
+    nextPlan = {
+      ...nextPlan,
+      planVersion: (state.weeklyPlan.planVersion ?? 1) + 1,
+      updatedAt: nowIso,
+    };
+    working = { ...working, weeklyPlan: nextPlan };
   }
 
   const report: WeeklyCycleReport = {
@@ -2249,15 +2380,17 @@ export function closeWeeklyCycle(state: GutoState, weekStart: string): GutoState
     closedAt: nowIso,
     sessionsCompleted,
     feedbackEntries: verifiedFeedback.length,
-    decisions,
+    decisions: [],
+    outcome,
+    changes,
+    reasonCodes,
   };
   let next: GutoState = {
     ...working,
     weeklyCycleReports: [...(working.weeklyCycleReports ?? []), report].slice(-12),
   };
 
-  const applied = decisions.filter((d) => d.appliedVia === 'learned_load');
-  if (applied.length > 0) {
+  if ((outcome === 'EVOLVE' || outcome === 'ADAPT_REDUCE') && changes.length > 0) {
     next = {
       ...next,
       proactivePlannedActions: [
@@ -2266,9 +2399,9 @@ export function closeWeeklyCycle(state: GutoState, weekStart: string): GutoState
           id: generateDeterministicId('ppa'),
           kind: 'weekly_opening' as const,
           scheduledDate: addDaysToDate(weekStart, 7),
-          summary: `Evolução da semana aplicada: ${applied
-            .map((d) => `${d.exerciseName} ${d.previousLoadKg}kg → ${d.nextLoadKg}kg`)
-            .join('; ')}.`,
+          summary: `${
+            outcome === 'EVOLVE' ? 'Evolução do programa aplicada' : 'Ajuste do programa aplicado'
+          }: ${changes.map((c) => c.detail).join('; ')}.`,
           status: 'planned' as const,
           createdAt: nowIso,
         },
@@ -2276,6 +2409,17 @@ export function closeWeeklyCycle(state: GutoState, weekStart: string): GutoState
     };
   }
   return next;
+}
+
+/** Aplica uma transformação aos exercícios do plano, preservando dias e autoria. */
+function mapPlanExercises(
+  plan: GutoState['weeklyPlan'],
+  fn: (ex: WorkoutExercise) => WorkoutExercise,
+): GutoState['weeklyPlan'] {
+  return {
+    ...plan,
+    days: plan.days.map((d) => ({ ...d, exercises: d.exercises.map(fn) })),
+  };
 }
 
 /**
@@ -2564,13 +2708,13 @@ export function advanceStateToDate(state: GutoState, targetDate: string): GutoSt
   let nextWorkout = rawNextWorkout;
   let nextCollaborationDrafts = [...(workingAfterPenalty.collaborationDrafts ?? [])];
 
-  if (sessionAdaptationAuth.allowed) {
-    nextWorkout = applyLearnedLoadsToWorkoutSession(
-      rawNextWorkout,
-      workingAfterPenalty.learnedLoadsByExercise,
-      activePlanVersion,
-    );
-  } else if (applicableRecommendations.length > 0) {
+  // CONTRATO DE TREINO v1.2: recomendação aprendida NÃO é mais aplicada
+  // automaticamente à sessão — algoritmo não prescreve carga. Restam os
+  // caminhos legítimos abaixo: (a) aprovação pontual do Coach para UMA
+  // sessão/data (determinação do profissional) e (b) encaminhamento das
+  // pendentes para revisão (alerta + rascunho colaborativo).
+  void sessionAdaptationAuth;
+  if (applicableRecommendations.length > 0) {
     // Se o Coach já autorizou pontualmente uma carga especificamente para `targetDate`,
     // aplica SOMENTE essa autorização na sessão de `targetDate` (preservando a ficha semanal).
     const coachApprovedForTargetDate = applicableRecommendations.filter(
@@ -5638,7 +5782,35 @@ export function buildPercursoMaterialEvents(state: GutoState): PercursoMaterialE
     });
   }
   for (const report of state.weeklyCycleReports ?? []) {
-    if (report.feedbackEntries === 0 && report.decisions.length === 0) continue;
+    if (report.feedbackEntries === 0 && report.decisions.length === 0 && !report.outcome) continue;
+    // v1.2: o acontecimento e a revisao do PROGRAMA (desfecho + mudancas
+    // estruturais). Relatorios legados (sem outcome) seguem com a
+    // leitura historica de cargas, sem reescrever o passado.
+    if (report.outcome) {
+      const changeLines = (report.changes ?? []).map((c) => c.detail);
+      const outcomeLabel =
+        report.outcome === 'EVOLVE'
+          ? 'Programa evoluído'
+          : report.outcome === 'ADAPT_REDUCE'
+            ? 'Programa ajustado'
+            : report.outcome === 'PROTECT'
+              ? 'Programa protegido (dor)'
+              : report.outcome === 'REFER'
+                ? 'Encaminhado ao profissional'
+                : 'Programa mantido';
+      events.push({
+        id: `ev-week-${report.weekStart}`,
+        date: report.weekEnd,
+        timestamp: report.closedAt,
+        kind: 'weekly_progression',
+        title: 'Fechamento da semana',
+        detail:
+          changeLines.length > 0
+            ? `${outcomeLabel} — ${changeLines.join('; ')}`
+            : `${outcomeLabel} — revisão da semana registrada.`,
+      });
+      continue;
+    }
     const appliedLines = report.decisions
       .filter((d) => d.appliedVia === 'learned_load')
       .map((d) => `${d.exerciseName}: ${d.previousLoadKg}kg → ${d.nextLoadKg}kg`);
@@ -5660,6 +5832,10 @@ export function buildPercursoMaterialEvents(state: GutoState): PercursoMaterialE
 
 export interface CalibrationUpdateFields {
   age?: number;
+  /** Disponibilidade de treino (contrato v1.2): frequência, dias e duração. */
+  trainingDaysPerWeek?: number;
+  availableWeekdays?: number[];
+  sessionDurationMin?: number;
   weightKg?: number;
   heightCm?: number;
   limitations?: string;
@@ -5703,6 +5879,9 @@ export function applyCalibrationUpdateWithReadinessCards(
     state,
     {
       age: fields.age,
+      trainingDaysPerWeek: fields.trainingDaysPerWeek,
+      availableWeekdays: fields.availableWeekdays,
+      sessionDurationMin: fields.sessionDurationMin,
       weightKg: fields.weightKg,
       heightCm: fields.heightCm,
       limitations: rawLimitations,
