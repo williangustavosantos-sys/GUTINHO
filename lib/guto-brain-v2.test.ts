@@ -909,10 +909,47 @@ test('[Family 7 - JRN-01] V2: resposta generica do modelo NAO encerra weekly_ope
   assert.equal(result.contacted, true);
   const content = result.proactiveMessage?.content ?? '';
   assert.ok(
-    content.startsWith('Abertura da semana: Evolução da semana aplicada: Supino com halteres 10kg → 11kg.'),
-    `a mensagem entregue comunica a evolucao oficial; recebido: ${content}`,
+    content.includes('já evoluí seu treino: Supino com halteres de 10kg para 11kg.'),
+    `a mensagem entregue comunica a evolucao composta do resultado oficial; recebido: ${content}`,
   );
-  assert.ok(content.includes('Faz tempo que não conversamos. Como você está?'));
+  assert.ok(content.includes('Faz tempo que não conversamos. Como você está?'), 'a dimensao relacional (sem fatos) e preservada');
   const acts = result.nextState.proactivePlannedActions ?? [];
   assert.equal(acts.find((a) => a.id === 'jrn-b1')?.status, 'executed');
+});
+
+test('[Family 8 - JRN-01] V2: negacao do modelo ("ainda nao subiu") nao substitui o resultado — a comunicacao entregue e a oficial composta', async () => {
+  const state = makeActiveDuoState('pt-BR', {
+    proactivePlannedActions: [
+      {
+        id: 'jrn-c1',
+        kind: 'weekly_opening',
+        scheduledDate: '2026-12-11',
+        summary: 'Evolução da semana aplicada: Supino com halteres 10kg → 11kg.',
+        status: 'planned',
+        createdAt: '2026-12-10T09:00:00.000Z',
+      },
+    ],
+  });
+  const decisionClient = makeDecisionClient(() => ({
+    noul: { should_contact: 0.92 },
+    score: { helpfulness: { score: 4, confidence: 0.9, probabilities: [0.02, 0.03, 0.1, 0.25, 0.6] } },
+  }));
+  const voiceRunner = makeScriptedRunner([
+    () => ({ text: 'Seu supino ainda não subiu para 11 kg.', modelUsed: 'gemini-4-hydrogen' }),
+  ]);
+  const result = await runProactiveCheckV2({
+    state,
+    decisionClient,
+    voiceRunner,
+    now: new Date('2026-12-11T17:15:00.000Z'),
+  });
+  assert.equal(result.contacted, true);
+  const content = result.proactiveMessage?.content ?? '';
+  assert.ok(
+    content.includes('já evoluí seu treino: Supino com halteres de 10kg para 11kg.'),
+    `a comunicacao entregue e a oficial composta; recebido: ${content}`,
+  );
+  assert.ok(!content.includes('ainda não subiu'), 'a negacao do modelo fica fora da mensagem');
+  const acts = result.nextState.proactivePlannedActions ?? [];
+  assert.equal(acts.find((a) => a.id === 'jrn-c1')?.status, 'executed');
 });

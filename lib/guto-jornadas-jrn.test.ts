@@ -588,7 +588,7 @@ test('JRN01-4: concorrência — duas varreduras sobre a mesma revisão executam
   assert.equal(finalActs.find((a) => a.id === PLANNED_A2.id)?.status, 'executed');
 });
 
-test('JRN01-5 (CONTRAPROVA LITERAL do auditor): weekly_opening 10->11kg com resposta generica do modelo — a evolucao E comunicada na mensagem entregue', async () => {
+test('JRN01-5 (CONTRAPROVA LITERAL do auditor): weekly_opening 10->11kg com resposta generica do modelo — a evolucao E comunicada, composta do resultado oficial, e a voz relacional e preservada', async () => {
   const state = { ...proactiveState(), proactivePlannedActions: [PLANNED_A1] };
   const res = await runProactiveCheck({
     state,
@@ -603,19 +603,19 @@ test('JRN01-5 (CONTRAPROVA LITERAL do auditor): weekly_opening 10->11kg com resp
   assert.equal(actions.find((a) => a.id === PLANNED_A1.id)?.status, 'executed');
   assert.ok(res.nextState.proactive.handledTriggerKeys.includes(`planned:${PLANNED_A1.id}`));
   const content = res.proactiveMessage?.content ?? '';
-  // O fato oficial verificado abre a mensagem entregue...
+  // A comunicacao da evolucao e COMPOSTA do resultado oficial do motor...
   assert.ok(
-    content.startsWith('Abertura da semana: Evolução da semana aplicada: Supino com halteres 10kg → 11kg.'),
-    `a mensagem entregue comunica a evolucao oficial; recebido: ${content}`,
+    content.startsWith('Lucas, fechei a semana passada e já evoluí seu treino: Supino com halteres de 10kg para 11kg.'),
+    `a mensagem entregue comunica a evolucao oficial composta; recebido: ${content}`,
   );
-  // ...e a voz do modelo e preservada na mesma mensagem.
+  // ...e a dimensao relacional do modelo (sem fatos) e preservada.
   assert.ok(content.includes('Faz tempo que não conversamos. Como você está?'));
   // A push carrega o mesmo conteudo oficial.
   const push = res.nextState.proactive.queuedPushOutbox?.[0];
   assert.ok((push?.body ?? '').includes('11kg'));
 });
 
-test('JRN01-6: quando o modelo comunica o resultado, a mensagem e a dele — sem linha oficial duplicada', async () => {
+test('JRN01-6: quando o modelo FALA dos fatos, o texto dele nao substitui o resultado — a comunicacao entregue e a oficial composta', async () => {
   const state = { ...proactiveState(), proactivePlannedActions: [PLANNED_A1] };
   const modelText = 'Vi que o supino ficou fácil na semana passada — evoluí sua carga de 10kg pra 11kg. Bora!';
   const res = await runProactiveCheck({
@@ -625,7 +625,12 @@ test('JRN01-6: quando o modelo comunica o resultado, a mensagem e a dele — sem
     modelRunner: createScriptedRunner([() => ({ text: modelText })]),
   });
   assert.equal(res.contacted, true);
-  assert.equal(res.proactiveMessage?.content, modelText);
+  const content = res.proactiveMessage?.content ?? '';
+  assert.ok(
+    content.startsWith('Lucas, fechei a semana passada e já evoluí seu treino: Supino com halteres de 10kg para 11kg.'),
+    `a comunicacao e a oficial composta; recebido: ${content}`,
+  );
+  assert.ok(!content.includes('ficou fácil'), 'o texto do modelo sobre os fatos fica fora da mensagem');
   const actions = res.nextState.proactivePlannedActions ?? [];
   assert.equal(actions.find((a) => a.id === PLANNED_A1.id)?.status, 'executed');
 });
@@ -657,4 +662,67 @@ test('JRN01-7: summary sem seta ("de 10 para 11 kg") — generica recebe a linha
     ]),
   });
   assert.equal(speaking.proactiveMessage?.content, 'Seu supino subiu pra 11 kg essa semana!');
+});
+
+test('JRN01-8 (CONTRAPROVA LITERAL 1 do auditor): "A remada esta com 11 kg" — exercicio errado NAO encerra a evolucao do supino', async () => {
+  const state = { ...proactiveState(), proactivePlannedActions: [PLANNED_A1] };
+  const res = await runProactiveCheck({
+    state,
+    now: PROACTIVE_NOW,
+    enforceQuietHours: false,
+    modelRunner: createScriptedRunner([() => ({ text: 'A remada está com 11 kg.' })]),
+  });
+  assert.equal(res.contacted, true);
+  const content = res.proactiveMessage?.content ?? '';
+  assert.ok(
+    content.startsWith('Lucas, fechei a semana passada e já evoluí seu treino: Supino com halteres de 10kg para 11kg.'),
+    `a comunicacao entregue e a evolucao oficial do supino; recebido: ${content}`,
+  );
+  assert.ok(!content.toLowerCase().includes('remada'), 'a afirmacao sobre outro exercicio fica fora');
+  const actions = res.nextState.proactivePlannedActions ?? [];
+  assert.equal(actions.find((a) => a.id === PLANNED_A1.id)?.status, 'executed');
+});
+
+test('JRN01-9 (CONTRAPROVA LITERAL 2 do auditor): "Seu supino ainda nao subiu para 11 kg" — a negacao NAO encerra a evolucao', async () => {
+  const state = { ...proactiveState(), proactivePlannedActions: [PLANNED_A1] };
+  const res = await runProactiveCheck({
+    state,
+    now: PROACTIVE_NOW,
+    enforceQuietHours: false,
+    modelRunner: createScriptedRunner([() => ({ text: 'Seu supino ainda não subiu para 11 kg.' })]),
+  });
+  assert.equal(res.contacted, true);
+  const content = res.proactiveMessage?.content ?? '';
+  assert.ok(
+    content.startsWith('Lucas, fechei a semana passada e já evoluí seu treino: Supino com halteres de 10kg para 11kg.'),
+    `a comunicacao entregue e a evolucao oficial; recebido: ${content}`,
+  );
+  assert.ok(!content.includes('ainda não subiu'), 'a negacao do modelo fica fora da mensagem');
+  const actions = res.nextState.proactivePlannedActions ?? [];
+  assert.equal(actions.find((a) => a.id === PLANNED_A1.id)?.status, 'executed');
+});
+
+test('JRN01-10: ponta a ponta — o fechamento semanal real gera a acao e a comunicacao sai do WeeklyCycleReport, nao do modelo', async () => {
+  const state = makeState();
+  state.workoutHistory = [historyEntry('wh-1', '2026-12-14')];
+  state.exerciseFeedbackHistory = [supinoFeedback('2026-12-14', 'wh-1')];
+  const advanced = advanceStateToDate(state, '2026-12-21');
+  const opening = (advanced.proactivePlannedActions ?? []).find((a) => a.kind === 'weekly_opening');
+  assert.ok(opening, 'o fechamento gerou a abertura da semana');
+  assert.equal((advanced.weeklyCycleReports ?? []).length, 1);
+  const res = await runProactiveCheck({
+    state: advanced,
+    now: new Date('2026-12-21T15:00:00.000Z'),
+    enforceQuietHours: false,
+    modelRunner: createScriptedRunner([() => ({ text: 'Seu supino ainda não subiu para 11 kg.' })]),
+  });
+  assert.equal(res.contacted, true);
+  const content = res.proactiveMessage?.content ?? '';
+  assert.ok(
+    content.includes('Supino com halteres de 10kg para 11kg'),
+    `a comunicacao vem do resultado oficial do motor; recebido: ${content}`,
+  );
+  assert.ok(!content.includes('ainda não subiu'));
+  const actions = res.nextState.proactivePlannedActions ?? [];
+  assert.equal(actions.find((a) => a.id === opening.id)?.status, 'executed');
 });
