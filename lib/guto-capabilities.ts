@@ -2527,6 +2527,12 @@ export const GUTO_CAPABILITIES: ReadonlyArray<GutoCapability> = [
           suggestedWeightKg,
           hasPain: activeLimitations.length > 0,
           language: state.settings.language,
+          // OpenGym Coach: esta capacidade computa uma PROPOSTA (card) —
+          // nada e aplicado antes do commitProposal, que so roda apos a
+          // confirmacao do usuario. A flag autoriza computar o desfecho
+          // confirmado (com series registradas, o substituto e inserido
+          // ao lado do original) para a proposta exibir o resultado real.
+          loggedSwapConfirmed: true,
         });
         if (!swap.ok) {
           return {

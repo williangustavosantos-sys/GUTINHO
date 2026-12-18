@@ -38,7 +38,7 @@ import {
 } from './guto-highs-nutrition';
 import {
   computeSafeConvertedLoad,
-  lookupExerciseInKb,
+  lookupExerciseInKb, lookupExerciseInKbExact,
   normalizeText,
   scanSessionBiomechanicalRisks,
 } from './guto-training-kb';
@@ -57,6 +57,7 @@ import {
   setOpenGymStartConfigProvider,
   validateSessionSwapOpenGym,
 } from './guto-opengym-coach';
+import { getValidatedKbPair } from './guto-routine-engine-adapter';
 import {
   computeMacrosForGrams,
   lookupFoodInTable,
@@ -3345,6 +3346,21 @@ export function swapWorkoutExercise(
     };
   }
 
+  // Identidade auditada manda (correcao das correspondencias, fundador
+  // 2026-12-18): quando a alternativa e um exercicio da KB com par
+  // VALIDADO no catalogo, o par e a identidade do substituto. A busca
+  // por tokens acima e so para texto livre sem par — ela escolhia, por
+  // empate de tokens, exercicio de outro padrao (ex.: KB
+  // supino-halteres-neutro, reto e neutro, resolvia para o supino
+  // INCLINADO do catalogo em vez do par validado reto fechado).
+  const exactKb = lookupExerciseInKbExact(params.replacementKbIdOrName);
+  if (exactKb) {
+    const validatedPair = getValidatedKbPair(exactKb.id);
+    if (validatedPair) {
+      catalogMatch = validatedPair.catalog;
+    }
+  }
+
   let targetIdx = -1;
   if (params.targetExerciseQuery) {
     const q = normalizeText(params.targetExerciseQuery);
@@ -3566,7 +3582,12 @@ export function swapWorkoutExercise(
     withInserted.splice(ogSwap.decision.index, 0, insertedExercise);
     return {
       ok: true,
-      nextWorkout: { ...workout, exercises: withInserted },
+      nextWorkout: {
+        ...workout,
+        status: workout.status === 'concluido' ? 'concluido' : 'adaptado',
+        activeExerciseId: insertedExercise.id,
+        exercises: withInserted,
+      },
       originalExerciseId: original.id,
       replacedName: original.name,
       replacementName: resolvedName,

@@ -449,11 +449,45 @@ export function lookupExerciseInKb(query: string): ExerciseKnowledgeRecord | nul
       return record;
     }
   }
+  // Correspondencia parcial: vence a MAIS ESPECIFICA (maior trecho
+  // casado), nao a primeira da lista. Sem isso, o alias generico
+  // 'supino reto' do supino com barra engolia a consulta 'supino reto
+  // com halteres' antes do alias especifico 'supino com halteres' do
+  // registro de halteres — e a troca resolvia para o proprio exercicio
+  // original (defeito exposto pela validacao estrutural do OpenGym
+  // Coach, que recusa troca de um exercicio por ele mesmo).
+  let best: ExerciseKnowledgeRecord | null = null;
+  let bestLength = -1;
+  for (const record of DEMONSTRATIVE_TRAINING_KB) {
+    const candidates = [record.name, ...record.aliases].map(normalizeText);
+    for (const candidate of candidates) {
+      if (!candidate) continue;
+      if (candidate.includes(norm) || norm.includes(candidate)) {
+        if (candidate.length > bestLength) {
+          best = record;
+          bestLength = candidate.length;
+        }
+      }
+    }
+  }
+  return best;
+}
+
+/**
+ * Lookup ESTRITO na KB: so casa por id, nome ou alias EXATOS
+ * (normalizados). Diferente de lookupExerciseInKb (parcial, para
+ * busca livre), esta variante e a unica confiavel para IDENTIDADE —
+ * resolucao parcial por substring ja atribuiu 'supino reto com
+ * halteres' ao registro da barra pelo alias generico 'supino reto'.
+ */
+export function lookupExerciseInKbExact(query: string): ExerciseKnowledgeRecord | null {
+  const norm = normalizeText(query);
+  if (!norm) return null;
   for (const record of DEMONSTRATIVE_TRAINING_KB) {
     if (
-      normalizeText(record.name).includes(norm) ||
-      norm.includes(normalizeText(record.name)) ||
-      record.aliases.some((alias) => norm.includes(normalizeText(alias)) || normalizeText(alias).includes(norm))
+      record.id === norm ||
+      normalizeText(record.name) === norm ||
+      record.aliases.some((alias) => normalizeText(alias) === norm)
     ) {
       return record;
     }

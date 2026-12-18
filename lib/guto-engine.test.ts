@@ -179,13 +179,34 @@ test('training KB finds shoulder-friendly non-barbell alternative when bench is 
   }
 
   const state = createInitialGutoState('2026-05-12');
+  // MIGRACAO OpenGym Coach (2026-12-18): a sessao seed ja tem series
+  // registradas no supino (2 concluidas). Pela semantica ORIGINAL do
+  // OpenGym (active-exercise-swap), trabalho registrado nunca muda de
+  // exercicio: a troca confirmada INSERE o substituto ao lado e o
+  // original permanece intacto com as series dele — o comportamento
+  // anterior reetiquetava as series concluidas para o substituto.
+  // As assercoes de seguranca (sem carga automatica; ajuste manual na
+  // troca de equipamento) permanecem identicas.
   const swapped = swapWorkoutExercise(state.workout, {
     replacementKbIdOrName: result.alternatives[0].kbId,
     suggestedWeightKg: result.alternatives[0].suggestedWeightKg ?? undefined,
+    loggedSwapConfirmed: true,
   });
   assert.equal(swapped.ok, true);
+  assert.equal(swapped.insertedBesideOriginal, true);
   assert.equal(swapped.replacedName, 'Supino reto com barra');
-  assert.equal(swapped.nextWorkout.exercises[0].adaptedFromName, 'Supino reto com barra');
+  const originalKept = swapped.nextWorkout.exercises[0];
+  assert.equal(originalKept.name, 'Supino reto com barra');
+  assert.equal(originalKept.sets.filter((st) => st.completed).length, 2);
+  const insertedAlt = swapped.nextWorkout.exercises[1];
+  // E a identidade do substituto e o PAR VALIDADO KB<->catalogo
+  // (supino-halteres-neutro -> supino_reto_fechado_halter), nao o
+  // exercicio que a busca por tokens escolhia por empate
+  // (supino_inclinado_halter, outro padrao).
+  assert.equal(insertedAlt.catalogId, 'supino_reto_fechado_halter');
+  assert.equal(insertedAlt.name, 'Supino reto fechado halter');
+  assert.equal(insertedAlt.adaptedFromName, 'Supino reto com barra');
+  assert.ok(insertedAlt.sets.every((st) => !st.completed && st.weightKg === 0));
   assert.equal(swapped.appliedWeightKg, 0);
   if (result.alternatives[0].equipment !== 'peso_corporal') {
     assert.equal(swapped.loadRequiresManualAdjustment, true);

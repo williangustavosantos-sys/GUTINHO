@@ -989,10 +989,20 @@ test('Nina Audit 3: Refuses adapting empty/rest session into 18-min workout, and
   const swapCommit = commitProposal(swapRes.nextState, swapRes.result.data?.proposalId as string);
   assert.equal(swapCommit.ok, true, swapCommit.message);
 
+  // MIGRACAO OpenGym Coach (2026-12-18): a sessao seed tem series
+  // registradas no primeiro exercicio. Pela semantica ORIGINAL do
+  // OpenGym, a troca confirmada no card INSERE o substituto ao lado —
+  // o original e as series registradas dele permanecem; o substituto
+  // entra com catalogId oficial e series abertas. O contrato deste
+  // teste (troca real de catalogo preservando catalogId e o plano
+  // semanal do Coach) segue provado sobre o exercicio inserido.
   const updatedFirst = swapCommit.nextState.workout.exercises[0];
-  assert.notEqual(updatedFirst.name, originalSessionFirstName);
-  assert.ok(/halter/i.test(updatedFirst.name));
-  assert.ok(updatedFirst.catalogId);
+  assert.equal(updatedFirst.name, originalSessionFirstName);
+  const insertedReplacement = swapCommit.nextState.workout.exercises.find((e) =>
+    /halter/i.test(e.name),
+  );
+  assert.ok(insertedReplacement, 'substituto com halteres nao foi inserido na sessao');
+  assert.ok(insertedReplacement.catalogId);
 
   // Original Coach weeklyPlan must remain completely untouched
   assert.equal(
@@ -1005,8 +1015,10 @@ test('Nina Audit 3: Refuses adapting empty/rest session into 18-min workout, and
   await serverFileGutoRepository.save(testUserId, swapCommit.nextState);
   const reloaded = await serverFileGutoRepository.load(testUserId);
   assert.ok(reloaded);
-  assert.equal(reloaded.workout.exercises[0]?.name, updatedFirst.name);
-  assert.equal(reloaded.workout.exercises[0]?.catalogId, updatedFirst.catalogId);
+  const reloadedReplacement = reloaded.workout.exercises.find((e) => /halter/i.test(e.name));
+  assert.equal(reloadedReplacement?.name, insertedReplacement.name);
+  assert.equal(reloadedReplacement?.catalogId, insertedReplacement.catalogId);
+  assert.equal(reloaded.workout.exercises[0]?.name, originalSessionFirstName);
 });
 
 test('Nina Audit 1b: Mixed allergy + personal topic creates ZERO non-food pending items, keeps undefined food private from Studio while holding protection, and heals legacy affected records without erasing valid allergies', async () => {
