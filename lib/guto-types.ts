@@ -178,6 +178,18 @@ export interface WeeklyTrainingPlan {
      * (fundador, 2026-12-18: qualidade e segurança > quantidade).
      */
     poolLimited?: boolean;
+    /**
+     * Coerência de foco (fundador, 2026-12-18): cada sessão gerada
+     * declara foco/grupos primários e os exercícios precisam cobri-los
+     * pelo grupo muscular do CATÁLOGO. Sessão cujo foco ficou descoberto
+     * (ex.: dia de costas sem nenhum exercício de costas no pool do
+     * ambiente) NÃO é apresentada como completa: a lacuna fica
+     * registrada aqui, por dia, com os grupos faltantes.
+     */
+    focusCoverage?: {
+      complete: boolean;
+      gaps: Array<{ dayTitle: string; missingGroups: string[] }>;
+    };
   };
   days: WeeklyPlanDay[];
 }

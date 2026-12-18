@@ -1,6 +1,10 @@
 import { computeMacrosForGrams, lookupFoodInTable } from './guto-nutrition-kb';
 import { DEMONSTRATIVE_TRAINING_KB, extractLimitationFlags, lookupExerciseInKb, normalizeText } from './guto-training-kb';
-import { getExerciseName } from './guto-exercise-catalog';
+import {
+  getCatalogById,
+  getExerciseName,
+  type CatalogExercise,
+} from './guto-exercise-catalog';
 import {
   filterUnifiedCatalogByFacts,
   UNIFIED_FOOD_CATALOG,
@@ -9,6 +13,11 @@ import {
 import { parseNaoComoRestrictions } from './guto-memory';
 import {
   buildRoutineEngineCatalogue,
+  CATALOG_ID_TO_KB_ID,
+  KB_TO_CATALOG_ID,
+  catalogEquipmentToGutoType,
+  isExerciseLimitationExcluded,
+  listPrescribableCatalogExercises,
   buildRoutineEnginePlan,
   evaluateEngineWeekCoverage,
   getValidatedKbPair,
@@ -228,6 +237,122 @@ function makeExerciseFromKb(params: {
   };
 }
 
+
+const CATALOG_GROUP_LABELS: Record<CatalogExercise['muscleGroup'], Record<AppLanguage, string>> = {
+  peito: { 'pt-BR': 'Peito', 'it-IT': 'Petto', 'en-US': 'Chest' },
+  costas: { 'pt-BR': 'Costas', 'it-IT': 'Schiena', 'en-US': 'Back' },
+  ombro: { 'pt-BR': 'Ombros', 'it-IT': 'Spalle', 'en-US': 'Shoulders' },
+  bracos: { 'pt-BR': 'Braços', 'it-IT': 'Braccia', 'en-US': 'Arms' },
+  pernas: { 'pt-BR': 'Pernas', 'it-IT': 'Gambe', 'en-US': 'Legs' },
+  abdomen: { 'pt-BR': 'Abdômen', 'it-IT': 'Addome', 'en-US': 'Abs' },
+  aquecimento: { 'pt-BR': 'Aquecimento', 'it-IT': 'Riscaldamento', 'en-US': 'Warm-up' },
+};
+
+/**
+ * Constrói o WorkoutExercise de um exercício do CATÁLOGO enriquecido —
+ * o construtor único da geração pós-enriquecimento (organização e
+ * substituições de equipamento). Nome/grupo/equipamento vêm do registro
+ * do catálogo (fonte única); o cue da KB entra como nota SOMENTE quando
+ * existe par KB<->catálogo validado para este exercício. Sem carga
+ * prescrita (contrato v1.2): séries nascem com weightKg 0 e carga
+ * pendente quando há equipamento.
+ */
+function makeExerciseFromCatalog(params: {
+  id: string;
+  catalogId: string;
+  setsCount: number;
+  reps: number;
+  language: AppLanguage;
+  block?: { id: string; kind: 'superset' | 'circuit' | 'interval'; position: number };
+}): WorkoutExercise | null {
+  const catalog = getCatalogById(params.catalogId);
+  if (!catalog) return null;
+  const equipment = catalogEquipmentToGutoType(catalog);
+  if (!equipment) return null;
+  const kbId = CATALOG_ID_TO_KB_ID[catalog.id];
+  const pair = kbId ? getValidatedKbPair(kbId) : null;
+  const sets = Array.from({ length: params.setsCount }, (_, i) => ({
+    id: `${params.id}-s${i + 1}`,
+    reps: params.reps,
+    weightKg: 0,
+    completed: false,
+  }));
+  return {
+    id: params.id,
+    kbId: pair?.kbId,
+    catalogId: catalog.id,
+    name: getExerciseName(catalog.id, params.language),
+    muscleGroup: CATALOG_GROUP_LABELS[catalog.muscleGroup][params.language],
+    movementPattern: pair?.kb.movementPattern,
+    equipment,
+    techniqueType: 'STRAIGHT_SET',
+    loadPending: equipment !== 'peso_corporal',
+    blockId: params.block?.id,
+    blockKind: params.block?.kind,
+    blockPosition: params.block?.position,
+    repRangeLow: Math.max(6, params.reps - 2),
+    repRangeHigh: params.reps + 2,
+    restSeconds: pair?.kb.defaultRestSeconds ?? 60,
+    notes: params.language === 'pt-BR' ? pair?.kb.cue : undefined,
+    sets,
+  };
+}
+
+/**
+ * Coerência de foco (fundador, 2026-12-18): os grupos primários que o
+ * foco da sessão promete precisam estar cobertos por exercícios cujo
+ * grupo muscular DO CATÁLOGO corresponda. Um dia "costas e bíceps"
+ * composto só de core NÃO é completo — a cobertura reprova, a camada de
+ * organização recompõe e, se o pool do ambiente não tiver o grupo, a
+ * lacuna é registrada em plan.generation.focusCoverage em vez de a
+ * sessão ser apresentada como completa.
+ */
+export function validateDayFocusCoverage(
+  day: Pick<WeeklyPlanDay, 'title' | 'exercises'>,
+  focusGroups: readonly CatalogExercise['muscleGroup'][],
+): { complete: boolean; missingGroups: CatalogExercise['muscleGroup'][] } {
+  const covered = new Set<string>();
+  for (const ex of day.exercises) {
+    if (!ex.catalogId) continue;
+    const catalog = getCatalogById(ex.catalogId);
+    if (catalog) covered.add(catalog.muscleGroup);
+  }
+  const missingGroups = focusGroups.filter((g) => !covered.has(g));
+  return { complete: missingGroups.length === 0, missingGroups };
+}
+
+/**
+ * Músculo-alvo primário de cada padrão do motor (vocabulário dele),
+ * usado pela organização para ordenar candidatos de um slot: dentro do
+ * padrão certo, quem tem o alvo primário do padrão vem primeiro (a
+ * remada alta é Delts — não vence a remada de costas no slot de puxar
+ * horizontal). Deriva do targetMuscle enriquecido, via mapa do motor.
+ */
+const PATTERN_PRIMARY_TARGETS: Record<string, readonly string[]> = {
+  push_horizontal: ['Pectorals'],
+  push_vertical: ['Delts'],
+  pull_horizontal: ['Upper Back', 'Lats'],
+  pull_vertical: ['Lats', 'Upper Back'],
+  squat: ['Quads', 'Glutes'],
+  hinge: ['Hamstrings', 'Glutes'],
+  core: ['Abs', 'Spine'],
+  biceps: ['Biceps'],
+  triceps: ['Triceps'],
+  calves: ['Calves'],
+  cardio: ['Cardiovascular System'],
+};
+
+const ENGINE_TITLE_FOCUS_GROUPS: Record<string, readonly CatalogExercise['muscleGroup'][]> = {
+  full_body_a: ['peito', 'costas', 'pernas'],
+  full_body_b: ['costas', 'pernas'],
+  full_body_c: ['peito', 'costas', 'pernas'],
+  upper: ['peito', 'costas', 'ombro'],
+  lower: ['pernas'],
+  push: ['peito', 'ombro', 'bracos'],
+  pull: ['costas', 'bracos'],
+  legs: ['pernas'],
+};
+
 /**
  * O ambiente declarado declara AUSÊNCIA de equipamento? Formas estáveis
  * PT/IT/EN (radicais, não frases de exemplo): "sem equipamentos", "senza
@@ -344,85 +469,96 @@ export function enforceEquipmentAvailability(
   if (availability.mode === 'unrestricted') return exercises;
   if (availability.mode === 'bodyweight_only') return enforceNoEquipmentExercises(exercises, language);
   const allowed = new Set<EquipmentType>(availability.allowed);
+  return substituteDisallowedExercises(exercises, allowed, language);
+}
+
+const KB_PATTERN_TO_ENGINE_PATTERN: Record<string, string> = {
+  horizontal_push: 'push_horizontal',
+  vertical_push: 'push_vertical',
+  horizontal_pull: 'pull_horizontal',
+  vertical_pull: 'pull_vertical',
+  knee_dominant: 'squat',
+  hip_hinge: 'hinge',
+  core_stability: 'core',
+};
+
+function enginePatternByCatalogId(): Map<string, string | null> {
+  const { entries } = buildRoutineEngineCatalogue();
+  return new Map(entries.map((e) => [e.catalogId, e.enginePattern]));
+}
+
+/**
+ * Substituição por restrição de equipamento sobre o CATÁLOGO ENRIQUECIDO
+ * (mesma fronteira de prescrição da geração): o substituto é outro
+ * exercício prescritível — preferência pelo mesmo padrão do motor,
+ * depois pelo mesmo movementPattern do catálogo, depois pelo mesmo
+ * grupo muscular — cujo equipamento (o do catálogo, fonte única) é
+ * permitido. Sem substituto válido, o exercício é removido: sessão
+ * menor é válida; exercício impossível ou sem demonstração, não.
+ * Exercício substituído NÃO herda nem recebe carga: nasce com carga
+ * pendente (makeExerciseFromCatalog).
+ */
+function substituteDisallowedExercises(
+  exercises: WorkoutExercise[],
+  allowed: ReadonlySet<EquipmentType>,
+  language: AppLanguage,
+): WorkoutExercise[] {
+  const patternByCatalogId = enginePatternByCatalogId();
+  const candidates = listPrescribableCatalogExercises().filter((c) => {
+    const eq = catalogEquipmentToGutoType(c);
+    return eq !== null && allowed.has(eq);
+  });
   const out: WorkoutExercise[] = [];
   for (const ex of exercises) {
     if (!ex.equipment || allowed.has(ex.equipment)) {
       out.push(ex);
       continue;
     }
-    const alt = ex.movementPattern
-      ? DEMONSTRATIVE_TRAINING_KB.find((k) => {
-          if (k.movementPattern !== ex.movementPattern || k.id === ex.kbId) return false;
-          // Substituição só prescreve exercício com par KB<->catálogo
-          // VALIDADO (demonstração oficial) — e o equipamento conferido
-          // é o do CATÁLOGO do par (fonte única), nunca o da KB.
-          const pair = getValidatedKbPair(k.id);
-          return pair !== null && allowed.has(pair.gutoEquipment);
-        })
-      : undefined;
-    const fallbackId =
-      alt?.id ?? (ex.movementPattern ? BODYWEIGHT_FALLBACK_BY_PATTERN[ex.movementPattern] : undefined);
-    if (!fallbackId) continue;
-    // Exercicio substituido por restricao de equipamento NAO herda nem
-    // recebe carga: nasce com carga pendente (regra ja existente na
-    // troca de equipamento — engine: "Carga nao prescrita").
-    out.push(
-      makeExerciseFromKb({
-        id: ex.id,
-        kbId: fallbackId,
-        setsCount: ex.sets.length || 3,
-        reps: ex.sets[0]?.reps ?? 10,
-        language,
-      }),
-    );
+    const original =
+      (ex.catalogId ? getCatalogById(ex.catalogId) : undefined) ??
+      (ex.kbId ? getCatalogById(KB_TO_CATALOG_ID[ex.kbId] ?? '') : undefined);
+    const originalPattern =
+      (original ? patternByCatalogId.get(original.id) : undefined) ??
+      (ex.movementPattern ? KB_PATTERN_TO_ENGINE_PATTERN[ex.movementPattern] : undefined);
+    const pick =
+      candidates.find(
+        (c) =>
+          c.id !== ex.catalogId &&
+          originalPattern != null &&
+          patternByCatalogId.get(c.id) === originalPattern &&
+          (!original || c.muscleGroup === original.muscleGroup),
+      ) ??
+      candidates.find(
+        (c) => c.id !== ex.catalogId && originalPattern != null && patternByCatalogId.get(c.id) === originalPattern,
+      ) ??
+      candidates.find((c) => c.id !== ex.catalogId && original && c.movementPattern === original.movementPattern) ??
+      candidates.find((c) => c.id !== ex.catalogId && original && c.muscleGroup === original.muscleGroup);
+    if (!pick) continue;
+    const sub = makeExerciseFromCatalog({
+      id: ex.id,
+      catalogId: pick.id,
+      setsCount: ex.sets.length || 3,
+      reps: ex.sets[0]?.reps ?? 10,
+      language,
+    });
+    if (sub) out.push(sub);
   }
   return out;
 }
 
-const BODYWEIGHT_FALLBACK_BY_PATTERN: Record<string, string> = {
-  // Só exercícios com par KB<->catálogo VALIDADO e demonstração oficial
-  // (auditoria de identidade, 2026-12-18): horizontal_pull,
-  // vertical_pull, vertical_push e hip_hinge NÃO têm equivalente
-  // corporal validado no catálogo oficial (remada invertida, pike e
-  // ponte glútea não têm demonstração oficial; a elevação pélvica da KB
-  // estava pareada a um hip thrust COM BARRA). Sem substituto validado,
-  // o exercício é removido — sessão menor é válida; exercício sem
-  // demonstração ou impossível, não.
-  horizontal_push: 'flexao-inclinada-controle',
-  knee_dominant: 'agachamento-peso-corporal',
-  core_stability: 'prancha-isometrica',
-};
-
 /**
  * Invariante DOT-04: num ambiente sem equipamento, nenhum exercício que
  * exija barra/halteres/máquina/cabo/banco pode permanecer na prescrição —
- * é substituído pelo equivalente de peso corporal do mesmo padrão de
- * movimento, preservando séries e repetições. Sem alternativa conhecida,
- * o exercício é removido (sessão menor é válida; exercício impossível, não).
+ * é substituído pelo equivalente prescritível de peso corporal (mesma
+ * regra de substituição do catálogo enriquecido). Sem alternativa
+ * válida, o exercício é removido (sessão menor é válida; exercício
+ * impossível, não).
  */
 export function enforceNoEquipmentExercises(
   exercises: WorkoutExercise[],
   language: AppLanguage,
 ): WorkoutExercise[] {
-  const out: WorkoutExercise[] = [];
-  for (const ex of exercises) {
-    if (!ex.equipment || ex.equipment === 'peso_corporal') {
-      out.push(ex);
-      continue;
-    }
-    const fallbackId = ex.movementPattern ? BODYWEIGHT_FALLBACK_BY_PATTERN[ex.movementPattern] : undefined;
-    if (!fallbackId) continue;
-    out.push(
-      makeExerciseFromKb({
-        id: ex.id,
-        kbId: fallbackId,
-        setsCount: ex.sets.length || 3,
-        reps: ex.sets[0]?.reps ?? 10,
-        language,
-      }),
-    );
-  }
-  return out;
+  return substituteDisallowedExercises(exercises, new Set<EquipmentType>(['peso_corporal']), language);
 }
 
 /**
@@ -464,62 +600,10 @@ export function buildPersonalizedWeeklyPlan(params: {
   const sets = 3;
   const reps = objective === 'definicao' ? 12 : objective === 'performance' ? 8 : 10;
 
-  // Choose biomechanically safe exercises respecting environment & limitations
-  const pushH = isHome
-    ? 'flexao-inclinada-controle'
-    : hasShoulder
-      ? 'supino-maquina-convergente'
-      : 'supino-halteres-neutro';
-  const pullH = noEquipment
-    ? 'remada-invertida-corporal'
-    : isHome
-      ? 'remada-unilateral-halter'
-      : hasLumbar
-        ? 'remada-maquina-peito-apoiado'
-        : 'remada-curvada-barra';
-  const pushV = noEquipment
-    ? 'flexao-pike-ombros'
-    : isHome || hasShoulder
-      ? 'elevacao-lateral-cabo'
-      : 'desenvolvimento-halteres';
-  const pullV = noEquipment ? 'remada-invertida-corporal' : isHome ? 'remada-unilateral-halter' : 'puxada-frontal-neutra';
-  const kneeEx = isHome
-    ? 'agachamento-peso-corporal'
-    : hasKnee || hasLumbar
-      ? 'leg-press-45'
-      : 'agachamento-goblet';
-  const hingeEx = isHome
-    ? 'elevacao-pelvica'
-    : hasLumbar
-      ? 'mesa-flexora'
-      : 'stiff-halteres';
-  // Pallof Press NÃO é prescritível: o par dele era o perdigueiro
-  // (auditoria 2026-12-18) e o catálogo não tem Pallof com demonstração
-  // oficial. O core seguro com demonstração é a prancha, em qualquer
-  // ambiente — inclusive com lombar sensível.
-  const coreEx = 'prancha-isometrica';
-  // Variantes A/B dos mesmos padrões (variedade real entre sessões, com as
-  // mesmas travas de ambiente e limitação da escolha principal).
-  const pushH2 = isHome
-    ? 'flexao-inclinada-controle'
-    : hasShoulder
-      ? 'supino-halteres-neutro'
-      : 'supino-reto-barra';
-  // Variantes restritas ao pool com midia validada (KB_TO_CATALOG_ID):
-  // 'agachamento-livre', 'barra-fixa-assistida' e 'crucifixo-cabo-medio'
-  // NAO tem demonstracao oficial valida — fora da prescricao.
-  // Segunda puxada do dia de costas: variacao distinta da principal
-  // (nunca o mesmo exercicio duas vezes no mesmo dia). Sem equipamentos,
-  // o pool corporal de puxada tem um unico exercicio — limitacao real
-  // do catalogo admitido, nao duplicacao disfarcada.
-  const pullV2 = noEquipment ? pullV : isHome ? 'remada-invertida-corporal' : 'remada-unilateral-halter';
-  const kneeEx2 = isHome
-    ? 'agachamento-peso-corporal'
-    : kneeEx === 'leg-press-45'
-      ? 'agachamento-goblet'
-      : 'leg-press-45';
-  const hingeEx2 = isHome ? 'elevacao-pelvica' : hasLumbar ? 'stiff-halteres' : 'mesa-flexora';
-  const chestIso = isHome ? pushH : 'elevacao-lateral-cabo';
+  // (As antigas variáveis de slot com kbIds fixos por ambiente saíram
+  // no enriquecimento de 2026-12-18: ambiente e limitação agora filtram
+  // o POOL do catálogo — ver prescribablePool — e os templates abaixo
+  // são especificações de padrão/grupo preenchidas a partir dele.)
 
   const L = (pt: string, en: string, it: string) => (lang === 'en-US' ? en : lang === 'it-IT' ? it : pt);
   const labels = {
@@ -567,177 +651,269 @@ export function buildPersonalizedWeeklyPlan(params: {
   // o Plan do Routine Engine e a guarda final de invariante — mesma fonte.
   const availability = deriveEquipmentAvailability(calibration.trainingLocation);
 
-  type Slot = { kbId: string; setsCount?: number; reps?: number };
+  type SlotSpec = {
+    /** Padrões do Routine Engine aceitos, em ordem de preferência. */
+    patterns?: readonly string[];
+    /** movementPattern do catálogo (fallback quando o motor não classifica). */
+    movementPatterns?: readonly string[];
+    /** Grupos musculares do catálogo (último fallback do slot). */
+    groups?: readonly CatalogExercise['muscleGroup'][];
+    setsCount?: number;
+    reps?: number;
+  };
   type SessionTemplate = {
     title: string;
     focus: string;
-    slots: Slot[];
+    slots: SlotSpec[];
+    /** Grupos primários que o foco da sessão promete — validados por sessão. */
+    focusGroups: readonly CatalogExercise['muscleGroup'][];
     circuit?: boolean;
     /** Par de supersérie ESTRUTURAL (índices dos slots associados): os
      *  dois exercícios executam em bloco, descanso só ao fim da volta. */
     supersetPair?: readonly [number, number];
   };
+
+  // Pool prescritível ÚNICO (catálogo enriquecido, fundador 2026-12-18):
+  // mídia física válida + instruções validadas nos três idiomas (ou cue
+  // de par KB válido) + equipamento traduzível — filtrado pela limitação
+  // declarada (pré-filtro de segurança) e pela disponibilidade do
+  // ambiente. Motor e camada de organização leem ESTE pool; nenhum
+  // caminho de geração exige registro na KB demonstrativa.
+  const prescribablePool = listPrescribableCatalogExercises().filter((catalog) => {
+    if (isExerciseLimitationExcluded(catalog, limFlags)) return false;
+    const eq = catalogEquipmentToGutoType(catalog);
+    if (!eq) return false;
+    if (availability.mode === 'bodyweight_only') return eq === 'peso_corporal';
+    if (availability.mode === 'limited') return availability.allowed.includes(eq);
+    return true;
+  });
+  const { entries: engineEntries } = buildRoutineEngineCatalogue({ limitationFlags: limFlags });
+  const enginePatternOf = new Map<string, string | null>(
+    engineEntries.map((e) => [e.catalogId, e.enginePattern] as const),
+  );
+  const engineTargetOf = new Map<string, string>(
+    engineEntries.map((e) => [e.catalogId, e.exercise.target] as const),
+  );
+
   const mainSets = isAdvanced ? 4 : 3;
   const exCount = durationMin <= 35 ? 4 : durationMin <= 55 ? 5 : 6;
-  const trim = (slots: Slot[]) => slots.slice(0, Math.max(3, exCount));
+  const trim = (slots: SlotSpec[]) => slots.slice(0, Math.max(3, exCount));
+
 
   const fullBodyA: SessionTemplate = {
     title: L('Full Body A — Base & Empurrar', 'Full Body A — Base & Push', 'Full Body A — Base & Spinta'),
     focus: L('Corpo inteiro equilibrado', 'Balanced full body foundation', 'Corpo intero equilibrato'),
+    focusGroups: ['peito', 'costas', 'pernas'],
     slots: trim([
-      { kbId: kneeEx, setsCount: mainSets },
-      { kbId: pushH, setsCount: mainSets },
-      { kbId: pullH },
-      { kbId: pushV },
-      { kbId: coreEx, reps: 40 },
+      { patterns: ['squat'], setsCount: mainSets },
+      { patterns: ['push_horizontal'], setsCount: mainSets },
+      { patterns: ['pull_horizontal'] },
+      { patterns: ['push_vertical'] },
+      { patterns: ['core'], reps: 40 },
     ]),
   };
   const fullBodyB: SessionTemplate = {
     title: L('Full Body B — Puxar & Core', 'Full Body B — Pull & Core', 'Full Body B — Tirata & Core'),
     focus: L('Cadeia posterior e estabilidade', 'Posterior chain and stability', 'Catena posteriore e stabilità'),
+    focusGroups: ['costas', 'pernas'],
     slots: trim([
-      { kbId: hingeEx, setsCount: mainSets },
-      { kbId: pullV, setsCount: mainSets },
-      { kbId: pushV },
-      { kbId: kneeEx2 },
-      { kbId: coreEx, reps: 40 },
+      { patterns: ['hinge'], setsCount: mainSets },
+      { patterns: ['pull_vertical'], setsCount: mainSets },
+      { patterns: ['push_vertical'] },
+      { patterns: ['squat'] },
+      { patterns: ['core'], reps: 40 },
     ]),
   };
   const fullBodyC: SessionTemplate = {
     title: L('Full Body C — Força & Estabilidade', 'Full Body C — Strength & Stability', 'Full Body C — Forza & Stabilità'),
     focus: L('Consistência e força funcional', 'Consistency and functional strength', 'Costanza e forza funzionale'),
+    focusGroups: ['peito', 'costas', 'pernas'],
     slots: trim([
-      { kbId: pushH2, setsCount: mainSets },
-      { kbId: pullH, setsCount: mainSets },
-      { kbId: kneeEx },
-      { kbId: hingeEx2 },
-      { kbId: coreEx, reps: 40 },
+      { patterns: ['push_horizontal'], setsCount: mainSets },
+      { patterns: ['pull_horizontal'], setsCount: mainSets },
+      { patterns: ['squat'] },
+      { patterns: ['hinge'] },
+      { patterns: ['core'], reps: 40 },
     ]),
   };
   const upperA: SessionTemplate = {
     title: L('Superiores A — Peito & Costas', 'Upper Body A — Push & Back', 'Parte Superiore A — Spinta & Dorso'),
     focus: L('Peito, costas e ombros', 'Chest, back and shoulders', 'Petto, dorso e spalle'),
+    focusGroups: ['peito', 'costas', 'ombro'],
     slots: trim([
-      { kbId: pushH, setsCount: mainSets },
-      { kbId: pullH, setsCount: mainSets },
-      { kbId: pushV },
-      { kbId: pullV },
-      { kbId: chestIso },
+      { patterns: ['push_horizontal'], setsCount: mainSets },
+      { patterns: ['pull_horizontal'], setsCount: mainSets },
+      { patterns: ['push_vertical'] },
+      { patterns: ['pull_vertical'] },
+      { movementPatterns: ['adducao'], groups: ['peito'] },
     ]),
     supersetPair: isAdvanced && !isHome ? ([2, 3] as const) : undefined,
   };
   const lowerA: SessionTemplate = {
     title: L('Inferiores A — Pernas & Core', 'Lower Body A — Legs & Core', 'Parte Inferiore A — Gambe & Core'),
     focus: L('Quadríceps, posterior e core', 'Quads, posterior chain and core', 'Quadricipiti, femorali e core'),
+    focusGroups: ['pernas'],
     slots: trim([
-      { kbId: kneeEx, setsCount: mainSets },
-      { kbId: hingeEx, setsCount: mainSets },
-      { kbId: 'elevacao-pelvica', reps: 12 },
-      { kbId: kneeEx2 },
-      { kbId: coreEx, reps: 45 },
+      { patterns: ['squat'], setsCount: mainSets },
+      { patterns: ['hinge'], setsCount: mainSets },
+      { patterns: ['hinge'], reps: 12 },
+      { patterns: ['squat'] },
+      { patterns: ['core'], reps: 45 },
     ]),
   };
   const upperB: SessionTemplate = {
     title: L('Superiores B — Costas & Ombros', 'Upper Body B — Back & Shoulders', 'Parte Superiore B — Dorso & Spalle'),
     focus: L('Costas, peito e estabilidade escapular', 'Back, chest and scapular stability', 'Dorso, petto e stabilità scapolare'),
+    focusGroups: ['peito', 'costas', 'ombro'],
     slots: trim([
-      { kbId: pullV, setsCount: mainSets },
-      { kbId: isHome ? 'flexao-inclinada-controle' : 'supino-maquina-convergente', setsCount: mainSets },
-      { kbId: isHome ? 'remada-unilateral-halter' : 'remada-maquina-peito-apoiado' },
-      { kbId: 'elevacao-lateral-cabo', reps: 12 },
-      { kbId: coreEx, reps: 45 },
+      { patterns: ['pull_vertical'], setsCount: mainSets },
+      { patterns: ['push_horizontal'], setsCount: mainSets },
+      { patterns: ['pull_horizontal'] },
+      { movementPatterns: ['elevacao'], groups: ['ombro'], reps: 12 },
+      { patterns: ['core'], reps: 45 },
     ]),
     supersetPair: isAdvanced && !isHome ? ([2, 3] as const) : undefined,
   };
   const lowerB: SessionTemplate = {
     title: L('Inferiores B — Posterior & Glúteos', 'Lower Body B — Glutes & Posterior', 'Parte Inferiore B — Glutei & Posteriore'),
     focus: L('Cadeia posterior e glúteos', 'Posterior chain and glutes', 'Catena posteriore e glutei'),
+    focusGroups: ['pernas'],
     slots: trim([
-      { kbId: hingeEx, setsCount: mainSets },
-      { kbId: kneeEx2, setsCount: mainSets },
-      { kbId: 'elevacao-pelvica', reps: 15 },
-      { kbId: kneeEx },
-      { kbId: coreEx, reps: 45 },
+      { patterns: ['hinge'], setsCount: mainSets },
+      { patterns: ['squat'], setsCount: mainSets },
+      { patterns: ['hinge'], reps: 15 },
+      { patterns: ['squat'] },
+      { patterns: ['core'], reps: 45 },
     ]),
   };
   const pushDay: SessionTemplate = {
     title: L('Empurrar — Peito, Ombros & Tríceps', 'Push — Chest, Shoulders & Triceps', 'Spinta — Petto, Spalle & Tricipiti'),
     focus: L('Empurrar horizontal e vertical', 'Horizontal and vertical push', 'Spinta orizzontale e verticale'),
+    focusGroups: ['peito', 'ombro', 'bracos'],
     slots: trim([
-      { kbId: pushH, setsCount: mainSets },
-      { kbId: pushH2, setsCount: mainSets },
-      { kbId: pushV },
-      { kbId: chestIso },
-      { kbId: coreEx, reps: 40 },
+      { patterns: ['push_horizontal'], setsCount: mainSets },
+      { patterns: ['push_horizontal'], setsCount: mainSets },
+      { patterns: ['push_vertical'] },
+      { movementPatterns: ['adducao'], groups: ['peito'] },
+      { patterns: ['triceps'] },
     ]),
     supersetPair: isAdvanced && !isHome ? ([2, 3] as const) : undefined,
   };
   const pullDay: SessionTemplate = {
     title: L('Puxar — Costas & Bíceps', 'Pull — Back & Biceps', 'Tirata — Dorso & Bicipiti'),
     focus: L('Puxar horizontal e vertical', 'Horizontal and vertical pull', 'Tirata orizzontale e verticale'),
+    focusGroups: ['costas', 'bracos'],
     slots: trim([
-      { kbId: pullH, setsCount: mainSets },
-      { kbId: pullV, setsCount: mainSets },
-      { kbId: pullV2 },
-      { kbId: isHome ? 'remada-unilateral-halter' : 'remada-maquina-peito-apoiado' },
-      { kbId: coreEx, reps: 40 },
+      { patterns: ['pull_horizontal'], setsCount: mainSets },
+      { patterns: ['pull_vertical'], setsCount: mainSets },
+      { patterns: ['pull_vertical'] },
+      { patterns: ['pull_horizontal'] },
+      { patterns: ['biceps'] },
     ]),
     supersetPair: isAdvanced && !isHome ? ([2, 3] as const) : undefined,
   };
   const legsDay: SessionTemplate = {
     title: L('Pernas — Quadríceps, Posterior & Glúteos', 'Legs — Quads, Posterior & Glutes', 'Gambe — Quadricipiti, Femorali & Glutei'),
     focus: L('Membros inferiores completos', 'Complete lower body', 'Arti inferiori completi'),
+    focusGroups: ['pernas'],
     slots: trim([
-      { kbId: kneeEx, setsCount: mainSets },
-      { kbId: hingeEx, setsCount: mainSets },
-      { kbId: kneeEx2 },
-      { kbId: 'elevacao-pelvica', reps: 12 },
-      { kbId: coreEx, reps: 45 },
+      { patterns: ['squat'], setsCount: mainSets },
+      { patterns: ['hinge'], setsCount: mainSets },
+      { patterns: ['squat'] },
+      { patterns: ['hinge'], reps: 12 },
+      { patterns: ['core'], reps: 45 },
     ]),
   };
   const pushDayB: SessionTemplate = {
     ...pushDay,
     title: L('Empurrar B — Volume & Controle', 'Push B — Volume & Control', 'Spinta B — Volume & Controllo'),
     slots: trim([
-      { kbId: pushH2, setsCount: mainSets },
-      { kbId: pushV, setsCount: mainSets },
-      { kbId: chestIso },
-      { kbId: pushH },
-      { kbId: coreEx, reps: 40 },
+      { patterns: ['push_horizontal'], setsCount: mainSets },
+      { patterns: ['push_vertical'], setsCount: mainSets },
+      { movementPatterns: ['adducao'], groups: ['peito'] },
+      { patterns: ['push_horizontal'] },
+      { patterns: ['triceps'] },
     ]),
   };
   const pullDayB: SessionTemplate = {
     ...pullDay,
     title: L('Puxar B — Volume & Controle', 'Pull B — Volume & Control', 'Tirata B — Volume & Controllo'),
     slots: trim([
-      { kbId: pullV2, setsCount: mainSets },
-      { kbId: pullH, setsCount: mainSets },
-      { kbId: pullV },
-      { kbId: coreEx, reps: 40 },
+      { patterns: ['pull_vertical'], setsCount: mainSets },
+      { patterns: ['pull_horizontal'], setsCount: mainSets },
+      { patterns: ['pull_vertical'] },
+      { patterns: ['biceps'] },
     ]),
   };
   const legsDayB: SessionTemplate = {
     ...legsDay,
     title: L('Pernas B — Posterior & Glúteos', 'Legs B — Posterior & Glutes', 'Gambe B — Femorali & Glutei'),
     slots: trim([
-      { kbId: hingeEx, setsCount: mainSets },
-      { kbId: kneeEx2, setsCount: mainSets },
-      { kbId: 'elevacao-pelvica', reps: 15 },
-      { kbId: coreEx, reps: 45 },
+      { patterns: ['hinge'], setsCount: mainSets },
+      { patterns: ['squat'], setsCount: mainSets },
+      { patterns: ['hinge'], reps: 15 },
+      { patterns: ['core'], reps: 45 },
     ]),
   };
   const circuitDay = (letter: string): SessionTemplate => ({
     title: L(`Circuito ${letter} — Corpo Inteiro`, `Circuit ${letter} — Full Body`, `Circuito ${letter} — Corpo Intero`),
     focus: L('Circuito contínuo com pausas entre voltas', 'Continuous circuit with rest between rounds', 'Circuito continuo con pause tra i giri'),
+    focusGroups: ['peito', 'costas', 'pernas'],
     slots: [
-      { kbId: kneeEx, setsCount: 3, reps: 12 },
-      { kbId: pushH, setsCount: 3, reps: 12 },
-      { kbId: pullH, setsCount: 3, reps: 12 },
-      { kbId: hingeEx, setsCount: 3, reps: 12 },
-      { kbId: coreEx, setsCount: 3, reps: 40 },
+      { patterns: ['squat'], setsCount: 3, reps: 12 },
+      { patterns: ['push_horizontal'], setsCount: 3, reps: 12 },
+      { patterns: ['pull_horizontal'], setsCount: 3, reps: 12 },
+      { patterns: ['hinge'], setsCount: 3, reps: 12 },
+      { patterns: ['core'], setsCount: 3, reps: 40 },
     ],
     circuit: true,
   });
+
+  // Preenchimento de slot da organização: cadeia de critérios em ordem
+  // (padrão do motor -> movementPattern do catálogo -> grupo muscular),
+  // sempre sobre o pool prescritível, sem repetir exercício na sessão.
+  // O deslocamento por dia faz os dias A/B/C escolherem candidatos
+  // distintos quando o pool permite — variedade real entre sessões.
+  const fillSlot = (
+    spec: SlotSpec,
+    usedCatalogIds: Set<string>,
+    variantOffset: number,
+  ): CatalogExercise | null => {
+    const stages: Array<(c: CatalogExercise) => boolean> = [];
+    if (spec.patterns?.length) {
+      const patterns = spec.patterns;
+      stages.push((c) => {
+        const pat = enginePatternOf.get(c.id);
+        return pat != null && patterns.includes(pat);
+      });
+    }
+    if (spec.movementPatterns?.length) {
+      const mps = spec.movementPatterns;
+      stages.push((c) => mps.includes(c.movementPattern ?? ''));
+    }
+    if (spec.groups?.length) {
+      const groups = spec.groups;
+      stages.push((c) => groups.includes(c.muscleGroup));
+    }
+    for (const [stageIndex, stage] of stages.entries()) {
+      let candidates = prescribablePool.filter((c) => !usedCatalogIds.has(c.id) && stage(c));
+      if (stageIndex === 0 && spec.patterns?.length === 1) {
+        const primaryTargets = PATTERN_PRIMARY_TARGETS[spec.patterns[0]];
+        if (primaryTargets) {
+          const isPrimary = (c: CatalogExercise) =>
+            primaryTargets.includes(engineTargetOf.get(c.id) ?? '');
+          candidates = [...candidates.filter(isPrimary), ...candidates.filter((c) => !isPrimary(c))];
+        }
+      }
+      if (candidates.length > 0) {
+        const picked = candidates[variantOffset % candidates.length];
+        usedCatalogIds.add(picked.id);
+        return picked;
+      }
+    }
+    return null;
+  };
+
 
   // ---------------------------------------------------------------------
   // INTEGRAÇÃO ROUTINE ENGINE (fundador, 2026-12-18) — quem decide a
@@ -797,10 +973,7 @@ export function buildPersonalizedWeeklyPlan(params: {
     const resolved = resolveEnginePick(pickParams.catalogId);
     if (!resolved) return null;
     const { kb, catalog: catalogEntry, gutoEquipment } = resolved;
-    const localizedName =
-      getExerciseName(catalogEntry.id, lang) ??
-      LOCALIZED_EXERCISE_FALLBACKS[resolved.kbId]?.[lang] ??
-      kb.name;
+    const localizedName = getExerciseName(catalogEntry.id, lang);
     const parts = pickParams.repsRange.split('-').map((part) => Number(part.trim()));
     const repLow = Number.isFinite(parts[0]) ? (parts[0] as number) : reps;
     const repHigh = Number.isFinite(parts[1]) ? (parts[1] as number) : repLow;
@@ -814,13 +987,13 @@ export function buildPersonalizedWeeklyPlan(params: {
     }));
     return {
       id: pickParams.id,
-      kbId: kb.id,
+      kbId: resolved.kbId,
       catalogId: catalogEntry.id,
       name: localizedName,
-      muscleGroup: mapKbMuscleToLocalized(kb.primaryMuscle, lang),
-      movementPattern: kb.movementPattern,
-      // Equipamento do CATÁLOGO pareado (fonte única) — o mesmo da
-      // demonstração; era aqui que a KB injetava 'halteres' num
+      muscleGroup: CATALOG_GROUP_LABELS[catalogEntry.muscleGroup][lang],
+      movementPattern: kb?.movementPattern,
+      // Equipamento do CATÁLOGO (fonte única) — o mesmo da demonstração;
+      // era a divergência KB x catálogo que injetava 'halteres' num
       // exercício de máquina (caso do fundador, 2026-12-18).
       equipment: gutoEquipment,
       techniqueType: 'STRAIGHT_SET',
@@ -831,12 +1004,12 @@ export function buildPersonalizedWeeklyPlan(params: {
       repRangeLow: repLow,
       repRangeHigh: repHigh,
       restSeconds: pickParams.restSeconds,
-      notes: lang === 'pt-BR' ? kb.cue : undefined,
+      notes: lang === 'pt-BR' ? kb?.cue : undefined,
       sets: engineSets,
     };
   };
 
-  const buildEngineDays = (): { days: WeeklyPlanDay[]; blockIndex: number; deload: boolean } | null => {
+  const buildEngineDays = (): { days: WeeklyPlanDay[]; blockIndex: number; deload: boolean; focusByWeekday: Map<number, readonly CatalogExercise['muscleGroup'][]> } | null => {
     if (frequency < 2 || frequency > 6) return null;
     const { catalogue } = buildRoutineEngineCatalogue({ limitationFlags: limFlags });
     // Seed estável por atleta: chamadores com identidade passam params.seed
@@ -928,11 +1101,32 @@ export function buildPersonalizedWeeklyPlan(params: {
         exercises,
       };
     });
-    return { days: builtDays, blockIndex: sessions[0]?.block ?? 0, deload: sessions[0]?.deload ?? false };
+    // Coerência de foco (fundador, 2026-12-18): a semana do motor só é
+    // adotada se CADA dia cobrir os grupos primários do seu foco pelo
+    // grupo muscular do catálogo — um dia de puxar sem nenhum exercício
+    // de costas não é um dia de puxar. Reprovada em foco, quem decide é
+    // a camada de organização (mesma regra, mesmo catálogo).
+    const focusByWeekday = new Map<number, readonly CatalogExercise['muscleGroup'][]>();
+    let focusComplete = true;
+    trimmedSessions.forEach((session, i) => {
+      const fg = ENGINE_TITLE_FOCUS_GROUPS[session.title] ?? [];
+      focusByWeekday.set(trainingWeekdays[i] as number, fg);
+      const day = builtDays[i];
+      if (!day || !validateDayFocusCoverage(day, fg).complete) focusComplete = false;
+    });
+    if (!focusComplete) return null;
+    return {
+      days: builtDays,
+      blockIndex: sessions[0]?.block ?? 0,
+      deload: sessions[0]?.deload ?? false,
+      focusByWeekday,
+    };
   };
 
   // Decisão registrada: quem gera ESTA semana e por quê (plan.generation).
   let generation: NonNullable<WeeklyTrainingPlan['generation']>;
+  const focusGroupsByWeekday = new Map<number, readonly CatalogExercise['muscleGroup'][]>();
+  const collapsedFocusGaps: Array<{ dayTitle: string; missingGroups: string[] }> = [];
   let engineDays: WeeklyPlanDay[] | null = null;
   if (durationMin <= 30) {
     generation = { decidedBy: 'guto-organization', reason: 'circuit_short_session' };
@@ -942,6 +1136,7 @@ export function buildPersonalizedWeeklyPlan(params: {
     const engineResult = buildEngineDays();
     if (engineResult) {
       engineDays = engineResult.days;
+      for (const [dow, fg] of engineResult.focusByWeekday) focusGroupsByWeekday.set(dow, fg);
       generation = {
         decidedBy: 'routine-engine',
         reason: 'standard',
@@ -988,43 +1183,43 @@ export function buildPersonalizedWeeklyPlan(params: {
   }
 
   const buildDay = (dayOfWeek: DayOfWeekIndex, template: SessionTemplate, dayIndex: number): WeeklyPlanDay => {
-    // Contrato pós-auditoria (fundador, 2026-12-18): a camada de
-    // organização só prescreve exercício com par KB<->catálogo VALIDADO
-    // (demonstração oficial). Slot sem par validado é DESCARTADO — nunca
-    // preenchido com repetição nem com exercício sem demonstração para
-    // atingir quantidade. E nenhum exercício se repete dentro da mesma
-    // sessão: a primeira ocorrência fica, as demais caem.
-    const seenKbIds = new Set<string>();
-    const keptSlots = template.slots.filter((slot) => {
-      if (!getValidatedKbPair(slot.kbId)) return false;
-      if (seenKbIds.has(slot.kbId)) return false;
-      seenKbIds.add(slot.kbId);
-      return true;
+    // A camada de organização preenche as especificações de slot a
+    // partir do pool prescritível ÚNICO do catálogo enriquecido (mídia +
+    // instruções validadas + equipamento + segurança já filtrados) —
+    // sem requisito de KB. Slot sem candidato no pool é omitido: sessão
+    // menor é válida; exercício sem demonstração ou impossível, não.
+    const usedCatalogIds = new Set<string>();
+    const kept: Array<{ spec: SlotSpec; catalog: CatalogExercise; originalIndex: number }> = [];
+    template.slots.forEach((spec, originalIndex) => {
+      const catalog = fillSlot(spec, usedCatalogIds, dayIndex);
+      if (catalog) kept.push({ spec, catalog, originalIndex });
     });
-    const exercises = keptSlots.map((slot, i) => {
-      const originalIndex = template.slots.indexOf(slot);
-      const block =
-        template.circuit
-          ? { id: `d${dayIndex}-circuit`, kind: 'circuit' as const, position: i + 1 }
-          : template.supersetPair &&
-              (originalIndex === template.supersetPair[0] || originalIndex === template.supersetPair[1])
-            ? {
-                id: `d${dayIndex}-ss`,
-                kind: 'superset' as const,
-                position: originalIndex === template.supersetPair[0] ? 1 : 2,
-              }
-            : undefined;
-      return makeExerciseFromKb({
-        id: `d${dayIndex}-e${i + 1}`,
-        kbId: slot.kbId,
-        setsCount: slot.setsCount ?? sets,
-        reps: slot.reps ?? reps,
-        language: lang,
-        block,
-      });
-    });
-    // Integridade de bloco: supersérie que perdeu um membro na
-    // filtragem deixa de ser bloco — o membro restante vira série
+    const exercises = kept
+      .map((slot, i) => {
+        const block =
+          template.circuit
+            ? { id: `d${dayIndex}-circuit`, kind: 'circuit' as const, position: i + 1 }
+            : template.supersetPair &&
+                (slot.originalIndex === template.supersetPair[0] ||
+                  slot.originalIndex === template.supersetPair[1])
+              ? {
+                  id: `d${dayIndex}-ss`,
+                  kind: 'superset' as const,
+                  position: slot.originalIndex === template.supersetPair[0] ? 1 : 2,
+                }
+              : undefined;
+        return makeExerciseFromCatalog({
+          id: `d${dayIndex}-e${i + 1}`,
+          catalogId: slot.catalog.id,
+          setsCount: slot.spec.setsCount ?? sets,
+          reps: slot.spec.reps ?? reps,
+          language: lang,
+          block,
+        });
+      })
+      .filter((e): e is WorkoutExercise => e !== null);
+    // Integridade de bloco: supersérie que perdeu um membro no
+    // preenchimento deixa de ser bloco — o membro restante vira série
     // simples (bloco órfão não executa na Missão). O circuito já nasce
     // re-sequenciado acima (positions 1..n dos mantidos).
     const supersetCounts = new Map<string, number>();
@@ -1051,10 +1246,26 @@ export function buildPersonalizedWeeklyPlan(params: {
     };
   };
 
+
   const byWeekday = new Map<number, WeeklyPlanDay>();
   trainingWeekdays.forEach((weekday, i) => {
     const template = templates[i % templates.length];
-    byWeekday.set(weekday, buildDay(weekday as DayOfWeekIndex, template, i));
+    const built = buildDay(weekday as DayOfWeekIndex, template, i);
+    focusGroupsByWeekday.set(weekday as number, template.focusGroups);
+    if (built.exercises.length < 2) {
+      // Sessão de 0-1 exercício não é programa (a mesma regra que a
+      // cobertura do motor aplica): o dia vira descanso e a lacuna fica
+      // registrada — o pool daquele ambiente não sustenta o foco
+      // prometido, e isso é dito, não disfarçado.
+      const coverage = validateDayFocusCoverage(built, template.focusGroups);
+      collapsedFocusGaps.push({
+        dayTitle: template.title,
+        missingGroups: [...coverage.missingGroups],
+      });
+      byWeekday.set(weekday, makeRestDay(weekday as DayOfWeekIndex));
+      return;
+    }
+    byWeekday.set(weekday, built);
   });
   days = [0, 1, 2, 3, 4, 5, 6].map(
     (dow) => byWeekday.get(dow) ?? makeRestDay(dow as DayOfWeekIndex),
@@ -1078,11 +1289,26 @@ export function buildPersonalizedWeeklyPlan(params: {
     (sum, d) => sum + (d.isRestDay ? 0 : d.exercises.length),
     0,
   );
+  // Coerência de foco registrada sobre o plano FINAL (pós-guarda de
+  // equipamento): a lacuna que restou é limitação explícita do pool
+  // naquele ambiente — nunca uma sessão "completa" falsa.
+  const focusGaps: Array<{ dayTitle: string; missingGroups: string[] }> = [...collapsedFocusGaps];
+  for (const d of guardedDays) {
+    if (d.isRestDay) continue;
+    const fg = focusGroupsByWeekday.get(d.dayOfWeek as number);
+    if (!fg) continue;
+    const coverage = validateDayFocusCoverage(d, fg);
+    if (!coverage.complete) {
+      focusGaps.push({ dayTitle: d.title, missingGroups: [...coverage.missingGroups] });
+    }
+  }
+  const focusCoverage = { complete: focusGaps.length === 0, gaps: focusGaps };
+
   return {
     updatedAt: new Date().toISOString(),
     prescribedBy: 'guto_initial',
     sourceLabel: labels.source,
-    generation: { ...generation, weekExerciseTotal, poolLimited: weekExerciseTotal < 12 },
+    generation: { ...generation, weekExerciseTotal, poolLimited: weekExerciseTotal < 12, focusCoverage },
     days: guardedDays,
   };
 }

@@ -7,7 +7,10 @@ import {
   mapAvailabilityToEngineEquipment,
   ROUTINE_ENGINE_REVISION,
   KB_TO_CATALOG_ID,
+  isCatalogLimitationExcluded,
+  listPrescribableCatalogExercises,
 } from './guto-routine-engine-adapter';
+import { getCatalogById } from './guto-exercise-catalog';
 import {
   buildWeek,
   BLOCK_WEEKS,
@@ -32,6 +35,14 @@ import type { BodyCalibration, WeeklyTrainingPlan } from './guto-types';
 // corporal<->hip thrust com barra, entre outros) e o equipamento passou
 // a vir do CATÁLOGO pareado (fonte única). O piso numérico de registros
 // (12) foi abolido: qualidade e segurança prevalecem sobre quantidade.
+//
+// ENRIQUECIMENTO DO CATÁLOGO (fundador, 2026-12-18): a exigência de par
+// KB foi abolida — o pool nasce do catálogo oficial de 89 enriquecido
+// com a biblioteca OpenGym (71 correspondências auditadas, instruções
+// localizadas validadas PT/IT/EN no próprio registro). Os testes RE-*
+// abaixo foram migrados do pool de 11 pares para o pool do catálogo,
+// registrando o motivo em cada um; as asserções de identidade,
+// equipamento-fonte-única e segurança NÃO foram enfraquecidas.
 
 function calibration(overrides: Partial<BodyCalibration> = {}): BodyCalibration {
   return {
@@ -62,55 +73,86 @@ function exerciseCatalogIds(plan: WeeklyTrainingPlan): string[] {
 // Adaptador: pool, derivações e pré-filtro de segurança
 // ---------------------------------------------------------------------------
 
-test('RE-ADAPTER-1: pool do motor = 11 exercícios (11 pares auditados); 11 programáveis; 8 pares rejeitados registrados', () => {
-  const { catalogue, report } = buildRoutineEngineCatalogue();
+test('RE-ADAPTER-1: pool do motor nasce do CATÁLOGO ENRIQUECIDO (sem requisito de KB): 68 no pool, 59 programáveis', () => {
+  const { catalogue, entries, report } = buildRoutineEngineCatalogue();
   assert.equal(report.catalogTotal, 89);
-  assert.equal(report.mappedPairs, 11);
-  assert.equal(report.inPool, 11);
-  assert.equal(catalogue.length, 11);
-  assert.equal(report.programmable, 11);
-  assert.deepEqual(report.unprogrammableKbIds, []);
-  // Auditoria de identidade (fundador, 2026-12-18): os 8 pares que NÃO
-  // eram o mesmo exercício ficam registrados como exclusões — a
-  // correspondência falsa é visível, não some silenciosamente.
-  assert.deepEqual(report.excluded, [
-    { kbId: 'stiff-halteres', catalogId: 'posterior_maquina', reason: 'identity_mismatch' },
-    { kbId: 'pallof-press-cabo', catalogId: 'perdigueiro', reason: 'identity_mismatch' },
-    { kbId: 'elevacao-pelvica', catalogId: 'elevacao_quadril_barra_solo', reason: 'identity_mismatch' },
-    { kbId: 'elevacao-lateral-cabo', catalogId: 'elevacao_lateral_halter_sentado', reason: 'identity_mismatch' },
-    { kbId: 'remada-curvada-barra', catalogId: 'remada_cavalinho', reason: 'identity_mismatch' },
-    { kbId: 'remada-maquina-peito-apoiado', catalogId: 'remada_neutra_maquina', reason: 'identity_mismatch' },
-    { kbId: 'puxada-frontal-neutra', catalogId: 'puxada_frente', reason: 'identity_mismatch' },
-    { kbId: 'supino-inclinado-halteres', catalogId: 'supino_inclinado_halter', reason: 'no_exact_kb_record' },
+  assert.equal(report.openGymMatched, 71);
+  assert.equal(report.inPool, 68);
+  assert.equal(catalogue.length, 68);
+  assert.equal(report.programmable, 59);
+  // No pool mas NÃO programáveis pelo motor (patternOf null — raises,
+  // afundo por alvo glutes da fonte, wall sit, step-up): continuam
+  // prescritíveis pela camada de organização, sobre o mesmo catálogo.
+  assert.deepEqual(report.unprogrammableCatalogIds, [
+    'crucifixo_inverso_maquina',
+    'elevacao_frontal_anilha',
+    'elevacao_frontal_sentado_barra',
+    'elevacao_lateral_halter_sentado',
+    'elevacao_lateral_simultanea_sentado',
+    'elevacao_lateral_unilateral_banco',
+    'afundo_halter',
+    'agachamento_isometrico_parede',
+    'sobe_desce_caixote_unilateral',
   ]);
+  // Exclusões por critério, fail-closed e registradas:
+  const byReason = (r: string) => report.excluded.filter((e) => e.reason === r).map((e) => e.catalogId);
+  assert.equal(byReason('no_opengym_match').length, 18, 'sem correspondência auditada, sem enriquecimento');
+  assert.deepEqual(byReason('unmapped_catalog_equipment'), ['corda_naval']);
+  assert.deepEqual(byReason('unclassifiable_for_engine'), ['cadeira_abdutora', 'cadeira_adutora']);
+  // Os 8 pares KB rejeitados continuam registrados como rejeitados.
+  assert.equal(report.rejectedKbPairs.length, 8);
+  assert.deepEqual(
+    report.rejectedKbPairs.map((x) => x.kbId),
+    [
+      'stiff-halteres',
+      'pallof-press-cabo',
+      'elevacao-pelvica',
+      'elevacao-lateral-cabo',
+      'remada-curvada-barra',
+      'remada-maquina-peito-apoiado',
+      'puxada-frontal-neutra',
+      'supino-inclinado-halteres',
+    ],
+  );
   for (const ex of catalogue) {
     assert.ok(ex.instructions.length >= 1, `${ex.id} sem instruções — o motor não prescreveria`);
-    assert.ok(Object.values(KB_TO_CATALOG_ID).includes(ex.id), `${ex.id} fora da correspondência oficial`);
   }
-  // Os dois exercícios do caso do fundador NÃO estão no pool.
   const ids = catalogue.map((e) => e.id);
-  assert.ok(!ids.includes('posterior_maquina'), 'posterior máquina não é stiff com halteres');
-  assert.ok(!ids.includes('elevacao_quadril_barra_solo'), 'hip thrust com barra não é ponte corporal');
+  assert.ok(!ids.includes('posterior_maquina'), 'posterior máquina não tem correspondência (posição não verificável)');
+  assert.ok(!ids.includes('remada_cavalinho'), 'remada cavalinho não tem correspondência OpenGym');
+  // A elevação de quadril com barra entra COMO ELA MESMA (identidade
+  // OpenGym própria, 1409) — sem o kbId do par falso (ponte corporal).
+  const hipThrust = entries.find((e) => e.catalogId === 'elevacao_quadril_barra_solo');
+  assert.ok(hipThrust, 'hip thrust com barra é exercício do catálogo com identidade própria');
+  assert.equal(hipThrust.kbId, undefined);
 });
 
-test('RE-ADAPTER-2: pré-filtro de segurança exclui por limitação ANTES do motor (ombro; lombar sem falsos pares)', () => {
+test('RE-ADAPTER-2: pré-filtro de segurança exclui por limitação ANTES do motor (ombro e lombar, pelas tags do catálogo)', () => {
   const shoulder = buildRoutineEngineCatalogue({ limitationFlags: ['ombro'] });
   const shoulderIds = shoulder.catalogue.map((e) => e.id);
-  assert.equal(shoulder.report.inPool, 9);
+  assert.equal(shoulder.report.inPool, 66);
   assert.ok(!shoulderIds.includes('supino_reto'), 'supino com barra estressa o ombro');
   assert.ok(!shoulderIds.includes('desenvolvimento_sentado'), 'desenvolvimento estressa o ombro');
   assert.ok(
-    shoulder.report.excluded.some((x) => x.kbId === 'supino-reto-barra' && x.reason === 'limitation_excluded'),
+    shoulder.report.excluded.some((x) => x.catalogId === 'supino_reto' && x.reason === 'limitation_excluded'),
+  );
+  assert.ok(
+    shoulder.report.excluded.some(
+      (x) => x.catalogId === 'desenvolvimento_sentado' && x.reason === 'limitation_excluded',
+    ),
   );
 
-  // Lombar: os dois exercícios de risco lombar do pool antigo (remada
-  // curvada livre e stiff) eram justamente correspondências FALSAS e
-  // saíram na auditoria de identidade — no pool validado de 11, nenhum
-  // exercício carrega estresse lombar na KB, então o pré-filtro não
-  // exclui nenhum. A proteção lombar hoje é a ausência dos falsos pares.
+  // Lombar (migração registrada): no pool de 11, a "proteção lombar"
+  // era a AUSÊNCIA dos pares falsos (stiff/remada curvada). No pool
+  // enriquecido, quem carrega tag de risco lombar no próprio registro
+  // do catálogo é o burpee — e é ele que o pré-filtro exclui. Os
+  // exercícios dos pares falsos seguem fora do pool (sem
+  // correspondência), não por limitação.
   const lumbar = buildRoutineEngineCatalogue({ limitationFlags: ['lombar'] });
-  assert.equal(lumbar.report.inPool, 11);
-  assert.ok(!lumbar.report.excluded.some((x) => x.reason === 'limitation_excluded'));
+  assert.equal(lumbar.report.inPool, 67);
+  assert.ok(
+    lumbar.report.excluded.some((x) => x.catalogId === 'burpee' && x.reason === 'limitation_excluded'),
+  );
   const lumbarIds = lumbar.catalogue.map((e) => e.id);
   assert.ok(!lumbarIds.includes('remada_cavalinho'), 'remada cavalinho (T-bar) não é remada curvada com barra');
   assert.ok(!lumbarIds.includes('posterior_maquina'), 'posterior máquina não é stiff');
@@ -173,11 +215,12 @@ test('RE-ENGINE-3: cobertura mínima viável separa o que o motor cobre do que e
   const gymWeek = buildWeek(catalogue, gymPlan('athlete-1'), 0);
   const gymCoverage = evaluateEngineWeekCoverage(gymWeek, 4);
   assert.equal(gymCoverage.ok, true);
-  // Medido com o pool validado de 11: 3 exercícios por sessão (upper e
-  // lower perdem os slots sem candidato: puxada vertical, tríceps,
-  // bíceps, panturrilha). Não há piso a atingir — há o total real.
-  assert.equal(gymCoverage.totalExercises, 12);
-  assert.equal(gymCoverage.minSessionExercises, 3);
+  // Medido com o pool enriquecido de 68: superiores com 6 exercícios e
+  // inferiores com 4 (os acessórios de quadríceps/posterior do modelo
+  // do motor não têm candidato isolado classificável). Não há piso a
+  // atingir — há o total real.
+  assert.equal(gymCoverage.totalExercises, 20);
+  assert.equal(gymCoverage.minSessionExercises, 4);
 
   const bwPlan = buildRoutineEnginePlan({
     objective: 'recomposicao',
@@ -188,75 +231,80 @@ test('RE-ENGINE-3: cobertura mínima viável separa o que o motor cobre do que e
   });
   const bwWeek = buildWeek(catalogue, bwPlan, 0);
   const bwCoverage = evaluateEngineWeekCoverage(bwWeek, 3);
-  // O pool corporal validado tem 3 exercícios e o PRÓPRIO motor
-  // substitui padrão vertical por horizontal (SUBSTITUTES dele): as
-  // sessões corporais têm 3/3/2 exercícios — cobertura mínima viável,
-  // com total 8 (< 12) registrado como poolLimited no plano, sem
-  // preenchimento artificial.
+  // O pool corporal prescritível tem 14 exercícios, mas os padrões de
+  // puxar e de dobradiça não têm NENHUM candidato corporal: as sessões
+  // saem com 3/3/2 exercícios — cobertura mínima viável na FORMA (a
+  // coerência de foco reprova esta semana depois, na geração: não há
+  // costas corporal com demonstração).
   assert.equal(bwCoverage.ok, true);
   assert.equal(bwCoverage.totalExercises, 8);
-  assert.ok(bwWeek.every((s) => s.exercises.every((e) => ['flexao', 'agachamento_livre', 'prancha_isometrica'].includes(e.exerciseId))));
+  assert.ok(
+    bwWeek.every((s) =>
+      s.exercises.every(
+        (e) => catalogue.find((c) => c.id === e.exerciseId)?.equipment === 'Body Weight',
+      ),
+    ),
+  );
 
-  // O que o motor NÃO cobre: 5 dias em academia — o dia de puxar teria
-  // 1 exercício (o pool validado não tem puxada vertical; sobra a
-  // remada unilateral). Sessão de 1 exercício não é programa: a
+  // O que o motor NÃO cobre: 5 dias só com peso corporal — o dia de
+  // puxar sai VAZIO (zero exercício de costas corporal no catálogo) e
+  // o de superiores sai com 1. Sessão vazia/de 1 não é programa: a
   // cobertura reprova e quem decide é a camada de organização.
   const fivePlan = buildRoutineEnginePlan({
     objective: 'hipertrofia',
     fitnessLevel: 'treinando',
     daysPerWeek: 5,
-    availability: { mode: 'unrestricted' },
+    availability: { mode: 'bodyweight_only', reason: 'absence_declared' },
     seed: 'athlete-1',
   });
   const fiveWeek = buildWeek(catalogue, fivePlan, 0);
   const fiveCoverage = evaluateEngineWeekCoverage(fiveWeek, 5);
-  assert.equal(fiveCoverage.ok, false, 'dia de puxar com 1 exercício não é cobertura');
-  assert.equal(fiveCoverage.minSessionExercises, 1);
+  assert.equal(fiveCoverage.ok, false, 'dia de puxar vazio não é cobertura');
+  assert.equal(fiveCoverage.minSessionExercises, 0);
 });
 
-// ---------------------------------------------------------------------------
-// Integração na geração oficial
-// ---------------------------------------------------------------------------
-
-test('RE-GEN-1: perfis de 2, 3 e 4 dias em academia são decididos pelo Routine Engine; 5 dias cai para a organização', () => {
-  const poolIds = new Set(buildRoutineEngineCatalogue().catalogue.map((e) => e.id));
-  for (const days of [2, 3, 4] as const) {
+test('RE-GEN-1: 4 e 5 dias em academia são decididos pelo Routine Engine; 2 e 3 dias caem para a organização por COERÊNCIA DE FOCO', () => {
+  // Migração registrada: com o pool de 11, 2-4 dias eram do motor e 5
+  // caía (dia de puxar de 1 exercício). Com o pool enriquecido, 5 dias
+  // é do motor (puxar completo); 2-3 dias caem porque o full_body_c do
+  // PRÓPRIO motor compõe o empurrar como press vertical (ombro) e o
+  // dia não cobre o grupo peito que o rótulo promete — a organização
+  // compõe a semana equivalente COM o foco coberto.
+  const poolIds = new Set(listPrescribableCatalogExercises().map((c) => c.id));
+  for (const days of [4, 5]) {
     const plan = buildPersonalizedWeeklyPlan({
-      calibration: calibration({ trainingDaysPerWeek: days, fitnessLevel: days === 3 ? 'voltando' : 'treinando' }),
+      calibration: calibration({ trainingDaysPerWeek: days }),
       objective: 'hipertrofia',
     });
     assert.equal(plan.generation?.decidedBy, 'routine-engine', `${days} dias deveria ser do motor`);
     assert.equal(plan.generation?.reason, 'standard');
     assert.equal(plan.generation?.routineEngineRevision, ROUTINE_ENGINE_REVISION);
-    assert.equal(plan.generation?.blockWeeks, 4, 'periodização registrada como recurso disponível');
-    assert.equal(plan.generation?.deload, false, 'semana gerada é a semana 0 do bloco — deload não é imposto');
+    assert.equal(plan.generation?.focusCoverage?.complete, true);
     assert.equal(trainingDays(plan).length, days);
     for (const day of trainingDays(plan)) {
       assert.ok(day.exercises.length >= 2, `${day.title} com menos de 2 exercícios`);
       for (const ex of day.exercises) {
-        assert.ok(poolIds.has(ex.catalogId ?? ''), `${ex.name} fora do pool do motor`);
+        assert.ok(poolIds.has(ex.catalogId ?? ''), `${ex.name} fora do pool prescritível do catálogo`);
         assert.ok(ex.sets.every((s) => s.weightKg === 0), `${ex.name} nasceu com carga prescrita`);
         assert.equal(ex.loadPending, ex.equipment !== 'peso_corporal');
       }
     }
   }
-
-  // 5 dias: o motor devolveria um dia de puxar com 1 exercício (o pool
-  // validado não tem puxada vertical) — cobertura insuficiente, quem
-  // decide é a camada de organização, com a decisão registrada e o
-  // MESMO contrato de prescrição (só pares validados, sem carga).
-  const five = buildPersonalizedWeeklyPlan({
-    calibration: calibration({ trainingDaysPerWeek: 5 }),
-    objective: 'hipertrofia',
-  });
-  assert.equal(five.generation?.decidedBy, 'guto-organization');
-  assert.equal(five.generation?.reason, 'engine_pool_coverage');
-  assert.equal(trainingDays(five).length, 5);
-  for (const day of trainingDays(five)) {
-    assert.ok(day.exercises.length >= 2, `${day.title} com menos de 2 exercícios`);
-    for (const ex of day.exercises) {
-      assert.ok(poolIds.has(ex.catalogId ?? ''), `${ex.name} sem demonstração oficial validada`);
-      assert.ok(ex.sets.every((s) => s.weightKg === 0), `${ex.name} nasceu com carga prescrita`);
+  for (const days of [2, 3]) {
+    const plan = buildPersonalizedWeeklyPlan({
+      calibration: calibration({ trainingDaysPerWeek: days }),
+      objective: 'hipertrofia',
+    });
+    assert.equal(plan.generation?.decidedBy, 'guto-organization', `${days} dias: organização por foco`);
+    assert.equal(plan.generation?.reason, 'engine_pool_coverage');
+    assert.equal(plan.generation?.focusCoverage?.complete, true, 'a organização cobre o foco que o motor não cobriu');
+    assert.equal(trainingDays(plan).length, days);
+    for (const day of trainingDays(plan)) {
+      assert.ok(day.exercises.length >= 2, `${day.title} com menos de 2 exercícios`);
+      for (const ex of day.exercises) {
+        assert.ok(poolIds.has(ex.catalogId ?? ''), `${ex.name} sem demonstração oficial validada`);
+        assert.ok(ex.sets.every((s) => s.weightKg === 0), `${ex.name} nasceu com carga prescrita`);
+      }
     }
   }
 });
@@ -271,14 +319,19 @@ test('RE-GEN-2: seed explícita muda a seleção; mesma seed reproduz o programa
 });
 
 test('RE-GEN-3: objetivo flui para a prescrição do motor (performance=força, definição=resistência)', () => {
+  // Migração registrada: o caso de 2 dias saiu do motor (coerência de
+  // foco, RE-GEN-1); o fluxo objetivo->prescrição é provado no caso de
+  // 4 dias, que o motor decide.
   const strength = buildPersonalizedWeeklyPlan({
-    calibration: calibration({ trainingDaysPerWeek: 2 }),
+    calibration: calibration({ trainingDaysPerWeek: 4 }),
     objective: 'performance',
   });
   const endurance = buildPersonalizedWeeklyPlan({
-    calibration: calibration({ trainingDaysPerWeek: 2 }),
+    calibration: calibration({ trainingDaysPerWeek: 4 }),
     objective: 'definicao',
   });
+  assert.equal(strength.generation?.decidedBy, 'routine-engine');
+  assert.equal(endurance.generation?.decidedBy, 'routine-engine');
   const firstStrength = trainingDays(strength)[0].exercises[0];
   const firstEndurance = trainingDays(endurance)[0].exercises[0];
   assert.equal(firstStrength.repRangeLow, 4);
@@ -310,38 +363,55 @@ test('RE-GEN-4: casos fora do motor ficam na camada de organização, com a deci
     calibration: calibration({ trainingDaysPerWeek: 3, trainingLocation: 'casa, sem equipamentos' }),
     objective: 'recomposicao',
   });
-  // Pós-auditoria (fundador, 2026-12-18): o pool corporal VALIDADO tem
-  // 3 exercícios (flexão, agachamento corporal, prancha) — a ponte
-  // glútea saiu porque a demonstração pareada era hip thrust COM
-  // BARRA. O motor cobre a semana com 8 registros (3/3/2): NÃO se
-  // preenche até 12 com repetição nem com exercício sem demonstração;
-  // a redução é registrada (poolLimited) e todo exercício prescrito
-  // tem demonstração oficial e é peso corporal.
-  assert.equal(bodyweight.generation?.decidedBy, 'routine-engine');
-  assert.equal(bodyweight.generation?.reason, 'standard');
-  const total = trainingDays(bodyweight).reduce((sum, d) => sum + d.exercises.length, 0);
-  assert.equal(total, 8);
-  assert.equal(bodyweight.generation?.weekExerciseTotal, 8);
+  // Pós-enriquecimento (fundador, 2026-12-18): o pool corporal tem 14
+  // exercícios prescritíveis, mas NENHUM exercício de costas com
+  // demonstração — a semana do motor reprova na coerência de foco e a
+  // organização compõe o que o pool sustenta: o dia de superiores
+  // colapsa (só a flexão preencheria — sessão de 1 não é programa) e
+  // vira descanso registrado; os dias que saem carregam a lacuna de
+  // costas EXPLÍCITA em focusCoverage. Nada é preenchido com repetição
+  // nem com exercício sem demonstração.
+  assert.equal(bodyweight.generation?.decidedBy, 'guto-organization');
+  assert.equal(bodyweight.generation?.reason, 'engine_pool_coverage');
+  assert.equal(bodyweight.generation?.focusCoverage?.complete, false);
+  const gapGroups = (bodyweight.generation?.focusCoverage?.gaps ?? []).flatMap((g) => g.missingGroups);
+  assert.ok(gapGroups.includes('costas'), 'a ausência de costas no pool corporal é registrada, não disfarçada');
   assert.equal(bodyweight.generation?.poolLimited, true);
+  assert.equal(
+    bodyweight.generation?.weekExerciseTotal,
+    trainingDays(bodyweight).reduce((sum, d) => sum + d.exercises.length, 0),
+  );
   for (const day of trainingDays(bodyweight)) {
-    const kbIds = day.exercises.map((e) => e.kbId);
-    assert.equal(new Set(kbIds).size, kbIds.length, `${day.title} repete exercício na mesma sessão`);
+    assert.ok(day.exercises.length >= 2, `${day.title} com menos de 2 exercícios não é sessão`);
+    const catalogIds = day.exercises.map((e) => e.catalogId);
+    assert.equal(new Set(catalogIds).size, catalogIds.length, `${day.title} repete exercício na mesma sessão`);
     for (const ex of day.exercises) {
       assert.equal(ex.equipment, 'peso_corporal');
       assert.ok(ex.catalogId, `${ex.name} sem demonstração oficial`);
     }
   }
 });
-
-test('RE-GEN-5: limitação declarada atravessa o adaptador — ombro nunca recebe exercício que o estressa', () => {
+test('RE-GEN-5: limitação declarada atravessa TODOS os caminhos — ombro nunca recebe exercício que o estressa', () => {
   const plan = buildPersonalizedWeeklyPlan({
     calibration: calibration({ trainingDaysPerWeek: 4, limitations: 'dor no ombro direito' }),
     objective: 'hipertrofia',
   });
-  assert.equal(plan.generation?.decidedBy, 'routine-engine');
-  const kbIds = trainingDays(plan).flatMap((d) => d.exercises.map((e) => e.kbId));
-  assert.ok(!kbIds.includes('supino-reto-barra'));
-  assert.ok(!kbIds.includes('desenvolvimento-halteres'));
+  // A semana do motor reprova na coerência de foco (o dia de superiores
+  // perde o desenvolvimento — seu único exercício de ombro programável
+  // — para o pré-filtro) e a organização decide, com o MESMO pré-filtro
+  // de segurança sobre o catálogo enriquecido.
+  assert.equal(plan.generation?.decidedBy, 'guto-organization');
+  const catalogIds = trainingDays(plan).flatMap((d) => d.exercises.map((e) => e.catalogId));
+  assert.ok(!catalogIds.includes('supino_reto'));
+  assert.ok(!catalogIds.includes('desenvolvimento_sentado'));
+  for (const id of catalogIds) {
+    const catalog = getCatalogById(id as string);
+    assert.ok(catalog, `${id} fora do catálogo`);
+    assert.ok(
+      !isCatalogLimitationExcluded(catalog, ['ombro']),
+      `${id} cruza com a limitação de ombro pelas tags do catálogo`,
+    );
+  }
 });
 
 test('RE-GEN-6: ficha do profissional NÃO é regenerada pelo motor — calibragem só marca revisão', () => {

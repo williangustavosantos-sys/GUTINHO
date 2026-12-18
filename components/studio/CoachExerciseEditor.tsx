@@ -48,6 +48,9 @@ const EDITOR_COPY: Record<
     searchPlaceholder: string;
     general: string;
     functional: string;
+    level: string;
+    avoid: string;
+    muscles: string;
   }
 > = {
   'pt-BR': {
@@ -65,6 +68,9 @@ const EDITOR_COPY: Record<
     searchPlaceholder: 'Buscar em PT / IT / EN (ex: supino, squat, rematore)...',
     general: 'geral',
     functional: 'funcional',
+    level: 'Nível',
+    avoid: 'Evitar se',
+    muscles: 'Músculos',
   },
   'it-IT': {
     durationTitle: 'Durata in minuti',
@@ -81,6 +87,9 @@ const EDITOR_COPY: Record<
     searchPlaceholder: 'Cerca in PT / IT / EN (es: panca, squat, rematore)...',
     general: 'generale',
     functional: 'funzionale',
+    level: 'Livello',
+    avoid: 'Evitare se',
+    muscles: 'Muscoli',
   },
   'en-US': {
     durationTitle: 'Duration in minutes',
@@ -97,6 +106,9 @@ const EDITOR_COPY: Record<
     searchPlaceholder: 'Search in PT / IT / EN (e.g. bench, squat, row)...',
     general: 'general',
     functional: 'functional',
+    level: 'Level',
+    avoid: 'Avoid if',
+    muscles: 'Muscles',
   },
 };
 
@@ -448,7 +460,23 @@ export default function CoachExerciseEditor({
                       </p>
                       <p className="text-[10px] text-slate-500">
                         {muscleLabel(ex.muscleGroup)} · {ex.equipment ?? c.general} · {ex.movementPattern ?? c.functional}
+                        {ex.level ? ` · ${c.level}: ${ex.level}` : ''}
                       </p>
+                      {(ex.primaryMuscles?.length || ex.avoidIfTags?.length) ? (
+                        <p className="text-[10px] text-slate-500">
+                          {ex.primaryMuscles?.length
+                            ? `${c.muscles}: ${ex.primaryMuscles.join(', ')}${ex.secondaryMuscles?.length ? ` (+ ${ex.secondaryMuscles.join(', ')})` : ''}`
+                            : ''}
+                          {ex.avoidIfTags?.length
+                            ? `${ex.primaryMuscles?.length ? ' · ' : ''}${c.avoid}: ${ex.avoidIfTags.join(', ')}`
+                            : ''}
+                        </p>
+                      ) : null}
+                      {ex.instructionsByLanguage?.[studentLanguage]?.length ? (
+                        <p className="text-[10px] text-slate-400 line-clamp-2">
+                          {ex.instructionsByLanguage[studentLanguage].join(' ')}
+                        </p>
+                      ) : null}
                     </button>
                   ))}
                 </div>

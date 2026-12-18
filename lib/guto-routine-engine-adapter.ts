@@ -10,72 +10,63 @@
  * NÃO seleciona exercícios, NÃO prescreve carga (o modelo do motor nem tem
  * peso) e NÃO recebe feedback — evolução semanal é do closeWeeklyCycle.
  *
- * REGRAS DO POOL (o que o motor enxerga):
- * 1. Só entram exercícios com correspondência KB <-> catálogo oficial
- *    (KB_TO_CATALOG_ID) — a mesma fronteira do gerador anterior.
- * 2. Instrução validada é obrigatória: o motor, por desenho, nunca prescreve
- *    exercício sem `instructions[]`. A instrução do GUTO é o `cue` do registro
- *    da KB com o MESMO id (correspondência exata). Busca aproximada
- *    (lookupExerciseInKb) NÃO é usada aqui: ela devolveria a instrução de
- *    OUTRO exercício.
- *    AUDITORIA DE IDENTIDADE (fundador, 2026-12-18): cada par de
- *    KB_TO_CATALOG_ID foi verificado como SENDO o mesmo exercício (nome
- *    PT/EN, padrão, equipamento e demonstração do catálogo — frames dos
- *    vídeos conferidos nos casos ambíguos e corroboração da biblioteca
- *    OpenGym vendorizada). 8 pares foram REJEITADOS por não serem o mesmo
- *    exercício — ver REJECTED_KB_TO_CATALOG_PAIRS abaixo; correspondência
- *    emprestada é proibida mesmo que o pool encolha. Resultado medido
- *    após a auditoria: 11 pares válidos, 11 no pool, 11 programáveis.
- *    Os demais exercícios do catálogo oficial não têm correspondência de
- *    instrução validada na KB e ficam fora do pool do motor.
- * 3. Mídia física válida é obrigatória (regra P2 do produto):
- *    isOfficialExercisePrescribable precisa ser verdade no ambiente.
- * 4. Segurança é PRÉ-FILTRO absoluto: limitação declarada (flags de
- *    extractLimitationFlags) exclui do pool qualquer exercício cujo registro
- *    da KB marque estresse na articulação (jointStress), friendly=false para
- *    ombro/joelho, ou cujo avoidIfTags do catálogo cruze com a limitação.
- *    O motor nunca vê exercício proibido — não é penalidade, é ausência.
- * 5. Equipamento tem FONTE ÚNICA: o equipamento que o motor enxerga (e
- *    que a guarda de disponibilidade confere) é o do exercício do
- *    CATÁLOGO pareado — o mesmo da demonstração que a Missão mostra —
- *    traduzido pelo mapa fechado catalogEquipmentToGutoType. Nunca o
- *    equipamento de outro registro (a KB divergia do catálogo justamente
- *    nos pares rejeitados: 'stiff-halteres' dizia halteres para uma
- *    flexão de pernas em máquina; 'elevacao-pelvica' dizia peso corporal
- *    para um hip thrust com barra — foi assim que um usuário só com
- *    halteres recebeu posterior máquina). Equipamento de catálogo fora
- *    do mapa fechado exclui o par ('unmapped_catalog_equipment'): falhar
- *    fechado, nunca chutar.
+ * POOL A PARTIR DO CATÁLOGO ENRIQUECIDO (fundador, 2026-12-18): a exigência
+ * de registro na KB demonstrativa foi ABOLIDA pelo fundador — a biblioteca
+ * profissional é o catálogo oficial de 89 exercícios, enriquecido
+ * diretamente com os dados da biblioteca OpenGym (identidade auditada
+ * exercício a exercício; ver guto-catalog-correspondences.ts). Um exercício
+ * do catálogo entra no pool prescritível quando tem, NO PRÓPRIO REGISTRO:
+ * 1. Mídia física válida (isOfficialExercisePrescribable);
+ * 2. Instruções exibíveis validadas nos três idiomas
+ *    (instructionsByLanguage com o mesmo nº de passos por idioma — o
+ *    texto-fonte EN é a versão en-US; PT/IT vêm da i18n da própria fonte
+ *    ou de tradução técnica validada, ver instructionsProvenance) OU o cue
+ *    da KB num par KB<->catálogo validado (os 11 pares auditados);
+ * 3. Equipamento traduzível pelo mapa fechado a partir do CATÁLOGO (fonte
+ *    única — o equipamento da demonstração, nunca o de outro registro);
+ * 4. Segurança como PRÉ-FILTRO absoluto: limitação declarada exclui o
+ *    exercício ANTES do motor (avoidIfTags do catálogo cruzando com a
+ *    limitação; nos pares KB válidos, também o jointStress/friendly da KB).
+ * Para o MOTOR enxergar o exercício é preciso ainda classificá-lo no
+ * vocabulário dele (target/force/mechanic/categoria — derivações abaixo).
+ * Exercício prescritível que o motor não classifica (patternOf null ou
+ * alvo fora do vocabulário dele) NÃO some: continua acessível pela camada
+ * de organização do GUTO (guto-plans), sobre o mesmo catálogo.
+ *
+ * O QUE A FONTE OPENGYM NÃO TEM (declarado, não inventado): a biblioteca
+ * importada NÃO possui campo de nível em nenhum registro, nem force/
+ * mechanic, nem contraindicações. Portanto:
+ * - `level` do catálogo segue AUSENTE (0/89) e a difficulty do motor usa o
+ *   default uniforme 'beginner' (teto de dificuldade inerte) — salvo se um
+ *   registro do catálogo tiver level validado no futuro, caso em que ele é
+ *   usado (a alavanca de complexidade do closeWeeklyCycle já lê o level do
+ *   catálogo quando presente);
+ * - contraindicações são SOMENTE os avoidIfTags que o catálogo já tinha;
+ * - force/mechanic são DERIVAÇÕES documentadas do movementPattern do
+ *   próprio catálogo do GUTO (mapas fechados abaixo), não dados da fonte.
  *
  * DERIVAÇÕES (classificação, nunca dado inventado por exercício):
- * - target/force: derivados do movementPattern da KB, que é a classificação
- *   profissional existente (o vocabulário de padrões do motor é o mesmo:
- *   push/pull horizontal/vertical, squat, hinge, core). O nome passado ao
- *   motor é o nome EN-US do catálogo oficial, porque as regras de nome do
- *   patternOf do motor são escritas para um catálogo em inglês.
- * - mechanic: a KB e o catálogo não têm esse campo. Derivado do padrão:
- *   padrões multiarticulares -> 'compound'; core_stability -> 'isolation'
- *   (slots de core do motor são sempre acessórios). Imperfeição conhecida e
- *   registrada: 'mesa-flexora' é anatomicamente isolado, mas a própria KB o
- *   classifica como hip_hinge e o gerador anterior o usava no slot de hinge.
- * - difficulty: NENHUM exercício do catálogo tem nível preenchido
- *   (verificado: 0 de 89) e a KB também não tem nível. Não inventamos nível
- *   por exercício: todos entram como 'beginner', o que torna inerte o teto
- *   de dificuldade do motor até o catálogo ganhar esse dado validado.
- *   Limitação registrada, não disfarçada.
+ * - target: do targetMuscle transferido da fonte (vocabulário EN dela),
+ *   traduzido por mapa fechado ao vocabulário do motor. Alvo sem mapa
+ *   (forearms, adductors, abductors, hip flexors, shins, serratus,
+ *   levator scapulae) -> fora do pool do motor (a organização ainda usa).
+ *   O nome passado ao motor é o nome EN-US do catálogo, porque as regras
+ *   de nome do patternOf são escritas para um catálogo em inglês.
+ * - force: do movementPattern do catálogo (mapa fechado; 'glutes' fica sem
+ *   mapa de propósito — fail-closed, o padrão é ambíguo demais).
+ * - mechanic: padrões multiarticulares do mapa -> 'compound'; demais ->
+ *   'isolation' (slots primários do motor exigem compound; acessórios não).
+ * - category: da sourceCategory da fonte ('cardio'->'cardio';
+ *   stretching/mobility/yoga->'flexibility'; resto->'strength').
  * - popularityRank: inexistente nos dados do GUTO — omitido (motor usa 0).
- * - category: 'strength' para todo o pool (são os exercícios de força da KB;
- *   nenhum é flexibilidade/cardio).
  *
  * MAPAS DA FACHADA:
  * - objetivo: hipertrofia/recomposicao -> hypertrophy; performance ->
- *   strength; definicao -> endurance (faixas de reps do motor acompanham a
- *   direção histórica do GUTO: definição = reps mais altas).
+ *   strength; definicao -> endurance.
  * - nível: parado/voltando -> beginner; treinando -> intermediate;
  *   avancado -> advanced.
- * - equipamentos: derivados de EquipmentAvailability (modelo único de
- *   disponibilidade, CONTR-04/FIN-1) traduzidos ao vocabulário do motor;
- *   'unrestricted' -> null (sem restrição, mesma semântica da guarda atual).
+ * - equipamentos: derivados de EquipmentAvailability traduzidos ao
+ *   vocabulário do motor; 'unrestricted' -> null.
  */
 import {
   patternOf,
@@ -148,9 +139,10 @@ export const KB_TO_CATALOG_ID: Record<string, string> = {
  * - remada-curvada-barra -> remada_cavalinho: barra livre pronada x
  *   barra ancorada/T-bar — o frame do vídeo do catálogo mostra a barra
  *   ancorada no solo (landmine); o nome EN do catálogo ('Bent-over
- *   row') não corresponde à própria demonstração. OpenGym 0027
- *   'barbell bent over row' confirma a identidade da curvada livre; o
- *   catálogo não a tem.
+ *   row') não correspondia à própria demonstração e foi corrigido para
+ *   'T-bar row' no enriquecimento de 2026-12-18. OpenGym 0027 'barbell
+ *   bent over row' confirma a identidade da curvada livre; o catálogo
+ *   não a tem.
  * - remada-maquina-peito-apoiado -> remada_neutra_maquina: o cue da KB
  *   exige peito colado no apoio (é o que poupa a lombar); o frame do
  *   vídeo mostra remada sentada em máquina SEM apoio de peito.
@@ -159,7 +151,9 @@ export const KB_TO_CATALOG_ID: Record<string, string> = {
  *   o frame do vídeo mostra barra larga pronada.
  * - supino-inclinado-halteres -> supino_inclinado_halter: o kbId nem
  *   tem registro próprio na KB ('no_exact_kb_record') — sem instrução
- *   validada, sem par.
+ *   validada, sem par. (O exercício do catálogo, em si, ganhou
+ *   correspondência OpenGym própria no enriquecimento e entra no pool
+ *   como ele mesmo — sem o kbId.)
  */
 export const REJECTED_KB_TO_CATALOG_PAIRS: ReadonlyArray<{
   kbId: string;
@@ -196,13 +190,24 @@ const GUTO_EQUIPMENT_BY_CATALOG: Record<string, EquipmentType> = {
   polia: 'cabo',
   bodyweight: 'peso_corporal',
   banco: 'banco',
+  // Extensões do enriquecimento (2026-12-18), decididas sobre o
+  // vocabulário real do catálogo de 89:
+  smith: 'maquina', // smith é uma máquina guiada
+  gravitron: 'maquina', // máquina de assistência
+  bike: 'maquina', // ergômetros são máquinas do ambiente academia
+  eliptico: 'maquina',
+  escada: 'maquina', // escada_academia = stepmill (máquina); panturrilha_escada não está no pool
+  esteira: 'maquina', // caminhada na esteira inclinada — ergômetro, mesma classe da bike/escada
+  caixote: 'peso_corporal', // caixote/banco baixo é móvel do ambiente — mesma filosofia DOT-04 (cadeira/chão)
+  anilha: 'barra', // anilha é parte do kit da barra
+  'banco-romano': 'banco',
 };
 
 /**
  * Equipamento do exercício do CATÁLOGO traduzido ao vocabulário do GUTO
  * (EquipmentType). Mapa fechado: string de catálogo desconhecida
- * devolve null e o par é excluído — nunca se chuta o equipamento da
- * demonstração.
+ * devolve null e o exercício é excluído — nunca se chuta o equipamento
+ * da demonstração.
  */
 export function catalogEquipmentToGutoType(catalog: CatalogExercise): EquipmentType | null {
   if (!catalog.equipment) return null;
@@ -219,11 +224,12 @@ export interface ValidatedKbPair {
 }
 
 /**
- * Par KB <-> catálogo VALIDADO para prescrição: correspondência de
- * identidade auditada (KB_TO_CATALOG_ID), registro KB próprio com cue,
- * mídia física válida no ambiente e equipamento de catálogo
- * traduzível. Qualquer falha -> null: o exercício não é prescritível
- * em NENHUM caminho de geração (motor ou camada de organização).
+ * Par KB <-> catálogo VALIDADO: correspondência de identidade auditada
+ * (KB_TO_CATALOG_ID), registro KB próprio com cue, mídia física válida
+ * no ambiente e equipamento de catálogo traduzível. Qualquer falha ->
+ * null. Continua sendo a fonte do cue onde o par é válido; NÃO é mais
+ * requisito para um exercício do catálogo ser prescritível (ver
+ * isCatalogExercisePrescribable).
  */
 export function getValidatedKbPair(
   kbId: string,
@@ -250,74 +256,203 @@ const LIMITATION_AVOID_TAGS: Record<LimitationFlag, ReadonlyArray<string>> = {
   punho: ['wrist'],
 };
 
-function engineTargetFor(kb: ExerciseKnowledgeRecord): string {
-  switch (kb.movementPattern) {
-    case 'horizontal_push':
-      return 'Pectorals';
-    case 'vertical_push':
-      return 'Delts';
-    case 'horizontal_pull':
-      return 'Upper Back';
-    case 'vertical_pull':
-      return 'Lats';
-    case 'knee_dominant':
-      return 'Quads';
-    case 'hip_hinge':
-      return normalizeText(kb.primaryMuscle).includes('glut') ? 'Glutes' : 'Hamstrings';
-    case 'core_stability':
-      return 'Abs';
-  }
-}
-
-function engineForceFor(kb: ExerciseKnowledgeRecord): string {
-  switch (kb.movementPattern) {
-    case 'horizontal_push':
-    case 'vertical_push':
-    case 'knee_dominant':
-      return 'push';
-    case 'horizontal_pull':
-    case 'vertical_pull':
-    case 'hip_hinge':
-      return 'pull';
-    case 'core_stability':
-      return 'static';
-  }
-}
-
-function engineMechanicFor(kb: ExerciseKnowledgeRecord): string {
-  return kb.movementPattern === 'core_stability' ? 'isolation' : 'compound';
-}
-
-function isLimitationExcluded(
-  kb: ExerciseKnowledgeRecord,
+/** Cruzamento limitação x avoidIfTags DO CATÁLOGO (fonte única de risco). */
+export function isCatalogLimitationExcluded(
   catalog: CatalogExercise,
   limitationFlags: ReadonlyArray<LimitationFlag>,
 ): boolean {
   for (const flag of limitationFlags) {
-    if (kb.jointStress.includes(flag)) return true;
-    if (flag === 'ombro' && !kb.shoulderFriendly) return true;
-    if (flag === 'joelho' && !kb.kneeFriendly) return true;
     const tags = LIMITATION_AVOID_TAGS[flag] ?? [];
     if (catalog.avoidIfTags?.some((t) => tags.includes(t))) return true;
   }
   return false;
 }
 
+function isLimitationExcluded(
+  kb: ExerciseKnowledgeRecord | undefined,
+  catalog: CatalogExercise,
+  limitationFlags: ReadonlyArray<LimitationFlag>,
+): boolean {
+  if (isCatalogLimitationExcluded(catalog, limitationFlags)) return true;
+  if (!kb) return false;
+  for (const flag of limitationFlags) {
+    if (kb.jointStress.includes(flag)) return true;
+    if (flag === 'ombro' && !kb.shoulderFriendly) return true;
+    if (flag === 'joelho' && !kb.kneeFriendly) return true;
+  }
+  return false;
+}
+
+/**
+ * Instruções exibíveis validadas nos três idiomas: presentes, não vazias
+ * e com o MESMO número de passos em PT/IT/EN (a fidelidade ao original da
+ * fonte é invariante do enriquecimento — sem isso, nada de instrução em
+ * inglês vazando para usuário brasileiro/italiano).
+ */
+export function hasValidatedLocalizedInstructions(catalog: CatalogExercise): boolean {
+  const ins = catalog.instructionsByLanguage;
+  if (!ins) return false;
+  const pt = ins['pt-BR'];
+  const it = ins['it-IT'];
+  const en = ins['en-US'];
+  if (!pt?.length || !it?.length || !en?.length) return false;
+  return pt.length === en.length && it.length === en.length;
+}
+
+type PrescribableOptions = Parameters<typeof isOfficialExercisePrescribable>[1];
+
+/**
+ * Um exercício do catálogo é PRESCRITÍVEL (por qualquer camada — motor ou
+ * organização) quando: mídia física válida + instruções validadas
+ * (localizadas do enriquecimento OU cue de par KB válido) + equipamento
+ * traduzível pela fonte única. É a fronteira única de prescrição do
+ * produto depois do enriquecimento.
+ */
+export function isCatalogExercisePrescribable(
+  catalog: CatalogExercise,
+  prescribableOptions?: PrescribableOptions,
+): boolean {
+  if (!isOfficialExercisePrescribable(catalog, prescribableOptions)) return false;
+  if (!catalogEquipmentToGutoType(catalog)) return false;
+  if (hasValidatedLocalizedInstructions(catalog)) return true;
+  const kbId = CATALOG_ID_TO_KB_ID[catalog.id];
+  if (!kbId) return false;
+  const kb = DEMONSTRATIVE_TRAINING_KB.find((r) => r.id === kbId);
+  return Boolean(kb?.cue && kb.cue.trim().length > 0);
+}
+
+/** Todos os exercícios prescritíveis do catálogo (sem filtro de limitação). */
+export function listPrescribableCatalogExercises(
+  prescribableOptions?: PrescribableOptions,
+): CatalogExercise[] {
+  return ValidatedExerciseCatalog.filter((c) => isCatalogExercisePrescribable(c, prescribableOptions));
+}
+
+// ---------------------------------------------------------------------------
+// Derivações catálogo -> vocabulário do motor (mapas fechados, documentados
+// no cabeçalho). A fonte OpenGym não tem force/mechanic/level: target vem
+// do targetMuscle transferido; force/mechanic derivam do movementPattern
+// do próprio catálogo do GUTO.
+// ---------------------------------------------------------------------------
+
+const ENGINE_TARGET_BY_SOURCE_TARGET: Record<string, string> = {
+  pectorals: 'Pectorals',
+  'front delts': 'Delts',
+  'side delts': 'Delts',
+  'rear delts': 'Delts',
+  lats: 'Lats',
+  'upper back': 'Upper Back',
+  traps: 'Traps',
+  quads: 'Quads',
+  hamstrings: 'Hamstrings',
+  glutes: 'Glutes',
+  abs: 'Abs',
+  obliques: 'Abs',
+  spine: 'Spine',
+  calves: 'Calves',
+  biceps: 'Biceps',
+  triceps: 'Triceps',
+  'cardiovascular system': 'Cardiovascular System',
+};
+
+function engineTargetForCatalog(catalog: CatalogExercise): string | null {
+  if (!catalog.targetMuscle) return null;
+  return ENGINE_TARGET_BY_SOURCE_TARGET[normalizeText(catalog.targetMuscle)] ?? null;
+}
+
+function engineForceForCatalog(catalog: CatalogExercise): string | null {
+  const pattern = normalizeText(catalog.movementPattern ?? '');
+  switch (pattern) {
+    case 'empurrar':
+    case 'agachamento':
+    case 'unilateral':
+    case 'elevacao':
+    case 'adducao':
+    case 'aducao':
+    case 'abducao':
+    case 'extensao-plantar':
+      return 'push';
+    case 'puxar':
+    case 'extensao-quadril':
+      return 'pull';
+    case 'isometrico':
+    case 'estabilizacao':
+    case 'cardio':
+    case 'flexao-lateral':
+    case 'rotacao':
+    case 'alternado':
+      return 'static';
+    case 'flexao':
+      if (catalog.muscleGroup === 'bracos' || catalog.muscleGroup === 'pernas') return 'pull';
+      if (catalog.muscleGroup === 'abdomen') return 'static';
+      return null;
+    case 'extensao':
+      if (catalog.muscleGroup === 'bracos' || catalog.muscleGroup === 'pernas') return 'push';
+      return null;
+    default:
+      // 'glutes' e padrões desconhecidos: sem mapa — fail-closed.
+      return null;
+  }
+}
+
+const COMPOUND_CATALOG_PATTERNS: ReadonlySet<string> = new Set([
+  'empurrar',
+  'puxar',
+  'agachamento',
+  'unilateral',
+  'extensao-quadril',
+]);
+
+function engineMechanicForCatalog(catalog: CatalogExercise): string {
+  return COMPOUND_CATALOG_PATTERNS.has(normalizeText(catalog.movementPattern ?? ''))
+    ? 'compound'
+    : 'isolation';
+}
+
+function engineCategoryForCatalog(catalog: CatalogExercise): string {
+  switch (normalizeText(catalog.sourceCategory ?? '')) {
+    case 'cardio':
+      return 'cardio';
+    case 'stretching':
+    case 'mobility':
+    case 'yoga':
+      return 'flexibility';
+    default:
+      return 'strength';
+  }
+}
+
+/**
+ * Pré-filtro de segurança de UM exercício do catálogo contra as
+ * limitações declaradas: avoidIfTags do próprio catálogo e, quando o
+ * exercício tem par KB validado, também o jointStress/friendly da KB
+ * (o par é o mesmo exercício — auditoria de identidade). Usado pelo pool
+ * do motor E pela camada de organização: mesma regra, mesma fonte.
+ */
+export function isExerciseLimitationExcluded(
+  catalog: CatalogExercise,
+  limitationFlags: ReadonlyArray<LimitationFlag>,
+): boolean {
+  const kbId = CATALOG_ID_TO_KB_ID[catalog.id];
+  const kb = kbId ? DEMONSTRATIVE_TRAINING_KB.find((r) => r.id === kbId) : undefined;
+  return isLimitationExcluded(kb, catalog, limitationFlags);
+}
+
 export type AdapterExclusionReason =
-  | 'no_exact_kb_record'
-  | 'no_instructions'
-  | 'no_catalog_entry'
+  | 'no_opengym_match'
+  | 'no_validated_instructions'
   | 'no_valid_media'
-  | 'identity_mismatch'
   | 'unmapped_catalog_equipment'
+  | 'unclassifiable_for_engine'
   | 'limitation_excluded';
 
 export interface AdapterPoolEntry {
-  kbId: string;
   catalogId: string;
-  kb: ExerciseKnowledgeRecord;
+  /** Presente só quando existe par KB<->catálogo validado para o exercício. */
+  kbId?: string;
+  kb?: ExerciseKnowledgeRecord;
   catalog: CatalogExercise;
-  /** Equipamento do par: o do catálogo pareado (fonte única). */
+  /** Equipamento do exercício: o do catálogo (fonte única). */
   gutoEquipment: EquipmentType;
   exercise: EngineExercise;
   /** Padrão que o PRÓPRIO patternOf do motor atribui (null = motor nunca prescreve). */
@@ -326,16 +461,18 @@ export interface AdapterPoolEntry {
 
 export interface AdapterPoolReport {
   catalogTotal: number;
-  mappedPairs: number;
+  /** Registros do catálogo com correspondência OpenGym auditada (importedExerciseId). */
+  openGymMatched: number;
+  /** Exercícios no pool do motor (prescritíveis e classificáveis por ele). */
   inPool: number;
   /** Exercícios do pool que o patternOf do motor classifica (prescritíveis por ele). */
   programmable: number;
-  /** kbIds no pool que o motor classifica como null (ex.: elevação lateral — raise não é press). */
-  unprogrammableKbIds: string[];
-  excluded: Array<{ kbId: string; catalogId: string; reason: AdapterExclusionReason }>;
+  /** catalogIds no pool que o motor classifica como null (só a organização prescreve). */
+  unprogrammableCatalogIds: string[];
+  excluded: Array<{ catalogId: string; reason: AdapterExclusionReason }>;
+  /** Pares KB rejeitados na auditoria de identidade — registro permanente. */
+  rejectedKbPairs: typeof REJECTED_KB_TO_CATALOG_PAIRS;
 }
-
-type PrescribableOptions = Parameters<typeof isOfficialExercisePrescribable>[1];
 
 export function buildRoutineEngineCatalogue(params?: {
   limitationFlags?: ReadonlyArray<LimitationFlag>;
@@ -343,92 +480,98 @@ export function buildRoutineEngineCatalogue(params?: {
 }): { catalogue: EngineExercise[]; entries: AdapterPoolEntry[]; report: AdapterPoolReport } {
   const limitationFlags = params?.limitationFlags ?? [];
   const entries: AdapterPoolEntry[] = [];
-  // Os pares rejeitados na auditoria de identidade entram no relatório
-  // de exclusões: a correspondência falsa fica visível, não some.
-  const excluded: AdapterPoolReport['excluded'] = [
-    ...REJECTED_KB_TO_CATALOG_PAIRS.map((p) => ({ ...p })),
-  ];
+  const excluded: AdapterPoolReport['excluded'] = [];
 
-  for (const [kbId, catalogId] of Object.entries(KB_TO_CATALOG_ID)) {
-    // Correspondência EXATA de id — nunca a busca aproximada (ver cabeçalho).
-    const kb = DEMONSTRATIVE_TRAINING_KB.find((r) => r.id === kbId);
-    if (!kb) {
-      excluded.push({ kbId, catalogId, reason: 'no_exact_kb_record' });
+  for (const catalog of ValidatedExerciseCatalog) {
+    const kbId = CATALOG_ID_TO_KB_ID[catalog.id];
+    const kb = kbId ? DEMONSTRATIVE_TRAINING_KB.find((r) => r.id === kbId) : undefined;
+    const hasKbCue = Boolean(kb?.cue && kb.cue.trim().length > 0);
+    if (!catalog.importedExerciseId && !hasKbCue) {
+      excluded.push({ catalogId: catalog.id, reason: 'no_opengym_match' });
       continue;
     }
-    if (!kb.cue || kb.cue.trim().length === 0) {
-      excluded.push({ kbId, catalogId, reason: 'no_instructions' });
-      continue;
-    }
-    const catalog = getCatalogById(catalogId);
-    if (!catalog) {
-      excluded.push({ kbId, catalogId, reason: 'no_catalog_entry' });
+    if (!hasValidatedLocalizedInstructions(catalog) && !hasKbCue) {
+      excluded.push({ catalogId: catalog.id, reason: 'no_validated_instructions' });
       continue;
     }
     if (!isOfficialExercisePrescribable(catalog, params?.prescribableOptions)) {
-      excluded.push({ kbId, catalogId, reason: 'no_valid_media' });
+      excluded.push({ catalogId: catalog.id, reason: 'no_valid_media' });
       continue;
     }
-    // Fonte única de equipamento: o do CATÁLOGO pareado (o da
-    // demonstração). Fora do mapa fechado -> par excluído (falha
-    // fechada), nunca o equipamento de outro registro.
     const gutoEquipment = catalogEquipmentToGutoType(catalog);
     if (!gutoEquipment) {
-      excluded.push({ kbId, catalogId, reason: 'unmapped_catalog_equipment' });
+      excluded.push({ catalogId: catalog.id, reason: 'unmapped_catalog_equipment' });
       continue;
     }
-    if (isLimitationExcluded(kb, catalog, limitationFlags)) {
-      excluded.push({ kbId, catalogId, reason: 'limitation_excluded' });
+    if (isExerciseLimitationExcluded(catalog, limitationFlags)) {
+      excluded.push({ catalogId: catalog.id, reason: 'limitation_excluded' });
+      continue;
+    }
+    const target = engineTargetForCatalog(catalog);
+    const force = engineForceForCatalog(catalog);
+    if (!target || !force) {
+      excluded.push({ catalogId: catalog.id, reason: 'unclassifiable_for_engine' });
       continue;
     }
     const exercise: EngineExercise = {
       id: catalog.id,
       name: catalog.namesByLanguage['en-US'],
-      target: engineTargetFor(kb),
+      target,
       equipment: ENGINE_EQUIPMENT_BY_GUTO[gutoEquipment],
-      force: engineForceFor(kb),
-      mechanic: engineMechanicFor(kb),
-      category: 'strength',
-      // Sem dado de nível validado em nenhuma fonte (0/89 no catálogo, KB sem
-      // nível): default uniforme e documentado — não é nível inventado por
-      // exercício; torna inerte o teto de dificuldade do motor.
-      difficulty: 'beginner',
-      instructions: [kb.cue],
+      force,
+      mechanic: engineMechanicForCatalog(catalog),
+      category: engineCategoryForCatalog(catalog),
+      // Nível: o do catálogo quando existir validado; a fonte OpenGym não
+      // tem nível (0/89 enriquecidos) — default uniforme documentado, que
+      // torna inerte o teto de dificuldade do motor. Não é nível inventado
+      // por exercício.
+      difficulty: catalog.level ?? 'beginner',
+      instructions: catalog.instructionsByLanguage?.['en-US'] ?? [kb?.cue as string],
     };
-    entries.push({ kbId, catalogId, kb, catalog, gutoEquipment, exercise, enginePattern: patternOf(exercise) });
+    entries.push({
+      catalogId: catalog.id,
+      kbId,
+      kb,
+      catalog,
+      gutoEquipment,
+      exercise,
+      enginePattern: patternOf(exercise),
+    });
   }
 
   const report: AdapterPoolReport = {
     catalogTotal: ValidatedExerciseCatalog.length,
-    mappedPairs: Object.keys(KB_TO_CATALOG_ID).length,
+    openGymMatched: ValidatedExerciseCatalog.filter((c) => c.importedExerciseId).length,
     inPool: entries.length,
     programmable: entries.filter((e) => e.enginePattern !== null).length,
-    unprogrammableKbIds: entries.filter((e) => e.enginePattern === null).map((e) => e.kbId),
+    unprogrammableCatalogIds: entries
+      .filter((e) => e.enginePattern === null)
+      .map((e) => e.catalogId),
     excluded,
+    rejectedKbPairs: REJECTED_KB_TO_CATALOG_PAIRS,
   };
   return { catalogue: entries.map((e) => e.exercise), entries, report };
 }
 
-/** Resolve uma escolha do motor (catalogId) de volta ao par validado. */
+/** Resolve uma escolha do motor (catalogId) de volta ao registro do catálogo. */
 export function resolveEnginePick(
   catalogId: string,
 ): {
-  kbId: string;
   catalogId: string;
-  kb: ExerciseKnowledgeRecord;
+  kbId?: string;
+  kb?: ExerciseKnowledgeRecord;
   catalog: CatalogExercise;
   gutoEquipment: EquipmentType;
 } | null {
-  const kbId = CATALOG_ID_TO_KB_ID[catalogId];
-  if (!kbId) return null;
-  const pair = getValidatedKbPair(kbId);
-  if (!pair) return null;
+  const { entries } = buildRoutineEngineCatalogue();
+  const entry = entries.find((e) => e.catalogId === catalogId);
+  if (!entry) return null;
   return {
-    kbId: pair.kbId,
-    catalogId: pair.catalogId,
-    kb: pair.kb,
-    catalog: pair.catalog,
-    gutoEquipment: pair.gutoEquipment,
+    catalogId: entry.catalogId,
+    kbId: entry.kbId,
+    kb: entry.kb,
+    catalog: entry.catalog,
+    gutoEquipment: entry.gutoEquipment,
   };
 }
 
@@ -484,16 +627,15 @@ export function buildRoutineEnginePlan(params: {
  * Cobertura da semana do motor (camada GUTO, não do motor): a semana do
  * motor é adotada quando ele devolve sessão para TODOS os dias pedidos
  * e nenhuma sessão tem menos de 2 exercícios — uma "sessão" de 1
- * exercício não é um programa (ex.: dia de puxar só com a remada
- * unilateral, porque o pool validado não tem puxada vertical).
+ * exercício não é um programa.
  *
- * NÃO há mais piso numérico de registros (o antigo mínimo de 12, de
- * DOT-04): ordem do fundador de 2026-12-18 — é proibido preencher o
- * treino com exercícios repetidos ou sem demonstração oficial para
- * atingir quantidade; qualidade e segurança prevalecem sobre
- * quantidade. Se o pool válido rende menos, o programa sai menor e a
- * redução fica registrada em plan.generation (poolLimited +
- * weekExerciseTotal, em guto-plans).
+ * NÃO há piso numérico de registros (o antigo mínimo de 12, de DOT-04):
+ * ordem do fundador de 2026-12-18 — é proibido preencher o treino com
+ * exercícios repetidos ou sem demonstração oficial para atingir
+ * quantidade; qualidade e segurança prevalecem sobre quantidade. Se o
+ * pool válido rende menos, o programa sai menor e a redução fica
+ * registrada em plan.generation (poolLimited + weekExerciseTotal, em
+ * guto-plans).
  */
 export function evaluateEngineWeekCoverage(
   sessions: ReadonlyArray<EngineSession>,
