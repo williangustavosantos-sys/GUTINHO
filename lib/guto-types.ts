@@ -168,6 +168,16 @@ export interface WeeklyTrainingPlan {
     blockWeeks?: number;
     blockIndex?: number;
     deload?: boolean;
+    /** Total de registros de exercício da semana gerada (transparência). */
+    weekExerciseTotal?: number;
+    /**
+     * true quando a semana ficou abaixo do antigo piso de 12 registros
+     * porque o pool validado (demonstração oficial + equipamento do
+     * catálogo) não sustenta mais — redução registrada, NUNCA preenchida
+     * artificialmente com repetição ou exercício sem demonstração
+     * (fundador, 2026-12-18: qualidade e segurança > quantidade).
+     */
+    poolLimited?: boolean;
   };
   days: WeeklyPlanDay[];
 }

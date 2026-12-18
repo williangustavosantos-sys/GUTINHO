@@ -1,6 +1,6 @@
 import { computeMacrosForGrams, lookupFoodInTable } from './guto-nutrition-kb';
 import { DEMONSTRATIVE_TRAINING_KB, extractLimitationFlags, lookupExerciseInKb, normalizeText } from './guto-training-kb';
-import { getExerciseName, ValidatedExerciseCatalog } from './guto-exercise-catalog';
+import { getExerciseName } from './guto-exercise-catalog';
 import {
   filterUnifiedCatalogByFacts,
   UNIFIED_FOOD_CATALOG,
@@ -11,8 +11,8 @@ import {
   buildRoutineEngineCatalogue,
   buildRoutineEnginePlan,
   evaluateEngineWeekCoverage,
+  getValidatedKbPair,
   resolveEnginePick,
-  KB_TO_CATALOG_ID,
   ROUTINE_ENGINE_REVISION,
 } from './guto-routine-engine-adapter';
 import {
@@ -184,10 +184,14 @@ function makeExerciseFromKb(params: {
   block?: { id: string; kind: 'superset' | 'circuit' | 'interval'; position: number };
 }): WorkoutExercise {
   const kb = lookupExerciseInKb(params.kbId);
-  const catalogId = KB_TO_CATALOG_ID[params.kbId];
-  const catalogEntry = catalogId
-    ? ValidatedExerciseCatalog.find((e) => e.id === catalogId)
-    : undefined;
+  const pair = getValidatedKbPair(params.kbId);
+  const catalogEntry = pair?.catalog;
+  // Fonte única de equipamento (auditoria 2026-12-18): com par validado,
+  // o equipamento é o do CATÁLOGO pareado — o mesmo da demonstração que
+  // a Missão mostra. Sem par validado, o exercício não é prescritível
+  // pelos caminhos de geração (buildDay o descarta antes); o fallback
+  // para o equipamento da KB só atende exibição legada fora da geração.
+  const equipment = pair?.gutoEquipment ?? kb?.equipment;
   const localizedName =
     (catalogEntry ? getExerciseName(catalogEntry.id, params.language) : null) ??
     LOCALIZED_EXERCISE_FALLBACKS[params.kbId]?.[params.language] ??
@@ -210,9 +214,9 @@ function makeExerciseFromKb(params: {
     name: localizedName,
     muscleGroup: mapKbMuscleToLocalized(kb?.primaryMuscle, params.language),
     movementPattern: kb?.movementPattern,
-    equipment: kb?.equipment,
+    equipment,
     techniqueType: 'STRAIGHT_SET',
-    loadPending: kb?.equipment !== 'peso_corporal',
+    loadPending: equipment !== 'peso_corporal',
     blockId: params.block?.id,
     blockKind: params.block?.kind,
     blockPosition: params.block?.position,
@@ -347,9 +351,14 @@ export function enforceEquipmentAvailability(
       continue;
     }
     const alt = ex.movementPattern
-      ? DEMONSTRATIVE_TRAINING_KB.find(
-          (k) => k.movementPattern === ex.movementPattern && allowed.has(k.equipment) && k.id !== ex.kbId,
-        )
+      ? DEMONSTRATIVE_TRAINING_KB.find((k) => {
+          if (k.movementPattern !== ex.movementPattern || k.id === ex.kbId) return false;
+          // Substituição só prescreve exercício com par KB<->catálogo
+          // VALIDADO (demonstração oficial) — e o equipamento conferido
+          // é o do CATÁLOGO do par (fonte única), nunca o da KB.
+          const pair = getValidatedKbPair(k.id);
+          return pair !== null && allowed.has(pair.gutoEquipment);
+        })
       : undefined;
     const fallbackId =
       alt?.id ?? (ex.movementPattern ? BODYWEIGHT_FALLBACK_BY_PATTERN[ex.movementPattern] : undefined);
@@ -371,12 +380,16 @@ export function enforceEquipmentAvailability(
 }
 
 const BODYWEIGHT_FALLBACK_BY_PATTERN: Record<string, string> = {
+  // Só exercícios com par KB<->catálogo VALIDADO e demonstração oficial
+  // (auditoria de identidade, 2026-12-18): horizontal_pull,
+  // vertical_pull, vertical_push e hip_hinge NÃO têm equivalente
+  // corporal validado no catálogo oficial (remada invertida, pike e
+  // ponte glútea não têm demonstração oficial; a elevação pélvica da KB
+  // estava pareada a um hip thrust COM BARRA). Sem substituto validado,
+  // o exercício é removido — sessão menor é válida; exercício sem
+  // demonstração ou impossível, não.
   horizontal_push: 'flexao-inclinada-controle',
-  horizontal_pull: 'remada-invertida-corporal',
-  vertical_push: 'flexao-pike-ombros',
-  vertical_pull: 'remada-invertida-corporal',
   knee_dominant: 'agachamento-peso-corporal',
-  hip_hinge: 'elevacao-pelvica',
   core_stability: 'prancha-isometrica',
 };
 
@@ -480,7 +493,11 @@ export function buildPersonalizedWeeklyPlan(params: {
     : hasLumbar
       ? 'mesa-flexora'
       : 'stiff-halteres';
-  const coreEx = isHome ? 'prancha-isometrica' : hasLumbar ? 'pallof-press-cabo' : 'prancha-isometrica';
+  // Pallof Press NÃO é prescritível: o par dele era o perdigueiro
+  // (auditoria 2026-12-18) e o catálogo não tem Pallof com demonstração
+  // oficial. O core seguro com demonstração é a prancha, em qualquer
+  // ambiente — inclusive com lombar sensível.
+  const coreEx = 'prancha-isometrica';
   // Variantes A/B dos mesmos padrões (variedade real entre sessões, com as
   // mesmas travas de ambiente e limitação da escolha principal).
   const pushH2 = isHome
@@ -740,9 +757,11 @@ export function buildPersonalizedWeeklyPlan(params: {
   // registrada em plan.generation:
   // - circuito de sessão curta (<= 30 min): o motor não tem circuito;
   // - 1 dia de treino: o motor exige 2–6 dias;
-  // - piso de completude: quando o pool admitido para o ambiente
-  //   declarado não sustenta o piso do produto (ex.: só peso corporal —
-  //   o pool do motor tem 4 exercícios), a semana do motor não é adotada.
+  // - cobertura do motor insuficiente: quando o pool validado não tem
+  //   candidato para um padrão essencial e algum dia do motor sairia
+  //   com menos de 2 exercícios (ex.: dia de puxar sem puxada vertical
+  //   validada), a semana do motor não é adotada. NÃO existe piso
+  //   numérico de registros a preencher (fundador, 2026-12-18).
   // ---------------------------------------------------------------------
   const engineLabels = (engineTitle: string, occurrence: number): SessionTemplate => {
     switch (engineTitle) {
@@ -777,7 +796,7 @@ export function buildPersonalizedWeeklyPlan(params: {
   }): WorkoutExercise | null => {
     const resolved = resolveEnginePick(pickParams.catalogId);
     if (!resolved) return null;
-    const { kb, catalog: catalogEntry } = resolved;
+    const { kb, catalog: catalogEntry, gutoEquipment } = resolved;
     const localizedName =
       getExerciseName(catalogEntry.id, lang) ??
       LOCALIZED_EXERCISE_FALLBACKS[resolved.kbId]?.[lang] ??
@@ -800,9 +819,12 @@ export function buildPersonalizedWeeklyPlan(params: {
       name: localizedName,
       muscleGroup: mapKbMuscleToLocalized(kb.primaryMuscle, lang),
       movementPattern: kb.movementPattern,
-      equipment: kb.equipment,
+      // Equipamento do CATÁLOGO pareado (fonte única) — o mesmo da
+      // demonstração; era aqui que a KB injetava 'halteres' num
+      // exercício de máquina (caso do fundador, 2026-12-18).
+      equipment: gutoEquipment,
       techniqueType: 'STRAIGHT_SET',
-      loadPending: kb.equipment !== 'peso_corporal',
+      loadPending: gutoEquipment !== 'peso_corporal',
       blockId: pickParams.block?.id,
       blockKind: pickParams.block?.kind,
       blockPosition: pickParams.block?.position,
@@ -910,7 +932,7 @@ export function buildPersonalizedWeeklyPlan(params: {
   };
 
   // Decisão registrada: quem gera ESTA semana e por quê (plan.generation).
-  let generation: WeeklyTrainingPlan['generation'];
+  let generation: NonNullable<WeeklyTrainingPlan['generation']>;
   let engineDays: WeeklyPlanDay[] | null = null;
   if (durationMin <= 30) {
     generation = { decidedBy: 'guto-organization', reason: 'circuit_short_session' };
@@ -966,15 +988,30 @@ export function buildPersonalizedWeeklyPlan(params: {
   }
 
   const buildDay = (dayOfWeek: DayOfWeekIndex, template: SessionTemplate, dayIndex: number): WeeklyPlanDay => {
-    const exercises = template.slots.map((slot, i) => {
+    // Contrato pós-auditoria (fundador, 2026-12-18): a camada de
+    // organização só prescreve exercício com par KB<->catálogo VALIDADO
+    // (demonstração oficial). Slot sem par validado é DESCARTADO — nunca
+    // preenchido com repetição nem com exercício sem demonstração para
+    // atingir quantidade. E nenhum exercício se repete dentro da mesma
+    // sessão: a primeira ocorrência fica, as demais caem.
+    const seenKbIds = new Set<string>();
+    const keptSlots = template.slots.filter((slot) => {
+      if (!getValidatedKbPair(slot.kbId)) return false;
+      if (seenKbIds.has(slot.kbId)) return false;
+      seenKbIds.add(slot.kbId);
+      return true;
+    });
+    const exercises = keptSlots.map((slot, i) => {
+      const originalIndex = template.slots.indexOf(slot);
       const block =
         template.circuit
           ? { id: `d${dayIndex}-circuit`, kind: 'circuit' as const, position: i + 1 }
-          : template.supersetPair && (i === template.supersetPair[0] || i === template.supersetPair[1])
+          : template.supersetPair &&
+              (originalIndex === template.supersetPair[0] || originalIndex === template.supersetPair[1])
             ? {
                 id: `d${dayIndex}-ss`,
                 kind: 'superset' as const,
-                position: i === template.supersetPair[0] ? 1 : 2,
+                position: originalIndex === template.supersetPair[0] ? 1 : 2,
               }
             : undefined;
       return makeExerciseFromKb({
@@ -986,6 +1023,23 @@ export function buildPersonalizedWeeklyPlan(params: {
         block,
       });
     });
+    // Integridade de bloco: supersérie que perdeu um membro na
+    // filtragem deixa de ser bloco — o membro restante vira série
+    // simples (bloco órfão não executa na Missão). O circuito já nasce
+    // re-sequenciado acima (positions 1..n dos mantidos).
+    const supersetCounts = new Map<string, number>();
+    for (const ex of exercises) {
+      if (ex.blockId && ex.blockKind === 'superset') {
+        supersetCounts.set(ex.blockId, (supersetCounts.get(ex.blockId) ?? 0) + 1);
+      }
+    }
+    for (const ex of exercises) {
+      if (ex.blockId && ex.blockKind === 'superset' && (supersetCounts.get(ex.blockId) ?? 0) < 2) {
+        ex.blockId = undefined;
+        ex.blockKind = undefined;
+        ex.blockPosition = undefined;
+      }
+    }
     return {
       dayOfWeek,
       isRestDay: false,
@@ -1016,11 +1070,19 @@ export function buildPersonalizedWeeklyPlan(params: {
       ? days.map((d) => ({ ...d, exercises: enforceEquipmentAvailability(d.exercises, availability, lang) }))
       : days;
 
+  // Registro honesto de tamanho (fundador, 2026-12-18): sem piso de
+  // quantidade — se o pool validado rendeu menos que o antigo mínimo de
+  // 12 registros, a semana sai menor e a redução fica registrada aqui,
+  // nunca disfarçada com preenchimento.
+  const weekExerciseTotal = guardedDays.reduce(
+    (sum, d) => sum + (d.isRestDay ? 0 : d.exercises.length),
+    0,
+  );
   return {
     updatedAt: new Date().toISOString(),
     prescribedBy: 'guto_initial',
     sourceLabel: labels.source,
-    generation,
+    generation: { ...generation, weekExerciseTotal, poolLimited: weekExerciseTotal < 12 },
     days: guardedDays,
   };
 }
