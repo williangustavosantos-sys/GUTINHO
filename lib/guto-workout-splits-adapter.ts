@@ -70,13 +70,35 @@
  * adução de quadril, elevação frontal e encolhimento não têm padrão na
  * fonte; a extensão lombar isolada idem).
  */
-import './guto-workout-splits-globals';
-// eslint-disable-next-line @typescript-eslint/no-require-imports
-import '../vendor/workout-splits/js/data/exercises.js';
-// eslint-disable-next-line @typescript-eslint/no-require-imports
-import '../vendor/workout-splits/js/data/splits.js';
-// eslint-disable-next-line @typescript-eslint/no-require-imports
-import '../vendor/workout-splits/js/engine.js';
+// CARREGAMENTO DA FONTE (corrigido na rodada final, 2026-12-18): os
+// arquivos originais são IIFEs que leem e escrevem `window.WS`. Um shim
+// que aliasasse `window = globalThis` de forma PERMANENTE no servidor
+// quebra o runtime do Next (código que detecta ambiente por
+// `typeof window !== 'undefined'` passa a tratar o servidor como
+// navegador e desestrutura `window.location`, inexistente — HTTP 500
+// em todas as rotas, provado contra a main). Por isso o carregamento
+// aqui é SÍNCRONO VIA require, com o alias existindo SÓ durante a
+// execução das IIFEs: no servidor, `window` nasce e morre dentro desta
+// função (o namespace WS fica em globalThis, de onde a fronteira lê);
+// no navegador, `window` já existe e nada é tocado. Nenhum código da
+// fonte é modificado.
+function loadWorkoutSplitsSource(): void {
+  const g = globalThis as unknown as { window?: unknown; WS?: unknown };
+  if (g.WS) return;
+  const hadWindow = typeof g.window !== 'undefined';
+  if (!hadWindow) g.window = g;
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    require('../vendor/workout-splits/js/data/exercises.js');
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    require('../vendor/workout-splits/js/data/splits.js');
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    require('../vendor/workout-splits/js/engine.js');
+  } finally {
+    if (!hadWindow) delete (g as { window?: unknown }).window;
+  }
+}
+loadWorkoutSplitsSource();
 import { catalogEquipmentToGutoType } from './guto-routine-engine-adapter';
 import type { CatalogExercise } from './guto-exercise-catalog';
 import type {
