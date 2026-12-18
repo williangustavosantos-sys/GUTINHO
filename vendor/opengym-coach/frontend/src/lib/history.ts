@@ -61,14 +61,22 @@ export function __setGutoPickedConfigProvider(
   pickedConfigProvider = fn;
 }
 
-export function pickedExerciseConfig(id: string): Record<string, unknown> {
+export function pickedExerciseConfig(
+  id: string,
+  _slot?: unknown,
+  _state?: unknown,
+): Record<string, unknown> {
   return pickedConfigProvider ? pickedConfigProvider(id) : {};
 }
 
-export function modeOf(cfg: { sec?: unknown; mode?: unknown } | null | undefined): string {
+export function modeOf(
+  cfg: { sec?: unknown; mode?: unknown; [key: string]: unknown } | null | undefined,
+): string {
   return cfg && (cfg.sec != null || cfg.mode === 'time') ? 'time' : 'reps';
 }
 
-export function isPerSide(cfg: { perSide?: unknown } | null | undefined): boolean {
+export function isPerSide(
+  cfg: { perSide?: unknown; [key: string]: unknown } | null | undefined,
+): boolean {
   return Boolean(cfg && cfg.perSide === true);
 }
