@@ -3529,8 +3529,7 @@ export function swapWorkoutExercise(
     // entra ao lado com a dose de abertura calculada pelo freeSwapConfig
     // (series/reps/descanso do slot quando o modo de trabalho coincide; a
     // carga NUNCA e herdada - nasce loadPending) e apenas as series que
-    // faltam do slot. Sem o freeSwapConfig neste runtime, a dose e a do
-    // slot restante com o descanso ja resolvido.
+    // faltam do slot.
     setOpenGymStartConfigProvider(() => ({
       sets: 3,
       reps: 10,

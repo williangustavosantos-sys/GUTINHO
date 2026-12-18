@@ -27,9 +27,6 @@
  * - api/coach/core/context.js: muscleLoad (volume/recuperação por
  *   músculo, insumo oficial do fechamento semanal).
  */
-import { readFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
-import { join } from 'node:path';
 import {
   getCatalogById,
   ValidatedExerciseCatalog,
@@ -45,6 +42,11 @@ import * as ogSubstitutes from '../vendor/opengym-coach/frontend/src/lib/exercis
 import * as ogValidate from '../vendor/opengym-coach/api/coach/core/validate.js';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import * as ogContext from '../vendor/opengym-coach/api/coach/core/context.js';
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+import * as ogSwap from '../vendor/opengym-coach/frontend/src/lib/active-exercise-swap.js';
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+import * as ogSwapPlan from '../vendor/opengym-coach/frontend/src/lib/swap-plan';
+import { __setGutoPickedConfigProvider } from '../vendor/opengym-coach/frontend/src/lib/history';
 
 type OgShape = {
   id: string;
@@ -119,62 +121,23 @@ type OgEntry = {
   [key: string]: unknown;
 };
 
-function ogSupersetUnits(entries: OgEntry[]): number[][] {
-  const units: number[][] = [];
-  let i = 0;
-  while (i < entries.length) {
-    const sg = entries[i]?.sg;
-    if (sg) {
-      const unit = [i];
-      let j = i + 1;
-      while (j < entries.length && entries[j]?.sg === sg) {
-        unit.push(j);
-        j += 1;
-      }
-      units.push(unit);
-      i = j;
-    } else {
-      units.push([i]);
-      i += 1;
-    }
-  }
-  return units;
-}
-
-function ogUnitOf(units: number[][], index: number): number[] {
-  return units.find((u) => u.includes(index)) ?? [index];
-}
-
-function ogHasCompletedWork(row: { done?: boolean } | null | undefined): boolean {
-  return Boolean(row && row.done === true);
-}
-
-let cachedSwap: { swapActiveExercise: (...args: any[]) => any } | null | undefined;
+// Os modulos originais sao importados ESTATICAMENTE no topo deste
+// arquivo. active-exercise-swap.js importa suas funcoes-folha de
+// './history.ts' e './workout-model.ts' — arquivos que, dentro de
+// vendor/opengym-coach, sao ADAPTADORES DE INTERFACE do GUTO (nao
+// sao codigo do OpenGym; ver PROVENANCE.md): supersetUnits/unitOf
+// agrupam entradas consecutivas com o mesmo `sg` (blockId) e
+// hasCompletedWork le `done === true` das series da fronteira.
+// (A primeira versao desta fronteira carregava o modulo por leitura
+// de arquivo + avaliacao em memoria; ela quebrava o bundle do Next
+// — node:fs nao existe no cliente — e foi substituida por esta
+// ligacao estatica, com os originais byte-identicos.)
 
 export function loadOpenGymActiveSwap(): { swapActiveExercise: (...args: any[]) => any } | null {
-  if (cachedSwap !== undefined) return cachedSwap;
-  try {
-    const file = join(
-      process.cwd(),
-      'vendor/opengym-coach/frontend/src/lib/active-exercise-swap.js',
-    );
-    let code = readFileSync(file, 'utf8');
-    code = code
-      .replace(/import\s*\{\s*supersetUnits,\s*unitOf\s*\}\s*from\s*'\.\/history\.ts';?/, '')
-      .replace(/import\s*\{\s*hasCompletedWork\s*\}\s*from\s*'\.\/workout-model\.ts';?/, '')
-      .replace(/export\s+function\s+swapActiveExercise/, 'function swapActiveExercise');
-    if (!code.includes('function swapActiveExercise')) throw new Error('swap nao localizado');
-    const factory = new Function(
-      'supersetUnits',
-      'unitOf',
-      'hasCompletedWork',
-      `${code}\nreturn { swapActiveExercise };`,
-    );
-    cachedSwap = factory(ogSupersetUnits, ogUnitOf, ogHasCompletedWork);
-  } catch {
-    cachedSwap = null;
-  }
-  return cachedSwap ?? null;
+  const fn = (ogSwap as { swapActiveExercise?: unknown }).swapActiveExercise;
+  return typeof fn === 'function'
+    ? (ogSwap as { swapActiveExercise: (...args: any[]) => any })
+    : null;
 }
 
 export type OpenGymSwapDecision =
@@ -221,68 +184,28 @@ export function decideActiveSwapOpenGym(params: {
   };
 }
 
-// ─── swap-plan.ts: freeSwapConfig (carregador de fronteira) ────────────────
-// O arquivo original é TypeScript e importa três funções-folha de
-// history.ts. A fronteira o transpila em memória (pacote typescript do
-// próprio repo) e supre as folhas sobre os dados do GUTO:
-// - pickedExerciseConfig: a abertura PRÓPRIA do substituto, provida pelo
-//   chamador via setOpenGymStartConfigProvider (defaults do catálogo/KB);
-// - modeOf: 'time' quando a configuração carrega sec (isométrico/tempo),
-//   senão 'reps' — o freeSwapConfig só transfere dose entre modos iguais
-//   de reps/tempo, que é o domínio das trocas de força do GUTO;
-// - isPerSide: a configuração carrega perSide quando o exercício é
-//   unilateral (marcador do chamador); sem marcador, false.
-// Se o pacote typescript não estiver disponível no runtime, o carregador
-// devolve null e o chamador usa a construção de dose restante documentada
-// em swapWorkoutExercise — a decisão de COLOCAÇÃO (swapActiveExercise)
-// não depende desta função.
-
-let startConfigProvider: ((id: string) => Record<string, unknown>) | null = null;
+// ─── swap-plan.ts: freeSwapConfig (dose de abertura do substituto) ──────
+// O modulo original e importado estaticamente no topo deste arquivo.
+// Suas funcoes-folha de './history.ts' sao o adaptador de interface
+// do GUTO vendorizado ao lado dele: pickedExerciseConfig devolve a
+// abertura PROPRIA do substituto, provida pelo chamador via
+// setOpenGymStartConfigProvider (defaults do catalogo/KB); modeOf e
+// isPerSide classificam a configuracao do slot como documentado no
+// adaptador.
 
 export function setOpenGymStartConfigProvider(
   fn: ((id: string) => Record<string, unknown>) | null,
 ): void {
-  startConfigProvider = fn;
+  __setGutoPickedConfigProvider(fn);
 }
-
-let cachedFreeSwap: ((slot: any, id: string, S?: any) => Record<string, unknown>) | null | undefined;
 
 export function loadOpenGymFreeSwapConfig():
   | ((slot: any, id: string, S?: any) => Record<string, unknown>)
   | null {
-  if (cachedFreeSwap !== undefined) return cachedFreeSwap;
-  try {
-    const req = createRequire(join(process.cwd(), 'package.json'));
-    const ts = req('typescript');
-    const src = readFileSync(
-      join(process.cwd(), 'vendor/opengym-coach/frontend/src/lib/swap-plan.ts'),
-      'utf8',
-    );
-    const out = ts.transpileModule(src, {
-      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
-    }).outputText as string;
-    const deps = {
-      pickedExerciseConfig: (id: string) => (startConfigProvider ? startConfigProvider(id) : {}),
-      modeOf: (cfg: any) => (cfg && (cfg.sec != null || cfg.mode === 'time') ? 'time' : 'reps'),
-      isPerSide: (cfg: any) => Boolean(cfg && cfg.perSide === true),
-    };
-    const mod = { exports: {} as Record<string, unknown> };
-    const factory = new Function('module', 'exports', 'require', out);
-    factory(mod, mod.exports, (p: string) => {
-      if (p.includes('history')) return deps;
-      throw new Error(`require inesperado em swap-plan: ${p}`);
-    });
-    const fn = mod.exports.freeSwapConfig as (
-      slot: any,
-      id: string,
-      S?: any,
-    ) => Record<string, unknown>;
-    if (typeof fn !== 'function') throw new Error('freeSwapConfig nao localizado');
-    cachedFreeSwap = fn;
-  } catch {
-    cachedFreeSwap = null;
-  }
-  return cachedFreeSwap;
+  const fn = (ogSwapPlan as { freeSwapConfig?: unknown }).freeSwapConfig;
+  return typeof fn === 'function'
+    ? (fn as (slot: any, id: string, S?: any) => Record<string, unknown>)
+    : null;
 }
 
 // ─── validate.js: validateAdapt (validação estrutural de alterações) ──────
