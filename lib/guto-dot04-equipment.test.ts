@@ -48,9 +48,18 @@ test('DOT-04: plano de quem não tem equipamento só contém peso corporal (inic
       language: 'pt-BR',
     });
     const exercises = allExercises(plan);
-    assert.ok(exercises.length >= 12, 'o plano continua completo');
+    // Pós-auditoria (fundador, 2026-12-18): o piso de 12 registros foi
+    // ABOLIDO — o plano corporal nasce do pool validado de peso
+    // corporal (flexão, agachamento corporal, prancha: 8 registros,
+    // com a redução registrada em generation.poolLimited). O que
+    // DOT-04 protege continua integral: NENHUM exercício com
+    // equipamento — e agora também: nenhum sem demonstração oficial.
+    assert.equal(exercises.length, plan.generation?.weekExerciseTotal);
+    assert.ok(exercises.length >= 6, 'o plano continua sendo um programa real');
+    assert.equal(plan.generation?.poolLimited, true, 'a redução pelo pool validado fica registrada');
     for (const ex of exercises) {
       assert.equal(ex.equipment, 'peso_corporal', `${ex.name} (${ex.kbId}) exige equipamento num ambiente sem nenhum`);
+      assert.ok(ex.catalogId, `${ex.name} (${ex.kbId}) sem demonstração oficial`);
     }
   }
 });
