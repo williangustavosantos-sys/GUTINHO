@@ -1121,6 +1121,23 @@ export function buildPersonalizedWeeklyPlan(params: {
           ex.blockPosition = undefined;
         }
       }
+      // Bloco executa em VOLTAS (GEN-4): os dois membros da supersérie
+      // precisam do mesmo número de séries — a fonte prescreve séries
+      // por slot, então o segundo membro é ajustado ao número de voltas
+      // do primeiro (as reps de cada série continuam as do seu slot).
+      const supersetMembers = exercises.filter((ex) => ex.blockKind === 'superset');
+      if (supersetMembers.length === 2) {
+        const [first, second] = supersetMembers;
+        if (second.sets.length !== first.sets.length) {
+          const reps = second.sets[0]?.reps ?? first.sets[0]?.reps ?? 10;
+          second.sets = Array.from({ length: first.sets.length }, (_, i) => ({
+            id: `${second.id}-s${i + 1}`,
+            reps,
+            weightKg: 0,
+            completed: false,
+          }));
+        }
+      }
       const day: WeeklyPlanDay = {
         dayOfWeek: trainingWeekdays[dayIndex] as DayOfWeekIndex,
         isRestDay: false,

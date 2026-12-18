@@ -133,6 +133,11 @@ test('GEN-4: blocos estruturais íntegros em TODOS os programas gerados — bloc
   // supersérie de um membro só, circuito sempre re-sequenciado.
   // A supersérie gerada volta quando o pool ganhar exercícios
   // validados de puxada/acessórios.
+  // Atualização (rodada final, 2026-12-18): com o catálogo unificado
+  // (126) e o programador Workout Splits, a supersérie VOLTOU a se
+  // formar nos perfis avançados de academia — e a integridade cobrada
+  // aqui morde de verdade: a fonte prescreve séries por slot, então a
+  // geração equaliza as voltas dos dois membros do bloco (buildWsDays).
   const profiles: Array<Partial<BodyCalibration>> = [
     { fitnessLevel: 'avancado', trainingDaysPerWeek: 4 },
     { fitnessLevel: 'avancado', trainingDaysPerWeek: 5 },
