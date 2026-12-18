@@ -201,6 +201,12 @@ const GUTO_EQUIPMENT_BY_CATALOG: Record<string, EquipmentType> = {
   caixote: 'peso_corporal', // caixote/banco baixo é móvel do ambiente — mesma filosofia DOT-04 (cadeira/chão)
   anilha: 'barra', // anilha é parte do kit da barra
   'banco-romano': 'banco',
+  // Fontes 2026-12-18 (Workout Free Videos): estação fixa do ambiente de
+  // academia — barra fixa e paralelas NÃO são peso corporal livre: um
+  // perfil sem equipamentos nunca as recebe (fail-closed, mesma regra
+  // que resolveu o caso do acessório no balde bodyweight do WS).
+  barra_fixa: 'maquina',
+  paralelas: 'maquina',
 };
 
 /**
@@ -268,6 +274,30 @@ const CONTRAINDICATION_FLAG_TERMS: Record<LimitationFlag, ReadonlyArray<string>>
   lombar: ['lower back', 'lower_back', 'lumbar', 'lombar', 'lombare', 'spine', 'coluna'],
   joelho: ['knee', 'joelho', 'ginocchio'],
   punho: ['wrist', 'punho', 'polso'],
+  // Extensão MoveYourBody (2026-12-18): tokens verbatim do vocabulário de
+  // `contraindications` da fonte que NÃO continham os termos acima —
+  // 'rotator_cuff_*'/'shoulder_impingement' (ombro), 'herniated_disc',
+  // 'sciatica', 'spinal_*', 'back_injury', 'back_pain', 'scoliosis',
+  // 'spondyl*' (lombar/coluna), 'carpal_tunnel' (punho). Mapa fechado:
+  // token de condição fora destas listas não ativa flag nenhuma.
+  // (Aplicado por concatenação abaixo para preservar as listas-base.)
+};
+
+const CONTRAINDICATION_FLAG_TERMS_FULL: Record<LimitationFlag, ReadonlyArray<string>> = {
+  ombro: [...CONTRAINDICATION_FLAG_TERMS.ombro, 'rotator', 'impingement'],
+  lombar: [
+    ...CONTRAINDICATION_FLAG_TERMS.lombar,
+    'herniated',
+    'sciatica',
+    'spinal',
+    'back_injury',
+    'back_pain',
+    'disc',
+    'scoliosis',
+    'spondyl',
+  ],
+  joelho: [...CONTRAINDICATION_FLAG_TERMS.joelho, 'meniscus'],
+  punho: [...CONTRAINDICATION_FLAG_TERMS.punho, 'carpal'],
 };
 
 /** Cruzamento limitação x avoidIfTags DO CATÁLOGO (fonte única de risco). */
@@ -278,7 +308,7 @@ export function isCatalogLimitationExcluded(
   for (const flag of limitationFlags) {
     const tags = LIMITATION_AVOID_TAGS[flag] ?? [];
     if (catalog.avoidIfTags?.some((t) => tags.includes(t))) return true;
-    const terms = CONTRAINDICATION_FLAG_TERMS[flag] ?? [];
+    const terms = CONTRAINDICATION_FLAG_TERMS_FULL[flag] ?? [];
     if (
       catalog.contraindications?.some((c) => {
         const n = c.toLowerCase();
