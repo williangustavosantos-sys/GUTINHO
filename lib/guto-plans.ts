@@ -18,17 +18,14 @@ import {
   catalogEquipmentToGutoType,
   isExerciseLimitationExcluded,
   listPrescribableCatalogExercises,
-  buildRoutineEnginePlan,
-  evaluateEngineWeekCoverage,
   getValidatedKbPair,
-  resolveEnginePick,
-  ROUTINE_ENGINE_REVISION,
 } from './guto-routine-engine-adapter';
 import {
-  buildWeek as buildRoutineEngineWeek,
-  estimatedMinutes as routineEngineEstimatedMinutes,
-  BLOCK_WEEKS as ROUTINE_ENGINE_BLOCK_WEEKS,
-} from '../vendor/routine-engine/src/index';
+  buildWorkoutSplitsPlan,
+  WORKOUT_SPLITS_REVISION,
+  type WorkoutSplitsDay,
+  type WorkoutSplitsPick,
+} from './guto-workout-splits-adapter';
 import type {
   AppLanguage,
   BodyCalibration,
@@ -342,16 +339,6 @@ const PATTERN_PRIMARY_TARGETS: Record<string, readonly string[]> = {
   cardio: ['Cardiovascular System'],
 };
 
-const ENGINE_TITLE_FOCUS_GROUPS: Record<string, readonly CatalogExercise['muscleGroup'][]> = {
-  full_body_a: ['peito', 'costas', 'pernas'],
-  full_body_b: ['costas', 'pernas'],
-  full_body_c: ['peito', 'costas', 'pernas'],
-  upper: ['peito', 'costas', 'ombro'],
-  lower: ['pernas'],
-  push: ['peito', 'ombro', 'bracos'],
-  pull: ['costas', 'bracos'],
-  legs: ['pernas'],
-};
 
 /**
  * O ambiente declarado declara AUSÊNCIA de equipamento? Formas estáveis
@@ -575,8 +562,9 @@ export function buildPersonalizedWeeklyPlan(params: {
   objective: FitnessObjective;
   language?: AppLanguage;
   preferredTime?: string;
-  /** Seed estável por atleta para o Routine Engine (ex.: userId). Sem ela,
-   * usa-se uma seed derivada só do perfil de treino declarado. */
+  /** Seed estável por atleta para o programador Workout Splits (ex.:
+   * userId). Sem ela, usa-se uma seed derivada só do perfil de treino
+   * declarado. */
   seed?: string;
 }): WeeklyTrainingPlan {
   const { calibration, objective } = params;
@@ -648,11 +636,12 @@ export function buildPersonalizedWeeklyPlan(params: {
   const trainingWeekdays = declaredWeekdays.length > 0 ? declaredWeekdays.slice(0, 6) : defaultWeekdays(frequency);
   const durationMin = Math.max(20, Math.min(120, Math.round(calibration.sessionDurationMin ?? (isBeginner ? 40 : 50))));
   // Disponibilidade de equipamentos (modelo único CONTR-04/FIN-1): alimenta
-  // o Plan do Routine Engine e a guarda final de invariante — mesma fonte.
+  // o pool do programador (Workout Splits) e a guarda final de invariante —
+  // mesma fonte.
   const availability = deriveEquipmentAvailability(calibration.trainingLocation);
 
   type SlotSpec = {
-    /** Padrões do Routine Engine aceitos, em ordem de preferência. */
+    /** Padrões da taxonomia de classificação (adaptador RE) aceitos, em ordem de preferência. */
     patterns?: readonly string[];
     /** movementPattern do catálogo (fallback quando o motor não classifica). */
     movementPatterns?: readonly string[];
@@ -916,234 +905,271 @@ export function buildPersonalizedWeeklyPlan(params: {
 
 
   // ---------------------------------------------------------------------
-  // INTEGRAÇÃO ROUTINE ENGINE (fundador, 2026-12-18) — quem decide a
-  // semana. O Routine Engine original (vendor/routine-engine, MIT, rev.
-  // 57351436) é a autoridade de SELEÇÃO de exercícios e de forma da semana
-  // nos casos padrão (2–6 dias): buildWeek sobre o catálogo oficial
-  // adaptado (lib/guto-routine-engine-adapter.ts). O GUTO mantém: entradas
-  // da Fachada, calendário (o motor é silencioso sobre dias da semana),
-  // títulos/localização, métodos estruturais, aparo de duração, guarda de
-  // equipamentos e TODA a segurança/autoridade. A periodização de blocos
-  // de 4 semanas do motor é registrada como metadado (recurso
-  // disponível), NÃO como regra: gera-se a semana 0 do bloco e a evolução
-  // continua sendo do closeWeeklyCycle, por feedback real.
+  // PROGRAMAÇÃO — Workout Splits (fundador, 2026-12-18, rodada final).
+  // O Workout Splits original (vendor/workout-splits, MIT, rev. d41474a)
+  // é o PROGRAMADOR da geração inicial nos casos padrão (2–6 dias):
+  // recomenda a divisão, distribui o volume semanal por músculo,
+  // rotaciona por seed e apara a sessão ao orçamento de minutos, sobre o
+  // pool prescritível ÚNICO do GUTO já pré-filtrado (mídia física válida,
+  // instruções validadas, limitação/contraindicação, disponibilidade) —
+  // ver lib/guto-workout-splits-adapter.ts. O GUTO mantém: entradas da
+  // Fachada, calendário, títulos/localização, métodos estruturais,
+  // guarda de equipamentos e TODA a segurança/autoridade. NENHUMA carga
+  // é prescrita: as divisões de progressão de carga da fonte (5x5, 5/3/1,
+  // GVT) nem são apresentadas ao motor, e todo exercício nasce
+  // loadPending, como manda o contrato v1.2.
   //
-  // A camada de organização abaixo (templates históricos informados pelo
-  // OpenGym) decide SOMENTE o que o motor não cobre, com a decisão
-  // registrada em plan.generation:
-  // - circuito de sessão curta (<= 30 min): o motor não tem circuito;
-  // - 1 dia de treino: o motor exige 2–6 dias;
-  // - cobertura do motor insuficiente: quando o pool validado não tem
-  //   candidato para um padrão essencial e algum dia do motor sairia
-  //   com menos de 2 exercícios (ex.: dia de puxar sem puxada vertical
-  //   validada), a semana do motor não é adotada. NÃO existe piso
-  //   numérico de registros a preencher (fundador, 2026-12-18).
+  // O Routine Engine (vendor/routine-engine) SAIU do caminho de decisão
+  // nesta rodada — preservado no repositório com a proveniência
+  // atualizada. O que resta dele em uso é a TAXONOMIA de padrões do seu
+  // adaptador (buildRoutineEngineCatalogue/enginePatternOf), consumida
+  // como utilitário de classificação pela camada de organização abaixo:
+  // classificação não é decisão — quem decide cada semana é UM só
+  // caminho, registrado em plan.generation.
+  //
+  // A camada de organização decide SOMENTE o que o programador não
+  // cobre, com a decisão registrada em plan.generation:
+  // - circuito de sessão curta (<= 30 min): fica com a organização;
+  // - 1 dia de treino: o programador cobre 2–6 dias;
+  // - cobertura insuficiente: quando a semana do programador sai com
+  //   algum dia de menos de 2 exercícios ou reprova na coerência de
+  //   foco, ela não é adotada. NÃO existe piso numérico de registros a
+  //   preencher (fundador, 2026-12-18).
   // ---------------------------------------------------------------------
-  const engineLabels = (engineTitle: string, occurrence: number): SessionTemplate => {
-    switch (engineTitle) {
-      case 'full_body_a':
-        return fullBodyA;
-      case 'full_body_b':
-        return fullBodyB;
-      case 'full_body_c':
-        return fullBodyC;
-      case 'upper':
-        return occurrence === 0 ? upperA : upperB;
-      case 'lower':
-        return occurrence === 0 ? lowerA : lowerB;
-      case 'push':
-        return occurrence === 0 ? pushDay : pushDayB;
-      case 'pull':
-        return occurrence === 0 ? pullDay : pullDayB;
-      case 'legs':
-        return occurrence === 0 ? legsDay : legsDayB;
-      default:
-        return fullBodyA;
+
+  /** Grupos de IDENTIDADE de um dia do Workout Splits, pelo nome do
+   * template da fonte — é contra eles que a coerência de foco valida
+   * (o mesmo padrão dos templates do GUTO: um dia de puxar sem costas
+   * não é um dia de puxar; um full body promete corpo inteiro, não um
+   * acessório específico por dia). Os slots menores do template (ex.:
+   * braços num dia full body) são distribuídos pela fonte ao longo da
+   * semana — prometer cada slot em cada dia reprovaria semanas que a
+   * própria fonte considera completas. Nome fora do mapa valida contra
+   * os grupos dos slots do dia (estrito). */
+  const WS_DAY_FOCUS_GROUPS: Record<string, readonly CatalogExercise['muscleGroup'][]> = {
+    Upper: ['peito', 'costas', 'ombro', 'bracos'],
+    Lower: ['pernas'],
+    Push: ['peito', 'ombro', 'bracos'],
+    Pull: ['costas', 'bracos'],
+    Legs: ['pernas'],
+    'Full Body': ['pernas', 'peito', 'costas'],
+    Chest: ['peito'],
+    Back: ['costas'],
+    Shoulders: ['ombro'],
+    Arms: ['bracos'],
+    Torso: ['peito', 'costas', 'ombro'],
+    Limbs: ['pernas', 'bracos'],
+    Anterior: ['peito', 'ombro', 'pernas'],
+    Posterior: ['costas', 'pernas'],
+    Glutes: ['pernas'],
+    Core: ['abdomen'],
+  };
+
+  /** Título/foco localizados de um dia do Workout Splits: os nomes de
+   * template da fonte ('Upper', 'Lower', 'Push', 'Pull', 'Legs',
+   * 'Full Body') reutilizam os rótulos curados do GUTO por ocorrência;
+   * os demais (divisões por grupo muscular da fonte — 'Chest', 'Back',
+   * 'Arms', 'Torso'...) compõem o título dos grupos que o próprio dia
+   * promete (focusGroups da fonte), sem inventar foco. */
+  const wsDayLabels = (
+    wsDay: WorkoutSplitsDay,
+    base: string,
+    occurrenceByBase: Map<string, number>,
+  ): { title: string; focus: string } => {
+    const occurrence = occurrenceByBase.get(base) ?? 0;
+    occurrenceByBase.set(base, occurrence + 1);
+    const fromTemplate = (t: SessionTemplate) => ({ title: t.title, focus: t.focus });
+    switch (base) {
+      case 'Upper':
+        return fromTemplate(occurrence === 0 ? upperA : upperB);
+      case 'Lower':
+        return fromTemplate(occurrence === 0 ? lowerA : lowerB);
+      case 'Push':
+        return fromTemplate(occurrence === 0 ? pushDay : pushDayB);
+      case 'Pull':
+        return fromTemplate(occurrence === 0 ? pullDay : pullDayB);
+      case 'Legs':
+        return fromTemplate(occurrence === 0 ? legsDay : legsDayB);
+      case 'Full Body': {
+        if (occurrence <= 2) {
+          return fromTemplate([fullBodyA, fullBodyB, fullBodyC][occurrence] as SessionTemplate);
+        }
+        // 4o dia full body em diante (a fonte renomeia sequencialmente):
+        // reusa o conteudo do template C com a letra do dia da fonte, para
+        // dois dias nunca dividirem o mesmo titulo na mesma semana.
+        return {
+          title: fullBodyC.title.replace(/^Full Body C/, wsDay.name),
+          focus: fullBodyC.focus,
+        };
+      }
+      default: {
+        const groupNames = wsDay.focusGroups.map((g) => CATALOG_GROUP_LABELS[g][lang]);
+        const suffix = occurrence > 0 ? ` ${String.fromCharCode(65 + occurrence)}` : '';
+        return { title: `${groupNames.join(' · ')}${suffix}`, focus: groupNames.join(', ') };
+      }
     }
   };
 
-  const makeExerciseFromEnginePick = (pickParams: {
+  /** Constrói o WorkoutExercise de uma escolha do Workout Splits a
+   * partir do registro do CATÁLOGO unificado (fonte única de nome, grupo
+   * e equipamento — o mesmo da demonstração). Séries/reps/descanso são
+   * os NUMÉRICOS convertidos na borda do adaptador; nenhuma carga é
+   * prescrita (contrato v1.2): séries nascem com weightKg 0 e carga
+   * pendente quando há equipamento. */
+  const makeExerciseFromWsPick = (params: {
     id: string;
-    catalogId: string;
-    setsCount: number;
-    repsRange: string;
-    restSeconds: number;
+    pick: WorkoutSplitsPick;
     block?: { id: string; kind: 'superset' | 'circuit' | 'interval'; position: number };
   }): WorkoutExercise | null => {
-    const resolved = resolveEnginePick(pickParams.catalogId);
-    if (!resolved) return null;
-    const { kb, catalog: catalogEntry, gutoEquipment } = resolved;
-    const localizedName = getExerciseName(catalogEntry.id, lang);
-    const parts = pickParams.repsRange.split('-').map((part) => Number(part.trim()));
-    const repLow = Number.isFinite(parts[0]) ? (parts[0] as number) : reps;
-    const repHigh = Number.isFinite(parts[1]) ? (parts[1] as number) : repLow;
-    // Contrato de treino v1.2: nenhuma carga calculada — séries nascem sem
-    // carga registrada; exercício com equipamento nasce com carga pendente.
-    const engineSets = Array.from({ length: pickParams.setsCount }, (_, i) => ({
-      id: `${pickParams.id}-s${i + 1}`,
-      reps: repHigh,
+    const catalog = getCatalogById(params.pick.catalogId);
+    if (!catalog) return null;
+    const equipment = catalogEquipmentToGutoType(catalog);
+    if (!equipment) return null;
+    const kbId = CATALOG_ID_TO_KB_ID[catalog.id];
+    const pair = kbId ? getValidatedKbPair(kbId) : null;
+    const sets = Array.from({ length: params.pick.sets }, (_, i) => ({
+      id: `${params.id}-s${i + 1}`,
+      reps: params.pick.repsHigh,
       weightKg: 0,
       completed: false,
     }));
     return {
-      id: pickParams.id,
-      kbId: resolved.kbId,
-      catalogId: catalogEntry.id,
-      name: localizedName,
-      muscleGroup: CATALOG_GROUP_LABELS[catalogEntry.muscleGroup][lang],
-      movementPattern: kb?.movementPattern,
-      // Equipamento do CATÁLOGO (fonte única) — o mesmo da demonstração;
-      // era a divergência KB x catálogo que injetava 'halteres' num
-      // exercício de máquina (caso do fundador, 2026-12-18).
-      equipment: gutoEquipment,
+      id: params.id,
+      kbId: pair?.kbId,
+      catalogId: catalog.id,
+      name: getExerciseName(catalog.id, lang),
+      muscleGroup: CATALOG_GROUP_LABELS[catalog.muscleGroup][lang],
+      movementPattern: pair?.kb.movementPattern,
+      equipment,
       techniqueType: 'STRAIGHT_SET',
-      loadPending: gutoEquipment !== 'peso_corporal',
-      blockId: pickParams.block?.id,
-      blockKind: pickParams.block?.kind,
-      blockPosition: pickParams.block?.position,
-      repRangeLow: repLow,
-      repRangeHigh: repHigh,
-      restSeconds: pickParams.restSeconds,
-      notes: lang === 'pt-BR' ? kb?.cue : undefined,
-      sets: engineSets,
+      loadPending: equipment !== 'peso_corporal',
+      blockId: params.block?.id,
+      blockKind: params.block?.kind,
+      blockPosition: params.block?.position,
+      repRangeLow: params.pick.repsLow,
+      repRangeHigh: params.pick.repsHigh,
+      restSeconds: params.pick.restSeconds,
+      notes: lang === 'pt-BR' ? pair?.kb.cue : undefined,
+      sets,
     };
   };
 
-  const buildEngineDays = (): { days: WeeklyPlanDay[]; blockIndex: number; deload: boolean; focusByWeekday: Map<number, readonly CatalogExercise['muscleGroup'][]> } | null => {
+  const buildWsDays = (): {
+    days: WeeklyPlanDay[];
+    splitId: string;
+    splitName: string;
+    focusByWeekday: Map<number, readonly CatalogExercise['muscleGroup'][]>;
+  } | null => {
     if (frequency < 2 || frequency > 6) return null;
-    const { catalogue } = buildRoutineEngineCatalogue({ limitationFlags: limFlags });
-    // Seed estável por atleta: chamadores com identidade passam params.seed
-    // (userId); o fallback deriva SÓ do perfil de treino declarado — nunca
-    // de sexo/peso/idade (GEN-2: essas variáveis não mudam o programa).
+    // Seed estável por atleta: chamadores com identidade passam
+    // params.seed (userId); o fallback deriva SÓ do perfil de treino
+    // declarado — nunca de sexo/peso/idade (GEN-2).
     const seed =
       params.seed ??
       `guto-profile:${objective}:${calibration.fitnessLevel}:${frequency}:${trainingWeekdays.join('.')}`;
-    const enginePlan = buildRoutineEnginePlan({
+    const built = buildWorkoutSplitsPlan({
+      pool: prescribablePool,
       objective,
       fitnessLevel: calibration.fitnessLevel,
-      daysPerWeek: frequency as 2 | 3 | 4 | 5 | 6,
-      availability,
+      age: calibration.age,
+      daysPerWeek: frequency,
+      durationMin,
       seed,
     });
-    const sessions = buildRoutineEngineWeek(catalogue, enginePlan, 0);
-    const coverage = evaluateEngineWeekCoverage(sessions, frequency);
-    if (!coverage.ok) return null;
-    // A duração declarada é entrada da Fachada que o motor não recebe: ele
-    // estima a própria sessão (estimatedMinutes) e o GUTO apara acessórios
-    // do fim até caber — sem trocar exercícios nem alterar séries ou
-    // descanso do que o motor prescreveu.
-    const trimmedSessions = sessions.map((session) => {
-      let exercises = session.exercises;
-      while (
-        routineEngineEstimatedMinutes({ ...session, exercises }) > durationMin &&
-        exercises.length > 3
-      ) {
-        let dropIdx = -1;
-        for (let i = exercises.length - 1; i >= 0; i--) {
-          if (exercises[i].role === 'accessory') {
-            dropIdx = i;
-            break;
-          }
-        }
-        if (dropIdx < 0) dropIdx = exercises.length - 1;
-        exercises = exercises.filter((_, i) => i !== dropIdx);
-      }
-      return { ...session, exercises };
-    });
-    const occurrences = new Map<string, number>();
-    const builtDays: WeeklyPlanDay[] = trimmedSessions.map((session, dayIndex) => {
-      const occurrence = occurrences.get(session.title) ?? 0;
-      occurrences.set(session.title, occurrence + 1);
-      const dayLabels = engineLabels(session.title, occurrence);
+    if (!built) return null;
+    const { result } = built;
+    const occurrenceByBase = new Map<string, number>();
+    const focusByWeekday = new Map<number, readonly CatalogExercise['muscleGroup'][]>();
+    const builtDays: WeeklyPlanDay[] = [];
+    for (const [dayIndex, wsDay] of result.days.entries()) {
+      const base = wsDay.name.replace(/\s+[A-E]$/, '').trim();
+      const labels = wsDayLabels(wsDay, base, occurrenceByBase);
+      const identityGroups = WS_DAY_FOCUS_GROUPS[base] ?? wsDay.focusGroups;
       // Método estrutural (regra existente do produto): avançado em
-      // academia associa os slots 3 e 4 dos dias de superiores/empurrar/
-      // puxar em supersérie executável na Missão.
+      // academia associa as escolhas 3 e 4 do dia em supersérie
+      // executável na Missão; dia de circuito da fonte vincula TODAS as
+      // escolhas num bloco só, descanso ao fim da volta.
       const supersetApplies =
-        isAdvanced &&
-        !isHome &&
-        session.exercises.length >= 4 &&
-        (session.title === 'upper' || session.title === 'push' || session.title === 'pull');
+        isAdvanced && !isHome && !wsDay.circuit && wsDay.picks.length >= 4;
       const exercises: WorkoutExercise[] = [];
-      session.exercises.forEach((pick, i) => {
-        const block =
-          supersetApplies && (i === 2 || i === 3)
+      wsDay.picks.forEach((pick, i) => {
+        const block = wsDay.circuit
+          ? { id: `d${dayIndex}-circuit`, kind: 'circuit' as const, position: i + 1 }
+          : supersetApplies && (i === 2 || i === 3)
             ? { id: `d${dayIndex}-ss`, kind: 'superset' as const, position: i === 2 ? 1 : 2 }
             : undefined;
-        const exercise = makeExerciseFromEnginePick({
-          id: `d${dayIndex}-e${i + 1}`,
-          catalogId: pick.exerciseId,
-          setsCount: pick.sets,
-          repsRange: pick.reps,
-          restSeconds: pick.restSeconds,
-          block,
-        });
+        const exercise = makeExerciseFromWsPick({ id: `d${dayIndex}-e${i + 1}`, pick, block });
         if (exercise) exercises.push(exercise);
       });
-      // Bloco estrutural nunca fica com um membro só: sem o par, o vínculo cai.
+      // Integridade de bloco: circuito re-sequencia as posições dos
+      // membros mantidos (1..n); supersérie que perdeu um membro no
+      // caminho deixa de ser bloco — bloco órfão não executa na Missão.
+      if (wsDay.circuit) {
+        let position = 0;
+        for (const ex of exercises) {
+          if (ex.blockKind === 'circuit') ex.blockPosition = ++position;
+        }
+      }
       const blockCounts = new Map<string, number>();
       for (const ex of exercises) {
         if (ex.blockId) blockCounts.set(ex.blockId, (blockCounts.get(ex.blockId) ?? 0) + 1);
       }
       for (const ex of exercises) {
-        if (ex.blockId && (blockCounts.get(ex.blockId) ?? 0) < 2) {
+        if (ex.blockId && ex.blockKind === 'superset' && (blockCounts.get(ex.blockId) ?? 0) < 2) {
           ex.blockId = undefined;
           ex.blockKind = undefined;
           ex.blockPosition = undefined;
         }
       }
-      return {
+      const day: WeeklyPlanDay = {
         dayOfWeek: trainingWeekdays[dayIndex] as DayOfWeekIndex,
         isRestDay: false,
-        title: dayLabels.title,
-        focus: dayLabels.focus,
+        title: labels.title,
+        focus: labels.focus,
         durationMin,
         scheduledTime,
         exercises,
       };
-    });
-    // Coerência de foco (fundador, 2026-12-18): a semana do motor só é
-    // adotada se CADA dia cobrir os grupos primários do seu foco pelo
-    // grupo muscular do catálogo — um dia de puxar sem nenhum exercício
-    // de costas não é um dia de puxar. Reprovada em foco, quem decide é
-    // a camada de organização (mesma regra, mesmo catálogo).
-    const focusByWeekday = new Map<number, readonly CatalogExercise['muscleGroup'][]>();
-    let focusComplete = true;
-    trimmedSessions.forEach((session, i) => {
-      const fg = ENGINE_TITLE_FOCUS_GROUPS[session.title] ?? [];
-      focusByWeekday.set(trainingWeekdays[i] as number, fg);
-      const day = builtDays[i];
-      if (!day || !validateDayFocusCoverage(day, fg).complete) focusComplete = false;
-    });
-    if (!focusComplete) return null;
+      // Cobertura mínima e coerência de foco (fundador, 2026-12-18): a
+      // semana do programador só é adotada se CADA dia tiver pelo menos
+      // 2 exercícios e cobrir os grupos de IDENTIDADE do seu template
+      // (WS_DAY_FOCUS_GROUPS) — um dia de puxar sem nenhum exercício de
+      // costas não é um dia de puxar. Reprovada, quem decide é a
+      // organização.
+      if (exercises.length < 2) return null;
+      if (!validateDayFocusCoverage(day, identityGroups).complete) return null;
+      focusByWeekday.set(trainingWeekdays[dayIndex] as number, identityGroups);
+      builtDays.push(day);
+    }
     return {
       days: builtDays,
-      blockIndex: sessions[0]?.block ?? 0,
-      deload: sessions[0]?.deload ?? false,
+      splitId: result.splitId,
+      splitName: result.splitName,
       focusByWeekday,
     };
   };
+
 
   // Decisão registrada: quem gera ESTA semana e por quê (plan.generation).
   let generation: NonNullable<WeeklyTrainingPlan['generation']>;
   const focusGroupsByWeekday = new Map<number, readonly CatalogExercise['muscleGroup'][]>();
   const collapsedFocusGaps: Array<{ dayTitle: string; missingGroups: string[] }> = [];
-  let engineDays: WeeklyPlanDay[] | null = null;
+  let programmerDays: WeeklyPlanDay[] | null = null;
   if (durationMin <= 30) {
     generation = { decidedBy: 'guto-organization', reason: 'circuit_short_session' };
   } else if (frequency <= 1) {
     generation = { decidedBy: 'guto-organization', reason: 'single_day' };
   } else {
-    const engineResult = buildEngineDays();
-    if (engineResult) {
-      engineDays = engineResult.days;
-      for (const [dow, fg] of engineResult.focusByWeekday) focusGroupsByWeekday.set(dow, fg);
+    const wsResult = buildWsDays();
+    if (wsResult) {
+      programmerDays = wsResult.days;
+      for (const [dow, fg] of wsResult.focusByWeekday) focusGroupsByWeekday.set(dow, fg);
       generation = {
-        decidedBy: 'routine-engine',
+        decidedBy: 'workout-splits',
         reason: 'standard',
-        routineEngineRevision: ROUTINE_ENGINE_REVISION,
-        blockWeeks: ROUTINE_ENGINE_BLOCK_WEEKS,
-        blockIndex: engineResult.blockIndex,
-        deload: engineResult.deload,
+        workoutSplitsRevision: WORKOUT_SPLITS_REVISION,
+        workoutSplitsId: wsResult.splitId,
+        workoutSplitsName: wsResult.splitName,
       };
     } else {
       generation = { decidedBy: 'guto-organization', reason: 'engine_pool_coverage' };
@@ -1151,12 +1177,12 @@ export function buildPersonalizedWeeklyPlan(params: {
   }
 
   let days: WeeklyPlanDay[];
-  if (engineDays) {
-    const engineByWeekday = new Map<number, WeeklyPlanDay>(
-      engineDays.map((d) => [d.dayOfWeek as number, d]),
+  if (programmerDays) {
+    const programmerByWeekday = new Map<number, WeeklyPlanDay>(
+      programmerDays.map((d) => [d.dayOfWeek as number, d]),
     );
     days = [0, 1, 2, 3, 4, 5, 6].map(
-      (dow) => engineByWeekday.get(dow) ?? makeRestDay(dow as DayOfWeekIndex),
+      (dow) => programmerByWeekday.get(dow) ?? makeRestDay(dow as DayOfWeekIndex),
     );
   } else {
   // Escolha da divisão (organização aproveitada das rotinas profissionais

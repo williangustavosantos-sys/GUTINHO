@@ -153,21 +153,32 @@ export interface WeeklyTrainingPlan {
   safetyConflictReason?: string;
   sourceLabel: string;
   /**
-   * Quem decidiu a geração deste plano (integração Routine Engine, 2026-12-18):
-   * o motor vendorizado decide seleção de exercícios e forma da semana nos
-   * casos padrão (2–6 dias); a camada de organização do GUTO decide os casos
-   * que o motor não cobre (1 dia, circuito de sessão curta, pool admitido
-   * insuficiente para o ambiente declarado). A periodização do motor
-   * (blocos de 4 semanas com deload) é registrada como recurso disponível —
-   * não é regra: a evolução semanal continua sendo do closeWeeklyCycle.
+   * Quem decidiu a geração deste plano. Desde a rodada final de
+   * 2026-12-18, o PROGRAMADOR dos casos padrão (2–6 dias) é o Workout
+   * Splits original vendorizado (MIT, rev. d41474a): recomenda a divisão,
+   * distribui o volume semanal e rotaciona sobre o catálogo unificado
+   * pré-filtrado pelo GUTO. A camada de organização do GUTO decide os
+   * casos que ele não cobre (1 dia, circuito de sessão curta, cobertura
+   * insuficiente do pool no ambiente declarado). O Routine Engine
+   * (decisor até esta rodada) SAIU do caminho de decisão — o valor
+   * 'routine-engine' e os campos de revisao, bloco e deload dele permanecem
+   * no tipo apenas para planos históricos já gerados; o motor segue
+   * preservado em vendor/routine-engine. A evolução semanal continua
+   * sendo do closeWeeklyCycle, por feedback real.
    */
   generation?: {
-    decidedBy: 'routine-engine' | 'guto-organization';
+    decidedBy: 'workout-splits' | 'routine-engine' | 'guto-organization';
     reason: 'standard' | 'circuit_short_session' | 'single_day' | 'engine_pool_coverage';
     routineEngineRevision?: string;
     blockWeeks?: number;
     blockIndex?: number;
     deload?: boolean;
+    /** Revisão do Workout Splits vendorizado que programou a semana. */
+    workoutSplitsRevision?: string;
+    /** Divisão escolhida pelo recomendador da fonte (ex.: 'upper-lower'). */
+    workoutSplitsId?: string;
+    /** Nome da divisão na fonte (ex.: 'Upper / Lower'). */
+    workoutSplitsName?: string;
     /** Total de registros de exercício da semana gerada (transparência). */
     weekExerciseTotal?: number;
     /**
