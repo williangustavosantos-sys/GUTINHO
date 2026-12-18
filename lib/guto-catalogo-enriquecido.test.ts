@@ -56,7 +56,13 @@ const EXPECTED_UNPROGRAMMABLE = [
 ];
 
 test('CAT-1: correspondências auditadas cobrem o catálogo sem sobreposição e batem com o registro enriquecido', () => {
-  assert.equal(ValidatedExerciseCatalog.length, 89);
+  // Migração registrada (unificação de fontes, 2026-12-18): o catálogo
+  // cresceu de 89 para 126. A auditoria de correspondências OpenGym
+  // continua cobrindo os 89 ORIGINAIS (71 com / 18 sem); os 37
+  // registros novos (36 Workout Free Videos + pullover do Wger) não
+  // passam por esta tabela — cada um carrega a proveniência da própria
+  // fonte, provada no fim deste teste.
+  assert.equal(ValidatedExerciseCatalog.length, 126);
   assert.equal(CATALOG_CORRESPONDENCES.length, 71);
   assert.equal(CATALOG_WITHOUT_CORRESPONDENCE.length, 18);
   const matched = new Set(CATALOG_CORRESPONDENCES.map((c) => c.catalogId));
@@ -65,8 +71,18 @@ test('CAT-1: correspondências auditadas cobrem o catálogo sem sobreposição e
   assert.equal(unmatched.size, 18);
   for (const id of matched) assert.ok(!unmatched.has(id), `${id} nas duas listas`);
   for (const entry of ValidatedExerciseCatalog) {
-    assert.ok(matched.has(entry.id) || unmatched.has(entry.id), `${entry.id} fora da auditoria`);
+    if (matched.has(entry.id) || unmatched.has(entry.id)) continue;
+    // Fora da auditoria OpenGym só pode estar registro de fonte nova,
+    // com a proveniência declarada no próprio registro.
+    assert.ok(
+      entry.wfvSlug || entry.wgerExerciseId,
+      `${entry.id} fora da auditoria OpenGym e sem fonte própria declarada`,
+    );
   }
+  const outsideAudit = ValidatedExerciseCatalog.filter(
+    (entry) => !matched.has(entry.id) && !unmatched.has(entry.id),
+  );
+  assert.equal(outsideAudit.length, 37, 'os registros novos são exatamente os das fontes novas');
   for (const c of CATALOG_CORRESPONDENCES) {
     const entry = getCatalogById(c.catalogId);
     assert.ok(entry, `${c.catalogId} sem registro no catálogo`);
@@ -80,7 +96,7 @@ test('CAT-1: correspondências auditadas cobrem o catálogo sem sobreposição e
   }
 });
 
-test('CAT-2: fidelidade de localização — três idiomas, mesmo número de passos, proveniência declarada; nível NÃO existe na fonte', () => {
+test('CAT-2: fidelidade de localização — três idiomas, mesmo número de passos, proveniência declarada; nível só com fonte declarada (OpenGym não tem)', () => {
   let ptFromSource = 0;
   let ptValidatedTranslation = 0;
   for (const c of CATALOG_CORRESPONDENCES) {
@@ -101,12 +117,21 @@ test('CAT-2: fidelidade de localização — três idiomas, mesmo número de pas
   // fidelidade validada (mesmo número de passos, conferência cruzada).
   assert.equal(ptFromSource, 49);
   assert.equal(ptValidatedTranslation, 22);
-  // A biblioteca OpenGym NÃO tem nível em nenhum registro (0/6.554):
-  // nenhum exercício do catálogo pode exibir level vindo desta fonte.
-  // Declarar a lacuna é o comportamento — inventar nível, não.
+  // A biblioteca OpenGym NÃO tem nível em nenhum registro (0/6.554) —
+  // e continua sem: nível agora EXISTE no catálogo, mas só onde outra
+  // fonte o declara (MoveYourBody ou Workout Free Videos), com a
+  // proveniência no próprio registro (migração da unificação,
+  // 2026-12-18). Nível sem fonte segue proibido — inventar, não.
+  let withLevel = 0;
   for (const entry of ValidatedExerciseCatalog) {
-    assert.equal(entry.level, undefined, `${entry.id} tem level sem fonte`);
+    if (entry.level === undefined) continue;
+    withLevel += 1;
+    assert.ok(
+      entry.moveyourbodyId || entry.wfvSlug,
+      `${entry.id} tem level sem fonte declarada`,
+    );
   }
+  assert.ok(withLevel > 0, 'nenhum nível importado — as fontes novas não foram ligadas');
 });
 
 test('CAT-3: metadados corrigidos pela evidência — remada cavalinho é T-bar nos três idiomas', () => {
@@ -147,7 +172,9 @@ test('CAT-4: coerência de foco — dia de costas e bíceps só com prancha REPR
     objective: 'hipertrofia',
     seed: 'founder-demo',
   });
-  assert.equal(plan.generation?.decidedBy, 'routine-engine');
+  // Migração (rodada final, 2026-12-18): quem decide o plano de 5 dias
+  // agora é o Workout Splits (o RE saiu do caminho de decisão).
+  assert.equal(plan.generation?.decidedBy, 'workout-splits');
   assert.equal(plan.generation?.focusCoverage?.complete, true);
   const pullDay = plan.days.find((d) => !d.isRestDay && d.title.startsWith('Puxar'));
   assert.ok(pullDay, 'plano de 5 dias sem dia de puxar');
@@ -331,19 +358,22 @@ test('CAT-7: guarda de equipamento lê o catálogo enriquecido (padrão, depois 
   assert.equal(bw[0].equipment, 'peso_corporal');
 });
 
-test('CAT-8: pool por critério — 71 correspondências, 68 no pool, 59 programáveis, 70 prescritíveis em alguma camada', () => {
+test('CAT-8: pool por critério — 71 correspondências, 68 no pool do RE, 59 programáveis, 107 prescritíveis no pool unificado', () => {
   const { catalogue, report } = buildRoutineEngineCatalogue();
-  assert.equal(report.catalogTotal, 89);
+  // Migração (unificação, 2026-12-18): catálogo total 126; o pool do
+  // construtor RE (que exige correspondência OpenGym) não muda.
+  assert.equal(report.catalogTotal, 126);
   assert.equal(report.openGymMatched, 71);
   assert.equal(report.inPool, 68);
   assert.equal(catalogue.length, 68);
   assert.equal(report.programmable, 59);
   assert.deepEqual(report.unprogrammableCatalogIds, EXPECTED_UNPROGRAMMABLE);
   const prescribable = listPrescribableCatalogExercises();
-  // 68 do pool + cadeira abdutora/adutora (organização, sem padrão do
-  // motor) = 70 prescritíveis; corda_naval fica fora (equipamento sem
-  // tradução para o vocabulário do app — fail-closed registrado).
-  assert.equal(prescribable.length, 70);
+  // Pool prescritível UNIFICADO (unificação, 2026-12-18): 107 dos 126
+  // registros — os 70 de antes + os 37 das fontes novas validadas;
+  // corda_naval continua fora (equipamento sem tradução para o
+  // vocabulário do app — fail-closed registrado).
+  assert.equal(prescribable.length, 107);
   assert.ok(prescribable.some((c) => c.id === 'cadeira_abdutora'));
   assert.ok(prescribable.some((c) => c.id === 'cadeira_adutora'));
   assert.ok(!prescribable.some((c) => c.id === 'corda_naval'));

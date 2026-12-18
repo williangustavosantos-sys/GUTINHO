@@ -10,6 +10,7 @@ import {
   isCatalogLimitationExcluded,
   listPrescribableCatalogExercises,
 } from './guto-routine-engine-adapter';
+import { WORKOUT_SPLITS_REVISION } from './guto-workout-splits-adapter';
 import { getCatalogById } from './guto-exercise-catalog';
 import {
   buildWeek,
@@ -35,6 +36,19 @@ import type { BodyCalibration, WeeklyTrainingPlan } from './guto-types';
 // corporal<->hip thrust com barra, entre outros) e o equipamento passou
 // a vir do CATÁLOGO pareado (fonte única). O piso numérico de registros
 // (12) foi abolido: qualidade e segurança prevalecem sobre quantidade.
+//
+// RODADA FINAL — WORKOUT SPLITS PROGRAMANDO (fundador, 2026-12-18):
+// o Workout Splits original virou o programador da geração inicial e o
+// Routine Engine SAIU do caminho de decisão (preservado em vendor/, com
+// os testes RE-ENGINE-* e RE-ADAPTER-* ainda provando o motor e o seu
+// adaptador como estão). Os testes RE-GEN-* abaixo foram migrados do
+// caminho RE para o caminho WS registrando o motivo em cada um; as
+// asserções de contrato (pool prescritível unificado de 126/107,
+// nenhuma carga prescrita, foco, segurança, autoridade do Coach) NÃO
+// foram enfraquecidas. O catálogo unificado (126 registros) também
+// mudou os números do construtor do catálogo RE (ele exige
+// correspondência OpenGym: os 37 registros das fontes novas não entram
+// no pool DELE — entram pelo pool prescritível unificado).
 //
 // ENRIQUECIMENTO DO CATÁLOGO (fundador, 2026-12-18): a exigência de par
 // KB foi abolida — o pool nasce do catálogo oficial de 89 enriquecido
@@ -75,7 +89,11 @@ function exerciseCatalogIds(plan: WeeklyTrainingPlan): string[] {
 
 test('RE-ADAPTER-1: pool do motor nasce do CATÁLOGO ENRIQUECIDO (sem requisito de KB): 68 no pool, 59 programáveis', () => {
   const { catalogue, entries, report } = buildRoutineEngineCatalogue();
-  assert.equal(report.catalogTotal, 89);
+  // Migração (unificação, 2026-12-18): o catálogo total é 126; o
+  // construtor do RE continua exigindo correspondência OpenGym, então
+  // pool/programáveis não mudam — os 37 registros novos entram pelo
+  // pool prescritível unificado, não por este construtor.
+  assert.equal(report.catalogTotal, 126);
   assert.equal(report.openGymMatched, 71);
   assert.equal(report.inPool, 68);
   assert.equal(catalogue.length, 68);
@@ -96,7 +114,7 @@ test('RE-ADAPTER-1: pool do motor nasce do CATÁLOGO ENRIQUECIDO (sem requisito 
   ]);
   // Exclusões por critério, fail-closed e registradas:
   const byReason = (r: string) => report.excluded.filter((e) => e.reason === r).map((e) => e.catalogId);
-  assert.equal(byReason('no_opengym_match').length, 18, 'sem correspondência auditada, sem enriquecimento');
+  assert.equal(byReason('no_opengym_match').length, 55, 'sem correspondência auditada, sem enriquecimento (18 originais + 37 das fontes novas, que este construtor não consome)');
   assert.deepEqual(byReason('unmapped_catalog_equipment'), ['corda_naval']);
   assert.deepEqual(byReason('unclassifiable_for_engine'), ['cadeira_abdutora', 'cadeira_adutora']);
   // Os 8 pares KB rejeitados continuam registrados como rejeitados.
@@ -130,7 +148,10 @@ test('RE-ADAPTER-1: pool do motor nasce do CATÁLOGO ENRIQUECIDO (sem requisito 
 test('RE-ADAPTER-2: pré-filtro de segurança exclui por limitação ANTES do motor (ombro e lombar, pelas tags do catálogo)', () => {
   const shoulder = buildRoutineEngineCatalogue({ limitationFlags: ['ombro'] });
   const shoulderIds = shoulder.catalogue.map((e) => e.id);
-  assert.equal(shoulder.report.inPool, 66);
+  // Migração (unificação, 2026-12-18): com as contraindicações do
+  // MoveYourBody ATIVAS, o pré-filtro de ombro exclui 6 (os 2 de tag +
+  // flexão, pranchas e remada alta, pelas contraindicações da fonte).
+  assert.equal(shoulder.report.inPool, 62);
   assert.ok(!shoulderIds.includes('supino_reto'), 'supino com barra estressa o ombro');
   assert.ok(!shoulderIds.includes('desenvolvimento_sentado'), 'desenvolvimento estressa o ombro');
   assert.ok(
@@ -144,12 +165,14 @@ test('RE-ADAPTER-2: pré-filtro de segurança exclui por limitação ANTES do mo
 
   // Lombar (migração registrada): no pool de 11, a "proteção lombar"
   // era a AUSÊNCIA dos pares falsos (stiff/remada curvada). No pool
-  // enriquecido, quem carrega tag de risco lombar no próprio registro
-  // do catálogo é o burpee — e é ele que o pré-filtro exclui. Os
-  // exercícios dos pares falsos seguem fora do pool (sem
-  // correspondência), não por limitação.
+  // enriquecido, quem carrega risco lombar no próprio registro é
+  // excluído pelo pré-filtro — o burpee (tag) e, com a unificação de
+  // 2026-12-18, também perdigueiro, pranchas, desenvolvimento sentado
+  // e agachamento isométrico na parede, pelas contraindicações do
+  // MoveYourBody: 6 exclusões, pool 62. Os exercícios dos pares falsos
+  // seguem fora do pool (sem correspondência), não por limitação.
   const lumbar = buildRoutineEngineCatalogue({ limitationFlags: ['lombar'] });
-  assert.equal(lumbar.report.inPool, 67);
+  assert.equal(lumbar.report.inPool, 62);
   assert.ok(
     lumbar.report.excluded.some((x) => x.catalogId === 'burpee' && x.reason === 'limitation_excluded'),
   );
@@ -263,22 +286,25 @@ test('RE-ENGINE-3: cobertura mínima viável separa o que o motor cobre do que e
   assert.equal(fiveCoverage.minSessionExercises, 0);
 });
 
-test('RE-GEN-1: 4 e 5 dias em academia são decididos pelo Routine Engine; 2 e 3 dias caem para a organização por COERÊNCIA DE FOCO', () => {
-  // Migração registrada: com o pool de 11, 2-4 dias eram do motor e 5
-  // caía (dia de puxar de 1 exercício). Com o pool enriquecido, 5 dias
-  // é do motor (puxar completo); 2-3 dias caem porque o full_body_c do
-  // PRÓPRIO motor compõe o empurrar como press vertical (ombro) e o
-  // dia não cobre o grupo peito que o rótulo promete — a organização
-  // compõe a semana equivalente COM o foco coberto.
+test('RE-GEN-1: 2 a 6 dias em academia são decididos pelo Workout Splits (programador oficial); RE fora da decisão', () => {
+  // Migração registrada (rodada final, 2026-12-18): o Workout Splits
+  // original virou o programador da geração inicial e o Routine Engine
+  // SAIU do caminho de decisão (preservado em vendor/). Com o catálogo
+  // unificado de 126 registros, o programador decide 2–6 dias em
+  // academia com a coerência de foco completa — inclusive 2 e 3 dias,
+  // que na era do RE caíam para a organização por foco. As asserções de
+  // contrato (pool prescritível, nenhuma carga, loadPending, foco
+  // completo, >= 2 exercícios por dia) NÃO foram enfraquecidas.
   const poolIds = new Set(listPrescribableCatalogExercises().map((c) => c.id));
-  for (const days of [4, 5]) {
+  for (const days of [2, 3, 4, 5, 6]) {
     const plan = buildPersonalizedWeeklyPlan({
       calibration: calibration({ trainingDaysPerWeek: days }),
       objective: 'hipertrofia',
     });
-    assert.equal(plan.generation?.decidedBy, 'routine-engine', `${days} dias deveria ser do motor`);
+    assert.equal(plan.generation?.decidedBy, 'workout-splits', `${days} dias deveria ser do programador`);
     assert.equal(plan.generation?.reason, 'standard');
-    assert.equal(plan.generation?.routineEngineRevision, ROUTINE_ENGINE_REVISION);
+    assert.equal(plan.generation?.workoutSplitsRevision, WORKOUT_SPLITS_REVISION);
+    assert.ok(plan.generation?.workoutSplitsId, 'divisão do programador registrada');
     assert.equal(plan.generation?.focusCoverage?.complete, true);
     assert.equal(trainingDays(plan).length, days);
     for (const day of trainingDays(plan)) {
@@ -287,23 +313,6 @@ test('RE-GEN-1: 4 e 5 dias em academia são decididos pelo Routine Engine; 2 e 3
         assert.ok(poolIds.has(ex.catalogId ?? ''), `${ex.name} fora do pool prescritível do catálogo`);
         assert.ok(ex.sets.every((s) => s.weightKg === 0), `${ex.name} nasceu com carga prescrita`);
         assert.equal(ex.loadPending, ex.equipment !== 'peso_corporal');
-      }
-    }
-  }
-  for (const days of [2, 3]) {
-    const plan = buildPersonalizedWeeklyPlan({
-      calibration: calibration({ trainingDaysPerWeek: days }),
-      objective: 'hipertrofia',
-    });
-    assert.equal(plan.generation?.decidedBy, 'guto-organization', `${days} dias: organização por foco`);
-    assert.equal(plan.generation?.reason, 'engine_pool_coverage');
-    assert.equal(plan.generation?.focusCoverage?.complete, true, 'a organização cobre o foco que o motor não cobriu');
-    assert.equal(trainingDays(plan).length, days);
-    for (const day of trainingDays(plan)) {
-      assert.ok(day.exercises.length >= 2, `${day.title} com menos de 2 exercícios`);
-      for (const ex of day.exercises) {
-        assert.ok(poolIds.has(ex.catalogId ?? ''), `${ex.name} sem demonstração oficial validada`);
-        assert.ok(ex.sets.every((s) => s.weightKg === 0), `${ex.name} nasceu com carga prescrita`);
       }
     }
   }
@@ -318,10 +327,12 @@ test('RE-GEN-2: seed explícita muda a seleção; mesma seed reproduz o programa
   assert.notDeepEqual(exerciseCatalogIds(a), exerciseCatalogIds(b), 'atletas diferentes, seleções diferentes');
 });
 
-test('RE-GEN-3: objetivo flui para a prescrição do motor (performance=força, definição=resistência)', () => {
-  // Migração registrada: o caso de 2 dias saiu do motor (coerência de
-  // foco, RE-GEN-1); o fluxo objetivo->prescrição é provado no caso de
-  // 4 dias, que o motor decide.
+test('RE-GEN-3: objetivo flui para a prescrição do programador (performance=força, definição=resistência)', () => {
+  // Migração registrada (rodada final, 2026-12-18): quem prescreve os
+  // esquemas agora é o Workout Splits — performance cai no esquema de
+  // força da fonte (principal 3–5 reps, descanso de 240 s) e definição
+  // no esquema de resistência dela (principal 6–12, descanso de 120 s).
+  // Os números são os da FONTE executada, não os do RE (4–6/12–15).
   const strength = buildPersonalizedWeeklyPlan({
     calibration: calibration({ trainingDaysPerWeek: 4 }),
     objective: 'performance',
@@ -330,17 +341,21 @@ test('RE-GEN-3: objetivo flui para a prescrição do motor (performance=força, 
     calibration: calibration({ trainingDaysPerWeek: 4 }),
     objective: 'definicao',
   });
-  assert.equal(strength.generation?.decidedBy, 'routine-engine');
-  assert.equal(endurance.generation?.decidedBy, 'routine-engine');
+  assert.equal(strength.generation?.decidedBy, 'workout-splits');
+  assert.equal(endurance.generation?.decidedBy, 'workout-splits');
   const firstStrength = trainingDays(strength)[0].exercises[0];
   const firstEndurance = trainingDays(endurance)[0].exercises[0];
-  assert.equal(firstStrength.repRangeLow, 4);
-  assert.equal(firstStrength.repRangeHigh, 6);
-  assert.equal(firstEndurance.repRangeLow, 12);
-  assert.equal(firstEndurance.repRangeHigh, 15);
+  assert.equal(firstStrength.repRangeLow, 3);
+  assert.equal(firstStrength.repRangeHigh, 5);
+  assert.equal(firstEndurance.repRangeLow, 6);
+  assert.equal(firstEndurance.repRangeHigh, 12);
+  assert.ok(
+    firstStrength.restSeconds > firstEndurance.restSeconds,
+    'o esquema de força descansa mais que o de resistência',
+  );
 });
 
-test('RE-GEN-4: casos fora do motor ficam na camada de organização, com a decisão registrada', () => {
+test('RE-GEN-4: casos fora do programador ficam na camada de organização, com a decisão registrada', () => {
   const oneDay = buildPersonalizedWeeklyPlan({
     calibration: calibration({ trainingDaysPerWeek: 1 }),
     objective: 'recomposicao',
@@ -365,7 +380,7 @@ test('RE-GEN-4: casos fora do motor ficam na camada de organização, com a deci
   });
   // Pós-enriquecimento (fundador, 2026-12-18): o pool corporal tem 14
   // exercícios prescritíveis, mas NENHUM exercício de costas com
-  // demonstração — a semana do motor reprova na coerência de foco e a
+  // demonstração — a semana do programador reprova na coerência de foco e a
   // organização compõe o que o pool sustenta: o dia de superiores
   // colapsa (só a flexão preencheria — sessão de 1 não é programa) e
   // vira descanso registrado; os dias que saem carregam a lacuna de
@@ -396,11 +411,14 @@ test('RE-GEN-5: limitação declarada atravessa TODOS os caminhos — ombro nunc
     calibration: calibration({ trainingDaysPerWeek: 4, limitations: 'dor no ombro direito' }),
     objective: 'hipertrofia',
   });
-  // A semana do motor reprova na coerência de foco (o dia de superiores
-  // perde o desenvolvimento — seu único exercício de ombro programável
-  // — para o pré-filtro) e a organização decide, com o MESMO pré-filtro
-  // de segurança sobre o catálogo enriquecido.
-  assert.equal(plan.generation?.decidedBy, 'guto-organization');
+  // Migração registrada (rodada final, 2026-12-18): com o catálogo
+  // unificado e as contraindicações do MoveYourBody ATIVAS no
+  // pré-filtro, a semana do PROGRAMADOR (Workout Splits) passa na
+  // coerência de foco mesmo com o ombro protegido — quem decide é ele,
+  // sobre o pool já filtrado. As asserções de exclusão abaixo (o
+  // contrato) não mudaram: nenhum exercício que cruza a limitação pode
+  // aparecer, venha de qual caminho vier.
+  assert.equal(plan.generation?.decidedBy, 'workout-splits');
   const catalogIds = trainingDays(plan).flatMap((d) => d.exercises.map((e) => e.catalogId));
   assert.ok(!catalogIds.includes('supino_reto'));
   assert.ok(!catalogIds.includes('desenvolvimento_sentado'));
@@ -414,7 +432,7 @@ test('RE-GEN-5: limitação declarada atravessa TODOS os caminhos — ombro nunc
   }
 });
 
-test('RE-GEN-6: ficha do profissional NÃO é regenerada pelo motor — calibragem só marca revisão', () => {
+test('RE-GEN-6: ficha do profissional NÃO é regenerada pelo programador — calibragem só marca revisão', () => {
   let state = createCleanOnboardingState({ dateIso: '2026-12-14', partnerName: 'Test' });
   const coachPlan: WeeklyTrainingPlan = {
     ...state.weeklyPlan,
@@ -453,5 +471,5 @@ test('RE-GEN-6: ficha do profissional NÃO é regenerada pelo motor — calibrag
   assert.ok(sentinel, 'exercício do Coach precisa sobreviver à calibragem');
   assert.equal(sentinel.sets[0].weightKg, 20, 'carga do profissional é dele — intacta');
   assert.equal(next.weeklyPlan.needsProfessionalReview, true);
-  assert.notEqual(next.weeklyPlan.generation?.decidedBy, 'routine-engine');
+  assert.notEqual(next.weeklyPlan.generation?.decidedBy, 'workout-splits');
 });

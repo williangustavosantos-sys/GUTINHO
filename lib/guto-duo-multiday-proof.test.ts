@@ -422,7 +422,7 @@ test('Step 4 Multi-Day 2-Duo Journey (SQLite WAL + Restart + Isolation Control +
     assert.equal(arenaWeekly[1].xp, 0);
 
     // -----------------------------------------------------------------------
-    // 8) OFFICIAL MEDIA ROUTE (89/89 MP4) + TRILINGUAL VOICE CHECK (PT/IT/EN)
+    // 8) OFFICIAL MEDIA ROUTE (126/126 MP4) + TRILINGUAL VOICE CHECK (PT/IT/EN)
     // -----------------------------------------------------------------------
     const mediaRes = await getStudioExercises();
     assert.equal(mediaRes.status, 200);
@@ -435,9 +435,11 @@ test('Step 4 Multi-Day 2-Duo Journey (SQLite WAL + Restart + Isolation Control +
       catalog: Array<{ id: string; videoUrl: string; hasPhysicalMedia: boolean }>;
     };
     assert.equal(mediaJson.ok, true);
-    assert.equal(mediaJson.totalCatalog, 89);
-    assert.equal(mediaJson.physicalMediaPresentCount, 89);
-    assert.equal(mediaJson.prescribableCount, 89);
+    // Migração (unificação de fontes, 2026-12-18): a rota oficial serve
+    // o catálogo unificado de 126 registros, todos com MP4 físico.
+    assert.equal(mediaJson.totalCatalog, 126);
+    assert.equal(mediaJson.physicalMediaPresentCount, 126);
+    assert.equal(mediaJson.prescribableCount, 126);
     assert.equal(mediaJson.missingMediaCount, 0);
     const serroteEntry = mediaJson.catalog.find((c) => c.id === 'serrote');
     assert.equal(serroteEntry?.videoUrl, '/exercise/visuals/costas/serrote.mp4');

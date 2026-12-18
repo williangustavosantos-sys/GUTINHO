@@ -106,7 +106,8 @@ test('OG-SUB-1: o ranking de substitutos é o algoritmo ORIGINAL do OpenGym exec
   const suggested = suggestExerciseSubstitutes('supino_reto');
   const expectedHead = ogPoolRanked.map((c) => c.id).filter((id) => suggested.includes(id));
   assert.deepEqual(suggested.slice(0, expectedHead.length), expectedHead);
-  assert.equal(ValidatedExerciseCatalog.length, 89);
+  // Migração (unificação de fontes, 2026-12-18): catálogo de 126 registros.
+  assert.equal(ValidatedExerciseCatalog.length, 126);
 });
 
 test('OG-SWAP-1: troca sem séries registradas substitui no lugar (caminho clássico preservado)', () => {

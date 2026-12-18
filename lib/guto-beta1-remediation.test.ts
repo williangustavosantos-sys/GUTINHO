@@ -407,9 +407,10 @@ test('2C Food Safety PT/IT/EN offline: shortness of breath after egg never class
   assert.ok(collectAllConfirmedFoodExclusions(retractBlocked.nextState).includes('ovo'));
 });
 
-test('2D Official Resources: 89 physical MP4 videos reconciled 1-for-1 + Guto Studio Canvas 2D 4 approved stages without renderer XP or irreversible death', () => {
-  // 1) All 89 official exercises have valid physical MP4 files and are prescribable
-  assert.equal(ValidatedExerciseCatalog.length, 89);
+test('2D Official Resources: 126 physical MP4 videos reconciled 1-for-1 + Guto Studio Canvas 2D 4 approved stages without renderer XP or irreversible death', () => {
+  // 1) All 126 catalog exercises (89 originais + 37 das fontes novas da
+  // unificação, 2026-12-18) have valid physical MP4 files and are prescribable
+  assert.equal(ValidatedExerciseCatalog.length, 126);
   for (const ex of ValidatedExerciseCatalog) {
     assert.equal(
       hasValidPhysicalExerciseMedia(ex.videoUrl),

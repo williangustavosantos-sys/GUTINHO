@@ -42,7 +42,32 @@ the GUTO build were specifically authorized by the founder (Will) on
 attempt: he confirmed, in his own words, "Autorizo: copiar a revisão
 5735143, rodar os testes e importar no build" — aware of the alert.
 
-## How GUTO uses it
+## Role change — 2026-12-18 (final integration round)
+
+On 2026-12-18, in the final round of the training-system integration,
+the founder's architecture decision moved the **programmer role to the
+Workout Splits engine** (vendored separately in `vendor/workout-splits`,
+MIT). From that round on:
+
+- The Routine Engine is **no longer in the decision path** of initial
+  program generation: `buildWeek`/`buildSession` are not called by
+  `lib/guto-plans.ts` anymore, and no new plan records
+  `generation.decidedBy: 'routine-engine'` (the value remains in the
+  type for historical plans generated earlier the same day).
+- The engine stays **vendored, unmodified and preserved** in this
+  directory, with its own test suite still exercised by the GUTO test
+  suite (RE-ENGINE-* / RE-ADAPTER-* tests) — removal was not ordered;
+  the founder's rule is to preserve prior work.
+- What remains in active use from this integration is the **pattern
+  taxonomy of its adapter** (`buildRoutineEngineCatalogue` /
+  `enginePatternOf` in `lib/guto-routine-engine-adapter.ts`), consumed
+  as a classification utility by GUTO's organization layer, and the
+  adapter's unified prescribable-pool / safety pre-filter helpers,
+  which every generation path uses. Classification is not decision:
+  each generated week has exactly one recorded decider in
+  `plan.generation`.
+
+## How GUTO used it (first integration, 2026-12-18 — superseded above)
 
 - The engine is the **exercise-selection and weekly-shape authority** for
   standard program generation (2–6 training days) via

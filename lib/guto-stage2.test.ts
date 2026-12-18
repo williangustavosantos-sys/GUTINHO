@@ -22,8 +22,10 @@ import { executeGutoCapabilityAsync } from './guto-capabilities';
 import { createInitialGutoState } from './guto-seed';
 import { upsertOperationalFact } from './guto-memory';
 
-test('Etapa 2: Catálogo de 89 exercícios trilíngues tem cobertura completa de locais e nomes PT/IT/EN', () => {
-  assert.equal(ValidatedExerciseCatalog.length, 89);
+test('Etapa 2: Catálogo de 126 exercícios trilíngues tem cobertura completa de locais e nomes PT/IT/EN', () => {
+  // Migração (unificação de fontes, 2026-12-18): 89 originais + 37 das
+  // fontes novas (Workout Free Videos/Wger), todos trilíngues.
+  assert.equal(ValidatedExerciseCatalog.length, 126);
   for (const ex of ValidatedExerciseCatalog) {
     assert.ok(ex.namesByLanguage['pt-BR'].trim().length > 0, `PT missing on ${ex.id}`);
     assert.ok(ex.namesByLanguage['it-IT'].trim().length > 0, `IT missing on ${ex.id}`);

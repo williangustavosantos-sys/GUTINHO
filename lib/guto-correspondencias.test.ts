@@ -68,13 +68,18 @@ test('FIX-1: usuário só com halteres NUNCA recebe posterior máquina nem hip t
   // mesmo) e o supino inclinado É com halteres. O que continua
   // proibido é o que o fundador flagrou: exercício cujo equipamento
   // (o do catálogo) o usuário não tem, ou sem correspondência.
+  // Migração (rodada final, 2026-12-18): 'elevacao_lateral_halter_sentado'
+  // sai da lista pelo MESMO motivo — o registro é um exercício com
+  // halteres e identidade própria, e o programador (Workout Splits) o
+  // seleciona COMO ELE MESMO a partir do catálogo unificado; o que
+  // segue proibido é ele entrar como o par rejeitado do cabo
+  // (elevacao-lateral-cabo), provado impossível em FIX-2.
   const forbiddenCatalogIds = [
     'posterior_maquina',
     'elevacao_quadril_barra_solo',
     'remada_cavalinho',
     'puxada_frente',
     'remada_neutra_maquina',
-    'elevacao_lateral_halter_sentado',
   ];
   for (const seed of ['user-a', 'user-b', 'user-c', 'atleta-1', 'atleta-2']) {
     const plan = buildPersonalizedWeeklyPlan({
@@ -83,7 +88,10 @@ test('FIX-1: usuário só com halteres NUNCA recebe posterior máquina nem hip t
       language: 'pt-BR',
       seed,
     });
-    assert.equal(plan.generation?.decidedBy, 'routine-engine');
+    // Migração (rodada final, 2026-12-18): quem decide o plano só com
+    // halteres agora é o Workout Splits (verificado nas 5 seeds); as
+    // proibições abaixo — o contrato do caso do fundador — não mudaram.
+    assert.equal(plan.generation?.decidedBy, 'workout-splits');
     for (const day of plan.days) {
       if (day.isRestDay) continue;
       for (const ex of day.exercises) {
@@ -147,17 +155,19 @@ test('FIX-3: fonte única — o equipamento que o motor enxerga é o do catálog
 });
 
 test('FIX-4: sem preenchimento artificial — semana abaixo de 12 é adotada e registrada, sem repetição nem exercício sem demonstração', () => {
-  // Academia, 2 dias: a semana do motor reprova na coerência de foco
-  // (o full_body_c do motor não cobre peito) e a organização compõe 10
-  // registros (< 12) — adotados com poolLimited registrado, sem
-  // preenchimento, e com o foco coberto.
+  // Academia, 2 dias: na era do RE a semana reprovava na coerência de
+  // foco e a organização compunha 10 registros. Migração (rodada
+  // final, 2026-12-18): o programador (Workout Splits) decide — 14
+  // registros com o foco completo, sem preenchimento artificial. A
+  // contraprova do "adotar abaixo de 12 sem preencher" segue viva no
+  // caso de casa, logo abaixo.
   const twoDays = buildPersonalizedWeeklyPlan({
     calibration: calibration({ trainingDaysPerWeek: 2 }),
     objective: 'hipertrofia',
   });
-  assert.equal(twoDays.generation?.decidedBy, 'guto-organization');
-  assert.equal(twoDays.generation?.weekExerciseTotal, 10);
-  assert.equal(twoDays.generation?.poolLimited, true);
+  assert.equal(twoDays.generation?.decidedBy, 'workout-splits');
+  assert.equal(twoDays.generation?.weekExerciseTotal, 14);
+  assert.equal(twoDays.generation?.poolLimited, false);
   assert.equal(twoDays.generation?.focusCoverage?.complete, true);
 
   // Casa sem equipamentos: 6 registros em 2 dias reais (o dia de

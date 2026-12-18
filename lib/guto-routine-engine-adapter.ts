@@ -3,18 +3,29 @@
  * 57351436f472e1cbe73b8cf8af17bb3e9a5e17f1, código original sem modificações;
  * ver vendor/routine-engine/PROVENANCE.md).
  *
- * RESPONSABILIDADE DESTA CAMADA: traduzir o catálogo oficial do GUTO para o
- * formato de entrada do motor e mapear os parâmetros da Fachada (objetivo,
- * nível, disponibilidade de equipamentos) para o `Plan` do motor. O motor
- * decide seleção de exercícios e formato da semana (2–6 dias); esta camada
- * NÃO seleciona exercícios, NÃO prescreve carga (o modelo do motor nem tem
- * peso) e NÃO recebe feedback — evolução semanal é do closeWeeklyCycle.
+ * RESPONSABILIDADE DESTA CAMADA: (a) construir o POOL PRESCRITÍVEL
+ * UNIFICADO e o PRÉ-FILTRO DE SEGURANÇA que TODOS os caminhos de geração
+ * usam (o programador Workout Splits e a camada de organização); (b)
+ * classificar o catálogo na taxonomia de padrões (patternOf do motor)
+ * que a camada de organização consome ao preencher slots; (c) traduzir o
+ * catálogo para o formato de entrada do motor vendorizado.
+ *
+ * MUDANÇA DE PAPEL (rodada final, 2026-12-18): o Routine Engine SAIU do
+ * caminho de decisão da geração inicial — quem programa é o Workout
+ * Splits (lib/guto-workout-splits-adapter.ts) e buildWeek não é mais
+ * chamado por guto-plans. O motor segue vendorizado e preservado, com a
+ * suíte dele exercitada pelos testes RE-ENGINE e RE-ADAPTER; a
+ * taxonomia do adaptador é utilitário de CLASSIFICAÇÃO, não decisão.
+ * Esta camada NÃO prescreve carga e NÃO recebe feedback — evolução
+ * semanal é do closeWeeklyCycle.
  *
  * POOL A PARTIR DO CATÁLOGO ENRIQUECIDO (fundador, 2026-12-18): a exigência
  * de registro na KB demonstrativa foi ABOLIDA pelo fundador — a biblioteca
- * profissional é o catálogo oficial de 89 exercícios, enriquecido
- * diretamente com os dados da biblioteca OpenGym (identidade auditada
- * exercício a exercício; ver guto-catalog-correspondences.ts). Um exercício
+ * profissional é o catálogo oficial UNIFICADO de 126 registros (os 89
+ * originais enriquecidos com a biblioteca OpenGym — identidade auditada
+ * exercício a exercício, ver guto-catalog-correspondences.ts — mais os
+ * registros das fontes da unificação de 2026-12-18: Workout Free Videos,
+ * Wger e os dados do MoveYourBody). Um exercício
  * do catálogo entra no pool prescritível quando tem, NO PRÓPRIO REGISTRO:
  * 1. Mídia física válida (isOfficialExercisePrescribable);
  * 2. Instruções exibíveis validadas nos três idiomas
@@ -36,12 +47,15 @@
  * O QUE A FONTE OPENGYM NÃO TEM (declarado, não inventado): a biblioteca
  * importada NÃO possui campo de nível em nenhum registro, nem force/
  * mechanic, nem contraindicações. Portanto:
- * - `level` do catálogo segue AUSENTE (0/89) e a difficulty do motor usa o
- *   default uniforme 'beginner' (teto de dificuldade inerte) — salvo se um
- *   registro do catálogo tiver level validado no futuro, caso em que ele é
- *   usado (a alavanca de complexidade do closeWeeklyCycle já lê o level do
- *   catálogo quando presente);
- * - contraindicações são SOMENTE os avoidIfTags que o catálogo já tinha;
+ * - `level` do catálogo: a fonte OpenGym não tem; desde a unificação de
+ *   2026-12-18 o campo existe SOMENTE onde outra fonte o declara
+ *   (MoveYourBody ou Workout Free Videos), com a proveniência no próprio
+ *   registro — a alavanca de complexidade do closeWeeklyCycle lê o level
+ *   do catálogo quando presente;
+ * - contraindicações: os avoidIfTags que o catálogo já tinha E, desde a
+ *   unificação, as contraindicações do MoveYourBody em 9 registros
+ *   (campo contraindications com proveniência) — o pré-filtro honra os
+ *   dois (ver isCatalogLimitationExcluded);
  * - force/mechanic são DERIVAÇÕES documentadas do movementPattern do
  *   próprio catálogo do GUTO (mapas fechados abaixo), não dados da fonte.
  *
