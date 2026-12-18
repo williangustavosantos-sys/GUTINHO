@@ -98,6 +98,10 @@ export type DuoDomainCommand =
       targetExerciseName: string;
       replacementKbId: string;
       suggestedWeightKg?: number;
+      /** OpenGym Coach: confirma a troca de exercício que já tem séries
+       * registradas (o substituto é inserido ao lado do original). */
+      loggedSwapConfirmed?: boolean;
+      groupDisposition?: 'keep' | 'detach';
     }
   | { type: 'reset_workout_adaptation' }
   | {
@@ -1013,6 +1017,8 @@ export async function executeAuthoritativeDuoCommand(params: {
             replacementKbIdOrName: cmd.replacementKbId,
             suggestedWeightKg: cmd.suggestedWeightKg,
             hasPain,
+            loggedSwapConfirmed: cmd.loggedSwapConfirmed,
+            groupDisposition: cmd.groupDisposition,
           });
           if (!swapped.ok) {
             return {

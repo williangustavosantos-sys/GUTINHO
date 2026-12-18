@@ -1,3 +1,5 @@
+import { rankSubstitutesWithOpenGym } from './guto-opengym-coach';
+
 export type CatalogLanguage = "pt-BR" | "it-IT" | "en-US";
 export type CatalogMuscleGroup =
   | "aquecimento"
@@ -73,6 +75,17 @@ export interface CatalogExercise {
     pt: "opengym-i18n" | "validated-translation";
     it: "opengym-i18n" | "validated-translation";
   };
+  /**
+   * Contraindicações por condição, como CLASSIFICAÇÃO DA FONTE (ex.:
+   * MoveYourBody) — nunca diagnóstico clínico do GUTO. Só é preenchido
+   * com fonte real identificável; enquanto nenhuma fonte validada cobrir
+   * o exercício, o campo fica AUSENTE (as contraindicações operacionais
+   * do GUTO continuam sendo os avoidIfTags). O pré-filtro de segurança
+   * honra este campo quando presente (ver isCatalogLimitationExcluded).
+   */
+  contraindications?: string[];
+  /** Esforço articular declarado pela fonte audiovisual, quando existir. */
+  jointEffort?: string;
 }
 
 // Base path for exercise videos in the frontend public folder
@@ -3407,12 +3420,25 @@ export function suggestExerciseSubstitutes(
   // Stimulus preservation (P0#2): rank candidates so the SAME movement
   // pattern comes first, then same muscle group. Never just take the first
   // exercise of the muscle group (e.g. supino empurrar -> crucifixo adducao).
-  const ranked = [...filtered].sort((a, b) => {
+  const deterministic = [...filtered].sort((a, b) => {
     const aSameMovement = a.movementPattern === ex.movementPattern ? 0 : 1;
     const bSameMovement = b.movementPattern === ex.movementPattern ? 0 : 1;
     if (aSameMovement !== bSameMovement) return aSameMovement - bSameMovement;
     return a.id.localeCompare(b.id);
   });
+  // OpenGym Coach ORIGINAL (vendor/opengym-coach, exercise-substitutes.js):
+  // o ranking de substitutos — familias revisadas deles primeiro, depois
+  // relacionados por tipo+musculo — lidera a ordem sobre os candidatos JA
+  // filtrados pelo GUTO (midia, seguranca e validacao profissional acima
+  // sao soberanos). Quem o algoritmo original nao ordena (sem base de
+  // familia/relacao) segue na ordem deterministica. Sem dados da fonte no
+  // exercicio (targetMuscle/sourceCategory ausentes), o original devolve
+  // [] e a ordem deterministica governa sozinha.
+  const ogRanked = rankSubstitutesWithOpenGym(ex, filtered);
+  const ogIds = new Set(ogRanked.map((c) => c.id));
+  const ranked = ogRanked.length > 0
+    ? [...ogRanked, ...deterministic.filter((c) => !ogIds.has(c.id))]
+    : deterministic;
 
   return filterExercisesBySafety(
     ranked.map((c) => c.id),

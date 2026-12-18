@@ -51,6 +51,13 @@ import {
   ValidatedExerciseCatalog,
 } from './guto-exercise-catalog';
 import {
+  computeMuscleRecoveryOpenGym,
+  decideActiveSwapOpenGym,
+  loadOpenGymFreeSwapConfig,
+  setOpenGymStartConfigProvider,
+  validateSessionSwapOpenGym,
+} from './guto-opengym-coach';
+import {
   computeMacrosForGrams,
   lookupFoodInTable,
   validateNutritionalPortionBounds,
@@ -2384,6 +2391,10 @@ export function closeWeeklyCycle(state: GutoState, weekStart: string): GutoState
     outcome,
     changes,
     reasonCodes,
+    // OpenGym Coach ORIGINAL (muscleLoad): volume/recuperacao por musculo
+    // como insumo oficial registrado da revisao. Nao decide nada aqui -
+    // a decisao acima (outcome/changes) e exclusivamente do GUTO.
+    recoveryByMuscle: computeMuscleRecoveryOpenGym(working, nowIso),
   };
   let next: GutoState = {
     ...working,
@@ -3224,6 +3235,13 @@ export function swapWorkoutExercise(
     suggestedWeightKg?: number;
     hasPain?: boolean;
     language?: AppLanguage;
+    /** OpenGym Coach (swapActiveExercise): troca de exercício COM séries
+     * registradas só prossegue com confirmação explícita — o substituto é
+     * inserido ao lado do original, nunca reetiqueta o trabalho feito. */
+    loggedSwapConfirmed?: boolean;
+    /** Com confirmação e exercício em bloco: 'keep' mantém o substituto
+     * no bloco; 'detach' o coloca depois do bloco. */
+    groupDisposition?: 'keep' | 'detach';
   },
 ): {
   ok: boolean;
@@ -3235,6 +3253,13 @@ export function swapWorkoutExercise(
   replacementVideoUrl?: string;
   appliedWeightKg?: number;
   loadRequiresManualAdjustment?: boolean;
+  /** OpenGym Coach: a troca exige confirmação porque o exercício já tem
+   * séries registradas (nada foi alterado). */
+  needsLoggedSwapConfirmation?: boolean;
+  swapGrouped?: boolean;
+  /** OpenGym Coach: o substituto foi INSERIDO ao lado do original
+   * (o original e suas séries registradas ficam intactos). */
+  insertedBesideOriginal?: boolean;
   sourceEquipment?: string;
   replacementEquipment?: string;
   error?: string;
@@ -3345,6 +3370,54 @@ export function swapWorkoutExercise(
     };
   }
 
+  // ── OpenGym Coach ORIGINAL (vendor/opengym-coach) ─────────────────────
+  // validateAdapt valida estruturalmente a troca na sessão viva e
+  // swapActiveExercise decide a colocação: sem séries registradas,
+  // substitui no lugar; COM séries registradas, o trabalho feito nunca
+  // muda de dono — sem confirmação explícita a troca para aqui, e com
+  // confirmação o substituto é inserido ao lado do original (ramo
+  // inserted_beside, abaixo). Se o carregador de fronteira estiver
+  // indisponível neste runtime, o comportamento legado governa.
+  const ogReplacementId = catalogMatch?.id ?? replacementKb?.id ?? '';
+  const ogEntries = workout.exercises.map((ex) => ({
+    id: ex.catalogId ?? ex.kbId ?? ex.id,
+    sets: ex.sets.map((st) => ({ done: Boolean(st.completed) })),
+    ...(ex.blockId ? { sg: ex.blockId } : {}),
+  }));
+  const ogValidation = catalogMatch
+    ? validateSessionSwapOpenGym({
+        entries: ogEntries,
+        entryIndex: targetIdx,
+        toCatalogId: catalogMatch.id,
+      })
+    : null;
+  if (ogValidation && !ogValidation.ok) {
+    return {
+      ok: false,
+      nextWorkout: workout,
+      error: `Troca recusada pela validação estrutural (OpenGym Coach): ${ogValidation.errors[0]}`,
+    };
+  }
+  const ogSwap = ogReplacementId
+    ? decideActiveSwapOpenGym({
+        entries: ogEntries,
+        index: targetIdx,
+        replacement: { id: ogReplacementId, sets: [] },
+        loggedConfirmed: params.loggedSwapConfirmed,
+        groupDisposition: params.groupDisposition,
+      })
+    : null;
+  if (ogSwap?.decision.kind === 'needs_confirmation') {
+    return {
+      ok: false,
+      nextWorkout: workout,
+      needsLoggedSwapConfirmation: true,
+      swapGrouped: ogSwap.decision.grouped,
+      error:
+        'O exercício já tem séries registradas nesta sessão, e trabalho registrado não muda de exercício. Confirme para inserir o substituto ao lado do original e continuar a sessão com ele.',
+    };
+  }
+
   const original = workout.exercises[targetIdx];
   const sourceKb = lookupExerciseInKb(original.kbId ?? original.name);
   const currentWeightKg =
@@ -3433,6 +3506,79 @@ export function swapWorkoutExercise(
       ? `${baseNotes} · ${crossEquipmentNote}`
       : crossEquipmentNote
     : baseNotes;
+
+  if (ogSwap?.decision.kind === 'inserted_beside') {
+    // OpenGym Coach (swapActiveExercise + freeSwapConfig ORIGINAIS): o
+    // original e suas series registradas ficam INTOCADOS; o substituto
+    // entra ao lado com a dose de abertura calculada pelo freeSwapConfig
+    // (series/reps/descanso do slot quando o modo de trabalho coincide; a
+    // carga NUNCA e herdada - nasce loadPending) e apenas as series que
+    // faltam do slot. Sem o freeSwapConfig neste runtime, a dose e a do
+    // slot restante com o descanso ja resolvido.
+    setOpenGymStartConfigProvider(() => ({
+      sets: 3,
+      reps: 10,
+      restSec: replacementKb?.defaultRestSeconds ?? original.restSeconds,
+    }));
+    const freeSwap = loadOpenGymFreeSwapConfig();
+    const firstOpenSet = original.sets.find((st) => !st.completed) ?? original.sets[0];
+    const slotConfig = {
+      sets: original.sets.length,
+      reps: firstOpenSet?.reps ?? 10,
+      repsMin: original.repRangeLow,
+      restSec: original.restSeconds,
+      id: ogEntries[targetIdx].id,
+    };
+    const cfg = freeSwap ? freeSwap(slotConfig, ogReplacementId, null) : null;
+    const insertedReps = typeof cfg?.reps === 'number' ? cfg.reps : slotConfig.reps;
+    const insertedRest = typeof cfg?.restSec === 'number' ? cfg.restSec : original.restSeconds;
+    const remainingCount = Math.max(1, original.sets.filter((st) => !st.completed).length);
+    const keepGroup = params.groupDisposition === 'keep' && Boolean(original.blockId);
+    const insertedExercise: WorkoutExercise = {
+      id: `${original.id}-swap-${workout.exercises.length}`,
+      kbId: replacementKb?.id ?? catalogMatch?.id,
+      catalogId: catalogMatch?.id ?? original.catalogId,
+      name: resolvedName,
+      muscleGroup: replacementKb?.primaryMuscle ?? catalogMatch?.muscleGroup ?? original.muscleGroup,
+      movementPattern: replacementKb?.movementPattern ?? original.movementPattern,
+      equipment: resolvedEquipment,
+      repRangeLow: original.repRangeLow,
+      repRangeHigh: original.repRangeHigh,
+      restSeconds: insertedRest,
+      notes: mergedNotes,
+      adaptedFromName: original.adaptedFromName ?? original.name,
+      loadPending: resolvedEquipment !== 'peso_corporal',
+      ...(keepGroup
+        ? {
+            blockId: original.blockId,
+            blockKind: original.blockKind,
+            blockPosition: (original.blockPosition ?? 0) + 0.5,
+          }
+        : {}),
+      sets: Array.from({ length: remainingCount }, (_, i) => ({
+        id: `${original.id}-swap-set-${i + 1}`,
+        reps: insertedReps,
+        weightKg: 0,
+        completed: false,
+      })),
+    };
+    const withInserted = [...workout.exercises];
+    withInserted.splice(ogSwap.decision.index, 0, insertedExercise);
+    return {
+      ok: true,
+      nextWorkout: { ...workout, exercises: withInserted },
+      originalExerciseId: original.id,
+      replacedName: original.name,
+      replacementName: resolvedName,
+      replacementCatalogId: catalogMatch?.id,
+      replacementVideoUrl: catalogMatch?.videoUrl,
+      appliedWeightKg: 0,
+      loadRequiresManualAdjustment: resolvedEquipment !== 'peso_corporal',
+      sourceEquipment,
+      replacementEquipment: resolvedEquipment,
+      insertedBesideOriginal: true,
+    };
+  }
 
   const nextExercises = workout.exercises.map((ex, idx) => {
     if (idx !== targetIdx) return ex;

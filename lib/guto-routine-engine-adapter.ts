@@ -256,6 +256,20 @@ const LIMITATION_AVOID_TAGS: Record<LimitationFlag, ReadonlyArray<string>> = {
   punho: ['wrist'],
 };
 
+/**
+ * Vocabulário de condições das fontes de contraindicações (ex.:
+ * MoveYourBody) traduzido às flags de limitação do GUTO — mapa fechado
+ * de fronteira, aplicado SOMENTE quando o registro do catálogo trouxer
+ * `contraindications` de uma fonte real. A contraindicação importada é
+ * classificação da fonte, nunca diagnóstico do GUTO.
+ */
+const CONTRAINDICATION_FLAG_TERMS: Record<LimitationFlag, ReadonlyArray<string>> = {
+  ombro: ['shoulder', 'ombro', 'spalla'],
+  lombar: ['lower back', 'lower_back', 'lumbar', 'lombar', 'lombare', 'spine', 'coluna'],
+  joelho: ['knee', 'joelho', 'ginocchio'],
+  punho: ['wrist', 'punho', 'polso'],
+};
+
 /** Cruzamento limitação x avoidIfTags DO CATÁLOGO (fonte única de risco). */
 export function isCatalogLimitationExcluded(
   catalog: CatalogExercise,
@@ -264,6 +278,15 @@ export function isCatalogLimitationExcluded(
   for (const flag of limitationFlags) {
     const tags = LIMITATION_AVOID_TAGS[flag] ?? [];
     if (catalog.avoidIfTags?.some((t) => tags.includes(t))) return true;
+    const terms = CONTRAINDICATION_FLAG_TERMS[flag] ?? [];
+    if (
+      catalog.contraindications?.some((c) => {
+        const n = c.toLowerCase();
+        return terms.some((t) => n.includes(t));
+      })
+    ) {
+      return true;
+    }
   }
   return false;
 }

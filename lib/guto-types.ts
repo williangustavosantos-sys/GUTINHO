@@ -834,6 +834,21 @@ export interface WeeklyCycleReport {
   outcome?: WeeklyProgramOutcome;
   changes?: WeeklyStructuralChange[];
   reasonCodes?: string[];
+  /**
+   * Análise de volume/recuperação por músculo do OpenGym Coach original
+   * (muscleLoad, vendor/opengym-coach) sobre o histórico de feedback do
+   * GUTO, gravada como INSUMO oficial da revisão semanal. A decisão do
+   * fechamento continua exclusivamente do closeWeeklyCycle — este campo
+   * registra a evidência, não decide. Ausente em relatórios legados e
+   * quando não há feedback resolvível ao catálogo.
+   */
+  recoveryByMuscle?: Array<{
+    muscle: string;
+    sets7d: number;
+    weeklyAvg: number;
+    sets72h: number;
+    daysSince: number;
+  }>;
 }
 
 export type CognitiveDomain =
